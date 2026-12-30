@@ -1,10 +1,16 @@
 import { computed, ref, watch } from 'vue'
+import { aiText } from '../locales/ai'
 import { libText } from '../locales/lib'
 import { trashText } from '../locales/trash'
 import { settingsText } from '../locales/settings'
 import { albumsText } from '../locales/albums'
 import { filterText } from '../locales/filter'
 import { compareText } from '../locales/compare'
+import { sceneText } from '../locales/scenes'
+import { peopleText } from '../locales/people'
+import { ocrText } from '../locales/ocr'
+import { yearbookText } from '../locales/yearbook'
+import { findPhotosText } from '../locales/findPhotos'
 
 type UiLanguage = 'zh' | 'en'
 export type LanguageSetting = UiLanguage | 'system'
@@ -75,12 +81,18 @@ export const translations = {
   '作品胶片': 'Portfolio filmstrip',
   '向下滚动查看画廊': 'Scroll down to view the gallery',
   '加载照片中...': 'Loading photos...',
+  ...aiText,
   ...libText,
   ...trashText,
+  ...ocrText,
+  ...yearbookText,
+  ...findPhotosText,
   ...settingsText,
   ...albumsText,
   ...filterText,
   ...compareText,
+  ...sceneText,
+  ...peopleText,
   '主导航': 'Main navigation',
   '画廊': 'Gallery',
   '相册': 'Albums',
@@ -88,7 +100,9 @@ export const translations = {
   '世界足迹': 'Photo Map',
   '时光画廊': 'Gallery',
   '垃圾桶': 'Trash',
-  '设置、图库、地点与对照照片': 'Settings, libraries, places and photo comparison',
+  '设置、图库、地点、人物、AI 分析、重复与相似': 'Settings, libraries, places, people, AI analysis and duplicates',
+  '设置、图库、地点、人物与 AI 分析': 'Settings, libraries, places, people and AI analysis',
+  '设置与图库': 'Settings and libraries',
   '设置': 'Settings',
   '图库': 'Libraries',
   '地点': 'Places',
@@ -102,6 +116,8 @@ export const translations = {
   '没有 Mapbox 密钥，地图不显示': 'A Mapbox token is required to show the map',
   '去设置': 'Open settings',
   '照片': 'Photos',
+  '照片群组，{0}': 'Photo group, {0}',
+  '查看第 {0} 张照片': 'View photo {0}',
   '照片群组': 'Photo group',
   '照片加载失败，请重试': 'Could not load photos. Try again.',
   '照片位置加载失败': 'Could not load photo locations',
@@ -162,6 +178,7 @@ export const translations = {
   '已保存': 'Saved',
   '撤销': 'Undo',
   '已撤销': 'Undone',
+  '已清除': 'Cleared',
   '已设为常用地点': 'Added to favorites',
   '查此处附近地点': 'Search nearby',
   '查找中…': 'Searching…',
@@ -245,6 +262,12 @@ export const translations = {
   '原图无法显示，当前为缩略图': 'Original unavailable. Showing thumbnail.',
   '还原': 'Reset zoom',
   '显示的文件': 'Displayed file',
+  '翻看范围': 'Viewing range',
+  '筛选结果': 'Filtered results',
+  '整个画廊': 'Entire gallery',
+  '当前照片不符合条件，已回到切换前的照片': 'This photo is outside the filter. Returned to the photo you started from.',
+  '已回到上次查看的筛选结果': 'Returned to the last result you viewed.',
+  '已回到相邻的筛选结果': 'Returned to the nearest matching photo.',
   '放大到对焦点': 'Zoom to focus point',
   '没有自带预览图': 'No embedded preview',
   '相机自带预览图': 'Embedded preview',
@@ -340,6 +363,8 @@ export const translations = {
   '显示 / 隐藏照片信息': 'Show / hide photo info',
   '仅限有推荐地点的照片': 'Requires a suggestion',
   '切换 JPG / RAW': 'Switch JPG / RAW',
+  '切换筛选结果 / 整个画廊': 'Switch between filtered results and the entire gallery',
+  '仅限从画廊筛选结果打开时': 'Only when opened from filtered gallery results',
   '仅限两个文件都有的照片': 'Requires both files',
   '关闭 / 返回': 'Close / back',
   '依次关闭快捷键面板、照片信息（仅窄屏）、还原缩放、关闭查看器': 'Close shortcuts, close info on narrow screens, reset zoom, then close viewer',
@@ -361,6 +386,12 @@ export const translations = {
   '月': 'Month',
   '未知': 'Unknown',
   '筛选失败': 'Filter failed',
+  '正在筛选': 'Filtering…',
+  '读取照片失败，请刷新画廊': 'Could not load photos. Refresh the gallery.',
+  '重试': 'Retry',
+  '未能更新照片，暂时只能浏览': 'Could not refresh photos. Browsing only.',
+  '未能更新筛选结果，暂时只能浏览': 'Could not refresh results. Browsing only.',
+  '更新筛选结果失败，请重试': 'Could not update filtered results. Try again.',
   '读取可选条件失败': 'Could not load filter options',
   '画廊工具': 'Gallery tools',
 }
@@ -394,6 +425,16 @@ export function uiLabel(label: string) {
 export function filterLabel(n: number) {
   if (!n) return ui('筛选')
   return isEnglish.value ? `Filter, ${n} active` : `筛选，已设 ${n} 项条件`
+}
+
+/** 中文和地名的「恢复自动」同字，英文要说明恢复的是封面 */
+export function coverResetLabel() {
+  return isEnglish.value ? ui('恢复自动封面') : ui('恢复自动')
+}
+
+// 同一句中文，人物选择是待执行的动作，相册记录是已经完成的移动。
+export function albumMoveTitle(target: string) {
+  return isEnglish.value ? ui('已移到「{0}」', target) : ui('移到「{0}」', target)
 }
 
 export function trashLabel(n: number) {

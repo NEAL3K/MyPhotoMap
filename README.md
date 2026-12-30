@@ -46,6 +46,10 @@
   <img src="docs/images/viewer-original.webp" alt="大图查看器：拍摄位置、后期信息和查看原片" width="49%">
 </p>
 
+### 按人物查看（可选）
+
+连接自己安装的本机识别服务后，软件会找出照片里的人脸并自动聚成人物，打开就能看，不必逐个起名。两个人混在一起时可以一次拆开，每次整理都留有操作历史，可以撤销和重做。默认关闭，只识别选定的文件夹，见 [docs/people.md](docs/people.md)。
+
 ### 高像素也流畅
 
 - **大图翻看**：先显示适合屏幕的预览图，放大时只加载看得见的那一块，不必载入整张原图。索尼 A7R VI 的 6600 万像素 JPG 也能流畅翻看和缩放。
@@ -54,6 +58,8 @@
 ### 三维足迹
 
 带定位的照片按拍摄位置显示在三维地球上。左下角可切换标准、卫星和夜景三种底图，也可单独开启 3D 地形。
+
+标准和卫星底图用气泡显示照片。鼠标移到气泡上即可预览，点击预览查看整组照片，或从选中的一张开始翻看。
 
 夜景用城市灯光显示照片分布。放大后，用跟随鼠标的光圈选中附近的拍摄地点，点击即可按时间翻看圈内照片。
 
@@ -119,6 +125,8 @@
 | **界面字体** | 字体文件请求（jsDelivr / Google Fonts） | 打开界面时加载中英文字体，断网自动回退为系统字体 |
 | **检查更新** | 最新版本查询（GitHub Releases） | 仅在控制面板手动点击「检查更新」时触发 |
 
+人物识别默认关闭。开启后，缩小的照片画面只发给你在本机安装的识别服务，软件不接受其他电脑或网络上的地址，见 [docs/people.md](docs/people.md#传给识别服务的资料)。
+
 > 填写的地图密钥保存在本机数据文件夹中，排查问题或分享文件时请勿将整个数据文件夹发给他人。
 
 ---
@@ -138,7 +146,8 @@
 ### 中期探索
 
 - [ ] 本地自然语言语义搜图（CLIP）与以图搜图
-- [ ] 本地人脸识别与人物相册
+- [x] 本地人脸识别，按人物查看照片（[docs/people.md](docs/people.md)）
+- [ ] 按人物筛选照片，建人物相册
 - [ ] 本地照片文字识别（OCR）
 - [ ] 3D 地球旅行轨迹连线与足迹回放
 - [ ] 年度拍摄统计与报告（城市足迹、常用机身/镜头/焦段、成片比例等）
@@ -207,15 +216,19 @@ cd server && pnpm add -g link:.
 <summary>子系统文档与打包发布指南</summary>
 
 - [docs/gallery.md](docs/gallery.md) — 画廊：年月日分组、小日期并排、瀑布流、筛选与搜索
+- [docs/year-book.md](docs/year-book.md) — 年度画册：整年统计的口径、各章出现的条件、配图怎么选、翻页与看大图
 - [docs/trash.md](docs/trash.md) — 垃圾桶与删除照片：放进垃圾桶、恢复、删除到 Windows 回收站、删不了的情况与 30 天内找回
 - [docs/albums.md](docs/albums.md) — 相册：成员规则、筛选条件、相册墙、自动建议、常驻地与 `photomap` 命令行
+- [docs/people.md](docs/people.md) — 人物：连接本机识别服务、自动分组、拆分与合并、大图里更正、操作历史与清除
 - [docs/library.md](docs/library.md) — 图库管理：扫描、移动配对、重新指定位置、缓存与高像素预览、放大瓦片、成片判定
 - [docs/place-names.md](docs/place-names.md) — 地点命名：地点组、高德 / Mapbox / Google 数据源、API 限额、地点窗口、无 GPS 照片补地点、常用地点、地图纠偏与回填命令
 - [docs/photo-sequences.md](docs/photo-sequences.md) — 连拍与包围曝光：各相机品牌判定规则与查看器内切换
 - [docs/raw-photos.md](docs/raw-photos.md) — 相机 RAW：支持的格式、同名 JPG 和 RAW 的配对、预览图的显示与搜索
 - [docs/shooting-info.md](docs/shooting-info.md) — 拍摄参数：EXIF / MakerNote 提取与展示规则
-- [docs/globe-intro.md](docs/globe-intro.md) / [docs/globe-layers.md](docs/globe-layers.md) — 足迹页入场动画、底图（含夜景灯光与光圈选片）与 3D 地形
-- [docs/settings.md](docs/settings.md) — 设置中心：通用（含确认弹窗）、外观、快捷键、图库配置、API 密钥与额度
+- [docs/globe-intro.md](docs/globe-intro.md) / [docs/globe-layers.md](docs/globe-layers.md) — 足迹页入场动画、底图（含气泡预览、夜景灯光与光圈选片）与 3D 地形
+- [docs/settings.md](docs/settings.md) — 设置中心：通用（含确认弹窗）、外观、快捷键、图库配置、人物识别服务、API 密钥与额度
+- [docs/local-ai.md](docs/local-ai.md) — 本机照片搜索与识别：识别服务与模型、分析方式和范围、按画面找图、场景与物品、照片文字、人物换用本机服务
+- [docs/ai-model-benchmarks.md](docs/ai-model-benchmarks.md) — 本机 AI 模型实测记录：搜图、以图搜图、文字识别和人脸模型的准确率、速度与 CUDA / DirectML 对照
 - [docs/install.md](docs/install.md) — Windows 安装版：控制面板、增量更新、升级备份与发布流程
 - [packaging/README.md](packaging/README.md) — 打包脚本参数与控制面板启动参数
 

@@ -1,6 +1,6 @@
 <template>
   <AlbumPageShell scroll>
-    <main ref="wallEl" class="wall">
+    <main ref="wallEl" class="wall" :inert="!!readingAlbum">
       <header class="head">
         <h1>{{ ui('相册') }}</h1>
         <p v-if="loaded">{{ summary }}</p>
@@ -32,15 +32,16 @@
           <section v-for="g in yearGroups" :key="g.key" class="sec" :data-fx="`sec:${g.key}`">
             <div class="label">{{ g.label }}</div>
             <div class="row">
-              <RouterLink v-for="a in g.albums" :key="a.id" :to="`/albums/${a.id}`" class="card stack-host" :data-fx="`card:${a.id}`" v-bind="enterAttrs(`a${a.id}`)"
+              <div v-for="a in g.albums" :key="a.id" class="card stack-host" :data-fx="`card:${a.id}`" v-bind="enterAttrs(`a${a.id}`)"
                 @contextmenu.prevent="openMenu($event, a)">
+                <RouterLink :to="`/albums/${a.id}`" class="go" :aria-label="a.name" />
                 <AlbumStack :urls="thumbs(a.previewPhotoIds)" :enter="enterOf(`a${a.id}`)" />
                 <div class="txt">
                   <h2 class="name">{{ a.name }}</h2>
                   <p class="meta">{{ formatRange(a.dateFrom, a.dateTo) }}</p>
-                  <p class="meta count">{{ formatCounts(a) }}</p>
+                  <AlbumCardDescription class="meta" :text="a.description" :name="a.name" @read="openReader(a)" />
                 </div>
-              </RouterLink>
+              </div>
             </div>
           </section>
 
@@ -48,14 +49,15 @@
           <section v-if="emptyAlbums.length" class="sec" data-fx="sec:empty">
             <div class="label minor">{{ ui('未有照片') }}</div>
             <div class="row">
-              <RouterLink v-for="a in emptyAlbums" :key="a.id" :to="`/albums/${a.id}`" class="card stack-host" :data-fx="`card:${a.id}`" v-bind="enterAttrs(`a${a.id}`)"
+              <div v-for="a in emptyAlbums" :key="a.id" class="card stack-host" :data-fx="`card:${a.id}`" v-bind="enterAttrs(`a${a.id}`)"
                 @contextmenu.prevent="openMenu($event, a)">
+                <RouterLink :to="`/albums/${a.id}`" class="go" :aria-label="a.name" />
                 <AlbumStack :urls="[]" empty :enter="enterOf(`a${a.id}`)" />
                 <div class="txt">
                   <h2 class="name">{{ a.name }}</h2>
-                  <p class="meta count">{{ ui('0 张') }}</p>
+                  <AlbumCardDescription class="meta" :text="a.description" :name="a.name" @read="openReader(a)" />
                 </div>
-              </RouterLink>
+              </div>
             </div>
           </section>
 
@@ -63,13 +65,14 @@
           <section v-if="loose && loose.photoCount > 0" class="sec" data-fx="sec:loose">
             <div class="label minor" aria-hidden="true"></div>
             <div class="row">
-              <RouterLink to="/albums/loose" class="card stack-host" v-bind="enterAttrs('loose')">
+              <div class="card stack-host" v-bind="enterAttrs('loose')">
+                <RouterLink to="/albums/loose" class="go" :aria-label="ui('散页')" />
                 <AlbumStack :urls="thumbs(loose.previewPhotoIds)" :enter="enterOf('loose')" />
                 <div class="txt">
                   <h2 class="name">{{ ui('散页') }}</h2>
                   <p class="meta count">{{ ui('不属于任何相册的成片 · {0} 张', loose.photoCount) }}</p>
                 </div>
-              </RouterLink>
+              </div>
             </div>
           </section>
         </div>
@@ -86,6 +89,10 @@
         </div>
       </Transition>
     </main>
+
+    <!-- 扉页：盖在墙上读说明，墙留在原处 -->
+    <AlbumReader v-if="readingAlbum" :key="readingAlbum.id" v-model:progress="readTo" wall :album="readingAlbum" :title="readingAlbum.name"
+      :text="readingAlbum.description ?? ''" :photo="readingCover" @close="closeReader" />
   </AlbumPageShell>
 </template>
 
@@ -109,21 +116,24 @@ import { ui } from '../composables/uiText'
  * 入场：每次进入相册墙（含刷新、从别的页面或相册内页回来）都播一次：首屏可见的卡片错峰“轻落”成完整版，
  * 首屏以下的卡片滚入视口时各播一次简短版。页面停留期间数据刷新不会重播。低动效下完全跳过。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumActions from '../components/album/AlbumActions.vue'
+import AlbumCardDescription from '../components/album/AlbumCardDescription.vue'
 import AlbumCreateDialog from '../components/album/AlbumCreateDialog.vue'
+import AlbumReader from '../components/album/AlbumReader.vue'
 import AlbumStack from '../components/album/AlbumStack.vue'
 import SuggestionsDrawer from '../components/album/SuggestionsDrawer.vue'
 import { useAppEvents } from '../composables/appEvents'
+import { returnReaderFocus } from '../composables/readerFocus'
 import { usePhotosStore } from '../stores/photos'
 import { dissolveStack, type DissolveHandle } from '../utils/albumDissolve'
 import { playFlip, scrollerOf, snapshotRects } from '../utils/flipMove'
 import { takePendingDelete } from '../utils/pendingAlbumDelete'
 import { markAlbumCreated, takeCreated, watchCreated } from '../utils/pendingAlbumCreate'
 import { watchAlbumUndo, type AlbumUndoEvent } from '../utils/pendingAlbumUndo'
-import { fetchAlbums, fetchLoose, formatCounts, formatRange, newestFirst, type AlbumSummary, type LooseSummary } from '../utils/albumsApi'
+import { fetchAlbums, fetchLoose, formatRange, newestFirst, type AlbumSummary, type LooseSummary } from '../utils/albumsApi'
 
 const store = usePhotosStore()
 const router = useRouter()
@@ -294,6 +304,62 @@ const yearGroups = computed(() => {
   return [...by.entries()]
     .sort(([x], [y]) => (x === y ? 0 : x === '' ? 1 : y === '' ? -1 : x < y ? 1 : -1)) // 年份新的在前，没有日期的最后
     .map(([key, list]) => ({ key, label: key || ui('未知日期'), albums: [...list].sort(newestFirst) }))
+})
+
+// ---- 扉页：在墙上读说明全文 ----
+const readingId = ref<number | null>(null)
+const readTo = ref(0) // 读到哪里：再打开同一本接着读，换相册或改了说明从头读
+let lastRead = ''
+const readingAlbum = computed(() => shown.value.find((a) => a.id === readingId.value && a.description?.trim()))
+const readingCover = computed(() => store.items.find((p) => p.id === readingAlbum.value?.coverPhotoId))
+
+function openReader(album: AlbumSummary) {
+  readingId.value = album.id
+}
+
+watch(() => readingAlbum.value && `${readingAlbum.value.id} ${readingAlbum.value.description}`, (key) => {
+  if (!key) stopReading(false) // 相册被删或说明被清空：扉页关上，之后恢复了也不自己打开
+  else if (key !== lastRead) {
+    lastRead = key
+    readTo.value = 0
+  }
+}, { flush: 'sync' })
+
+// 焦点回到这本的「全文」，没有了就回到它的链接；整张卡片都不在了，给补到它位置上的那本，再没有就给「新建相册」
+function stopReading(manual: boolean) {
+  const id = readingId.value
+  if (id == null) return
+  const cards = Array.from(wallEl.value?.querySelectorAll<HTMLElement>('[data-fx^="card:"]') ?? [])
+  const at = Math.max(cards.findIndex((c) => c.dataset.fx === `card:${id}`), 0)
+  const nearest = [...cards.slice(at), ...cards.slice(0, at).reverse()]
+  returnReaderFocus(() => { readingId.value = null }, () => {
+    const own = cardEl(id)
+    return own?.querySelector<HTMLElement>('button.read')
+      ?? (own ?? nearest.find((c) => c.isConnected))?.querySelector<HTMLElement>('.go')
+      ?? wallEl.value?.querySelector<HTMLElement>('.head-btn')
+  }, manual)
+}
+
+const closeReader = () => stopReading(true)
+
+function onReaderKey(e: KeyboardEvent) {
+  if (!readingAlbum.value || e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing) return
+  closeReader()
+}
+
+// 读的时候点导航里的「相册」：地址没变，页面不会切换，在这里关上扉页
+function onNavClick(e: MouseEvent) {
+  if (!readingAlbum.value || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+  if ((e.target as Element).closest('a[href="/albums"]')) closeReader()
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onReaderKey)
+  window.addEventListener('click', onNavClick)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onReaderKey)
+  window.removeEventListener('click', onNavClick)
 })
 
 // ---- 相册菜单：右键卡片 ----
@@ -823,6 +889,7 @@ html[data-motion='low'] .wall-toast-fade-leave-active {
 
 /* ---- 相册卡片 ---- */
 .card {
+  position: relative;
   display: block;
   color: inherit;
   text-decoration: none;
@@ -830,7 +897,19 @@ html[data-motion='low'] .wall-toast-fade-leave-active {
   outline: none;
 }
 
-.card:focus-visible .txt {
+/* 相册链接铺满整张卡片。相纸和文字不接收指针，点哪里都落到链接上，只有说明里的「全文」自己接收。
+   不靠抬高层级区分：入场动画播放时 .txt 自成一层，里面的按钮抬不过链接 */
+.go {
+  position: absolute;
+  inset: 0;
+  outline: none;
+}
+
+.go ~ * {
+  pointer-events: none;
+}
+
+.go:focus-visible ~ .txt {
   outline: 2px solid var(--p-muted);
   outline-offset: 2px;
   border-radius: 2px;

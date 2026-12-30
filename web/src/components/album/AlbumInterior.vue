@@ -1,16 +1,21 @@
 <template>
   <div class="album" :class="{ leaving }">
     <!-- 相册抬头：顶栏下方独立一行。最左是「← 相册」回相册墙，右侧是「排布」和「筛选」 -->
-    <header class="album-head">
-      <RouterLink to="/albums" class="back-link" :aria-label="ui('返回相册墙')">
+    <header class="album-head" :inert="reading">
+      <button v-if="fromGallery" type="button" class="back-link" :aria-label="ui('返回画廊')" @click="router.back()">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
+        <span>{{ ui('画廊') }}</span>
+      </button>
+      <RouterLink v-else to="/albums" class="back-link" :aria-label="ui('返回相册墙')">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
         <span>{{ ui('相册') }}</span>
       </RouterLink>
       <div class="head-main">
-        <h1 class="album-title">{{ title }}</h1>
-        <p v-if="!splitting" v-show="album?.description" v-tooltip.overflow="album?.description" class="album-sub">{{ album?.description }}</p>
+        <h1 ref="titleEl" class="album-title" tabindex="-1">{{ title }}</h1>
+        <AlbumDescription v-if="!splitting && album?.description?.trim()" :key="album.id"
+          ref="description" :open="reading" @update:open="$event ? (reading = true) : stopReading(false)" :text="album.description" />
         <!-- 拆分的选择状态：已选张数、两个动作和退出。Esc 也能退出 -->
-        <div v-else class="split-bar" role="toolbar" :aria-label="ui('拆分相册')">
+        <div v-if="splitting" class="split-bar" role="toolbar" :aria-label="ui('拆分相册')">
           <p class="split-count" aria-live="polite">{{ ui('拆分 · 已选') }} <b>{{ pickedCount }}</b> {{ photoUnit(pickedCount) }}</p>
           <span class="tip-host" v-tooltip="pickedCount ? '' : ui('先在下面勾选要拆出去的照片')">
             <button type="button" class="tool-btn" :disabled="!pickedCount" @click="openSplit('move')">{{ ui('移到相册…') }}</button>
@@ -26,6 +31,7 @@
           class="tool-btn" :aria-expanded="removedOpen" :aria-label="ui('查看已移出的照片')" @click="removedOpen = true">
           {{ ui('已移出 {0} 张', album.manualRemovedCount) }}
         </button>
+        <AlbumText v-if="album" v-show="!splitting" :key="album.id" ref="textSearch" :album-id="album.id" :title="title" @result="showText" />
         <AlbumLayoutMenu v-model="layoutMode" />
         <AlbumFilterPopover v-model="filter" :photos="photos" :facets="facets" :active-n="activeN" :matched="matchedCount"
           :total="photos.length" @clear="clearFilter" />
@@ -42,22 +48,24 @@
     <AlbumSplitDialog v-if="splitAction && album" :album="album" :ids="pickedIds" :action="splitAction" :total="photos.length"
       @close="splitAction = null" @done="onSplitDone" />
 
-    <!-- 已移出照片侧栏：支持查看和一键放回 -->
-    <AlbumRemovedDrawer v-if="removedOpen && album" :album="album" @close="removedOpen = false" @restored="onRestored" />
+    <!-- 按次查看并撤销移出或移动 -->
+    <AlbumRemovedDrawer v-if="removedOpen && album" :album="album" @close="removedOpen = false" @undone="onUndone" />
 
     <AlbumToast :notice="notice" variant="album" />
 
     <!-- 全貌画布：看图时也不卸载，查看器盖在上面，退出后画布还在原处 -->
-    <AlbumCanvas v-if="clusters.length" ref="canvasRef" class="canvas-layer" :clusters="clusters" :only-edited="onlyEdited" :mode="layoutMode"
+    <AlbumCanvas v-if="!finding && clusters.length" ref="canvasRef" class="canvas-layer" :inert="reading" :clusters="clusters" :only-edited="onlyEdited" :mode="layoutMode"
       :selecting="splitting" :selected="picked" @open="openPhoto" @pick="onPick" @pick-group="togglePickGroup" />
 
     <!-- 画布顶部渐隐：照片平移到抬头和导航下面时不和文字叠在一起 -->
     <div class="top-fade" aria-hidden="true"></div>
 
     <!-- 当前筛选下没有照片 -->
-    <div v-if="!clusters.length" class="empty">
+    <div v-if="finding" class="empty" role="status">{{ ui('读取中…') }}</div>
+    <div v-else-if="!clusters.length" class="empty" :inert="reading">
       <template v-if="photos.length">
-        <p class="empty-title">{{ activeN === 1 && onlyEdited ? ui('这本相册还没有成片') : ui('没有符合筛选的照片') }}</p>
+        <p v-if="textIds && !textIds.size" class="empty-title">{{ incomplete === null ? ui('这本相册未加入文字搜索') : incomplete ? ui('已识别的文字中没有匹配项，部分照片尚未识别') : ui('没有匹配的照片文字') }}</p>
+        <p v-else class="empty-title">{{ activeN === 1 && onlyEdited ? ui('这本相册还没有成片') : ui('没有符合筛选的照片') }}</p>
         <div class="empty-actions">
           <button type="button" class="text-btn" @click="clearFilter">{{ ui('清空筛选') }}</button>
         </div>
@@ -65,8 +73,12 @@
       <p v-else class="empty-title">{{ ui('这本相册还是空的') }}</p>
     </div>
 
+    <!-- 扉页：说明的全文盖住抬头和画布，下面的都停用，关上后原样露出来 -->
+    <AlbumReader v-if="reading && album?.description" :key="album.id" v-model:progress="readTo" :album="album" :title="title"
+      :text="album.description" :photo="coverPhoto" @close="closeReader" />
+
     <!-- 看大图：通用查看器，底部换成带齿孔和组间分隔的胶片条（按天排布时是换天日期，其余是分组简称） -->
-    <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" :open-from="openFrom" @exit="onViewerExit">
+    <PhotoViewer v-model:photo-id="viewerId" :text-query="textQuery" :photos="viewerPhotos" :open-from="openFrom" @exit="onViewerExit">
       <template #filmstrip="{ index, select }">
         <FilmReel :items="reelItems" :index="index" @select="select" />
       </template>
@@ -84,11 +96,15 @@ import { ui, photoUnit, isEnglish } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../../stores/photos'
-import type { AlbumSummary } from '../../utils/albumsApi'
+import { undoAlbumMove, type AlbumSummary, type SplitResult } from '../../utils/albumsApi'
+import AlbumText from '../ocr/AlbumText.vue'
+import { takeAlbumSearch } from '../ocr/gallerySearch'
 import AlbumActions from './AlbumActions.vue'
 import AlbumCanvas from './AlbumCanvas.vue'
+import AlbumDescription from './AlbumDescription.vue'
 import AlbumFilterPopover from './AlbumFilterPopover.vue'
 import AlbumLayoutMenu from './AlbumLayoutMenu.vue'
+import AlbumReader from './AlbumReader.vue'
 import AlbumRemovedDrawer from './AlbumRemovedDrawer.vue'
 import AlbumSplitDialog from './AlbumSplitDialog.vue'
 import AlbumToast from './AlbumToast.vue'
@@ -99,6 +115,7 @@ import { groupAlbumClusters } from '../../utils/albumDays'
 import { activeCount, applyFilter, computeFacets, emptyFilter, pruneFilter } from '../../utils/albumFilter'
 import { useViewerExit } from '../../composables/viewerExit'
 import { useMotion } from '../../composables/motion'
+import { returnReaderFocus } from '../../composables/readerFocus'
 import { useNotice } from '../../composables/useNotice'
 
 const props = defineProps<{
@@ -126,7 +143,7 @@ function openMenu() {
 const splitting = ref(false)
 const picked = ref<ReadonlySet<string>>(new Set())
 const splitAction = ref<'move' | 'copy' | null>(null)
-const { notice, notify } = useNotice()
+const { notice, notify, clear } = useNotice()
 
 function startSplit() {
   anchorId = null
@@ -179,14 +196,34 @@ function openSplit(action: 'move' | 'copy') {
   if (pickedCount.value) splitAction.value = action
 }
 
-function onSplitDone(target: { name: string; isNew: boolean }, action: 'move' | 'copy', count: number) {
+function onSplitDone(source: number, action: 'move' | 'copy', result: SplitResult) {
+  if (source !== props.album?.id) return
   exitSplit()
-  notify(ui('已把 {0} 张照片{1}{2}「{3}」', count,
+  const { album, changed, created, undo } = result
+  const text = ui('已把 {0} 张照片{1}{2}「{3}」', changed,
     isEnglish.value ? action === 'move' ? 'Moved' : 'Copied' : action === 'move' ? '移到' : '复制到',
-    target.isNew ? isEnglish.value ? 'new album ' : '新相册' : '', target.name))
+    created ? isEnglish.value ? 'new album ' : '新相册' : '', album.name)
+  if (action !== 'move' || !undo) return notify(text)
+  notify(text, false, {
+    label: ui('撤销'),
+    async run() {
+      // 提示淡出时仍可能收到点击。只响应当前这一条，晚到的结果也不盖掉下一次操作。
+      if (notice.value?.id !== id) return
+      clear()
+      try {
+        const { restored, skipped, returnedIds } = await undoAlbumMove(source, undo)
+        if (!notice.value && source === props.album?.id) {
+          onUndone(skipped ? ui('已撤销 {0} 张，跳过 {1} 张。', restored, skipped) : ui('已撤销移动 {0} 张照片', restored), returnedIds)
+        }
+      } catch (e) {
+        if (!notice.value && source === props.album?.id) notify(ui('撤销失败：{0}', (e as Error).message), true)
+      }
+    },
+  })
+  const id = notice.value!.id
 }
 
-// ---- 已移出照片：放回后在照片墙上用琥珀色描边短暂提示重新收进来的照片 ----
+// ---- 仅给实际回到当前相册的照片短暂描边 ----
 const removedOpen = ref(false)
 const removedBtn = ref<HTMLElement | null>(null)
 let pendingPulse = new Set<string>()
@@ -198,15 +235,8 @@ function clearPendingPulse() {
   pendingPulse = new Set()
 }
 
-function onRestored(payload: { returnIds: string[]; clearedCount: number; hasFilter: boolean }) {
-  const { returnIds, clearedCount, hasFilter } = payload
-  if (!hasFilter || returnIds.length === clearedCount) {
-    notify(ui('已放回 {0} 张照片', clearedCount))
-  } else if (returnIds.length === 0) {
-    notify(ui('已清掉 {0} 条移出记录（不符合当前条件，不会回到相册）', clearedCount))
-  } else {
-    notify(ui('已清掉 {0} 条移出记录，{1} 张已回到相册', clearedCount, returnIds.length))
-  }
+function onUndone(text: string, returnIds: string[]) {
+  notify(text)
   clearPendingPulse()
   if (returnIds.length) {
     pendingPulse = new Set(returnIds)
@@ -217,10 +247,12 @@ function onRestored(payload: { returnIds: string[]; clearedCount: number; hasFil
 
 function tryPulseRestored() {
   if (!pendingPulse.size) return
-  const present = props.photos.filter((p) => pendingPulse.has(p.id)).map((p) => p.id)
+  const pending = pendingPulse
+  const present = props.photos.filter((p) => pending.has(p.id)).map((p) => p.id)
   if (!present.length) return
   nextTick(() => {
     requestAnimationFrame(() => {
+      if (pending !== pendingPulse) return
       canvasRef.value?.pulsePhotos(present)
       for (const id of present) pendingPulse.delete(id)
       if (!pendingPulse.size) clearPendingPulse()
@@ -233,13 +265,39 @@ watch(() => props.photos, () => {
 })
 
 watch(() => props.album?.id, () => {
+  showText('', null, false)
+  clear()
   removedOpen.value = false
   clearPendingPulse()
 })
 
+// ---- 扉页：读说明全文 ----
+const description = ref<InstanceType<typeof AlbumDescription> | null>(null)
+const titleEl = ref<HTMLElement | null>(null)
+const reading = ref(false)
+const readTo = ref(0) // 读到哪里：看完照片再打开时接着读，换相册或改了说明从头读
+const coverPhoto = computed(() => props.photos.find((p) => p.id === props.album?.coverPhotoId))
+
+watch(() => [props.album?.id, props.album?.description], ([id], [oldId]) => {
+  readTo.value = 0
+  if (id !== oldId || !props.album?.description?.trim()) stopReading(false)
+})
+
+// 焦点回到「全文」；说明改短、清空或窗口变宽后它已经不在，就回到标题
+function stopReading(manual: boolean) {
+  if (!reading.value) return
+  returnReaderFocus(() => { reading.value = false }, () => description.value?.trigger ?? titleEl.value, manual)
+}
+
+const closeReader = () => stopReading(true)
+
 // Esc 一层一层关：菜单、对话框、弹层各自在捕获阶段先处理并拦下 Esc；查看器开着时 Esc 归它（它会依次还原缩放、关闭）。
-// 走到这里的是没有别的东西盖着的 Esc：先退出拆分的选择状态，再没有了才回相册墙（和点「← 相册」一样，带离开的过渡）
+// 再关上扉页或退出拆分，最后才回到来处。
 const router = useRouter()
+const store = usePhotosStore()
+let initialQuery = takeAlbumSearch(router.currentRoute.value, store)
+const fromGallery = initialQuery !== undefined
+const finding = ref(!!initialQuery?.trim())
 
 function onEscape(e: KeyboardEvent) {
   if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || viewerId.value) return
@@ -249,12 +307,18 @@ function onEscape(e: KeyboardEvent) {
     t.blur()
     return
   }
-  if (splitting.value) exitSplit()
+  if (reading.value) closeReader()
+  else if (splitting.value) exitSplit()
+  else if (fromGallery) router.back()
   else router.push('/albums')
 }
 
 onMounted(() => {
   window.addEventListener('keydown', onEscape)
+  if (initialQuery !== undefined) {
+    textSearch.value?.openWith(initialQuery)
+    initialQuery = undefined
+  }
   if (props.startSplit) startSplit()
 })
 onBeforeUnmount(() => {
@@ -272,11 +336,27 @@ const activeN = computed(() => activeCount(filter.value))
 // 相册内容变了（照片被移出、地点被改）后，去掉已经不存在的已选项
 watch(facets, (f) => { filter.value = pruneFilter(filter.value, f) })
 
+const textSearch = ref<InstanceType<typeof AlbumText> | null>(null)
+const textQuery = ref('')
+const textIds = ref<Set<string> | null>(null)
+const incomplete = ref<boolean | null>(false)
+function showText(query: string, ids: Set<string> | null, partial: boolean | null) {
+  finding.value = false
+  textQuery.value = query
+  textIds.value = ids
+  incomplete.value = partial
+}
+
 function clearFilter() {
+  textSearch.value?.reset()
+  showText('', null, false)
   filter.value = emptyFilter()
 }
 
-const filtered = computed(() => applyFilter(props.photos, filter.value))
+const filtered = computed(() => {
+  const ids = textIds.value
+  return applyFilter(ids ? props.photos.filter(p => ids.has(p.id)) : props.photos, filter.value)
+})
 const clusters = computed(() => groupAlbumClusters(filtered.value, layoutMode.value, onlyEdited.value))
 const matchedCount = computed(() => clusters.value.reduce((n, c) => n + c.photos.length, 0))
 // ---- 看大图 ----
@@ -296,7 +376,6 @@ function snapshot(): ReelEntry[] {
 }
 
 // 照片对象以最新数据为准（如修改了地点），已不在本相册的沿用打开时的那份；照片库里已经没有的（图库被移除）去掉
-const store = usePhotosStore()
 const byId = computed(() => new Map(props.photos.map((p) => [p.id, p])))
 const liveEntries = computed(() => {
   const inLibrary = new Set(store.items.map((p) => p.id))
@@ -342,7 +421,7 @@ const { isLow } = useMotion()
 const leaving = ref(false)
 const LEAVE_MS = 220
 onBeforeRouteLeave(() => {
-  if (isLow.value || leaving.value) return true
+  if (viewerId.value || isLow.value || leaving.value) return true
   leaving.value = true
   return new Promise<boolean>((resolve) => setTimeout(() => resolve(true), LEAVE_MS))
 })
@@ -462,6 +541,7 @@ onBeforeRouteLeave(() => {
 }
 
 /* 最左的「← 相册」：箭头 + 文字的返回链接，可点区域高 32px；左移 6px 让箭头和下面的分隔线左端对齐 */
+button.back-link { background: transparent; border: 0; font-family: inherit; }
 .back-link {
   flex: none;
   height: 32px;
@@ -546,11 +626,16 @@ onBeforeRouteLeave(() => {
 
 /* 中间：标题、摘要按基线排成一行；撑满剩余宽度，把操作区推到右侧 */
 .head-main {
+  --read-width: 56px;
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: baseline;
   gap: 20px;
+}
+
+.head-main:lang(en) {
+  --read-width: 104px;
 }
 
 .album-title {
@@ -567,15 +652,20 @@ onBeforeRouteLeave(() => {
   text-overflow: ellipsis;
 }
 
-.album-sub {
-  margin: 0;
-  min-width: 0;
-  flex: 1 1 0; /* 占标题右边剩下的宽度，放不下就截断 */
-  font-size: 14px;
-  color: var(--p-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* 只在关上扉页、「全文」已不在时接住焦点 */
+.album-title:focus {
+  outline: none;
+}
+
+.album-title:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+  border-radius: 3px;
+}
+
+/* 标题仍优先，极长时保留间距和「全文」的点击范围。 */
+.album-title:has(+ .album-sub) {
+  max-width: calc(100% - 20px - var(--read-width));
 }
 
 .text-btn {
@@ -647,7 +737,11 @@ onBeforeRouteLeave(() => {
     column-gap: 16px;
   }
 
-  .album-sub,
+  .album-title:has(+ .album-sub) {
+    max-width: 100%;
+    flex-basis: 100%;
+  }
+
   .split-bar {
     flex-basis: 100%;
   }

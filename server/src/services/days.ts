@@ -79,3 +79,9 @@ export function hourOf(dateTaken: string | null | undefined): number | null {
   const m = dateTaken?.match(/^\d{4}-\d\d-\d\dT(\d\d)/)
   return m ? Number(m[1]) : null
 }
+
+/** 钟点从当天零点起的分钟数，秒算成小数 */
+export function minuteOf(dateTaken: string | null | undefined): number | null {
+  const m = dateTaken?.match(/^\d{4}-\d\d-\d\dT(\d\d):(\d\d):(\d\d)/)
+  return m ? Number(m[1]) * 60 + Number(m[2]) + Number(m[3]) / 60 : null
+}

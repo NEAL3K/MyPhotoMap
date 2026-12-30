@@ -1,12 +1,13 @@
 import { Router } from 'express'
+import { currentDatabaseId } from '../db'
 import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
 import { addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, membershipOf, previewCover, previewFilter, previewFilterPage, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
 import { computeAlbumFacets } from '../services/albumFacets'
-import { splitPhotos } from '../services/albumMoves'
+import { listMoveBatches, splitPhotos, undoSplit } from '../services/albumMoves'
 import { validatePage } from '../services/photoQuery'
 import { broadcastEvent } from '../services/websocket'
-import { listRemovedPhotos } from '../services/albums'
+import { listRemovedPhotos, restoreEarlyRemoval } from '../services/albums'
 
 export const albumsRouter = Router()
 
@@ -29,8 +30,8 @@ albumsRouter.use((req, res, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !req.path.endsWith('/preview') && req.path !== '/preview/page' && req.path !== '/membership' && req.path !== '/facets') {
     res.on('finish', () => {
       if (res.statusCode >= 400) return
-      // 拆分同时改了原相册和目标相册，不指定是哪一本，各处都刷新
-      const m = req.path.endsWith('/split') ? null : /^\/(\d+)(\/|$)/.exec(req.path)
+      // 拆分和撤销同时改了原相册和目标相册，不指定是哪一本，各处都刷新
+      const m = /\/split(\/undo)?\/?$/i.test(req.path) ? null : /^\/(\d+)(\/|$)/.exec(req.path)
       broadcastEvent({ type: 'albums-changed', albumId: m ? Number(m[1]) : undefined })
     })
   }
@@ -66,7 +67,12 @@ albumsRouter.get(
   }),
 )
 
-albumsRouter.post('/', requireToken, route((req, res) => res.status(201).json(createAlbum(req.body))))
+albumsRouter.post('/', requireToken, route((req, res) => {
+  // 与建册同步执行，防止断线、令牌重取或重置通知晚到时把旧地点组号写进新库。
+  const expected = req.header('X-PhotoMap-Database')
+  if (expected !== undefined && expected !== currentDatabaseId()) throw new ApiError(412, '数据库已更换，请重新选择地点组')
+  res.status(201).json(createAlbum(req.body))
+}))
 
 albumsRouter.get('/:id', route((req, res) => res.json(getAlbum(albumId(req.params.id)))))
 
@@ -97,6 +103,13 @@ albumsRouter.post('/:id/photos/reset', requireToken, route((req, res) => res.jso
 // 拆分 { ids, action: 'move' | 'copy', to: 目标相册 id | { name, description? } }：放进另一本相册（新建的或已有的）。
 // move 时原相册记手动移出并留下移动记录，copy 时原相册不动；一个事务，失败什么都不留
 albumsRouter.post('/:id/split', requireToken, route((req, res) => res.json(splitPhotos(albumId(req.params.id), req.body))))
+
+albumsRouter.get('/:id/moves', route((req, res) => res.json(listMoveBatches(albumId(req.params.id), queryInt(req.query.before, 'before')))))
+
+albumsRouter.post('/:id/removed/restore', requireToken, route((req, res) => res.json(restoreEarlyRemoval(albumId(req.params.id), req.body))))
+
+// 移动提示和「已移出」都用服务端返回的 undo，不能由客户端挑选其中的照片。
+albumsRouter.post('/:id/split/undo', requireToken, route((req, res) => res.json(undoSplit(albumId(req.params.id), req.body))))
 
 // 加入 / 移出前预览 { ids }（只读）
 albumsRouter.post('/:id/preview', route((req, res) => res.json(previewPhotos(albumId(req.params.id), req.body))))

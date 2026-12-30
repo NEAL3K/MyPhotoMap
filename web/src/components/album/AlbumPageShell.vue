@@ -108,7 +108,17 @@ const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ?
   scrollbar-gutter: stable;
 }
 
-/* 相册墙文字压在走马灯上：相册名 / 日期 / 张数加一层极轻的底色晕和文字阴影，年份大字同样处理 */
+/* 扉页盖在相册墙上时，墙停在原处不跟着滚 */
+.album-shell.is-scroll:has(> .over-wall) {
+  overflow-y: hidden;
+}
+
+/* 背景这时看不见，调参条也收起来，不压在正文上 */
+.album-shell:has(> .over-wall) :deep(.tuner) {
+  visibility: hidden;
+}
+
+/* 相册墙文字压在走马灯上：相册名 / 日期 / 说明加一层极轻的底色晕和文字阴影，年份大字同样处理 */
 .album-shell :deep(.wall .txt) {
   border-radius: 4px;
   background: color-mix(in srgb, var(--p-bg) 42%, transparent);

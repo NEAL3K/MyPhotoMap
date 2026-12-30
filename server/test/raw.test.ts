@@ -7,6 +7,7 @@ import { after, before, beforeEach, describe, it } from 'node:test'
 import Database from 'better-sqlite3'
 import express from 'express'
 import sharp from 'sharp'
+import WebSocket from 'ws'
 import { useTempHome } from './helpers'
 import { rawBytes, twoTone } from './rawFixture'
 
@@ -21,6 +22,7 @@ const { ensureScreenPreview } = await import('../src/services/screenPreview')
 const { isSmallPreview, orientationFromRotation, pairRawFiles, RAW_MIME, readRawImage } = await import('../src/services/raw')
 const { isRawPath } = await import('../src/utils/rawFile')
 const { photosRouter } = await import('../src/routes/photos')
+const { initWebSocketServer } = await import('../src/services/websocket')
 const { localImagesRouter } = await import('../src/routes/local-images')
 const { exiftool } = await import('exiftool-vendored')
 
@@ -101,6 +103,7 @@ before(async () => {
   app.use('/api/photos', photosRouter)
   app.use('/local-image', localImagesRouter)
   server = createServer(app)
+  initWebSocketServer(server)
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
@@ -215,10 +218,58 @@ describe('文件变化后保留照片', () => {
     await scan()
     const [jpg, raw] = rows()
     mark(raw.id)
+    const exclude = getDB().prepare('INSERT INTO scene_exclusions VALUES (?,?)')
+    exclude.run(jpg.id, 'dog')
+    exclude.run(raw.id, 'dog')
+    exclude.run(raw.id, 'boat')
     fs.renameSync(at('r', 'a.arw'), at('j', 'a.arw'))
-    await scan()
+    const result = await scan()
+    assert.equal(result.removed, 1)
+    assert.equal(result.cleaned, 0)
     assertKept(one(), jpg.id)
+    assert.deepEqual(getDB().prepare('SELECT category FROM scene_exclusions WHERE photoId=? ORDER BY category').pluck().all(jpg.id), ['boat', 'dog'])
+    assert.equal(getDB().prepare('SELECT 1 FROM scene_exclusions WHERE photoId=?').get(raw.id), undefined)
     assert.equal(one().rawKey, key('j', 'a.arw'))
+  })
+
+  it('配对后旧缓存删不掉仍保留手填记录并只发一次失效通知，数据库失败则回滚', async t => {
+    put(at('j', 'a.jpg'), await jpegOf(30))
+    put(at('r', 'a.arw'), rawBytes({ embedded }))
+    await scan()
+    const [jpg, raw] = rows()
+    const db = getDB()
+    mark(raw.id)
+    const blocked = 'blocked.jpg'
+    fs.mkdirSync(path.join(PATHS.THUMBS_BASE_PATH, blocked), { recursive: true })
+    db.prepare('UPDATE photos SET thumbnailKey = ?, manualName = ? WHERE id = ?').run(blocked, '手填', raw.id)
+    fs.renameSync(at('r', 'a.arw'), at('j', 'a.arw'))
+    db.exec("CREATE TEMP TRIGGER rejectMerge BEFORE DELETE ON photos BEGIN SELECT RAISE(ABORT, 'reject merge'); END")
+    try {
+      await assert.rejects(scan(), /reject merge/)
+      assert.equal(rows().length, 2)
+      assert.equal(rows().find(p => p.id === jpg.id).manualName, null)
+      assert.equal(rows().find(p => p.id === raw.id).manualName, '手填')
+    } finally {
+      db.exec('DROP TRIGGER rejectMerge')
+    }
+    const ws = new WebSocket(base.replace('http:', 'ws:') + '/ws/events')
+    t.after(() => ws.close())
+    const events: unknown[] = []
+    ws.on('message', data => {
+      const event = JSON.parse(String(data))
+      if (event.type === 'photos-changed') events.push(event)
+    })
+    await new Promise(resolve => ws.once('message', resolve))
+    const warn = t.mock.method(console, 'warn', () => {})
+    const result = await scan()
+    assert.equal(result.removed, 1)
+    assert.equal(result.cleaned, 0)
+    assertKept(one(), jpg.id)
+    assert.equal(one().manualName, '手填')
+    assert.ok(warn.mock.calls.some(c => c.arguments.includes(raw.id) && c.arguments.includes(blocked)))
+    // pong 在之前发送的所有通知之后到达。
+    await new Promise<void>(resolve => { ws.once('pong', () => resolve()); ws.ping() })
+    assert.deepEqual(events, [{ type: 'photos-changed', invalidated: true }])
   })
 
   it('合成一张时，RAW 上手动填的地点并过来；JPG 已经填过的不动', async () => {
@@ -234,7 +285,9 @@ describe('文件变化后保留照片', () => {
     set(id('r', 'b.arw'), '湖边', 30.2)
     set(id('j', 'b.jpg'), '山顶', 30.3)
     for (const n of ['a', 'b']) fs.renameSync(at('r', `${n}.arw`), at('j', `${n}.arw`))
-    await scan()
+    const result = await scan()
+    assert.equal(result.removed, 2)
+    assert.equal(result.cleaned, 0)
     assert.deepEqual(rows().map((r) => [r.storageKey, r.geoLat, r.manualLng, r.locationName, r.manualCity, r.placeGroupId != null]), [
       [key('j', 'a.jpg'), 30.2, 120.1, '湖边', '杭州市', true], [key('j', 'b.jpg'), 30.3, 120.1, '山顶', '杭州市', true],
     ])

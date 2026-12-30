@@ -3,11 +3,28 @@
         <Transition name="viewer" @after-leave="releaseScrollLock">
             <PhotoView v-if="photo" ref="viewRef" class="viewer" :tabindex="nested ? -1 : undefined" @focusin="nestedKeys.remember" :class="{ nested, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="photo.id" :group-sequences="groupSequences" :open-from="openFrom"
+                :gallery-scope="galleryScope" @gallery-scope="scope => afterText(() => emit('gallery-scope', scope))"
                 @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
+                <template #frame-overlay="{ raw }">
+                    <TextBoxes v-if="textOn && textPanel && !raw" :lines="textPanel.lines" :selected="textPanel.selected" @pick="textPanel.pick" />
+                    <FaceBoxes v-if="people.data.value && !raw" :faces="people.data.value.faces" :active="people.active.value" @pick="people.active.value = $event" />
+                </template>
                 <template #actions>
+                    <button v-if="findSimilar" class="pill-btn similar-btn" :aria-label="ui('找相似')"
+                        v-tooltip.bottom.dark="narrowQuery.matches ? ui('找相似') : ''" @click="startSimilar">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="10" cy="10" r="8" /><path d="m16 16 6 6M4 14l5-5 3 3 2-2 3 3" />
+                        </svg>
+                        <span>{{ ui('找相似') }}</span>
+                    </button>
+                    <button v-if="!review && !inTrash" class="pill-btn" :class="{ active: textOn }" :aria-pressed="textOn" @click="toggleText">{{ ui('取文字') }}</button>
+                    <button v-if="sceneLabel" class="pill-btn" :aria-label="sceneLabel" :aria-expanded="sceneBusy"
+                        :disabled="readOnly" @click="openScene">{{ sceneLabel }}</button>
+                    <button v-if="people.available.value" class="pill-btn" :class="{ active: peopleOn }" :aria-pressed="peopleOn" @click="togglePeople">{{ ui('人物') }}</button>
                     <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
                     <div class="album-anchor">
-                        <button class="pill-btn" :class="{ active: albumPickerOpen || !!albumCount }"
+                        <button class="pill-btn" :disabled="readOnly" :class="{ active: albumPickerOpen || !!albumCount }"
                             :aria-expanded="albumPickerOpen" @click="albumPickerOpen = !albumPickerOpen">
                             {{ ui('相册') }}{{ albumCount ? ` · ${albumCount}` : '' }}
                         </button>
@@ -19,7 +36,7 @@
                 <!-- 图标按钮组：成片旗标、对焦点（看图部分自带）、照片信息、快捷键、关闭 -->
                 <template #icons-before>
                     <!-- 成片开关：旗标，标记后点亮并填充旗面 -->
-                    <button class="icon-btn pf-btn" :class="{ active: inPf }"
+                    <button class="icon-btn pf-btn" :disabled="readOnly" :class="{ active: inPf }"
                         v-tooltip.bottom.dark="inPf ? ui('取消成片') : ui('标为成片')"
                         :aria-label="inPf ? ui('取消成片') : ui('标为成片')" :aria-pressed="inPf" @click="togglePortfolio">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -29,18 +46,18 @@
                     </button>
                 </template>
                 <template #icons-after>
-                    <button v-if="!review && !inTrash" ref="compareButton" class="icon-btn" v-tooltip.bottom.dark="ui('查找相同和相似照片')" :aria-label="ui('查找相同和相似照片')" @click="findSame">
+                    <button v-if="!nested && !review && !inTrash" ref="compareButton" class="icon-btn" v-tooltip.bottom.dark="ui('查找相同和相似照片')" :aria-label="ui('查找相同和相似照片')" @click="findSame">
                         <CompareIcon />
                     </button>
-                    <button class="icon-btn" :class="{ active: infoOpen }"
-                        :aria-label="ui('照片信息')" :aria-pressed="infoOpen" @click="infoOpen = !infoOpen">
+                    <button class="icon-btn" :class="{ active: infoOpen && !peopleOn && !textOn }"
+                        :aria-label="ui('照片信息')" :aria-pressed="infoOpen && !peopleOn && !textOn" @click="toggleInfo">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <circle cx="12" cy="12" r="9" />
                             <path d="M12 11v6M12 7.5v.01" />
                         </svg>
                     </button>
                     <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }"
-                        :aria-label="ui('快捷键')" :aria-expanded="shortcutsOpen" @click="shortcutsOpen = !shortcutsOpen">
+                        :aria-label="ui('快捷键')" :aria-expanded="shortcutsOpen" @click="afterText(() => shortcutsOpen = !shortcutsOpen)">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <rect x="2.5" y="6" width="19" height="12" rx="2" />
                             <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
@@ -53,7 +70,7 @@
                     </button>
                 </template>
                 <template #stage-actions>
-                    <div class="trash-bar">
+                    <div v-if="!readOnly" class="trash-bar">
                         <slot v-if="review" name="review-actions" />
                         <template v-else>
                             <button v-if="canUndo" type="button" class="can-btn" v-tooltip.top.dark="ui('撤销')" :aria-label="ui('撤销放进垃圾桶')" @click="undoTrash">
@@ -73,6 +90,8 @@
                 <div class="confirm-host">
                     <ConfirmDialog v-if="askingTrash" :title="ui('把这张照片放进垃圾桶？')" :confirm-label="ui('放进垃圾桶')" danger skip-id="trash.put"
                         @confirm="putInTrash(true, $event)" @cancel="askingTrash = false" />
+                    <PersonPick v-if="picking" :title="picking.face ? ui('移到') : ui('添加人物')" :people="people.people.value ?? []" :exclude="people.pickExclude.value" :like="picking.face ? { refs: [picking.face.ref] } : undefined" create
+                        :busy="people.busy.value" :error="people.pickError.value" @pick="people.pick" @close="people.picking.value = null" />
                 </div>
 
                 <!-- 底部胶片条：使用方可换成自己的条（如相册的齿孔胶片） -->
@@ -102,8 +121,11 @@
                      内容超出时内部滚动，上下边缘用渐隐遮罩避免文字被硬切 -->
                 <aside class="sidebar"
                     :class="{ closed: !infoOpen, 'fade-top': scrollFadeTop, 'fade-bottom': scrollFadeBottom }"
-                    :inert="!infoOpen" :aria-label="ui('照片信息')">
-                    <div ref="sidebarScrollRef" class="sidebar-scroll" @scroll.passive="updateScrollFade">
+                    :inert="!infoOpen" :aria-label="textOn ? ui('图中文字') : peopleOn ? ui('人物') : ui('照片信息')">
+                    <PhotoText v-if="textOn" :key="photo.id" ref="textPanel" :photo-id="photo.id" :query="textQuery"
+                        :auto-extract="extractId === photo.id" :read-only="readOnly" @close="toggleText" />
+                    <PhotoPeople v-else-if="peopleOn" :people="people" />
+                    <div v-show="!peopleOn && !textOn" ref="sidebarScrollRef" class="sidebar-scroll" @scroll.passive="updateScrollFade">
                         <h2 class="sidebar-title">{{ heading }}</h2>
 
                         <section class="info-group">
@@ -113,14 +135,14 @@
                                 <div v-if="row.label === '地点'" class="info-row">
                                     <span class="info-label">{{ infoLabel(row.label) }}</span>
                                     <span class="info-value">
-                                        <button type="button" class="place-name-btn"
+                                        <button type="button" class="place-name-btn" :disabled="readOnly"
                                             :class="{ active: placeDialogOpen, suggested: !!suggestion }" v-tooltip.bottom.dark="placeTip"
                                             @click="placeDialogOpen = true">{{ row.value }}</button>
                                         <span v-if="suggestion" class="place-tag"
                                             v-tooltip.bottom.dark="isEnglish ? `Taken here ${offsetText(suggestion.offsetMs)}` : `${offsetText(suggestion.offsetMs)}在这里拍过`">{{ isEnglish ? 'Suggested' : '推荐' }}</span>
                                         <span v-else-if="isFilled(photo)" class="place-tag">{{ ui('手动填') }}</span>
                                         <button v-if="suggestion" type="button" class="place-confirm" :aria-label="ui('确认推荐的地点')"
-                                            v-tooltip.bottom.dark="isEnglish ? `Confirm (${keyLabel(keyOf('viewer.confirmPlace'))})` : `确认（${keyLabel(keyOf('viewer.confirmPlace'))}）`" :disabled="confirming" @click="confirmPlace">
+                                            v-tooltip.bottom.dark="isEnglish ? `Confirm (${keyLabel(keyOf('viewer.confirmPlace'))})` : `确认（${keyLabel(keyOf('viewer.confirmPlace'))}）`" :disabled="readOnly || confirming" @click="confirmPlace">
                                             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
                                                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
                                         </button>
@@ -231,10 +253,10 @@
         </Transition>
     </Teleport>
 
-    <AlbumToast :notice="notice" variant="viewer" />
+    <AlbumToast :notice="readOnly && notice?.action ? null : notice" variant="viewer" />
 
     <!-- 修改地点对话框 -->
-    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" />
+    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" :writes-blocked="readOnly" :read-notice="readNotice" />
 </template>
 
 <script setup lang="ts">
@@ -243,24 +265,26 @@ import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } fr
 import { dialogKeys } from '../../composables/dialogKeys'
 import PhotoView from './PhotoView.vue'
 import type { Photo } from '../../stores/photos'
+import type { GalleryScope } from '../../utils/galleryViewer'
 import PlaceEditDialog from './PlaceEditDialog.vue'
+import { provideViewerPlaceWrites } from './place/placeWrites'
 import { isFilled, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import { fetchSuggestions, fillPlaces, offsetText, restoreFill, suggestionPlace, UNNAMED_PLACE, type PlaceSuggestion } from '../../utils/placesApi'
 import { placeFailure } from './place/placeText'
 import PhotoMiniMap from './PhotoMiniMap.vue'
 import AlbumPicker from '../album/AlbumPicker.vue'
 import AlbumToast from '../album/AlbumToast.vue'
-import { useNotice } from '../../composables/useNotice'
+import { useNotice, type Notice } from '../../composables/useNotice'
 import { copyText } from '../../utils/copyText'
 import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
 import { usePhotosStore } from '../../stores/photos'
-import { compareTarget, openCompare, settingsOpen } from '../../composables/settingsControl'
+import { peopleOpen, compareTarget, openCompare, settingsOpen } from '../../composables/settingsControl'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
 import { formatPhotoFileSize } from '../../utils/fileSize'
 import { instantWallTime, localWallTime, takenMs, formatDateTime } from '../../utils/localDay'
-import { SCOPES, getAction, keyLabel, keyOf, matches } from '../../composables/shortcuts'
+import { SCOPES, getAction, ignoreViewerKey, keyLabel, keyOf, matches } from '../../composables/shortcuts'
 import {
     formatCreativeStyle,
     formatExposureComp,
@@ -279,12 +303,18 @@ import CompareIcon from '../compare/CompareIcon.vue'
 import UndoIcon from '../trash/UndoIcon.vue'
 import { useViewerTrash } from '../trash/useViewerTrash'
 import { useMotion } from '../../composables/motion'
+import TextBoxes from '../ocr/TextBoxes.vue'
+import PhotoText from '../ocr/PhotoText.vue'
+import FaceBoxes from '../people/FaceBoxes.vue'
+import PersonPick from '../people/PersonPick.vue'
+import PhotoPeople from '../people/PhotoPeople.vue'
+import { useViewerPeople } from '../people/useViewerPeople'
 
 const props = defineProps<{
-    // 从对照窗口打开基准照片，仍保留最下层正在看的大图
-    nested?: boolean
     review?: boolean
     reviewBusy?: boolean
+    sceneLabel?: string
+    sceneBusy?: boolean
     // 查看器内切换的照片顺序（与画廊当前排序一致）
     photos: Photo[]
     // 当前查看的照片 id，为 null 时关闭
@@ -292,12 +322,25 @@ const props = defineProps<{
     // 把列表里相邻、属于同一组连拍 / 包围曝光的照片当作一组：显示组内胶片条，主胶片条里一组只占一格。
     // 只有画廊这样传（它的列表把每组成员排在一起，且与画廊的正序 / 倒序一致）
     groupSequences?: boolean
+    // 仅从带筛选条件的画廊打开时提供
+    galleryScope?: GalleryScope
+    findSimilar?: boolean
+    readOnly?: boolean
+    readNotice?: Notice | null
     // 打开时从这块屏幕区域（通常是被点的缩略图）平滑展开到画框；不传则只淡入
     openFrom?: { x: number; y: number; w: number; h: number } | null
+    // 打开时标出这张脸（从人物窗口打开）
+    faceRef?: string | null
+    textQuery?: string
+    // 从人物或对照窗口里打开的：盖在那个窗口上面，按键不传给下面的窗口和页面
+    nested?: boolean
 }>()
 
 const emit = defineEmits<{
+    (e: 'scene', id: string): void
     (e: 'update:photoId', id: string | null): void
+    (e: 'gallery-scope', scope: GalleryScope): void
+    (e: 'similar', id: string): void
     // 退出查看器（Esc / 点空白 / 关闭按钮）：带上最后停留的那张，在 update:photoId 置空之前发出，供使用方定位
     (e: 'exit', lastId: string): void
 }>()
@@ -317,7 +360,7 @@ const inPf = computed(() => !!photo.value && photo.value.isFinal === 1)
 
 async function togglePortfolio() {
     const p = photo.value
-    if (!p) return
+    if (!p || props.readOnly) return
     try {
         await store.setPortfolioPick(p.id, inPf.value ? 'exclude' : 'add')
     } catch (e) {
@@ -328,15 +371,16 @@ async function togglePortfolio() {
 // ---- 相册：加入 / 移出当前这一张 ----
 // 选择器是弹出层；Esc 由它先处理（先收起新建输入，再关闭它），不会同时关闭查看器，输入框里敲字也不触发下面的快捷键
 const albumPickerOpen = ref(false)
-const { notice, notify } = useNotice()
+const { notice, notify, clear: clearNotice } = useNotice(undefined, undefined, () => !!props.readOnly)
 const { isLow } = useMotion()
+const textPanel = ref<InstanceType<typeof PhotoText> | null>(null)
 const frameRef = computed(() => viewRef.value?.frameRef ?? null)
 const isZoomed = computed(() => !!viewRef.value?.isZoomed)
 // ---- 垃圾桶 ----
 const {
     trash, canRef, inTrash, asking: askingTrash, returning, canUndo, dragging: draggingPhoto, over: overCan, ghost,
     toggle: toggleTrash, ask: askTrash, put: putInTrash, undo: undoTrash, onPointerDown: onPhotoPointerDown,
- } = useViewerTrash({ photo, photos: () => props.photos, index, review: () => !!props.review, isLow, isZoomed, frameRef, select, notify })
+ } = useViewerTrash({ readOnly: () => !!props.readOnly || !!textPanel.value?.editing, photo, photos: () => props.photos, index, review: () => !!props.review, isLow, isZoomed, frameRef, select, notify })
 
 // 当前照片所在的相册数，显示在按钮上；切换照片时稍等一下再读，连续翻页不会每张都请求
 const albumCount = ref(0)
@@ -377,14 +421,78 @@ const narrowQuery = window.matchMedia('(max-width: 900px)')
 const overlayQuery = window.matchMedia('(max-width: 640px)')
 const infoOpen = ref(!narrowQuery.matches)
 
+// ---- 人物：打开后标出每张脸，右侧卡片换成人物 ----
+const people = useViewerPeople(computed(() => photo.value?.id ?? null), () => props.faceRef, notify)
+const peopleOn = people.on
+const picking = people.picking
+const textOn = ref(false)
+const extractId = ref<string | null>(null)
+function afterText(next: () => void) {
+    if (textPanel.value) textPanel.value.leave(next)
+    else next()
+}
+function startSimilar() {
+    const id = photo.value?.id
+    if (!id) return
+    afterText(() => {
+        if (props.findSimilar && photo.value?.id === id) emit('similar', id)
+    })
+}
+function openScene() {
+    const id = photo.value?.id
+    if (!id) return
+    afterText(() => {
+        if (props.sceneLabel && !props.readOnly && photo.value?.id === id) emit('scene', id)
+    })
+}
+function toggleText() {
+    afterText(() => {
+        extractId.value = textOn.value ? null : props.photoId
+        if (!textOn.value) peopleOn.value = false
+        textOn.value = !textOn.value
+    })
+}
+// 搜索命中时直接定位文字。翻页只查已存结果，不连续启动临时提取。
+watch(photo, (p, prev) => {
+    if (p?.id === prev?.id) return
+    extractId.value = null
+    if (!p) textOn.value = false
+    else if (!prev && props.textQuery) textOn.value = true
+}, { immediate: true })
+// 卡片原来是收起的，关掉人物或文字后照旧收起
+let infoBefore = infoOpen.value
+watch(() => peopleOn.value || textOn.value, (on) => {
+    if (on) {
+        infoBefore = infoOpen.value
+        infoOpen.value = true
+    } else infoOpen.value = infoBefore
+}, { immediate: true })
+function togglePeople() {
+    afterText(() => {
+        textOn.value = false
+        peopleOn.value = !peopleOn.value
+    })
+}
+function toggleInfo() {
+    afterText(() => {
+        if (!peopleOn.value && !textOn.value) infoOpen.value = !infoOpen.value
+        else {
+            infoBefore = true
+            peopleOn.value = textOn.value = false
+        }
+    })
+}
+
 function select(id: string) {
-    emit('update:photoId', id)
+    afterText(() => emit('update:photoId', id))
 }
 
 function close() {
-    const last = props.photoId
-    if (last) emit('exit', last)
-    emit('update:photoId', null)
+    afterText(() => {
+        const last = props.photoId
+        if (last) emit('exit', last)
+        emit('update:photoId', null)
+    })
 }
 
 // 从这张照片查找相同和相似的
@@ -392,8 +500,7 @@ const compareButton = ref<HTMLButtonElement>()
 function findSame() {
     const id = props.photoId
     if (!id || props.review || inTrash.value) return
-    // 对照窗口里放大的就是查找基准，回到它已有的结果即可。
-    if (props.nested) return close()
+    if (props.nested) return
     compareButton.value?.focus({ preventScroll: true })
     openCompare({ mode: 'single', photo: id, search: true })
 }
@@ -470,12 +577,17 @@ watch(index, (i) => {
 
 // ---- 地点 ----
 // 修改地点对话框
-const placeDialogOpen = ref(false)
-
-// 切换照片或关闭查看器时关掉对话框
-watch(() => photo.value?.id, () => {
-    placeDialogOpen.value = false
+const { open: placeDialogOpen, signal: placeSignal } = provideViewerPlaceWrites(
+    () => store.writesInvalid || !!props.readNotice, () => photo.value?.id, () => !!props.readOnly,
+)
+defineExpose({ notify, placeDialogOpen })
+watch(() => props.readOnly, (blocked) => {
+    if (!blocked) return
+    albumPickerOpen.value = false
 })
+watch(placeSignal, () => {
+    if (notice.value?.action) clearNotice()
+}, { flush: 'sync' })
 
 // ---- 快捷键面板 ----
 const shortcutsOpen = ref(false)
@@ -503,6 +615,8 @@ const shortcutRows = computed(() => {
     const scope = SCOPES.find((x) => x.id === 'viewer')!
     return scope.rows.flatMap((r, i) => {
         if (r.type === 'action') {
+            if (r.id === 'viewer.scope' && !props.galleryScope) return []
+            if (r.id === 'viewer.similar' && !props.findSimilar) return []
             const a = getAction(r.id)
             const desc = isEnglish.value
                 ? [uiLabel(a.label), a.hint && uiLabel(a.hint)].filter(Boolean).join(' · ')
@@ -525,21 +639,21 @@ watch(viewRef, (view, _, cleanup) => {
 
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
-    if (!photo.value || (compareTarget.value && !props.nested)) return
+    if (!photo.value || ((peopleOpen.value || compareTarget.value) && !props.nested)) return
     if (props.nested) {
         e.stopPropagation()
         if (e.key === 'Tab') return nestedKeys.onKey(e)
     }
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
-    if (props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value) return
-    // 输入框聚焦时不响应快捷键
-    const tag = (e.target as HTMLElement | null)?.tagName
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return
+    if (textPanel.value?.modal || props.sceneBusy || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value) return
+    if (ignoreViewerKey(e)) return
     if (e.key === 'Escape') {
         if (e.repeat || e.isComposing) return
         if (copyMenuOpen.value) closeCopyMenu()
         else if (shortcutsOpen.value) shortcutsOpen.value = false
         // 窄屏下信息卡片默认收起，打开后 Esc 先收起它；宽屏信息卡片常驻并排，不参与 Esc 顺序
+        else if (textOn.value) textPanel.value?.escape()
+        else if (peopleOn.value && narrowQuery.matches) peopleOn.value = false
         else if (infoOpen.value && narrowQuery.matches) infoOpen.value = false
         else if (viewRef.value?.isZoomed) viewRef.value.resetZoom()
         else close()
@@ -557,13 +671,21 @@ function onKeydown(e: KeyboardEvent) {
     else if (matches(e, 'viewer.info')) {
         // 忽略规则与成片键一致
         if (albumPickerOpen.value || e.repeat) return
-        infoOpen.value = !infoOpen.value
+        toggleInfo()
     }
     else if (matches(e, 'viewer.compare')) {
         if (albumPickerOpen.value || e.repeat) return
         findSame()
     }
     else if (albumPickerOpen.value && matches(e, 'viewer.source')) return
+    else if (matches(e, 'viewer.scope')) {
+        if (!props.galleryScope || albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || e.repeat) return
+        afterText(() => emit('gallery-scope', props.galleryScope === 'all' ? 'results' : 'all'))
+    }
+    else if (matches(e, 'viewer.similar')) {
+        if (!props.findSimilar || albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || e.repeat) return
+        startSimilar()
+    }
     else if (matches(e, 'viewer.trash')) {
         if (albumPickerOpen.value || e.repeat) return
         askTrash()
@@ -595,14 +717,14 @@ function warmViewerFonts() {
     else setTimeout(run, 2000)
 }
 
+// 页面的 Esc 在 window 上听；从人物窗口里打开时早一步在 document 上处理，下面的页面收不到
+const keyTarget = props.nested ? document : window
 onMounted(() => {
-    if (props.nested) document.addEventListener('keydown', onKeydown)
-    else window.addEventListener('keydown', onKeydown)
+    keyTarget.addEventListener('keydown', onKeydown as EventListener)
     warmViewerFonts()
 })
 onUnmounted(() => {
-    if (props.nested) document.removeEventListener('keydown', onKeydown)
-    else window.removeEventListener('keydown', onKeydown)
+    keyTarget.removeEventListener('keydown', onKeydown as EventListener)
     // 兜底：查看器开着时页面被切走（路由跳转等），不会再有 after-leave
     unlockScroll?.()
     unlockScroll = null
@@ -803,22 +925,29 @@ const placeTip = computed(() => {
 async function confirmPlace() {
     const p = photo.value
     const s = suggestion.value
-    if (!p || !s || confirming.value) return
+    if (props.readOnly || !p || !s || confirming.value) return
+    const signal = placeSignal()
     confirming.value = true
     try {
-        const { previous } = await fillPlaces([{ photoIds: [p.id], place: suggestionPlace(s) }])
+        const { previous } = await fillPlaces([{ photoIds: [p.id], place: suggestionPlace(s) }], signal)
+        if (signal.aborted) return
         notify(ui('已确认'), false, {
             label: ui('撤销'),
             run: async () => {
                 try {
-                    await restoreFill(previous)
+                    if (props.readOnly || signal.aborted) return
+                    clearNotice()
+                    await restoreFill(previous, signal)
+                    if (signal.aborted) return
                     notify(ui('已撤销'))
                 } catch (e: any) {
+                    if (signal.aborted) return
                     notify(placeFailure('撤销失败', e), true)
                 }
             },
         })
     } catch (e: any) {
+        if (signal.aborted) return
         notify(placeFailure('确认失败', e), true)
     } finally {
         confirming.value = false
@@ -1010,6 +1139,13 @@ const postProcess = computed(() => {
 .pill-btn.active {
     background: var(--v-btn-hover);
     color: var(--v-text);
+}
+.similar-btn { white-space: nowrap; }
+.similar-btn svg { display: none; }
+@media (max-width: 600px) {
+    .similar-btn { display: grid; place-items: center; min-width: var(--v-btn-size); padding: 0; }
+    .similar-btn span { display: none; }
+    .similar-btn svg { display: block; }
 }
 
 /* ---- 右下角：垃圾桶 ---- */

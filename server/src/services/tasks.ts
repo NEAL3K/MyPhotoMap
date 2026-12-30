@@ -3,7 +3,8 @@
  *
  * - 状态：queued（排队）→ running（运行）→ done / failed / cancelled。
  * - 排队规则按「车道」：读硬盘的任务（扫描、预览补生成）共用 disk 车道，一次只跑一个；
- *   查询地名走网络，在 net 车道，可以和 disk 车道的任务并行。同一车道内先进先出。
+ *   查询地名走网络，在 net 车道，可以和 disk 车道的任务并行；人物分析要很久，时间大多花在识别服务上，单独一条 faces 车道，
+ *   不挡扫描和查询地名。同一车道内先进先出。
  * - 同一种任务、同一个对象（如同一个图库）不能同时有两个：已有排队或运行中的，再提交会被拒绝。
  * - 取消：排队中的立刻取消；运行中的只置取消标记，由任务自己在每个处理单元之间检查（ctx.cancelled()），
  *   处理完手头的这一个就收尾返回，状态变成 cancelled，已完成的部分保留。
@@ -16,9 +17,9 @@
 import crypto from 'node:crypto'
 import { samePath } from '../utils/folderPath'
 
-export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic' | 'delete' | 'compare'
+export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic' | 'delete' | 'faces' | 'compare'
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
-type Lane = 'disk' | 'net'
+type Lane = 'disk' | 'net' | 'faces'
 
 /** 每种任务属于哪条车道；新增类型时在这里登记 */
 const LANE_OF: Record<TaskKind, Lane> = {
@@ -31,10 +32,11 @@ const LANE_OF: Record<TaskKind, Lane> = {
   delete: 'disk',
   compare: 'disk',
   geocode: 'net',
+  faces: 'faces',
 }
 
 /** 同一车道内同时运行的任务数 */
-const LANE_LIMIT: Record<Lane, number> = { disk: 1, net: 1 }
+const LANE_LIMIT: Record<Lane, number> = { disk: 1, net: 1, faces: 1 }
 
 /** 保留最近完成的任务数量（只用来显示结果，不是历史页） */
 const KEEP_FINISHED = 8

@@ -1,4 +1,4 @@
-import { onUnmounted } from 'vue'
+import { onUnmounted, ref } from 'vue'
 import { invalidateConfirms, loadConfirms } from './confirmSkip'
 
 /**
@@ -23,7 +23,7 @@ export type PhotoPlacePatch = {
 
 // moved：有照片的坐标变了，地图要重画
 // photo：这次变化是改了某张照片的成片标记时带上
-export type AppEvent = { type: 'albums-changed'; albumId?: number; photo?: { id: string; portfolioPick: number | null; isFinal: number } } | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean } | { type: 'reconnected' }
+export type AppEvent = { type: 'albums-changed'; albumId?: number; photo?: { id: string; portfolioPick: number | null; isFinal: number } } | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean; invalidated?: boolean } | { type: 'reconnected' }
 
 /** 后台任务的事件：单个任务的最新快照，或重连后需要整体重新读取 */
 export type TaskEvent = { type: 'task'; task: unknown } | { type: 'reconnected' }
@@ -41,6 +41,8 @@ export type TrashEvent = { type: 'trash-changed' } | { type: 'reconnected' }
 
 /** 对照照片的结果变了：忽略了一对、移回待看（或重连后需要重新读取） */
 export type CompareEvent = { type: 'compare-changed' } | { type: 'reconnected' }
+/** 人物的识别结果、名字或归属变了（或重连后需要重新读取） */
+export type PeopleEvent = { type: 'people-changed' } | { type: 'reconnected' }
 
 const handlers = new Set<Handler>()
 // 任务事件单独一路订阅：任务进度很密，不能让只关心相册的页面被它触发刷新
@@ -53,10 +55,17 @@ const libraryHandlers = new Set<(e: LibraryEvent) => void>()
 const trashHandlers = new Set<(e: TrashEvent) => void>()
 // 只有对照照片窗口关心
 const compareHandlers = new Set<(e: CompareEvent) => void>()
-const hasSubscribers = () => compareHandlers.size > 0 || trashHandlers.size > 0 || handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
+// 人物的变化只有人物窗口、大图和设置关心
+const peopleHandlers = new Set<(e: PeopleEvent) => void>()
+/** AI 任务进度与设置独立刷新，避免每张照片都引起相册刷新。 */
+export type AiEvent = { type: 'ai-changed' } | { type: 'reconnected' }
+const aiHandlers = new Set<(e: AiEvent) => void>()
+const hasSubscribers = () => compareHandlers.size > 0 || aiHandlers.size > 0 || peopleHandlers.size > 0 || trashHandlers.size > 0 || handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
 let ws: WebSocket | null = null
 let retry: number | null = null
 let everOpened = false
+// 断线期间可能错过换库。重连后由照片 store 接手验证。
+export const awaitingReconnect = ref(false)
 let initialServerVersion: string | null = null
 let initialServerBuildId: string | null = null
 
@@ -95,11 +104,15 @@ function connect() {
         for (const h of [...libraryHandlers]) h({ type: 'reconnected' })
         for (const h of [...trashHandlers]) h({ type: 'reconnected' })
         for (const h of [...compareHandlers]) h({ type: 'reconnected' })
+        for (const h of [...peopleHandlers]) h({ type: 'reconnected' })
+        for (const h of [...aiHandlers]) h({ type: 'reconnected' })
+        window.dispatchEvent(new Event('mpm-ai-changed'))
       } else {
         if (typeof msg?.version === 'string' && msg.version) initialServerVersion = msg.version
         if (typeof msg?.buildId === 'string' && msg.buildId) initialServerBuildId = msg.buildId
       }
       everOpened = true
+      awaitingReconnect.value = false
     } else if (msg?.type === 'albums-changed' || msg?.type === 'photos-changed') {
       for (const h of [...handlers]) h(msg as AppEvent)
     } else if (msg?.type === 'confirms-changed') {
@@ -112,6 +125,11 @@ function connect() {
       for (const h of [...trashHandlers]) h(msg as TrashEvent)
     } else if (msg?.type === 'compare-changed') {
       for (const h of [...compareHandlers]) h(msg as CompareEvent)
+    } else if (msg?.type === 'ai-changed') {
+      for (const h of [...aiHandlers]) h(msg as AiEvent)
+      window.dispatchEvent(new Event('mpm-ai-changed'))
+    } else if (msg?.type === 'people-changed') {
+      for (const h of [...peopleHandlers]) h(msg as PeopleEvent)
     } else if (msg?.type === 'storage-changed') {
       for (const h of [...storageHandlers]) h(msg as StorageEvent)
     }
@@ -119,6 +137,7 @@ function connect() {
   sock.onclose = () => {
     if (ws === sock) {
       ws = null
+      awaitingReconnect.value = everOpened
       invalidateConfirms()
     }
     if (hasSubscribers() && retry == null) {
@@ -196,6 +215,25 @@ export function subscribeCompareEvents(handler: (e: CompareEvent) => void): () =
   connect()
   return () => {
     compareHandlers.delete(handler)
+    closeIfIdle()
+  }
+}
+
+export function subscribeAiEvents(handler: (e: AiEvent) => void): () => void {
+  aiHandlers.add(handler)
+  connect()
+  return () => {
+    aiHandlers.delete(handler)
+    closeIfIdle()
+  }
+}
+
+/** 订阅人物的变化（不绑组件生命周期）；返回取消函数 */
+export function subscribePeopleEvents(handler: (e: PeopleEvent) => void): () => void {
+  peopleHandlers.add(handler)
+  connect()
+  return () => {
+    peopleHandlers.delete(handler)
     closeIfIdle()
   }
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { computed } from 'vue'
-import { dayNumber, filterLabel, isEnglish, monthName, observeLanguage, photoCountText, trashLabel, ui, uiLabel } from '../../web/src/composables/uiText'
+import { albumMoveTitle, coverResetLabel, dayNumber, filterLabel, isEnglish, monthName, observeLanguage, photoCountText, trashLabel, ui, uiLabel } from '../../web/src/composables/uiText'
 import { monthTitle, placeFailure, timeSpan } from '../../web/src/components/gallery/place/placeText'
 import { nameChoice, pickerGroups, suggestionChoice } from '../../web/src/utils/placesApi'
 import { lightLabel } from '../../web/src/utils/nightLights'
@@ -10,14 +10,12 @@ import { summaryText } from '../../web/src/components/gallery/sidebarStats'
 import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
 import { DIM_LABELS, filterSignature, formatDateChip, formatFocalChip, formatNameChip, formatPlaceChip, formatSlotChip } from '../../web/src/utils/filterSummary'
 import { parseFocalDraft } from '../../web/src/utils/focalRanges'
-import { decodeFilterQuery, encodeFilterQuery } from '../../web/src/utils/galleryFilterUrl'
 import { applySearchSuggestion, buildSearchCandidates, matchSearchSuggestions } from '../../web/src/utils/gallerySearch'
 import { placeGroupLabel } from '../../web/src/utils/placeSelection'
 import { useTempHome } from './helpers'
 import { UNKNOWN_DAY } from '../../web/src/utils/albumFilter'
 import { computeZeroAdvice, dimValueLabel } from '../../web/src/utils/galleryZeroAdvice'
 import type { AlbumFacetsResult } from '../../web/src/utils/suggestionsApi'
-import { formatCounts } from '../../web/src/utils/albumsApi'
 import { groupAlbumClusters } from '../../web/src/utils/albumDays'
 import { NO_RESIDENCE, suggestionReason } from '../../web/src/utils/suggestionsApi'
 import { categories } from '../../web/src/components/settings/registry'
@@ -98,6 +96,7 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(button.value, '保存方式')
     assert.equal(suggestion.value.meta, '前 2 分钟')
     assert.equal(isEnglish.value, false)
+    assert.equal(coverResetLabel(), '恢复自动')
     const filter = { dateRanges: [{ from: '2025-12-31', to: '2026-01-01' }], timeSlots: ['dawn'], fileNames: ['相册{0}'] }
     const signature = filterSignature(filter)
     const date = computed(() => formatDateChip(filter))
@@ -159,11 +158,26 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
       { dim: 'place', field: 'cities', value: '相册', label: '相册' },
     ] } as AlbumFacetsResult)
     assert.equal(stale.kind === 'stale' && stale.namesText, '“File name contains 成片”, “相册”')
+    assert.equal(displayError('目标相册已删除'), 'Destination album deleted')
+    assert.equal(displayError('相册收纳条件已更改'), 'Album criteria changed')
+    assert.equal(displayError('相册里保存的筛选条件已损坏'), 'The saved album criteria are corrupted.')
+    assert.equal(displayError('移动记录不完整'), 'Incomplete move record')
+    assert.equal(displayError('移动记录不完整，无法撤销这次移动'), 'Incomplete move record. Cannot undo this move.')
+    assert.equal(ui('恢复按条件收录'), 'Apply album criteria')
+    assert.equal(ui('仅清除移出记录'), 'Clear removal only')
+    assert.equal(albumMoveTitle('精选'), 'Moved to “精选”')
+    assert.equal(ui('移到「{0}」', '精选'), 'Move to “精选”')
+    assert.equal(ui('撤销 {0} 张', 1), 'Undo for 1 photo')
+    assert.equal(ui('已撤销 {0} 张，跳过 {1} 张。', 2, 1), 'Undone for 2 photos. Skipped 1 photo.')
+    assert.equal(ui('只撤回「{0}」。「{1}」后来又被加入或移出过相册。', 'sea-04', 'sea-05'), 'Only “sea-04” will be restored. “sea-05” was added to or removed from an album later.')
+    assert.equal(ui('跳过 {0} 张', 1), '1 photo will be skipped')
+    assert.equal(ui('跳过 {0} 张', 2), '2 photos will be skipped')
     assert.equal(ui('{0} 本相册', 1), '1 album')
     assert.equal(ui('{0} 本相册', 2), '2 albums')
     assert.equal(ui('散页 {0} 张', 2), '2 loose photos')
     assert.equal(ui('不属于任何相册的成片 · {0} 张', 1), 'Edited photos outside albums · 1 photo')
-    assert.equal(formatCounts({ topCities: [{ city: '地点', count: 1 }], photoCount: 1, editedCount: 1 }), '地点 · 1 photo · 1 edited')
+    assert.equal(coverResetLabel(), 'Restore automatic cover')
+    assert.equal(ui('恢复自动'), 'Restore automatic name')
     assert.equal(ui('已新建「{0}」并加入 {1} 张', '名称{1}', 2), 'Created “名称{1}” and added 2 photos')
     const cluster = groupAlbumClusters([{ id: 'demo', dateTaken: null }] as Photo[], 'day', false)[0]
     assert.equal(cluster.key, UNKNOWN_DAY)
@@ -224,6 +238,12 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(DIM_LABELS.folder, '文件夹')
     assert.equal(filesText(plan.counts), '1 个 JPG、1 个 RAW 将放入 Windows 回收站')
     assert.equal(date.value, '2025 年 12 月 31 日–2026 年 1 月 1 日')
+    assert.equal(albumMoveTitle('精选'), '移到「精选」')
+    assert.equal(displayError('相册里保存的筛选条件已损坏'), '相册里保存的筛选条件已损坏')
+    assert.equal(ui('移到「{0}」', '精选'), '移到「精选」')
+    assert.equal(ui('撤销 {0} 张', 1), '撤销 1 张')
+    assert.equal(ui('已撤销 {0} 张，跳过 {1} 张。', 2, 1), '已撤销 2 张，跳过 1 张。')
+    assert.equal(ui('只撤回「{0}」。「{1}」后来又被加入或移出过相册。', 'sea-04', 'sea-05'), '只撤回「sea-04」。「sea-05」后来又被加入或移出过相册。')
     assert.equal(ui('{0} 本相册', 1), '1 本相册')
     assert.equal(ui('散页 {0} 张', 2), '散页 2 张')
   })

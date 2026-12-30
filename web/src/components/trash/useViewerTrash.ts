@@ -21,6 +21,7 @@ export function useViewerTrash(o: {
   photos: () => Photo[]
   index: Ref<number>
   review: () => boolean
+  readOnly?: () => boolean
   isLow: Ref<boolean>
   isZoomed: Ref<boolean>
   frameRef: Ref<HTMLElement | null>
@@ -43,19 +44,19 @@ export function useViewerTrash(o: {
   let putting = false
   /** 画廊大图右下角的垃圾桶图标和恢复按钮 */
   function toggle() {
-    if (putting || (inTrash.value && isSkipped('trash.put') && repeatedClick('trash.put'))) return
+    if (o.readOnly?.() || putting || (inTrash.value && isSkipped('trash.put') && repeatedClick('trash.put'))) return
     if (inTrash.value) void putBack()
     else ask()
   }
 
   function ask() {
-    if (!o.photo.value || inTrash.value || o.review() || asking.value) return
+    if (o.readOnly?.() || !o.photo.value || inTrash.value || o.review() || asking.value) return
     if (isSkipped('trash.put')) void put()
     else asking.value = true
   }
 
   async function put(animate = true, remember?: ConfirmChoice) {
-    if (putting || (!asking.value && repeatedClick('trash.put'))) return
+    if (o.readOnly?.() || putting || (!asking.value && repeatedClick('trash.put'))) return
     asking.value = false
     const id = o.photo.value?.id
     if (!id || inTrash.value) return
@@ -88,6 +89,7 @@ export function useViewerTrash(o: {
       const input = await trash.putBack([id])
       o.notify(ui('已恢复'), false, { label: ui('撤销'), run: async () => {
         try {
+          if (o.readOnly?.()) return
           await trash.add(input)
           o.notify(ui('已撤销'))
         } catch (e) {
@@ -101,7 +103,7 @@ export function useViewerTrash(o: {
 
   async function undo() {
     const id = [...done.value].reverse().find((x) => trash.has(x))
-    if (!id || o.review() || asking.value) return
+    if (o.readOnly?.() || !id || o.review() || asking.value) return
     if (o.photos().some((p) => p.id === id)) {
       o.select(id)
       void comeBack(id)
@@ -142,7 +144,7 @@ export function useViewerTrash(o: {
   let start: { id: number; x: number; y: number } | null = null
 
   function onPointerDown(e: PointerEvent) {
-    if (e.button !== 0 || e.pointerType === 'touch' || o.isZoomed.value || inTrash.value || o.review() || !o.photo.value || ghost.value) return
+    if (o.readOnly?.() || e.button !== 0 || e.pointerType === 'touch' || o.isZoomed.value || inTrash.value || o.review() || !o.photo.value || ghost.value) return
     start = { id: e.pointerId, x: e.clientX, y: e.clientY }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -215,6 +217,11 @@ export function useViewerTrash(o: {
     asking.value = false
     if (start) stop()
     if (!id) done.value = []
+  })
+  watch(() => o.readOnly?.(), (blocked) => {
+    if (!blocked) return
+    asking.value = false
+    if (start) stop()
   })
   onUnmounted(stop)
 

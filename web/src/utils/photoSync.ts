@@ -4,6 +4,13 @@
 
 type SyncPhoto = { id: string; previewUrl?: string | null }
 
+// 只有网络中断和可重试的服务错误能保留同一范围的上次结果。权限、无效请求和损坏的响应不能回退。
+export function transientReadError(error: unknown): boolean {
+  const status = (error as { status?: number })?.status
+  return status === 408 || status === 429 || (status != null && status >= 500 && status < 600)
+    || (status == null && error instanceof TypeError)
+}
+
 /**
  * 这条通知是不是要把照片整体重新读取：断线重连，或不带单张内容的 photos-changed
  * （移除图库、更改位置、重置、改成片文件夹、改预览方式等）

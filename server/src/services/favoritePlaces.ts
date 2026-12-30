@@ -1,4 +1,5 @@
 import { getDB } from '../db'
+import { withAlbumFilterRewrites, rewriteAlbumFilter } from './albumMoves'
 import { ApiError } from '../utils/apiError'
 import { TAKEN_SQL } from './photoFilter'
 import { ORIGINAL_SQL } from './placeName'
@@ -109,7 +110,7 @@ const names = () => getDB().prepare('SELECT id, locationName, placeOriginalName 
 
 /** 改动常用地点并重算全部照片的名字，返回名字变了的照片 */
 function change(write: () => number | null, albums: () => Partial<FavoriteChange> = () => ({})): FavoriteChange {
-  return getDB().transaction(() => {
+  return withAlbumFilterRewrites(() => {
     const before = new Map(names().map((p) => [p.id, p]))
     const id = write()
     resolvePhotos()
@@ -118,7 +119,7 @@ function change(write: () => number | null, albums: () => Partial<FavoriteChange
       return old?.locationName !== p.locationName || old?.placeOriginalName !== p.placeOriginalName
     })
     return { favorite: id == null ? null : one(id), updated: placePatches(changed.map((p) => p.id)), albumsRenamed: 0, albumsAffected: [], ...albums() }
-  })()
+  })
 }
 
 /** id：撤销移除时用原来的编号放回去 */
@@ -184,11 +185,10 @@ function albumsUsing(name: string): { id: number; name: string; filter: { placeN
 /** 改名后，相册地点条件里的旧名字跟着换，相册不会因为改名少照片；还有别的照片叫旧名字时两个都留 */
 function renameInAlbums(from: string, to: string): number {
   const keep = stillUsed(from)
-  const save = getDB().prepare('UPDATE albums SET filter = ?, updatedAt = ? WHERE id = ?')
   const list = albumsUsing(from)
   for (const a of list) {
     const next = a.filter.placeNames.flatMap((n) => (n !== from ? [n] : keep ? [n, to] : [to]))
-    save.run(JSON.stringify({ ...a.filter, placeNames: [...new Set(next)] }), new Date().toISOString(), a.id)
+    rewriteAlbumFilter(a.id, JSON.stringify({ ...a.filter, placeNames: [...new Set(next)] }), true)
   }
   return list.length
 }

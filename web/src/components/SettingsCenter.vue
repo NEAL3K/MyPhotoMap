@@ -51,6 +51,8 @@
         <button type="button" class="menu-item" role="menuitem" @click="pick('settings')">{{ ui('设置') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('library')">{{ ui('图库') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('places')">{{ ui('地点') }}</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('people')">{{ ui('人物') }}</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('ai')">{{ ui('AI 分析') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('compare')">{{ ui('对照照片') }}</button>
       </div>
     </Transition>
@@ -61,6 +63,10 @@
     <Teleport to="body">
       <Transition name="compare-fade">
         <CompareDialog v-if="compareTarget" :initial="compareTarget" @close="compareTarget = null" />
+      </Transition>
+      <AiDialog v-if="aiSettingsTask" v-model:task="aiSettingsTask" @close="aiSettingsTask = null" />
+      <Transition name="people-fade">
+        <PeopleDialog v-if="peopleOpen" @close="peopleOpen = false" />
       </Transition>
     </Teleport>
     <TaskCancelConfirm />
@@ -86,11 +92,13 @@ import LibraryDialog from './library/LibraryDialog.vue'
 import CompareDialog from './compare/CompareDialog.vue'
 import { compareFromLink } from './compare/compareNavigation'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
+import AiDialog from './ai/AiDialog.vue'
+import PeopleDialog from './people/PeopleDialog.vue'
 import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { compareTarget, openCompare, openCompareTask, libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openSettings, settingsOpen } from '../composables/settingsControl'
+import { compareTarget, openCompare, openCompareTask, aiSettingsTask, openAiSettings, libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -112,7 +120,7 @@ const ringState = computed<'none' | 'progress' | 'wait' | 'check'>(() => {
   return showCheck.value ? 'check' : 'none'
 })
 const ringDash = computed(() => `${RING_C * (overall.value ?? 0)} ${RING_C}`)
-const menuLabel = computed(() => ui('设置、图库、地点与对照照片'))
+const menuLabel = computed(() => ui('设置、图库、地点、人物、AI 分析、重复与相似'))
 const gearLabel = computed(() => {
   const n = activeTasks.value.length
   if (!n) return menuLabel.value
@@ -140,19 +148,22 @@ watch(menuOpen, (v) => {
   markFailedSeen()
 })
 
-function pick(which: 'settings' | 'library' | 'places' | 'compare') {
+function pick(which: 'settings' | 'library' | 'places' | 'people' | 'ai' | 'compare') {
   menuOpen.value = false
   if (which === 'settings') openSettings()
   else if (which === 'places') placesOpen.value = true
   else if (which === 'compare') openCompareTask(compareTask.value?.id)
+  else if (which === 'ai') openAiSettings()
+  else if (which === 'people') openPeople()
   else openLibrary()
 }
 
-// 查找任务回到对照窗口，其他任务定位到对应的图库
+// 点任务这一行：打开图库管理，定位到任务对应的图库；识别人物的打开人物
 function openTask(t: TaskInfo) {
   menuOpen.value = false
   if (t.kind === 'compare') return openCompareTask(t.id)
-  openLibrary({ root: t.target ?? undefined })
+  if (t.kind === 'faces') openPeople()
+  else openLibrary({ root: t.target ?? undefined })
 }
 
 watch(libraryOpen, (v) => {
@@ -167,33 +178,49 @@ function onDocKey(e: KeyboardEvent) {
   if (menuOpen.value && e.key === 'Escape') menuKeys.onKey(e)
 }
 
+// 其他功能可选接入。未安装此入口时，调用方仍能给出自己的提示。
+function onAiSettings(event: Event) {
+  const task = (event as CustomEvent).detail?.task
+  if (task !== 'clip' && task !== 'ocr' && task !== 'facial-recognition') return
+  event.preventDefault()
+  menuOpen.value = false
+  openAiSettings(task)
+}
+
 let offFinished: (() => void) | null = null
 onMounted(() => {
   document.addEventListener('pointerdown', onDocPointer)
   document.addEventListener('keydown', onDocKey)
+  window.addEventListener('mpm-open-ai-settings', onAiSettings)
   startTaskSync()
   // 扫描、地名或 thumbhash 任务结束（含取消）后，页面上已加载的照片重新读取，不需要刷新整个页面
   offFinished = onTaskFinished((t) => {
     if (t.kind === 'preview') return
     const r = t.result ?? {}
+    // 删除照片记录的扫描已通过 photos-changed 作废并重读，包括同一轮里的增改。
+    if (t.kind === 'scan' && Number(r.removed) > 0) return
     const changed = t.kind === 'scan'
-      ? Number(r.added ?? 0) + Number(r.updated ?? 0) + Number(r.moved ?? 0) + Number(r.cleaned ?? 0) > 0
+      ? Number(r.added ?? 0) + Number(r.updated ?? 0) + Number(r.moved ?? 0) > 0
       : t.kind === 'thumbhash' || t.kind === 'mini-thumb' || t.kind === 'thumb' || t.kind === 'heic'
         ? Number(r.generated ?? 0) > 0
         : Number(r.done ?? 0) > 0
-    if (changed && (photos.items.length || t.kind === 'scan')) void photos.fetchAll()
+    if (changed && (photos.items.length || t.kind === 'scan')) {
+      void photos.fetchAll()
+    }
   })
 })
 onBeforeUnmount(() => {
   menuKeys.close()
   document.removeEventListener('pointerdown', onDocPointer)
   document.removeEventListener('keydown', onDocKey)
+  window.removeEventListener('mpm-open-ai-settings', onAiSettings)
   offFinished?.()
 })
 
 // 浏览器后退、切到别的页面时，盖在上面的窗口跟着关掉（和查看器一样）
 watch(() => route.path, () => {
-  placesOpen.value = false
+  placesOpen.value = peopleOpen.value = false
+  aiSettingsTask.value = null
   compareTarget.value = null
   if (route.redirectedFrom?.name === 'compare') openCompare(compareFromLink(route.redirectedFrom.query))
 }, { immediate: true })

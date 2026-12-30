@@ -3,7 +3,8 @@
     <div v-if="notice" :key="notice.id" class="album-toast" :class="[`v-${variant}`, { error: notice.error }]"
       role="status" aria-live="polite">
       {{ notice.text }}
-      <button v-if="notice.action" type="button" class="toast-act" @click="notice.action.run">{{ notice.action.label }}</button>
+      <!-- 淡出的按钮保留原来的回调，不读取已经清空或替换的 notice。 -->
+      <button v-if="notice.action" type="button" class="toast-act" v-on="{ click: notice.action.run }">{{ notice.action.label }}</button>
     </div>
   </Transition>
 </template>

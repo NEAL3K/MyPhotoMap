@@ -15,7 +15,8 @@ import type { TaskInfo } from './tasks'
  * - trash-changed：垃圾桶变了（放进、恢复、修改默认值、删除完成、扫描清理或更新照片）；
  * - compare-changed：对照照片的结果变了（忽略了一对、移回待看）；
  * - storage-changed：图库缓存的统计（占用空间和张数）重新算完了（界面按需重新读取）；
- * - task：后台任务（扫描、查询地名、预览补生成）的状态或进度有变化，附带该任务的最新快照
+ * - people-changed：人物变了（分析出新的脸、分组、确认、更正、合并、撤销，或人物识别的设置）；
+ * - task：后台任务（扫描、查询地名、预览补生成、人物分析）的状态或进度有变化，附带该任务的最新快照
  */
 /** 一张照片改了成片标记后的结果 */
 export type PhotoMark = { id: string; portfolioPick: number | null; isFinal: number }
@@ -37,7 +38,7 @@ export type PhotoPlacePatch = {
 
 export type AppEvent =
   | { type: 'albums-changed'; albumId?: number; photo?: PhotoMark }
-  | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean }
+  | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean; invalidated?: boolean }
   | { type: 'libraries-changed' }
   | { type: 'presets-changed'; presetId?: string }
   | { type: 'suggestions-changed' }
@@ -45,11 +46,19 @@ export type AppEvent =
   | { type: 'storage-changed' }
   | { type: 'trash-changed' }
   | { type: 'compare-changed' }
+  | { type: 'people-changed' }
+  | { type: 'ai-changed' }
   | { type: 'task'; task: TaskInfo }
 
 const eventClients = new Set<WebSocket>()
+const listeners = new Set<(event: AppEvent) => void>()
+export function onAppEvent(listener: (event: AppEvent) => void) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
 
 export function broadcastEvent(event: AppEvent): void {
+  for (const listener of listeners) listener(event)
   const message = JSON.stringify(event)
   for (const ws of eventClients) {
     if (ws.readyState === WebSocket.OPEN) {
@@ -64,7 +73,7 @@ export function broadcastEvent(event: AppEvent): void {
 
 /** 移除图库、更改图库位置、重置数据库成功后调用：照片整体变了，建议也跟着变 */
 export function broadcastLibraryChanged(): void {
-  broadcastEvent({ type: 'photos-changed' })
+  broadcastEvent({ type: 'photos-changed', invalidated: true })
   broadcastEvent({ type: 'suggestions-changed' })
 }
 

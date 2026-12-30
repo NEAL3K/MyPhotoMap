@@ -1,3 +1,4 @@
+import { watch } from 'vue'
 import { displayError } from '../locales/errors'
 import { ui } from '../composables/uiText'
 /** 相册接口的读取与修改封装，以及相册墙用到的文字格式化。修改类接口需要令牌（见下方 mutate） */
@@ -55,6 +56,8 @@ export const fetchAlbum = (id: number) => getJson<AlbumSummary>(`/api/albums/${i
 
 /** 被手动移出的照片（含移出时间与清除记录后是否符合当前筛选条件） */
 export type RemovedPhoto = {
+  recorded: boolean
+  restoreKey?: string
   id: string
   title: string | null
   dateTaken: string | null
@@ -163,9 +166,10 @@ export function getToken(force = false): Promise<string> {
 }
 
 /** 带令牌的修改请求 */
-export async function mutate<T>(method: string, url: string, body: unknown): Promise<T> {
+export async function mutate<T>(method: string, url: string, body: unknown, check?: () => void): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const token = await getToken(attempt > 0)
+    check?.() // 等待令牌或重试期间也可能换库
     const res = await fetch(url, {
       method,
       headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
@@ -177,8 +181,20 @@ export async function mutate<T>(method: string, url: string, body: unknown): Pro
   }
 }
 
+/** 普通重读不打断建册。失效后即使重试成功，也不能再使用发起时的编号。 */
+export function albumPhotoGuard(store: { libraryRevision: number; writesInvalid: boolean }) {
+  const revision = store.libraryRevision
+  let failed = store.writesInvalid
+  const stop = watch(() => store.writesInvalid, value => { if (value) failed = true }, { flush: 'sync' })
+  const invalid = () => failed || revision !== store.libraryRevision
+  const check = () => {
+    if (invalid()) throw new Error(ui('无法确认照片仍在当前图库'))
+  }
+  return { check, invalid, stop }
+}
+
 /** 新建相册（只有名称，没有筛选条件：只含手动加入的照片） */
-export const createAlbum = (name: string) => mutate<AlbumSummary>('POST', '/api/albums', { name }).then(created)
+export const createAlbum = (name: string, check?: () => void) => mutate<AlbumSummary>('POST', '/api/albums', { name }, check).then(created)
 
 /** 新建成功：登记给相册墙，让它播新建动画（见 pendingAlbumCreate） */
 export function created<T extends { id: number }>(album: T): T {
@@ -193,30 +209,20 @@ export const updateAlbum = (id: number, patch: { name?: string; description?: st
 /** 删除相册：只删相册和它的手动记录，照片不动 */
 export const deleteAlbum = (id: number) => mutate<{ deleted: true; manualRecordsRemoved: number }>('DELETE', `/api/albums/${id}`, undefined)
 
-async function setMembers(albumId: number, path: 'photos' | 'photos/remove', ids: string[]): Promise<number> {
+async function setMembers(albumId: number, path: 'photos' | 'photos/remove', ids: string[], check?: () => void): Promise<number> {
   let changed = 0
   for (let i = 0; i < ids.length; i += ID_CHUNK) {
-    const r = await mutate<{ changed: number }>('POST', `/api/albums/${albumId}/${path}`, { ids: ids.slice(i, i + ID_CHUNK) })
+    const r = await mutate<{ changed: number }>('POST', `/api/albums/${albumId}/${path}`, { ids: ids.slice(i, i + ID_CHUNK) }, check)
     changed += r.changed
   }
   return changed
 }
 
 /** 手动加入：返回实际写入的张数（库里不存在的 id 被忽略） */
-export const addToAlbum = (albumId: number, ids: string[]) => setMembers(albumId, 'photos', ids)
+export const addToAlbum = (albumId: number, ids: string[], check?: () => void) => setMembers(albumId, 'photos', ids, check)
 
 /** 手动移出：一定不在相册里（筛选条件也拉不回来） */
 export const removeFromAlbum = (albumId: number, ids: string[]) => setMembers(albumId, 'photos/remove', ids)
-
-/** 恢复自动：删掉这些照片的手动记录，是否在相册里重新由筛选条件决定；返回实际清除的条数 */
-export async function resetAlbumPhotos(albumId: number, ids: string[]): Promise<number> {
-  let reset = 0
-  for (let i = 0; i < ids.length; i += ID_CHUNK) {
-    const r = await mutate<{ reset: number }>('POST', `/api/albums/${albumId}/photos/reset`, { ids: ids.slice(i, i + ID_CHUNK) })
-    reset += r.reset
-  }
-  return reset
-}
 
 /** 拆到哪里：新建一本（只含这些照片），或一本已有的相册 */
 export type SplitTarget =
@@ -228,11 +234,12 @@ export type SplitResult = {
   created: boolean
   changed: number // 实际放进目标相册的张数
   skipped: string[] // 没处理的照片 id：库里没有的，或已经不在原相册里的
+  undo?: { firstId: number; count: number; signature: string }
 }
 
 /**
  * 拆分：把一本相册里选中的照片放进另一本相册（新建的，或已有的）。
- * 目标相册对这些照片记「手动加入」，不改它的收纳范围；move 时原相册再记「手动移出」并留下移动记录（以后放回要用），copy 时原相册不动。
+ * 目标相册对这些照片记「手动加入」，不改它的收纳范围；move 时原相册再记「手动移出」并留下移动记录（用于撤销），copy 时原相册不动。
  * 服务端在一个事务里完成（新建目标也在里面），失败时什么都不会留下，可以直接再试。
  */
 export const splitAlbum = (source: number, ids: string[], action: 'move' | 'copy', target: SplitTarget) =>
@@ -241,6 +248,37 @@ export const splitAlbum = (source: number, ids: string[], action: 'move' | 'copy
     action,
     to: target.kind === 'new' ? { name: target.name, description: target.description ?? null } : target.album.id,
   }).then((r) => (r.created ? { ...r, album: created(r.album) } : r))
+
+type SkippedPhoto = { id: string; code: string; reason: string }
+export type UndoResult = { restored: number; returnedIds: string[]; skipped?: number; skips?: SkippedPhoto[] }
+
+export type AlbumMove = {
+  targetId: number
+  skips: SkippedPhoto[]
+  excludedIds: string[]
+  firstId: number
+  movedAt: string
+  target: string | null
+  count: number
+  kept: number
+  keptIds: string[]
+  photoIds: string[]
+  safeIds: string[]
+  byRuleIds: string[]
+  hiddenIds: string[]
+  removal: boolean
+  reason: string | null
+  undo: SplitResult['undo'] | null
+}
+
+export const restoreEarlyRemoval = (source: number, { id, removedAt, restoreKey }: RemovedPhoto) =>
+  mutate<{ returned: boolean }>('POST', `/api/albums/${source}/removed/restore`, { id, removedAt, restoreKey })
+
+export const fetchAlbumMoves = (source: number, before?: number) =>
+  getJson<{ moves: AlbumMove[]; hasMore: boolean }>(`/api/albums/${source}/moves${before ? '?before=' + before : ''}`)
+
+export const undoAlbumMove = (source: number, undo: NonNullable<SplitResult['undo']>) =>
+  mutate<UndoResult>('POST', `/api/albums/${source}/split/undo`, undo)
 
 /** 相册墙的排序：最后一天新的在前，其次开始日新的在前；没有日期的最后 */
 export function newestFirst(a: AlbumSummary, b: AlbumSummary): number {
@@ -255,14 +293,6 @@ export function formatRange(from: string | null, to: string | null): string {
   if (!from && !to) return ''
   if (!from || !to || from === to) return dot((from || to) as string)
   return from.slice(0, 4) === to.slice(0, 4) ? `${dot(from)} – ${dot(to).slice(5)}` : `${dot(from)} – ${dot(to)}`
-}
-
-/** 相册墙卡片的第二行：城市（最多 3 个）· 张数 · 成片数 */
-export function formatCounts(a: Pick<AlbumSummary, 'topCities' | 'photoCount' | 'editedCount'>): string {
-  const parts = a.topCities.slice(0, 3).map((c) => c.city)
-  parts.push(ui('{0} 张', a.photoCount))
-  if (a.editedCount > 0) parts.push(ui('成片 {0}', a.editedCount))
-  return parts.join(' · ')
 }
 
 // ---------- 相册墙背景走马灯参数（日间 / 夜间各一套，存在照片库数据库里） ----------

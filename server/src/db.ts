@@ -1,4 +1,9 @@
+import { upgradeMoveItems } from './services/albumMoves'
+import { prepareMoveHistory, watchRuleMatches } from './services/albumMoveSchema'
+import { fingerprint, prepareAi } from './services/ai/schema'
+import { prepareScenes } from './services/scenes/schema'
 import Database from 'better-sqlite3'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { PATHS } from './config'
@@ -21,59 +26,77 @@ export function getDB() {
     db.pragma('journal_mode = WAL')
     // 相册手动记录靠外键随相册一起删除
     db.pragma('foreign_keys = ON')
-    // SQL 里的“一天”：与 services/days.ts 是同一个函数，筛选、分组统计和画廊的分天结果一致。无日期返回 NULL
-    db.function('local_day', { deterministic: true }, (dateTaken: unknown) => dayKey(typeof dateTaken === 'string' ? dateTaken : null))
-    // 比较先后用的时刻；不知道时区时按本机时区，所以不声明 deterministic
-    db.function('taken_ms', (dateTaken: unknown, tzOffset: unknown) =>
-      takenMs(typeof dateTaken === 'string' ? dateTaken : null, typeof tzOffset === 'string' ? tzOffset : null),
-    )
-    // 筛选共用函数：焦段（四舍五入整数 mm 与区间）、光线时段、构图（按已转正的宽高比）
-    // 焦段和品牌只传要用的那一两个字段（由 SQLite 取出），不搬整段 EXIF：分面要对每张照片都算一遍
-    db.function('focal_mm', { deterministic: true }, (focalLength: unknown) => {
-      const mm = parseFocalMmFromValue(focalLength)
-      return mm == null ? null : Math.round(mm)
-    })
-    db.function('focal_band', { deterministic: true }, (focalLength: unknown) => {
-      const mm = parseFocalMmFromValue(focalLength)
-      return mm == null ? null : focalBandKeyOf(mm)
-    })
-    db.function('light_slot', { deterministic: true }, (dateTaken: unknown) => lightSlotOf(typeof dateTaken === 'string' ? dateTaken : null))
-    // 相机型号、镜头型号去首尾空格（规则在 filterDefs.ts）
-    db.function('gear_text', { deterministic: true }, (v: unknown) => gearText(v))
-    // 相机品牌（Make 归一化，规则在 filterDefs.ts）
-    db.function('camera_brand', { deterministic: true }, (make: unknown, model: unknown) => cameraBrandOfExif({ Make: make, Model: model }))
-    db.function('photo_orientation', { deterministic: true }, (width: unknown, height: unknown, aspectRatio: unknown) =>
-      orientationOf(
-        typeof width === 'number' ? width : null,
-        typeof height === 'number' ? height : null,
-        typeof aspectRatio === 'number' ? aspectRatio : null,
-      ),
-    )
-    // “文件名含”匹配，JPG 和同名 RAW 的文件名都查（规则在 utils/fileName.ts）
-    db.function('file_name_contains', { deterministic: true }, (storageKey: unknown, rawKey: unknown, needle: unknown) =>
-      typeof needle === 'string' &&
-      matchedFileName(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null, needle) != null
-        ? 1
-        : 0,
-    )
-    // 有没有 RAW 文件（规则在 utils/rawFile.ts，与照片上的标记同一份）
-    db.function('has_raw', { deterministic: true }, (storageKey: unknown, rawKey: unknown) =>
-      rawKindOf(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null) ? 1 : 0,
-    )
-    // 两点距离（米）：常用地点的范围判断
-    db.function('dist_m', { deterministic: true }, (lat1: unknown, lng1: unknown, lat2: unknown, lng2: unknown) =>
-      [lat1, lng1, lat2, lng2].every((v) => typeof v === 'number') ? distanceMeters(lat1 as number, lng1 as number, lat2 as number, lng2 as number) : null,
-    )
-    // 文件夹前缀边界匹配（与 utils/folderPath.ts 同一份逻辑）
-    db.function('in_folder_prefix', { deterministic: true }, (storageKey: unknown, prefix: unknown, ci: unknown) =>
-      typeof storageKey === 'string' && typeof prefix === 'string' && matchesFolderPrefix(storageKey, prefix, ci === 1) ? 1 : 0,
-    )
+    registerPhotoFunctions(db)
+    watchRuleMatches(db, registerPhotoFunctions)
   }
   return db
 }
 
+function registerPhotoFunctions(db: Database.Database) {
+  // SQL 里的“一天”：与 services/days.ts 是同一个函数，筛选、分组统计和画廊的分天结果一致。无日期返回 NULL
+  db.function('local_day', { deterministic: true }, (dateTaken: unknown) => dayKey(typeof dateTaken === 'string' ? dateTaken : null))
+  // 比较先后用的时刻；不知道时区时按本机时区，所以不声明 deterministic
+  db.function('taken_ms', (dateTaken: unknown, tzOffset: unknown) =>
+    takenMs(typeof dateTaken === 'string' ? dateTaken : null, typeof tzOffset === 'string' ? tzOffset : null),
+  )
+  // 筛选共用函数：焦段（四舍五入整数 mm 与区间）、光线时段、构图（按已转正的宽高比）
+  // 焦段和品牌只传要用的那一两个字段（由 SQLite 取出），不搬整段 EXIF：分面要对每张照片都算一遍
+  db.function('focal_mm', { deterministic: true }, (focalLength: unknown) => {
+    const mm = parseFocalMmFromValue(focalLength)
+    return mm == null ? null : Math.round(mm)
+  })
+  db.function('focal_band', { deterministic: true }, (focalLength: unknown) => {
+    const mm = parseFocalMmFromValue(focalLength)
+    return mm == null ? null : focalBandKeyOf(mm)
+  })
+  db.function('light_slot', { deterministic: true }, (dateTaken: unknown) => lightSlotOf(typeof dateTaken === 'string' ? dateTaken : null))
+  // 相机型号、镜头型号去首尾空格（规则在 filterDefs.ts）
+  db.function('gear_text', { deterministic: true }, (v: unknown) => gearText(v))
+  // 相机品牌（Make 归一化，规则在 filterDefs.ts）
+  db.function('camera_brand', { deterministic: true }, (make: unknown, model: unknown) => cameraBrandOfExif({ Make: make, Model: model }))
+  db.function('photo_orientation', { deterministic: true }, (width: unknown, height: unknown, aspectRatio: unknown) =>
+    orientationOf(
+      typeof width === 'number' ? width : null,
+      typeof height === 'number' ? height : null,
+      typeof aspectRatio === 'number' ? aspectRatio : null,
+    ),
+  )
+  // “文件名含”匹配，JPG 和同名 RAW 的文件名都查（规则在 utils/fileName.ts）
+  db.function('file_name_contains', { deterministic: true }, (storageKey: unknown, rawKey: unknown, needle: unknown) =>
+    typeof needle === 'string' &&
+    matchedFileName(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null, needle) != null
+      ? 1
+      : 0,
+  )
+  // 有没有 RAW 文件（规则在 utils/rawFile.ts，与照片上的标记同一份）
+  db.function('has_raw', { deterministic: true }, (storageKey: unknown, rawKey: unknown) =>
+    rawKindOf(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null) ? 1 : 0,
+  )
+  // 两点距离（米）：常用地点的范围判断
+  db.function('dist_m', { deterministic: true }, (lat1: unknown, lng1: unknown, lat2: unknown, lng2: unknown) =>
+    [lat1, lng1, lat2, lng2].every((v) => typeof v === 'number') ? distanceMeters(lat1 as number, lng1 as number, lat2 as number, lng2 as number) : null,
+  )
+  // 文件夹前缀边界匹配（与 utils/folderPath.ts 同一份逻辑）
+  db.function('in_folder_prefix', { deterministic: true }, (storageKey: unknown, prefix: unknown, ci: unknown) =>
+    typeof storageKey === 'string' && typeof prefix === 'string' && matchesFolderPrefix(storageKey, prefix, ci === 1) ? 1 : 0,
+  )
+}
+
+// 地点组编号只在当前数据库内有效。用主文件身份区分重建和普通重读，
+// 不随照片增删、恢复确认提示或同库重连变化，也不把本机文件信息发给界面。
+let databaseId: string | undefined
+export function currentDatabaseId() {
+  if (!db) return undefined
+  if (!databaseId) {
+    const { dev, ino, birthtimeNs } = fs.statSync(PATHS.DB_PATH, { bigint: true })
+    databaseId = createHash('sha256').update([dev, ino, birthtimeNs].join(':')).digest('hex')
+  }
+  return databaseId
+}
+
 export function closeDB() {
   if (db) {
+    databaseId = undefined
     db.close()
     db = null
   }
@@ -269,6 +292,45 @@ export function setSetting(key: string, value: string) {
     .run(key, value)
 }
 
+/**
+ * 早期预览版把自动分组记成 faces.groupId，要逐组确认才成为人物。现在每一组直接是一个还没起名的人物：
+ * 分组、特征、名字、确认和排除原样转过来，不重新分析，可撤销的操作也照样能撤
+ */
+function upgradeFaceGroups(d: Database.Database): void {
+  const columns = (table: string) => new Set((d.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name))
+  if (!columns('faces').has('groupId')) return
+  d.transaction(() => {
+    if (!columns('people').has('hidden')) d.exec('ALTER TABLE people ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0')
+    // 从没起名的组里移出过的脸，不再归进现有的任何匿名组
+    d.exec('INSERT OR IGNORE INTO face_exclusions (markId, personId) SELECT m.id, p.id FROM face_marks m JOIN people p ON p.name IS NULL WHERE m.solo = 1')
+    d.exec('ALTER TABLE faces RENAME COLUMN suggestId TO personId')
+    const now = new Date().toISOString()
+    const people = new Map<number, number>()
+    for (const group of d.prepare('SELECT DISTINCT groupId FROM faces WHERE groupId IS NOT NULL ORDER BY groupId').pluck().all() as number[]) {
+      const id = Number(d.prepare('INSERT INTO people (name, createdAt) VALUES (NULL, ?)').run(now).lastInsertRowid)
+      d.prepare('UPDATE people SET rootId = id WHERE id = ?').run(id)
+      d.prepare('UPDATE faces SET personId = ? WHERE groupId = ?').run(id, group)
+      d.prepare(`INSERT OR IGNORE INTO face_exclusions (markId, personId)
+        SELECT m.id, ? FROM face_marks m WHERE m.solo = 1`).run(id)
+      people.set(group, id)
+    }
+    for (const op of d.prepare('SELECT id, before FROM people_ops').all() as { id: number; before: string }[]) {
+      const before = JSON.parse(op.before) as { faces: { id: number; markId: number | null; groupId: number | null; suggestId: number | null }[] }
+      const faces = before.faces.map((f) => ({ id: f.id, personId: f.suggestId ?? people.get(f.groupId ?? -1) ?? null }))
+      d.prepare('UPDATE people_ops SET before = ? WHERE id = ?').run(JSON.stringify({ ...before, faces }), op.id)
+    }
+    d.exec("ALTER TABLE faces DROP COLUMN groupId; ALTER TABLE face_marks DROP COLUMN solo; DELETE FROM settings WHERE key = 'faceGroupSeq'")
+  })()
+}
+
+/** 早先撤销用的数据和操作记录在同一行，只留 30 条。分开存，编号不变，原来能撤销的照样能撤 */
+function splitPeopleOps(d: Database.Database): void {
+  if (!(d.prepare('PRAGMA table_info(people_ops)').all() as { name: string }[]).some((c) => c.name === 'before')) return
+  d.transaction(() => {
+    d.exec('INSERT OR IGNORE INTO people_steps (opId, before) SELECT id, before FROM people_ops; ALTER TABLE people_ops DROP COLUMN before')
+  })()
+}
+
 export function prepareDB() {
   const d = getDB()
   // 旧库改存拍摄钟点之前先备份；备份不成就抛错，不做任何改动
@@ -365,7 +427,7 @@ export function prepareDB() {
   );
   CREATE INDEX IF NOT EXISTS idx_album_photos_photoId ON album_photos(photoId);
 
-  -- 移动记录：「移到相册」时每张照片记一条，说明它从哪本移到了哪本，供以后把它放回（撤销这次移动）用。「复制到相册」不记。
+  -- 移到相册和单纯移出（toAlbumId=0）每张一条，复制不记。批次和逐张校验在 prepareMoveHistory 里建表。
   -- fromPrev* / toPrev* 是移动之前两本相册里这张照片的手动记录原样（Mode：NULL = 没有记录，1 = 手动加入，-1 = 手动移出；AddedAt 是那条记录的时间），撤销时据此原样还原。
   -- movedAt 同时写在这次移动留下的两条手动记录的 addedAt 上，据此判断那两条记录之后有没有被别的操作改过。
   -- 来源相册被删除时记录一起删（外键）；目标相册可能被删，所以 toAlbumId 不设外键，相册 id 自增、不会被复用。
@@ -465,6 +527,138 @@ export function prepareDB() {
     PRIMARY KEY (digest, model)
   );
 
+  -- 文字订正独立于可清理、可重算的识别结果。位置与原文都能对上时才重新采用。
+  CREATE TABLE IF NOT EXISTS ocr_corrections (
+    photoId TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    anchor TEXT NOT NULL,
+    replacement TEXT NOT NULL,
+    PRIMARY KEY (photoId, fingerprint, anchor)
+  );
+
+  -- 人物识别（services/people.ts）。people、face_marks、face_exclusions 是主人确认的，重新分析和清掉自动分组都不改；
+  -- face_scans、faces 由分析得出，可以整个重算。
+  -- 自动聚好的每一组脸就是一个人物，name 为 NULL 是还没起名。hidden 1 = 不在人物清单里显示。
+  -- 合并只写 mergedInto，不改脸的归属，撤销合并时各自回到原来的人；rootId 是合并后实际显示的那个人，由 mergedInto 推导
+  CREATE TABLE IF NOT EXISTS people (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT,
+    mergedInto INTEGER,
+    mergedAt TEXT,
+    rootId INTEGER,
+    hidden INTEGER NOT NULL DEFAULT 0,
+    createdAt TEXT NOT NULL
+  );
+
+  -- 归属已经定下来的每一张脸：位置是转正后画面的比例（0–1），位置为 NULL 表示只记到照片、不知道是哪张脸。
+  -- 主人移动、拆分、合并、起名、隐藏时，相关人物当时的脸都记在这里，自动分组不再改动它们。
+  -- 自带特征和头像，识别服务不在、分析结果清掉以后照样能看、能认。
+  -- fingerprint 是记下时的画面版本（旧版只记文件大小和修改时间）；lost 1 = 位置需要复核。
+  -- 不设照片外键：与 album_photos 一样，照片被移出图库后记录仍在
+  CREATE TABLE IF NOT EXISTS face_marks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    photoId TEXT NOT NULL,
+    personId INTEGER,
+    x REAL, y REAL, w REAL, h REAL,
+    fingerprint TEXT,
+    model TEXT,
+    lost INTEGER NOT NULL DEFAULT 0,
+    confirmedAt TEXT,
+    embedding BLOB,
+    crop BLOB
+  );
+  CREATE INDEX IF NOT EXISTS idx_face_marks_photoId ON face_marks(photoId);
+  CREATE INDEX IF NOT EXISTS idx_face_marks_personId ON face_marks(personId);
+
+  -- 「不是这个人」
+  CREATE TABLE IF NOT EXISTS face_exclusions (
+    markId INTEGER NOT NULL REFERENCES face_marks(id) ON DELETE CASCADE,
+    personId INTEGER NOT NULL,
+    PRIMARY KEY (markId, personId)
+  );
+
+  -- 人物操作历史，一直留着，只有「清除人物」会清空。kind 为 undo / redo 的是撤销、重做本身，不改原来那条。
+  -- detail 是当时涉及谁、动了几张脸（JSON），操作时写定，之后改名、合并都不改它
+  CREATE TABLE IF NOT EXISTS people_ops (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    createdAt TEXT NOT NULL,
+    detail TEXT
+  );
+  -- actId 这条撤销、重做或撤销合并，针对的是 opId 这一条
+  CREATE TABLE IF NOT EXISTS people_op_links (
+    actId INTEGER NOT NULL,
+    opId INTEGER NOT NULL,
+    PRIMARY KEY (actId, opId)
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS idx_people_op_links_op ON people_op_links(opId);
+  -- 历史里的头像单独存一份：撤销后 face_marks 的行会删掉，重新识别会换掉 faces 的行
+  CREATE TABLE IF NOT EXISTS people_op_crops (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    photoId TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    crop BLOB NOT NULL,
+    UNIQUE (photoId, hash)
+  );
+  -- 一次操作动了哪些脸
+  CREATE TABLE IF NOT EXISTS people_op_faces (
+    opId INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    cropId INTEGER NOT NULL,
+    PRIMARY KEY (opId, seq)
+  ) WITHOUT ROWID;
+
+  -- 撤销和重做用的数据，和历史分开：最近 30 步有效操作，加上撤销后还能重做的。
+  -- before 是操作前的样子，after 是撤销前的样子（JSON）；undoneBy 是撤销它的那条 people_ops，NULL 表示现在有效。
+  -- photos 是涉及的照片 id（JSON），旧记录里不确定的为 NULL
+  CREATE TABLE IF NOT EXISTS people_steps (
+    opId INTEGER PRIMARY KEY,
+    before TEXT NOT NULL,
+    after TEXT,
+    undoneBy INTEGER,
+    photos TEXT
+  );
+  -- 撤销时删掉的 face_marks 行，重做时放回去；有新的操作后清空
+  CREATE TABLE IF NOT EXISTS people_undone_marks (
+    id INTEGER PRIMARY KEY,
+    photoId TEXT NOT NULL,
+    personId INTEGER,
+    x REAL, y REAL, w REAL, h REAL,
+    fingerprint TEXT,
+    model TEXT,
+    lost INTEGER NOT NULL DEFAULT 0,
+    confirmedAt TEXT,
+    embedding BLOB,
+    crop BLOB
+  );
+
+  -- 哪些照片用哪个模型分析过。fingerprint 对不上说明原图变了，要重新分析；error 不为空的下次再试
+  CREATE TABLE IF NOT EXISTS face_scans (
+    photoId TEXT NOT NULL,
+    model TEXT NOT NULL,
+    fingerprint TEXT,
+    source TEXT, -- 送去分析的画面：screen 高像素预览 / heic HEIC 转换 / original 原图现缩
+    width INTEGER, height INTEGER, -- 送去的画面（已转正）的像素
+    error TEXT,
+    scannedAt TEXT NOT NULL,
+    PRIMARY KEY (photoId, model)
+  );
+
+  -- 找到的脸。特征只和同一个 model 的比。personId 是自动归入的人物，归属定下来的看 markId
+  CREATE TABLE IF NOT EXISTS faces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    photoId TEXT NOT NULL,
+    model TEXT NOT NULL,
+    x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+    score REAL NOT NULL,
+    markId INTEGER,
+    personId INTEGER,
+    embedding BLOB NOT NULL,
+    crop BLOB
+  );
+  CREATE INDEX IF NOT EXISTS idx_faces_photo ON faces(photoId, model);
+  CREATE INDEX IF NOT EXISTS idx_faces_mark ON faces(markId);
+
   CREATE INDEX IF NOT EXISTS idx_deleted_files_photoId ON deleted_files(photoId);
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
   CREATE INDEX IF NOT EXISTS idx_photos_geopt ON photos(latitude, longitude);
@@ -526,6 +720,27 @@ export function prepareDB() {
   // 旧库的 albums 补列：来源预设，老相册留空（保持原来「盖住任何预设的建议」的规则）
   const albumCols = new Set((d.prepare('PRAGMA table_info(albums)').all() as { name: string }[]).map((c) => c.name))
   if (!albumCols.has('sourcePresetIds')) d.exec('ALTER TABLE albums ADD COLUMN sourcePresetIds TEXT')
+  if (!(d.prepare('PRAGMA table_info(people_ops)').all() as { name: string }[]).some((c) => c.name === 'detail')) d.exec('ALTER TABLE people_ops ADD COLUMN detail TEXT')
+  upgradeFaceGroups(d)
+  splitPeopleOps(d)
+  d.exec('CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(personId)')
+
+  prepareMoveHistory(d, upgradeMoveItems)
+  prepareAi(d)
+  prepareScenes(d)
+  if (!(d.prepare('PRAGMA table_info(face_scans)').all() as { name: string }[]).some(c => c.name === 'needsGrouping')) {
+    d.exec('ALTER TABLE face_scans ADD COLUMN needsGrouping INTEGER NOT NULL DEFAULT 0')
+  }
+  // 画面变化时，所有服务（含暂存结果）同时失效。保留人工记录、原位置与头像，待重新对位。
+  d.exec(`CREATE TRIGGER IF NOT EXISTS face_version AFTER UPDATE ON photos
+    WHEN (EXISTS (SELECT 1 FROM face_scans WHERE photoId=OLD.id) OR EXISTS (SELECT 1 FROM face_marks WHERE photoId=OLD.id))
+      AND ${fingerprint('OLD')} IS NOT ${fingerprint('NEW')} BEGIN
+      DELETE FROM faces WHERE photoId=OLD.id;
+      DELETE FROM face_scans WHERE photoId=OLD.id;
+      UPDATE face_marks SET lost=1, fingerprint=CASE WHEN fingerprint=OLD.fileSize || ':' || OLD.lastModified
+        THEN ${fingerprint('OLD')} ELSE fingerprint END WHERE photoId=OLD.id AND x IS NOT NULL;
+    END;`)
+  watchRuleMatches(d, registerPhotoFunctions)
 
   // 内置预设：已存在就不动（用户改过的参数保留，「恢复默认」才回到代码里的默认值）
   const now = new Date().toISOString()

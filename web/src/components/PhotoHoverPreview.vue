@@ -1,369 +1,142 @@
 <template>
-  <div class="hover-preview-container">
-    <div
-      ref="triggerRef"
-      class="hover-trigger"
-      @mouseenter="handleMouseEnter"
-      @mouseleave="handleMouseLeave"
-    >
-      <slot />
-    </div>
-
-    <!-- 悬浮框：Teleport 到 body，确保在所有标记之上 -->
-    <Teleport to="body">
-      <Transition
-        name="hover-card"
-        @before-enter="onBeforeEnter"
-        @enter="onEnter"
-        @leave="onLeave"
-      >
-        <div
-          v-if="isVisible || card"
-          ref="floatingRef"
-          class="hover-card-wrapper" :class="{ 'ring-preview': card && !card.touch }"
-          :style="card ? { position: 'fixed', left: card.x + 'px', top: card.y + 'px',
-            width: card.width + 'px', height: card.height + 'px', transformOrigin: 'top left',
-            transform: 'scale(' + card.scale + ')' } : floatingStyles"
-          @mouseenter="!card && handleCardMouseEnter()"
-          @mouseleave="!card && handleCardMouseLeave()"
-        >
-        <!-- 聚合点：显示缩略图网格 -->
-        <div v-if="isCluster && clusteredPhotos?.length" class="cluster-preview">
-          <div class="thumbnail-grid">
-            <div
-              v-for="(photo, index) in displayPhotos"
-              :key="photo.id"
-              class="thumbnail-item"
-              :style="{ animationDelay: `${index * 50}ms` }"
-            >
-              <img
-                :src="photo.thumbnailUrl"
-                :alt="photo.title || (isEnglish ? 'Photo' : '照片')"
-                class="thumbnail-image"
-                loading="lazy"
-              />
-            </div>
-          </div>
-          <div v-if="remainingCount > 0" class="more-indicator">
-            +{{ photoCountText(remainingCount, '张照片') }}
-          </div>
+  <Teleport to="body">
+    <div ref="floatingRef" class="hover-card-wrapper" :class="{ 'ring-preview': card && !card.touch }"
+      :data-side="side"
+      :style="card ? { left: card.x + 'px', top: card.y + 'px',
+        width: card.width + 'px', height: card.height + 'px', transformOrigin: 'top left',
+        transform: 'scale(' + card.scale + ')' } : floatingStyles"
+      @keydown.esc.stop="emit('dismiss')" @keydown.tab="onTab"
+      @click.stop @dblclick.stop @wheel.stop.prevent>
+      <!-- 夜景光圈和气泡群组共用：代表缩略图、地点和总数 -->
+      <component v-if="spot" :is="card?.touch ? 'button' : 'div'" class="single-preview spot-card"
+        :class="{ 'bubble-card': !card }" :aria-label="card?.label"
+        @click="(!card || card.touch) && emit('open', undefined, $event)">
+        <div class="spot-images" :data-count="spot.thumbs.length">
+          <template v-for="p in spot.thumbs" :key="p.id">
+            <img v-if="card" :src="p.thumbnailUrl" alt="" />
+            <button v-else type="button" :aria-label="ui('查看第 {0} 张照片', photos.findIndex(x => x.id === p.id) + 1)"
+              @click.stop="emit('open', p.id, $event)">
+              <img :src="p.thumbnailUrl" alt="" />
+            </button>
+          </template>
         </div>
-
-        <!-- 单个照片：显示详细预览 -->
-        <component v-else-if="marker" :is="card?.touch ? 'button' : 'div'" class="single-preview"
-          :class="{ 'spot-card': card }" :aria-label="card?.label" @click="card?.touch && emit('open')"
-          @keydown.esc="card && emit('dismiss')">
-          <div v-if="card" class="spot-images" :data-count="card.thumbs.length">
-            <img v-for="p in card.thumbs" :key="p.id" :src="p.thumbnailUrl" alt="" />
-          </div>
-          <div v-else class="preview-image-container">
-            <img
-              :src="marker.thumbnailUrl"
-              :alt="marker.title || (isEnglish ? 'Photo' : '照片')"
-              class="preview-image"
-              loading="lazy"
-            />
-          </div>
-          <div v-if="card" class="spot-label"><span>{{ card.name }}</span><b>{{ card.count }}</b></div>
-          <div v-else class="preview-info">
-            <h3 v-if="marker.title" class="preview-title">{{ marker.title }}</h3>
-            <div class="preview-meta">
-              <div v-if="marker.city" class="meta-item">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/>
-                  <circle cx="12" cy="10" r="3"/>
-                </svg>
-                <span>{{ marker.city }}</span>
-              </div>
-              <div v-if="marker.localDay" class="meta-item">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
-                  <line x1="16" y1="2" x2="16" y2="6"/>
-                  <line x1="8" y1="2" x2="8" y2="6"/>
-                  <line x1="3" y1="10" x2="21" y2="10"/>
-                </svg>
-                <span>{{ formatDate(marker.localDay) }}</span>
-              </div>
-            </div>
-          </div>
+        <component :is="card ? 'div' : 'button'" class="spot-label" :aria-label="card ? undefined : spot.label">
+          <span v-tooltip.overflow="card ? '' : spot.name">{{ spot.name }}</span><b>{{ spot.count }}</b>
         </component>
+      </component>
+
+      <!-- 单张：大图和地名，查不到地名时只有大图 -->
+      <button v-else-if="marker" type="button" class="single-preview" :aria-label="place || ui('照片查看')"
+        @click="emit('open', marker.id, $event)">
+        <div class="preview-image-container">
+          <img :src="marker.thumbnailUrl" alt="" class="preview-image" />
         </div>
-      </Transition>
-    </Teleport>
-  </div>
+        <div v-if="place" v-tooltip.overflow="place" class="preview-place">{{ place }}</div>
+      </button>
+    </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
-import { isEnglish, photoCountText } from '../composables/uiText'
-import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
+import { ui } from '../composables/uiText'
+import { ref, computed, nextTick, watchPostEffect } from 'vue'
 import { computePosition, flip, shift, offset as floatingOffset, autoUpdate } from '@floating-ui/dom'
 import type { PhotoMarker } from '../utils/clustering'
 
-const emit = defineEmits(['dismiss', 'open'])
+/** 拼图卡片的内容。夜景光圈和气泡群组共用 */
+export interface SpotCard { label: string; name: string; count: string; thumbs: PhotoMarker[] }
+
+const emit = defineEmits<{
+  open: [id?: string, event?: MouseEvent]
+  dismiss: []
+}>()
 interface Props {
-  card?: { x: number; y: number; width: number; height: number; scale: number; label: string; name: string; count: string; thumbs: PhotoMarker[]; touch: boolean }
-  marker?: PhotoMarker
-  isCluster?: boolean
-  clusteredPhotos?: PhotoMarker[]
-  openDelay?: number
-  closeDelay?: number
-  maxThumbnails?: number
+  card?: SpotCard & { x: number; y: number; width: number; height: number; scale: number; touch: boolean } // 夜景光圈
+  group?: SpotCard // 气泡群组，整卡可点，小图各自可点
+  photos?: PhotoMarker[] // 群组的全部照片，按查看器里的顺序
+  marker?: PhotoMarker // 单张
+  place?: string // 单张的地名
+  anchor?: HTMLElement
 }
 
-const props = withDefaults(defineProps<Props>(), {
-  openDelay: 300,
-  closeDelay: 100,
-  maxThumbnails: 6,
-  isCluster: false,
-})
+const props = withDefaults(defineProps<Props>(), { photos: () => [] })
+const spot = computed(() => props.card ?? props.group)
 
-const triggerRef = ref<HTMLElement>()
 const floatingRef = ref<HTMLElement>()
-const isVisible = ref(false)
-const floatingStyles = ref<Record<string, string>>({})
+const floatingStyles = ref<Record<string, string>>({ visibility: 'hidden' })
+const side = ref('')
+let waitingForFocus = false
+function focusFirst() {
+  waitingForFocus = !!floatingStyles.value.visibility
+  if (!waitingForFocus) floatingRef.value?.querySelector('button')?.focus({ preventScroll: true })
+}
+const positioned = () => floatingStyles.value.visibility ? undefined : floatingRef.value
+defineExpose({ focusFirst, element: positioned })
 
-let openTimer: number | undefined
-let closeTimer: number | undefined
-let cleanupAutoUpdate: (() => void) | undefined
-
-// 显示的照片列表（最多 maxThumbnails 张）
-const displayPhotos = computed(() => {
-  if (!props.clusteredPhotos?.length) return []
-  return props.clusteredPhotos.slice(0, props.maxThumbnails)
-})
-
-// 剩余照片数量
-const remainingCount = computed(() => {
-  if (!props.clusteredPhotos?.length) return 0
-  return Math.max(0, props.clusteredPhotos.length - props.maxThumbnails)
-})
-
-// 格式化拍摄日（YYYY-MM-DD，已按拍摄地时间算好）
-const formatDate = (day?: string) => {
-  if (!day) return ''
-  const date = new Date(`${day}T00:00:00Z`)
-  if (Number.isNaN(date.getTime())) return day
-  return date.toLocaleDateString(isEnglish.value ? 'en-US' : 'zh-CN', {
-    timeZone: 'UTC',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric'
-  })
+// Teleport 到 body，Tab 离开时先回到气泡，再按原地图顺序移动焦点。
+function onTab(e: KeyboardEvent) {
+  const buttons = floatingRef.value?.querySelectorAll('button')
+  if (!props.anchor || !buttons || e.target !== buttons[e.shiftKey ? 0 : buttons.length - 1]) return
+  if (e.shiftKey) e.preventDefault()
+  emit('dismiss')
 }
 
-// 更新悬浮框位置
-const updatePosition = async () => {
-  if (!triggerRef.value || !floatingRef.value) return
-
-  try {
-    const result = await computePosition(triggerRef.value, floatingRef.value, {
-      placement: 'top', // 默认在上方
+// 只有标准和卫星需要跟随气泡。夜景仍由光圈给出位置和比例。
+watchPostEffect(cleanup => {
+  const anchor = props.anchor, el = floatingRef.value
+  if (!anchor || !el) return
+  const padding = { top: 76, bottom: 8, left: 8, right: 8 }
+  let active = true
+  // 气泡出现和悬停时会缩放，按中心和原本尺寸定位，浮框不跟着挪
+  const reference = {
+    contextElement: anchor,
+    getBoundingClientRect() {
+      const r = anchor.getBoundingClientRect(), width = anchor.offsetWidth, height = anchor.offsetHeight
+      return new DOMRect(r.x + (r.width - width) / 2, r.y + (r.height - height) / 2, width, height)
+    },
+  }
+  const stop = autoUpdate(anchor, el, async () => {
+    const { x, y, placement } = await computePosition(reference, el, {
+      strategy: 'fixed',
+      placement: 'top',
       middleware: [
         floatingOffset(12),
-        flip({
-          fallbackPlacements: ['bottom', 'top', 'right', 'left'], // 边界翻转顺序
-          // padding: 8,
-          padding: {
-            top: 60,    // 顶部边界为 60px
-            bottom: 8,  // 底部边界为 8px
-            left: 8,    // 左侧边界为 8px
-            right: 8,   // 右侧边界为 8px
-          },
-        }),
-        shift({
-          padding: 8, // 边缘留白
-        }),
+        flip({ fallbackPlacements: ['bottom', 'right', 'left'], crossAxis: false, padding }),
+        shift({ padding, crossAxis: true }),
       ],
     })
-
-    const { x, y, placement } = result
-
-    // 应用位置样式（使用 fixed 定位，相对于视口）
-    floatingStyles.value = {
-      position: 'fixed',
-      left: `${x}px`,
-      top: `${y}px`,
-      // 根据实际位置设置 transform-origin，优化动画效果
-      transformOrigin: placement.includes('bottom') ? 'top center' : 'bottom center',
-    }
-  } catch (error) {
-    console.error('Failed to compute position:', error)
-  }
-}
-
-// 鼠标进入触发区域
-const handleMouseEnter = () => {
-  clearTimeout(closeTimer)
-  openTimer = window.setTimeout(() => {
-    isVisible.value = true
-  }, props.openDelay)
-}
-
-// 鼠标离开触发区域
-const handleMouseLeave = () => {
-  clearTimeout(openTimer)
-  closeTimer = window.setTimeout(() => {
-    isVisible.value = false
-  }, props.closeDelay)
-}
-
-// 鼠标进入悬浮卡片
-const handleCardMouseEnter = () => {
-  clearTimeout(closeTimer)
-}
-
-// 鼠标离开悬浮卡片
-const handleCardMouseLeave = () => {
-  closeTimer = window.setTimeout(() => {
-    isVisible.value = false
-  }, props.closeDelay)
-}
-
-// 动画钩子
-const onBeforeEnter = (el: Element) => {
-  const element = el as HTMLElement
-  element.style.opacity = '0'
-  element.style.transform = 'scale(0.95) translateY(4px)'
-}
-
-const onEnter = (el: Element, done: () => void) => {
-  const element = el as HTMLElement
-  element.offsetHeight // 触发重排
-  element.style.transition = 'opacity 0.2s ease, transform 0.2s ease'
-  element.style.opacity = '1'
-  element.style.transform = 'scale(1) translateY(0)'
-  setTimeout(done, 200)
-}
-
-const onLeave = (el: Element, done: () => void) => {
-  const element = el as HTMLElement
-  element.style.transition = 'opacity 0.15s ease, transform 0.15s ease'
-  element.style.opacity = '0'
-  element.style.transform = 'scale(0.95) translateY(4px)'
-  setTimeout(done, 150)
-}
-
-// 监听可见性变化
-watch(isVisible, async (visible) => {
-  if (visible) {
-    // 显示时开始更新位置
-    await nextTick()
-    await nextTick() // 确保 DOM 完全渲染
-
-    if (triggerRef.value && floatingRef.value) {
-      // 立即计算一次位置
-      await updatePosition()
-
-      // 使用 autoUpdate 持续监听位置变化（地图缩放、滚动等）
-      // 因为使用了 Teleport，需要持续跟踪标记位置
-      cleanupAutoUpdate = autoUpdate(
-        triggerRef.value,
-        floatingRef.value,
-        updatePosition,
-        {
-          animationFrame: true, // 使用 requestAnimationFrame，性能更好
-        }
-      )
-    }
-  } else {
-    // 隐藏时清理
-    if (cleanupAutoUpdate) {
-      cleanupAutoUpdate()
-      cleanupAutoUpdate = undefined
-    }
-  }
-})
-
-// 组件卸载时清理
-onUnmounted(() => {
-  clearTimeout(openTimer)
-  clearTimeout(closeTimer)
-  if (cleanupAutoUpdate) {
-    cleanupAutoUpdate()
-  }
+    if (!active) return
+    side.value = placement
+    floatingStyles.value = { left: x + 'px', top: y + 'px' }
+    if (waitingForFocus) void nextTick(focusFirst)
+  })
+  cleanup(() => { active = false; stop() })
 })
 </script>
 
 <style scoped>
-/* 容器使用相对定位，作为悬浮框的定位上下文 */
-.hover-preview-container {
-  position: relative;
-  display: inline-block;
-}
-
-.hover-trigger {
-  display: inline-block;
-}
+/* 定位完成才有 data-side，淡入从正确位置的第一帧开始。夜景没有方向，不参与。
+   只动里层卡片，外框的位置不变，判断鼠标在不在里面时不受影响。 */
+[data-side="top"] { --from: 0 4px; }
+[data-side="bottom"] { --from: 0 -4px; }
+[data-side="left"] { --from: 4px 0; }
+[data-side="right"] { --from: -4px 0; }
+.hover-card-wrapper:not([data-side=""]) > .single-preview { animation: preview-in 140ms ease-out; }
+@keyframes preview-in { from { opacity: 0; translate: var(--from); } }
+html[data-motion="low"] .hover-card-wrapper > .single-preview { animation: none; }
+.hover-card-wrapper button { cursor: pointer; border: none; text-align: left; }
+.hover-card-wrapper button:focus-visible { outline: 2px solid #007aff; outline-offset: 2px; }
+.single-preview:not(.spot-card) { display: block; padding: 0; }
 
 /* 悬浮框使用 fixed 定位（Teleport 到 body），由 JS 动态计算位置 */
 .hover-card-wrapper {
   position: fixed;
-  z-index: 99999; /* 提升到最高层级，覆盖所有地图标记 */
+  z-index: 30; /* 高于地图，低于查看器和对话框 */
   pointer-events: auto;
   will-change: transform, opacity;
   /* 位置完全由 JS 动态计算 */
   top: 0;
   left: 0;
-}
-
-/* 聚合点预览 */
-.cluster-preview {
-  background: rgba(255, 255, 255, 0.98);
-  backdrop-filter: blur(20px);
-  border-radius: 16px;
-  padding: 12px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12),
-              0 2px 8px rgba(0, 0, 0, 0.08),
-              inset 0 0 0 1px rgba(255, 255, 255, 0.9);
-  min-width: 240px;
-  max-width: 280px;
-}
-
-.thumbnail-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.thumbnail-item {
-  position: relative;
-  aspect-ratio: 1;
-  border-radius: 8px;
-  overflow: hidden;
-  background: #f5f5f5;
-  animation: thumbnailFadeIn 0.3s ease-out both;
-}
-
-@keyframes thumbnailFadeIn {
-  from {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-.thumbnail-image {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-  transition: transform 0.2s ease;
-}
-
-.thumbnail-item:hover .thumbnail-image {
-  transform: scale(1.1);
-}
-
-.more-indicator {
-  text-align: center;
-  font-size: 12px;
-  color: #666;
-  font-weight: 500;
-  padding: 4px 0;
 }
 
 /* 单个照片预览 */
@@ -375,7 +148,7 @@ onUnmounted(() => {
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12),
               0 2px 8px rgba(0, 0, 0, 0.08),
               inset 0 0 0 1px rgba(255, 255, 255, 0.9);
-  min-width: 280px;
+  width: min(280px, calc(100vw - 16px));
   max-width: 320px;
 }
 
@@ -393,78 +166,40 @@ onUnmounted(() => {
   object-position: center;
 }
 
-.preview-info {
-  padding: 12px 16px;
-}
-
-.preview-title {
+.preview-place {
+  padding: 10px 14px;
   font-size: 16px;
-  font-weight: 600;
+  line-height: 20px;
   color: #1a1a1a;
-  margin: 0 0 8px 0;
-  line-height: 1.4;
-}
-
-.preview-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.meta-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  color: #666;
-}
-
-.meta-item svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  opacity: 0.7;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* 深色模式 */
-html.dark .cluster-preview,
-html.dark .single-preview:not(.spot-card) {
+html.dark .single-preview:not(.spot-card),
+html.dark .single-preview.bubble-card {
   background: rgba(30, 30, 30, 0.98);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3),
               0 2px 8px rgba(0, 0, 0, 0.2),
               inset 0 0 0 1px rgba(255, 255, 255, 0.1);
 }
 
-html.dark .thumbnail-item {
-  background: #2a2a2a;
-}
-
-html.dark .more-indicator {
-  color: #aaa;
-}
-
 html.dark .preview-image-container {
   background: #2a2a2a;
 }
 
-html.dark .preview-title {
-  color: #f5f5f5;
-}
+html.dark .preview-place { color: #f5f5f5; }
 
-html.dark .meta-item {
-  color: #aaa;
+@media (max-height: 700px) and (max-width: 550px) {
+  .preview-image-container { height: 134px; }
 }
-
-/* 过渡动画类 */
-.hover-card-enter-active,
-.hover-card-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
-}
-
-.hover-card-enter-from,
-.hover-card-leave-to {
-  opacity: 0;
-  transform: scale(0.95) translateY(4px);
+/* 横屏时给标记上下留出能放下整张预览的空间，避免翻到侧边挡住同排气泡。 */
+@media (max-height: 500px) and (min-width: 550px) {
+  .single-preview:not(.spot-card) { display: flex; align-items: center; }
+  .preview-place { min-width: 0; padding: 6px 10px; }
+  .preview-image-container { flex: none; width: 112px; height: 84px; }
+  .preview-image-container:only-child { width: 100%; }
 }
 
 .single-preview.spot-card {
@@ -494,8 +229,8 @@ html.dark .meta-item {
 }
 .spot-images[data-count="1"] { grid-template-columns: 1fr; }
 .spot-images[data-count="2"] { grid-template-columns: 1.5fr 1fr; }
-.spot-images[data-count="3"] img:first-child { grid-row: span 2; }
-.spot-images[data-count="4"] img:first-child { grid-row: span 3; }
+.spot-images[data-count="3"] > :first-child { grid-row: span 2; }
+.spot-images[data-count="4"] > :first-child { grid-row: span 3; }
 .spot-images img { width: 100%; height: 100%; min-height: 0; min-width: 0; object-fit: cover; }
 .spot-label {
   display: flex;
@@ -508,4 +243,30 @@ html.dark .meta-item {
 }
 .spot-label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .spot-label b { flex: none; color: #ffce85; font-variant-numeric: tabular-nums; font-weight: 500; }
+
+/* 标准和卫星的群组：排版与夜景相同，颜色跟随日夜，与单张预览一致。 */
+.single-preview.bubble-card {
+  width: min(292px, calc(100vw - 16px));
+  height: auto;
+  background: rgba(255, 255, 255, 0.98);
+  color: #1a1a1a;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+.bubble-card .spot-images button { min-width: 0; min-height: 0; padding: 0; overflow: hidden; background: #f5f5f5; }
+.bubble-card .spot-images button:focus-visible { outline-offset: -2px; }
+.bubble-card .spot-images img { transition: transform 0.2s ease; }
+.bubble-card .spot-images button:hover img { transform: scale(1.06); }
+.bubble-card .spot-label { width: 100%; background: none; border-radius: 10px; }
+.bubble-card .spot-label:focus-visible { outline-offset: -2px; }
+.bubble-card .spot-label b { color: #666; }
+html.dark .bubble-card { color: #f5f5f5; }
+html.dark .bubble-card .spot-images button { background: #2a2a2a; }
+html.dark .bubble-card .spot-label b { color: #aaa; }
+html[data-motion="low"] .bubble-card .spot-images img { transition: none; }
+/* 横屏高度不够叠放三张小图，改排成一行。 */
+@media (max-height: 500px) and (min-width: 550px) {
+  .bubble-card .spot-images { height: 84px; grid-template: minmax(0, 1fr) / 2.35fr; grid-auto-columns: 1fr; grid-auto-flow: column; }
+  .bubble-card .spot-images > :first-child { grid-row: auto; }
+  .bubble-card .spot-label { padding: 6px 8px; }
+}
 </style>

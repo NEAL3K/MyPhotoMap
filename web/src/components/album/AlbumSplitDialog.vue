@@ -60,7 +60,7 @@ import { ui } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AlbumFields from './AlbumFields.vue'
 import DialogShell from './DialogShell.vue'
-import { fetchAlbums, fetchMembership, formatRange, newestFirst, splitAlbum, type AlbumSummary } from '../../utils/albumsApi'
+import { fetchAlbums, fetchMembership, formatRange, newestFirst, splitAlbum, type AlbumSummary, type SplitResult } from '../../utils/albumsApi'
 
 const MAX_NAME = 100
 const SUFFIX = ' · ' + ui('拆分')
@@ -74,7 +74,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   (e: 'close'): void
-  (e: 'done', target: { id: number; name: string; isNew: boolean }, action: 'move' | 'copy', count: number): void
+  (e: 'done', source: number, action: 'move' | 'copy', result: SplitResult): void
 }>()
 
 const choice = ref<'new' | number>('new')
@@ -183,10 +183,11 @@ async function submit() {
   error.value = ''
   const existing = targetAlbum.value
   try {
-    const r = await splitAlbum(props.album.id, props.ids, props.action, existing
+    const source = props.album.id
+    const r = await splitAlbum(source, props.ids, props.action, existing
       ? { kind: 'existing', album: existing }
       : { kind: 'new', name: name.value.trim(), description: description.value.trim() || null })
-    emit('done', { id: r.album.id, name: r.album.name, isNew: r.created }, props.action, r.changed)
+    emit('done', source, props.action, r)
   } catch (e: any) {
     error.value = ui('操作失败：{0}。内容未改动，可重试。', e?.message || ui('未知错误'))
     busy.value = false

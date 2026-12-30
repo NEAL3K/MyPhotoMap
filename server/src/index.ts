@@ -11,6 +11,7 @@ import { recomputeSequenceGroups } from './services/sequenceGroups'
 import { assignPlaceGroups, resolvePhotos } from './services/places'
 import { migrateCacheNaming } from './services/cacheMigration'
 import { photosRouter } from './routes/photos'
+import { scenesRouter } from './routes/scenes'
 import { imagesRouter } from './routes/images'
 import { scanRouter } from './routes/scan'
 import { localImagesRouter } from './routes/local-images'
@@ -31,6 +32,14 @@ import { heicRouter } from './routes/heic'
 import { tasksRouter } from './routes/tasks'
 import { trashRouter } from './routes/trash'
 import { compareRouter } from './routes/compare'
+import { peopleRouter } from './routes/people'
+import { ocrRouter } from './routes/ocr'
+import { aiRouter } from './routes/ai'
+import { findPhotosRouter } from './routes/findPhotos'
+import { resumeAi, suspendAi, watchAi } from './services/ai'
+import { resumeFaceTask } from './services/faceTask'
+import { registerPeopleAi } from './services/peopleAi'
+import { upgradeHistory } from './services/people'
 import { purgeDeletedPhotos } from './services/deletedPhotos'
 import { initWebSocketServer, broadcastEvent } from './services/websocket'
 import { onTaskChange } from './services/tasks'
@@ -56,6 +65,8 @@ try {
     })()
   }
   migrateCacheNaming()
+  upgradeHistory()
+  registerPeopleAi()
 } catch (e) {
   if (!(e instanceof UpgradeBlockedError)) throw e
   upgradeBlocked = e.message
@@ -79,6 +90,7 @@ let shuttingDown = false
 async function gracefulShutdown(reason: string): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true
+  suspendAi()
   console.log(`[shutdown] 正在停止服务（${reason}）...`)
   const forceTimer = setTimeout(() => {
     removeRuntimeFile()
@@ -107,6 +119,7 @@ if (upgradeBlocked) app.use(upgradeBlockedHandler(upgradeBlocked, { version: APP
 
 // API routes
 app.use('/api/photos', photosRouter)
+app.use('/api/scenes', scenesRouter)
 app.use('/api/scan', scanRouter)
 app.use('/api/reset', resetRouter)
 app.use('/api/config', configRouter)
@@ -125,11 +138,16 @@ app.use('/api/heic', heicRouter)
 app.use('/api/tasks', tasksRouter)
 app.use('/api/trash', trashRouter)
 app.use('/api/compare', compareRouter)
+app.use('/api/people', peopleRouter)
+app.use('/api/ai', aiRouter)
+app.use('/api/ai/find', findPhotosRouter)
+app.use('/api/ocr', ocrRouter)
 
 // API 的请求体解析错误（如 JSON 格式不对）也按 { error } 返回
-app.use('/api', (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+app.use('/api', (err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (res.headersSent) return next(err)
   const status = Number(err?.status) >= 400 && Number(err?.status) < 600 ? Number(err.status) : 500
+  if (req.path.startsWith('/ai/') || req.path.startsWith('/ocr/')) return res.status(status).json({ error: '识别请求格式无效' })
   res.status(status).json({ error: status === 500 ? '服务器内部错误' : '请求格式不正确：' + (err?.message ?? '') })
 })
 
@@ -163,7 +181,7 @@ onTaskChange((task) => {
   // 扫描、查询地名结束后数据有变化：相册（按条件收纳的照片数、地名）也跟着刷新
   if (task.status === 'done' || task.status === 'cancelled') {
     const r = (task.result ?? {}) as Record<string, number>
-    const changed = task.kind === 'scan' ? (r.added ?? 0) + (r.updated ?? 0) + (r.moved ?? 0) + (r.cleaned ?? 0) > 0 : task.kind === 'geocode' && (r.done ?? 0) > 0
+    const changed = task.kind === 'scan' ? (r.added ?? 0) + (r.updated ?? 0) + (r.moved ?? 0) + (r.removed ?? 0) > 0 : task.kind === 'geocode' && (r.done ?? 0) > 0
     if (changed) broadcastEvent({ type: 'albums-changed' })
   }
 })
@@ -196,6 +214,7 @@ function purgeExpired(): void {
   }
 }
 if (!upgradeBlocked) {
+  watchAi()
   purgeExpired()
   setInterval(purgeExpired, 86_400_000).unref()
 }
@@ -209,7 +228,9 @@ httpServer.listen(APP.PORT, '127.0.0.1', () => {
   console.log(`WebSocket server ready on ws://localhost:${port}/ws/events`)
   if (staticWebMounted) console.log(`Static web mounted from ${PATHS.WEB_DIST_DIR}`)
   writeRuntimeFile(port)
+  if (!upgradeBlocked) resumeAi(true)
   if (!upgradeBlocked) void catchUpCaptureTimes().catch((e) => console.error('[upgrade] 补读拍摄时间失败：', e))
+  if (!upgradeBlocked) void resumeFaceTask().catch((e) => console.error('[Faces] 接着分析人物失败：', e))
 })
 
 // 控制程序以管道方式拉起后端时：父进程异常退出会关闭 stdin，后端随之优雅退出不留孤儿进程
