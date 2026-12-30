@@ -278,6 +278,18 @@ const onMap = computed(() => route.path === '/map')
   bottom: 44px;
 }
 
+/* 齿轮和菜单用中性灰，不影响从菜单打开的窗口 */
+.gear-wrap,
+.menu {
+  --ui-bg: var(--gray-panel);
+  --ui-bg-accented: var(--gray-hover);
+  --ui-border-accented: var(--gray-line);
+  --ui-text-highlighted: var(--gray-text);
+  --ui-text-toned: var(--gray-text);
+  --ui-text-muted: var(--gray-muted);
+  --ui-text-dimmed: var(--gray-muted);
+}
+
 .gear-wrap {
   position: relative;
   width: 38px;

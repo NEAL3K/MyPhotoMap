@@ -331,6 +331,8 @@ import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
 import { transientReadError } from '../utils/photoSync'
 import { galleryReturn, galleryViewerOrder, resultPhotoId, type GalleryScope } from '../utils/galleryViewer'
 import PageTopBar from '../components/PageTopBar.vue'
+// 全局样式。两个页面都用 <style src> 引它时，插件会误给其中一份加上组件作用域，压过画廊的灰底
+import '../components/gallery/galleryTheme.css'
 import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
 import GalleryFilterBar from '../components/gallery/GalleryFilterBar.vue'
 import SceneDialog from '../components/scenes/SceneDialog.vue'
@@ -1393,7 +1395,6 @@ onMounted(() => {
 </script>
 
 <style scoped src="../components/gallery/galleryPills.css"></style>
-<style src="../components/gallery/galleryTheme.css"></style>
 <style scoped src="../components/gallery/galleryVeil.css"></style>
 <style scoped src="../components/gallery/galleryBackground.css"></style>
 <style scoped>

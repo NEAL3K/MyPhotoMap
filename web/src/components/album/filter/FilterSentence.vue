@@ -87,7 +87,7 @@
           v-if="openDim && openDim !== 'edited'"
           ref="popoverEl"
           class="fp-panel"
-          :class="{ 'fp-focal': openDim === 'focal' }"
+          :class="{ 'fp-focal': openDim === 'focal', 'fp-bar': variant === 'bar' }"
           @focusin="focalDialog && focalKeys.remember($event)"
           :style="popoverStyle"
           role="dialog"
@@ -667,6 +667,23 @@ html.dark .fp-panel {
   --p-line: rgba(236, 232, 223, 0.18);
 
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.62);
+}
+
+/* 从画廊筛选栏展开的，跟随画廊的中性灰 */
+.fp-panel.fp-bar {
+  --p-bg: var(--gray-panel);
+  --p-text: var(--gray-text);
+  --p-muted: var(--gray-muted);
+  --p-line: var(--gray-line);
+
+  background: var(--gray-panel);
+}
+
+html.dark .fp-panel.fp-bar {
+  --p-bg: var(--gray-panel);
+  --p-text: var(--gray-text);
+  --p-muted: var(--gray-muted);
+  --p-line: var(--gray-line);
 }
 
 .fp-err {

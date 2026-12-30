@@ -399,7 +399,8 @@ defineExpose({ focusSearch, handleGlobalEsc, closePopovers: () => { closeSugg();
   padding: 10px 12px 10px 14px;
   border: 1px solid var(--g-border);
   border-radius: 14px;
-  background: var(--g-surface);
+  /* 不透明：滚下去浮在照片上时底色不变 */
+  background: var(--g-panel-solid);
   display: flex;
   gap: 10px;
   align-items: flex-start;
@@ -534,11 +535,11 @@ html.dark .gf-btn.primary:hover {
 
 /* 搜索建议浮层（Teleport 到 body） */
 .gf-sg {
-  --sg-p-bg: #fffdf8;
-  --sg-p-text: #3a3225;
-  --sg-p-muted: #8a7d66;
-  --sg-p-line: rgba(120, 95, 40, 0.16);
-  --sg-p-hover: rgba(120, 95, 40, 0.09);
+  --sg-p-bg: var(--gray-panel);
+  --sg-p-text: var(--gray-text);
+  --sg-p-muted: var(--gray-muted);
+  --sg-p-line: var(--gray-line);
+  --sg-p-hover: var(--gray-hover);
 
   position: fixed;
   z-index: 85;
@@ -555,12 +556,6 @@ html.dark .gf-btn.primary:hover {
 }
 
 html.dark .gf-sg {
-  --sg-p-bg: #151829;
-  --sg-p-text: #e6e9f5;
-  --sg-p-muted: #8d97b8;
-  --sg-p-line: rgba(150, 170, 255, 0.16);
-  --sg-p-hover: rgba(235, 230, 216, 0.1);
-
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56);
 }
 
