@@ -608,6 +608,40 @@ html.dark .lbt-bar {
   flex-shrink: 0;
 }
 
+/* 窗口窄时英文表头换行、下载放到名称下面，十列不用横向滚动 */
+@media (max-width: 1699px) {
+  .lbt-table th,
+  .lbt-table td {
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+
+  .lbt-pill button {
+    padding: 0 9px;
+  }
+
+  .lbt-table th {
+    vertical-align: bottom;
+    white-space: normal;
+    word-break: keep-all;
+  }
+
+  .lbt-table .col-num + .col-ai {
+    padding-left: 16px;
+  }
+
+  .lbt-lib-name {
+    white-space: nowrap;
+  }
+
+  th.col-ai small,
+  th.col-ai :deep(.link) {
+    display: block;
+    margin: 2px 0 0 auto;
+    white-space: nowrap;
+  }
+}
+
 html[data-motion='low'] .lib-box,
 html[data-motion='low'] .lbt-pill button {
   transition: none;

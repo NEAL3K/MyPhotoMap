@@ -13,7 +13,7 @@
     <template v-if="node === 'ai'">
       <div v-for="x in items" :key="x.f.task" class="line">
         <button type="button" class="name open" @click="emit('select', x.f.task)">{{ ui(taskNames[x.f.task]) }}</button>
-        <em>{{ x.none ? x.none.text : all ? scopeText(x) : x.view?.short }}<AiTick v-if="!all && x.view?.done" /></em>
+        <em :class="{ missing: x.none && x.none.progress === null }">{{ x.none ? x.none.short : all ? scopeText(x) : x.view?.short }}<AiTick v-if="!all && x.view?.done" /></em>
         <ModelGet v-if="x.none" :feature="x.f" @error="$event && showResult($event, true)" />
         <AiSwitch v-else :on="x.on === x.rows.length" :some="x.on > 0" :label="ui(taskNames[x.f.task])" @change="turn(x, $event)" />
       </div>
@@ -279,7 +279,23 @@ footer .lib-danger-link {
   }
 
   .line {
+    gap: 8px;
     min-height: 36px;
+  }
+
+  .line .name {
+    flex: 1 0 auto;
+  }
+
+  em {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 旁边的「下载」已经说明了，留出位置给名称 */
+  em.missing {
+    display: none;
   }
 }
 

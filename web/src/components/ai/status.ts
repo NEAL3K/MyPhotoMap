@@ -40,7 +40,7 @@ export function modelView(f: AiFeature): AiView | null {
   const file = chosenOption(f)
   const pct = downloadPercent(file)
   const text = pct !== null ? ui('正在下载模型 {0}%', pct) : downloadProblem(file) || ui('还没有下载模型')
-  return { tone: 'warn', text, short: text, done: false, progress: pct === null ? null : pct / 100 }
+  return { tone: 'warn', text, short: pct === null ? text : `${pct}%`, done: false, progress: pct === null ? null : pct / 100 }
 }
 
 /** 一个图库的一项 */
@@ -63,6 +63,7 @@ export function libraryView(f: AiFeature, l: AiLibraryStatus): AiView {
   if (l.state === 'queued') return make(ui('排队等待识别'), ui('排队中'))
   if (l.state === 'away') return make(ui('图库离线，已识别 {0} 张', part), ui('离线'))
   if (l.state === 'waiting' && f.error && f.error.code !== 'offline') return make(displayError(f.error.message), part)
+  if (l.state === 'waiting' && f.provider === 'mt' && !f.ready) return make(ui('没有连接 {0}', 'MT Photos AI'), part)
   return make(ui('已识别 {0} 张', part), part)
 }
 

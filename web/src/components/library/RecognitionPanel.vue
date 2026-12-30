@@ -158,6 +158,24 @@ h3 {
   transition: width 0.3s linear;
 }
 
+/* 窗口窄时说明占满一行，下载放到说明下面，不和名称挤在一起 */
+@media (max-width: 1699px) {
+  .desc {
+    grid-column: 2 / 5;
+  }
+
+  .act,
+  .menu {
+    grid-row: 1;
+  }
+
+  .cell > .act:not(.large) {
+    grid-area: 3 / 2 / 4 / 5;
+    justify-self: start;
+    margin-top: 6px;
+  }
+}
+
 /* 从别处点过来时闪一下 */
 .panel.found {
   animation: found 2.4s ease-out;
