@@ -12,10 +12,10 @@ test('损坏的焦段链接不在条件行展示张数', async () => {
   const total = page.match(/const rowTotal = computed\(\(\) => (.*)\)/)?.[1]
   const template = row.match(/<span v-if="total !== undefined"[\s\S]*?<\/span>/)?.[0]
   assert.ok(total && template && /:total="rowTotal"/.test(page))
-  const rowTotal = new Function('linkError', 'reviewing', 'resultsReady', 'results', `return ${total}`)
+  const rowTotal = new Function('linkError', 'reviewing', 'counted', 'resultsReady', 'results', `return ${total}`)
   const render = async (linkError: string) => renderToString(createSSRApp({
     template,
-    setup: () => ({ total: rowTotal({ value: linkError }, { value: null }, { value: true }, { value: [1, 2] }), isEnglish: false }),
+    setup: () => ({ total: rowTotal({ value: linkError }, { value: null }, { value: false }, { value: true }, { value: [1, 2] }), isEnglish: false }),
   }))
   assert.match(await render(''), /共 2 张/)
   assert.equal((await render('无效')).replace(/<!--.*?-->/g, '').trim(), '')
