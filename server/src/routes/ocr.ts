@@ -5,6 +5,7 @@ import { aiLibrary, assertAiAvailable, switching } from '../services/ai'
 import { AiError } from '../services/ai/client'
 import { loadJob, photo, scopesOf } from '../services/ai/store'
 import { getRow } from '../services/albums'
+import { galleryText } from '../services/ocr/gallery'
 import { correctText, findText, keyword, linesOf, readText, requirePhoto } from '../services/ocr/lines'
 import { broadcastEvent } from '../services/websocket'
 import { ApiError } from '../utils/apiError'
@@ -78,6 +79,12 @@ function checkLibrary(id: unknown) {
 ocrRouter.post('/albums', handle(({ databaseId }) => {
   checkLibrary(databaseId)
   return selectedAlbums(loadJob('ocr'))
+}))
+
+// 与单册查询分开，画廊不接受调用方指定授权范围。
+ocrRouter.post('/gallery', handle(body => {
+  checkLibrary(body.databaseId)
+  return galleryText(body)
 }))
 
 // 相册成员、覆盖率与可查版本都沿用核心。只返回匹配的编号，结果沿用相册的排布和大图。
