@@ -32,6 +32,7 @@ import { tasksRouter } from './routes/tasks'
 import { trashRouter } from './routes/trash'
 import { peopleRouter } from './routes/people'
 import { aiRouter } from './routes/ai'
+import { findPhotosRouter } from './routes/findPhotos'
 import { resumeAi, suspendAi, watchAi } from './services/ai'
 import { resumeFaceTask } from './services/faceTask'
 import { upgradeHistory } from './services/people'
@@ -132,6 +133,7 @@ app.use('/api/tasks', tasksRouter)
 app.use('/api/trash', trashRouter)
 app.use('/api/people', peopleRouter)
 app.use('/api/ai', aiRouter)
+app.use('/api/ai/find', findPhotosRouter)
 
 // API 的请求体解析错误（如 JSON 格式不对）也按 { error } 返回
 app.use('/api', (err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
