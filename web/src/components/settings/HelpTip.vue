@@ -1,6 +1,7 @@
 <template>
   <button ref="btnRef" type="button" class="help-tip-btn" :aria-label="ui('说明')" :aria-describedby="visible ? id : undefined"
-    @mouseenter="onEnter" @mouseleave="hide" @focus="show" @blur="hide"
+    :aria-expanded="clickOnly ? visible : undefined"
+    @mouseenter="!clickOnly && onEnter()" @mouseleave="!clickOnly && hide()" @focus="!clickOnly && show()" @blur="hide"
     @pointerdown="shownBefore = visible" @click.prevent="toggle">?</button>
   <Teleport to="body" :disabled="inline">
     <div v-if="visible" :id="id" ref="tipRef" class="help-tip-bubble app-tooltip is-on" role="tooltip" :style="styles">
@@ -14,7 +15,7 @@ import { ui } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { computePosition, flip, shift, offset, autoUpdate } from '@floating-ui/dom'
 
-const props = defineProps<{ text: string | string[]; inline?: boolean }>()
+const props = defineProps<{ text: string | string[]; inline?: boolean; clickOnly?: boolean }>()
 const lines = computed(() => (Array.isArray(props.text) ? props.text : [props.text]))
 
 let uid = 0

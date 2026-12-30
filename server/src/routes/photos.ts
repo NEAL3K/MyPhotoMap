@@ -8,6 +8,7 @@ import { DAY_SQL, TAKEN_SQL, validateFilter } from '../services/photoFilter'
 import { generateScreenPreview, planScreenPreview, withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
 import { imageSource, isRawPath, loadRawImage, photoFiles, rawLabels, RAW_MIME } from '../services/raw'
 import { photoLabels } from '../services/filterDefs'
+import { timeMayBeFromName } from '../services/captureTime'
 import { acquireTileSource, releaseTileSource, renderTile, TileError, tileKey } from '../services/tiles'
 import { matchFileName, photoStats, queryPhotoIds, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
 import { yearBook } from '../services/yearBook'
@@ -34,7 +35,10 @@ function withEditedIds<T extends { id: string }>(rows: T[]): (T & { editedPhotoI
   const map = editedIdsByOriginal()
   return rows.map((r) => {
     const { mainStamp, rawStamp, ...photo } = r as any
-    return { ...withPreviewUrl(photo), ...photoLabels(photo), ...rawLabels(photo), pickVersion: pickVersion(r as any), editedPhotoIds: map.get(r.id) ?? [] }
+    return {
+      ...withPreviewUrl(photo), ...photoLabels(photo), ...rawLabels(photo),
+      timeMayBeFromName: timeMayBeFromName(photo), pickVersion: pickVersion(r as any), editedPhotoIds: map.get(r.id) ?? [],
+    }
   }) as any
 }
 

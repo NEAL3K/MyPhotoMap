@@ -59,6 +59,10 @@ export interface Photo {
   dateTaken?: string // 照片里记录的钟点，不带时区
   tzOffset?: string | null // "+08:00"；不知道为空
   tzInferred?: number | null // 1 = 时区是推断的
+  timeFromFile?: number | null // 1 = 用的是文件修改时间
+  timePending?: number | null // 1 = 升级后还没从原图补读，时间未必准
+  timeMayBeFromName?: boolean // 没有时区，时间又和文件名里的相同：可能只是从文件名推的，服务端算好
+  bodySerial?: string | null // 机身序列号
   originalUrl?: string
   // 屏幕尺寸预览：像素很多的照片才有，查看器平时显示它；没有则直接用原图
   previewUrl?: string | null
@@ -455,7 +459,14 @@ export const usePhotosStore = defineStore('photos', {
       if (!res.ok) throw new Error('读取失败')
       return await res.json()
     },
-    // 查看器的保存和撤销带发起时的库标识。独立地点窗口不依赖画廊是否加载过照片。
+    // GPX 从整库快照生成确认清单。独立窗口也在核对时绑定原库，保存和撤销都不能改用新库。
+    bindPlaceWrite(signal = new AbortController().signal) {
+      if (!this.databaseId || this.writesInvalid || this.refreshing || signal.aborted) return AbortSignal.abort()
+      const bound = placeDatabases.get(signal)
+      if (bound && bound !== this.databaseId) return AbortSignal.abort()
+      placeDatabases.set(signal, this.databaseId)
+      return signal
+    },
     async requestPlaceWrite(url: string, init: RequestInit, signal?: AbortSignal) {
       if (!signal) return fetch(url, init)
       signal.throwIfAborted()

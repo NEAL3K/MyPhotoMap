@@ -123,8 +123,11 @@ export const fetchHandNames = (at: number | LatLng[]) =>
   request<HandName[]>(`/hand-names?${typeof at === 'number' ? `group=${at}` : `at=${at.map((p) => `${p.lat},${p.lng}`).join(';')}`}`)
 export const fetchFavorites = () => request<FavoritePlace[]>('/favorites')
 
+/** 按照片拍摄时间算出来的位置要带上它：照片已有地点或时间变了，服务端整批不写 */
+export type FillExpect = { id: string; dateTaken: string; tzOffset: string | null; tzInferred: number | null }
+
 /** previous 交给 restoreFill 就是撤销 */
-export const fillPlaces = (items: FillItem[], signal?: AbortSignal) => change<Changed & { previous: unknown[] }>('/fill', 'POST', { items }, signal)
+export const fillPlaces = (items: FillItem[], signal?: AbortSignal, expected?: FillExpect[]) => change<Changed & { previous: unknown[] }>('/fill', 'POST', { items, expected }, signal)
 export const restoreFill = (previous: unknown[], signal?: AbortSignal) => change('/fill/restore', 'POST', { previous }, signal)
 
 /** 撤销改名：previous 来自改地名接口 */
