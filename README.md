@@ -229,6 +229,7 @@ cd server && pnpm add -g link:.
 - [docs/shooting-info.md](docs/shooting-info.md) — 拍摄参数：EXIF / MakerNote 提取与展示规则
 - [docs/globe-intro.md](docs/globe-intro.md) / [docs/globe-layers.md](docs/globe-layers.md) — 足迹页入场动画、底图（含气泡预览、夜景灯光与光圈选片）与 3D 地形
 - [docs/settings.md](docs/settings.md) — 设置中心：通用（含确认弹窗）、外观、快捷键、图库配置、人物识别服务、API 密钥与额度
+- [docs/local-ai.md](docs/local-ai.md) — 本机照片搜索与识别：识别服务与模型、分析方式和范围、按画面找图、场景与物品、照片文字、人物换用本机服务
 - [docs/ai-model-benchmarks.md](docs/ai-model-benchmarks.md) — 本机 AI 模型实测记录：搜图、以图搜图、文字识别和人脸模型的准确率、速度与 CUDA / DirectML 对照
 - [docs/install.md](docs/install.md) — Windows 安装版：控制面板、增量更新、升级备份与发布流程
 - [packaging/README.md](packaging/README.md) — 打包脚本参数与控制面板启动参数

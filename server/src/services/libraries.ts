@@ -5,6 +5,7 @@ import { PATHS } from '../config'
 import { safeJoin } from './scan'
 import { heicPreviewFileName, miniThumbFileName } from '../utils/cacheNames'
 import { removeScreenPreview } from './screenPreview'
+import { changeAiRoot } from './ai/schema'
 import { dropPhotoFaces } from './people'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
@@ -132,6 +133,7 @@ export function removeLibrary(rootIn: string | null): RemoveLibraryResult | null
   if (rows.length === 0) return null
 
   const removedPhotos = db.transaction(() => {
+    changeAiRoot(db, root)
     db.prepare(`DELETE FROM trash WHERE photoId IN (SELECT id FROM photos WHERE ${where})`).run(...args)
     dropPhotoFaces(where, ...args)
     return db.prepare(`DELETE FROM photos WHERE ${where}`).run(...args).changes

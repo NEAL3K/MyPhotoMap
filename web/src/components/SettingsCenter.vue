@@ -53,6 +53,7 @@
         <button type="button" class="menu-item" role="menuitem" @click="pick('places')">{{ ui('地点') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('people')">{{ ui('人物') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('picks')">{{ ui('选片夹') }}</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('ai')">{{ ui('AI 分析') }}</button>
       </div>
     </Transition>
 
@@ -61,6 +62,7 @@
     <PlaceEditDialog v-model:show="placesOpen" />
     <PicksWindow v-if="picksWindow" :start-settings="picksWindow === 'settings'" @close="picksWindow = null" />
     <Teleport to="body">
+      <AiDialog v-if="aiSettingsTask" v-model:task="aiSettingsTask" @close="aiSettingsTask = null" />
       <Transition name="people-fade">
         <PeopleDialog v-if="peopleOpen" @close="peopleOpen = false" />
       </Transition>
@@ -87,12 +89,13 @@ import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
 import PicksWindow from './gallery/PicksWindow.vue'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
+import AiDialog from './ai/AiDialog.vue'
 import PeopleDialog from './people/PeopleDialog.vue'
 import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, picksWindow, settingsOpen } from '../composables/settingsControl'
+import { aiSettingsTask, openAiSettings, libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, picksWindow, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -114,7 +117,7 @@ const ringState = computed<'none' | 'progress' | 'wait' | 'check'>(() => {
   return showCheck.value ? 'check' : 'none'
 })
 const ringDash = computed(() => `${RING_C * (overall.value ?? 0)} ${RING_C}`)
-const menuLabel = computed(() => ui('设置、图库、地点、人物与选片夹'))
+const menuLabel = computed(() => ui('设置、图库、地点、人物、选片夹与 AI 分析'))
 const gearLabel = computed(() => {
   const n = activeTasks.value.length
   if (!n) return menuLabel.value
@@ -142,10 +145,11 @@ watch(menuOpen, (v) => {
   markFailedSeen()
 })
 
-function pick(which: 'settings' | 'library' | 'places' | 'people' | 'picks') {
+function pick(which: 'settings' | 'library' | 'places' | 'people' | 'picks' | 'ai') {
   menuOpen.value = false
   if (which === 'settings') openSettings()
   else if (which === 'places') placesOpen.value = true
+  else if (which === 'ai') openAiSettings()
   else if (which === 'people') openPeople()
   else if (which === 'picks') picksWindow.value = 'photos'
   else openLibrary()
@@ -170,10 +174,20 @@ function onDocKey(e: KeyboardEvent) {
   if (menuOpen.value && e.key === 'Escape') menuKeys.onKey(e)
 }
 
+// 其他功能可选接入。未安装此入口时，调用方仍能给出自己的提示。
+function onAiSettings(event: Event) {
+  const task = (event as CustomEvent).detail?.task
+  if (task !== 'clip' && task !== 'ocr' && task !== 'facial-recognition') return
+  event.preventDefault()
+  menuOpen.value = false
+  openAiSettings(task)
+}
+
 let offFinished: (() => void) | null = null
 onMounted(() => {
   document.addEventListener('pointerdown', onDocPointer)
   document.addEventListener('keydown', onDocKey)
+  window.addEventListener('mpm-open-ai-settings', onAiSettings)
   startTaskSync()
   // 扫描、地名或 thumbhash 任务结束（含取消）后，页面上已加载的照片重新读取，不需要刷新整个页面
   offFinished = onTaskFinished((t) => {
@@ -195,12 +209,14 @@ onBeforeUnmount(() => {
   menuKeys.close()
   document.removeEventListener('pointerdown', onDocPointer)
   document.removeEventListener('keydown', onDocKey)
+  window.removeEventListener('mpm-open-ai-settings', onAiSettings)
   offFinished?.()
 })
 
 // 保留旧书签；从菜单打开时不改地址，切换页面则关闭覆盖在上面的窗口。
 watch(() => route.path, () => {
   placesOpen.value = peopleOpen.value = false
+  aiSettingsTask.value = null
   const from = route.redirectedFrom
   picksWindow.value = from?.path === '/gallery/picks' ? (from.query.settings === '1' ? 'settings' : 'photos') : null
 }, { immediate: true })
