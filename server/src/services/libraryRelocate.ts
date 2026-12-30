@@ -1,10 +1,12 @@
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
-import { getDB } from '../db'
+import type Database from 'better-sqlite3'
+import { getOpenDB } from '../db'
 import { withAlbumFilterRewrites, rewriteAlbumFilter } from './albumMoves'
 import { normalizeKey } from '../utils/keys'
 import { folderCompareKey, normalizeFolderPath, resolveCanonicalPath, samePath, folderDisplayName } from '../utils/folderPath'
 import { isAncestorPath } from '../utils/scanRoot'
+import { changeAiRoot } from './ai/schema'
 import { resolveExistingLibraryRoot } from './libraryRoot'
 import { moveLibrarySettings } from './librarySettings'
 import { getPeopleFolders, setPeopleFolders } from './faceTask'
@@ -14,6 +16,7 @@ import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { moveTrashPaths } from './deletedPhotos'
 import { hasActiveTask } from './tasks'
+import { isResettingDatabase } from './reset'
 
 /**
  * 重新指定图库位置：文件夹搬了家（换盘符、换目录）后，把整个图库的根目录改到新位置。
@@ -70,27 +73,36 @@ function newKeyOf(oldRoot: string, newRoot: string, storageKey: string | null): 
 
 const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c)
 
-type Prepared = { oldRoot: string; newRoot: string; rows: { id: string; storageKey: string | null }[]; found: number }
+type Prepared = RelocateCheck & { db: Database.Database }
+
+// 重置后即使图库根路径相同，也不能把原库的核对结果用在新连接上。
+function requireRelocateDB(expected?: Database.Database) {
+  const db = getOpenDB()
+  if (!db || isResettingDatabase() || (expected && db !== expected)) {
+    throw new RelocateError('busy', '数据库已更换或正在重置，请重新选择图库')
+  }
+  return db
+}
 
 // 校验并核对：新位置是否可用、按相对路径在新位置能找到多少张（只查文件在不在，不读内容）
 async function prepare(oldRootIn: string, newRootIn: string): Promise<Prepared> {
   if (typeof oldRootIn !== 'string' || !oldRootIn || typeof newRootIn !== 'string' || !path.isAbsolute(newRootIn)) {
     throw new RelocateError('invalid', '路径格式错误')
   }
-  const db = getDB()
+  const db = requireRelocateDB()
   const oldRoot = resolveExistingLibraryRoot(oldRootIn)
   const newRoot = resolveCanonicalPath(newRootIn)
 
-  const rows = db.prepare('SELECT id, storageKey FROM photos WHERE scanRoot = ?').all(oldRoot) as Prepared['rows']
+  const rows = db.prepare('SELECT storageKey FROM photos WHERE scanRoot = ?').all(oldRoot) as { storageKey: string | null }[]
   if (rows.length === 0) throw new RelocateError('no-library', '图库不存在')
 
   if (samePath(oldRoot, newRoot)) {
     throw new RelocateError('same', '这就是现在的位置，请选别的文件夹')
   }
 
-  try {
-    if (!(await fsp.stat(newRoot)).isDirectory()) throw new Error('not a directory')
-  } catch {
+  const dir = await fsp.stat(newRoot).catch(() => null)
+  requireRelocateDB(db)
+  if (!dir?.isDirectory()) {
     throw new RelocateError('not-dir', '找不到新位置的文件夹')
   }
 
@@ -124,15 +136,17 @@ async function prepare(oldRootIn: string, newRootIn: string): Promise<Prepared> 
         }
       }),
     )
+    requireRelocateDB(db)
     found += hits.filter(Boolean).length
   }
-  return { oldRoot, newRoot, rows, found }
+  return { db, oldRoot, newRoot, total: rows.length, found }
 }
 
 /** 核对：不改任何数据，返回新位置里找到几张 / 共几张 */
 export async function checkRelocate(oldRoot: string, newRoot: string): Promise<RelocateCheck> {
-  const p = await prepare(oldRoot, newRoot)
-  return { oldRoot: p.oldRoot, newRoot: p.newRoot, total: p.rows.length, found: p.found }
+  const { db, ...check } = await prepare(oldRoot, newRoot)
+  requireRelocateDB(db)
+  return check
 }
 
 // ---- 相册筛选里的文件夹条件 ----
@@ -157,8 +171,7 @@ function remapFolderList(list: unknown, oldRoot: string, newRoot: string): { nex
 }
 
 // 相册和被忽略的建议里按文件夹路径写的条件（filter.folders）：旧根之内的路径换到新根，否则这类相册会变空
-function remapFilterFolders(oldRoot: string, newRoot: string) {
-  const db = getDB()
+function remapFilterFolders(db: Database.Database, oldRoot: string, newRoot: string) {
   for (const table of ['albums', 'dismissed_suggestions'] as const) {
     const rows = db.prepare(`SELECT id, filter FROM ${table} WHERE filter IS NOT NULL`).all() as { id: number; filter: string }[]
     const upd = db.prepare('UPDATE dismissed_suggestions SET filter = ? WHERE id = ?')
@@ -186,12 +199,12 @@ function remapFilterFolders(oldRoot: string, newRoot: string) {
 export async function applyRelocate(oldRootIn: string, newRootIn: string): Promise<RelocateResult> {
   if (hasActiveTask()) throw new RelocateError('busy', '有扫描等任务在进行，结束后才能重新指定位置')
   const p = await prepare(oldRootIn, newRootIn)
+  requireRelocateDB(p.db)
   if (p.found === 0) throw new RelocateError('empty', '这个文件夹里没有这个图库的照片')
   // 核对期间可能有任务开始了；下面的写入是同步的，中途不会有任务插进来
   if (hasActiveTask()) throw new RelocateError('busy', '有扫描等任务在进行，结束后才能重新指定位置')
 
-  const { oldRoot, newRoot } = p
-  const db = getDB()
+  const { db, oldRoot, newRoot } = p
 
   const relocated = withAlbumFilterRewrites(() => {
     const rows = db
@@ -225,8 +238,9 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
     // 整张已删除的照片没有 photos 行，也按原来的相对路径找回。
     moveTrashPaths((_id, file) => newKeyOf(oldRoot, newRoot, file))
     moveLibrarySettings(oldRoot, newRoot)
+    changeAiRoot(db, oldRoot, newRoot)
     moveScanErrors(oldRoot, newRoot)
-    remapFilterFolders(oldRoot, newRoot)
+    remapFilterFolders(db, oldRoot, newRoot)
     const people = remapFolderList(getPeopleFolders(), oldRoot, newRoot)
     if (people?.changed) setPeopleFolders(people.next)
     return rows.length
@@ -245,5 +259,5 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
   }
   invalidateLibraryStorage()
 
-  return { oldRoot, newRoot, total: p.rows.length, found: p.found, relocated }
+  return { oldRoot, newRoot, total: p.total, found: p.found, relocated }
 }

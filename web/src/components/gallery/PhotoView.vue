@@ -1331,6 +1331,37 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
         grid-column: 1 / -1;
         justify-self: start;
     }
+
+    /* 大图有多个文字操作时，计数和图标占第一行，第二行留给操作。
+       范围、文件切换和信息卡片沿用顶栏高度定位。地点窗口有自己的工具栏。 */
+    .viewer:has(.top-actions > :nth-child(4)) {
+        --v-top-h: calc(var(--v-top-gap) + 2 * var(--v-btn-size) + 6px);
+    }
+
+    .viewer .top-actions:has(> :nth-child(4)) {
+        left: var(--v-card-gap);
+        justify-content: flex-end;
+        padding-top: calc(var(--v-btn-size) + 6px);
+        gap: 6px;
+        white-space: nowrap;
+    }
+
+    .viewer .top-actions:has(> :nth-child(4)) .counter {
+        position: absolute;
+        inset: 0 auto auto 0;
+        line-height: var(--v-btn-size);
+    }
+
+    .viewer .top-actions:has(> :nth-child(4)) .icon-group {
+        position: absolute;
+        top: 0;
+        right: 0;
+    }
+
+    .viewer .top-actions:has(> :nth-child(4)) :deep(.pill-btn) {
+        min-width: var(--v-btn-size);
+        padding-inline: 8px;
+    }
 }
 
 @media (max-width: 640px) {

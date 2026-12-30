@@ -1,11 +1,15 @@
 import { computed, ref, watch } from 'vue'
+import { aiText } from '../locales/ai'
 import { libText } from '../locales/lib'
 import { trashText } from '../locales/trash'
 import { settingsText } from '../locales/settings'
 import { albumsText } from '../locales/albums'
 import { filterText } from '../locales/filter'
+import { sceneText } from '../locales/scenes'
 import { peopleText } from '../locales/people'
+import { ocrText } from '../locales/ocr'
 import { yearbookText } from '../locales/yearbook'
+import { findPhotosText } from '../locales/findPhotos'
 
 type UiLanguage = 'zh' | 'en'
 export type LanguageSetting = UiLanguage | 'system'
@@ -76,12 +80,16 @@ export const translations = {
   '作品胶片': 'Portfolio filmstrip',
   '向下滚动查看画廊': 'Scroll down to view the gallery',
   '加载照片中...': 'Loading photos...',
+  ...aiText,
   ...libText,
   ...trashText,
+  ...ocrText,
   ...yearbookText,
+  ...findPhotosText,
   ...settingsText,
   ...albumsText,
   ...filterText,
+  ...sceneText,
   ...peopleText,
   '主导航': 'Main navigation',
   '画廊': 'Gallery',
@@ -90,7 +98,7 @@ export const translations = {
   '世界足迹': 'Photo Map',
   '时光画廊': 'Gallery',
   '垃圾桶': 'Trash',
-  '设置、图库、地点与人物': 'Settings, libraries, places and people',
+  '设置、图库、地点、人物与 AI 分析': 'Settings, libraries, places, people and AI analysis',
   '设置与图库': 'Settings and libraries',
   '设置': 'Settings',
   '图库': 'Libraries',

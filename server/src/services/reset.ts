@@ -5,6 +5,7 @@ import { PATHS } from '../config'
 import { invalidateLibraryStorage, pauseLibraryStorage } from './libraryStorage'
 import { forgetVectors } from './people'
 import { cancelTask, findActiveTask } from './tasks'
+import { suspendAi } from './ai'
 
 export interface ResetResult {
   success: boolean
@@ -15,9 +16,19 @@ export interface ResetResult {
   error?: string
 }
 
+// 从等待统计结束到新库就绪都属于重置期。多个重置请求重叠时，等最后一个退出。
+let pendingResets = 0
+export function isResettingDatabase() {
+  return pendingResets > 0
+}
+
 export async function resetDatabase(): Promise<ResetResult> {
-  const resumeStorage = await pauseLibraryStorage()
+  pendingResets++
+  let resumeStorage: (() => void) | undefined
+  let releaseAi: (() => void) | undefined
   try {
+    resumeStorage = await pauseLibraryStorage()
+    releaseAi = suspendAi()
     const result: ResetResult = {
       success: true,
       dbFilesDeleted: 0,
@@ -171,6 +182,8 @@ export async function resetDatabase(): Promise<ResetResult> {
       error: error instanceof Error ? error.message : String(error)
     }
   } finally {
-    resumeStorage()
+    releaseAi?.()
+    resumeStorage?.()
+    pendingResets--
   }
 }
