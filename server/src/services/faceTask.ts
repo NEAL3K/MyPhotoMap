@@ -14,7 +14,7 @@ import { getDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { heicPreviewFileName } from '../utils/cacheNames'
 import { mapInOrder } from '../utils/concurrency'
-import { checkFaceService, detectFaces, FaceServiceError, getFaceService, type DetectedFace, type FaceService } from './faceClient'
+import { checkFaceService, detectFaces, FaceServiceError, getFaceService, hasFaceAddress, type DetectedFace, type FaceService } from './faceClient'
 import { fingerprint } from './ai/schema'
 import type { Clause, AiLibraryStatus } from './ai/contracts'
 import { eligible, enabledRoots, inRoots, isPaused, loadFeature, ROOT, rootOf, switches } from './ai/store'
@@ -44,13 +44,13 @@ const faceTaskId = 'facial-recognition'
 export const usingLocalFaces = () => getFaceModel().startsWith('ai:')
 /**
  * 人物识别用哪个服务。用户选过的按选的；没选过时，已经在用 MT Photos AI 的接着用它，
- * 不会因为装了 MyPhotoMap AI 就自动换掉
+ * 不会因为装了 MyPhotoMap AI 就自动换掉。重置数据库后从头来，用 MyPhotoMap AI
  */
 export function peopleProvider(): 'mt' | 'ai' {
   const chosen = getSetting(KEY_PROVIDER)
   if (chosen === 'mt' || chosen === 'ai') return chosen
   if (usingLocalFaces() || loadFeature(faceTaskId).model) return 'ai'
-  return getFaceModel() || getFaceService() ? 'mt' : 'ai'
+  return getFaceModel() || (hasFaceAddress() && getFaceService()) ? 'mt' : 'ai'
 }
 export const savePeopleProvider = (provider: 'mt' | 'ai') => setSetting(KEY_PROVIDER, provider)
 const isPeopleEnabled = () => peopleProvider() === 'mt' && !isPaused() && [...switches(faceTaskId).values()].some(Boolean)

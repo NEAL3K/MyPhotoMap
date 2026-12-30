@@ -60,6 +60,9 @@ export function getFaceService(): FaceService | null {
   return row ? { address: getFaceAddress(), key: row.key } : null
 }
 
+/** 这个数据库里有没有连接过 MT Photos AI。密钥在重置后还留着，不能说明还在用 */
+export const hasFaceAddress = () => !!getSetting(KEY_ADDRESS)
+
 export const getFaceAddress = (): string => getSetting(KEY_ADDRESS) ?? DEFAULT_FACE_SERVICE
 
 /** 密钥和其他服务的密钥放在一起，重置数据库时保留 */
