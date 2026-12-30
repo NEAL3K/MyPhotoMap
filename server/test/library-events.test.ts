@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createServer } from 'node:http'
-import { after, before, beforeEach, describe, it } from 'node:test'
+import { after, before, beforeEach, describe, it, type TestContext } from 'node:test'
 import express from 'express'
 import sharp from 'sharp'
 import WebSocket from 'ws'
@@ -13,7 +13,9 @@ const home = useTempHome()
 
 const { exiftool } = await import('exiftool-vendored')
 const { PATHS } = await import('../src/config')
-const { getDB, prepareDB } = await import('../src/db')
+const { closeDB, currentDatabaseId, getDB, prepareDB } = await import('../src/db')
+const { resetDatabase } = await import('../src/services/reset')
+const { createAlbum, getAlbum, listAlbumPhotos } = await import('../src/services/albums')
 const { initWebSocketServer } = await import('../src/services/websocket')
 const { librariesRouter } = await import('../src/routes/libraries')
 const { resetRouter } = await import('../src/routes/reset')
@@ -33,7 +35,7 @@ let ws: WebSocket
 let events: { type: string; rev?: string; photos?: unknown }[] = []
 
 const slash = (p: string) => p.replace(/\\/g, '/')
-const oldRoot = slash(path.join(home.dir, 'old'))
+const oldRoot = slash(path.join(home.dir, 'source', 'old'))
 const newRoot = slash(path.join(home.dir, 'new'))
 
 before(async () => {
@@ -141,6 +143,26 @@ describe('移除图库', () => {
 })
 
 describe('更改图库位置', () => {
+  // 只暂停指定的磁盘检查。请求若提前结束，直接报错，不靠延时猜测核对进度。
+  async function pauseRelocate(t: TestContext, file: string, check = false) {
+    fs.mkdirSync(newRoot, { recursive: true })
+    fs.writeFileSync(`${newRoot}/a.jpg`, 'x')
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const stat = fs.promises.stat
+    t.mock.method(fs.promises, 'stat', async (p: fs.PathLike, opts?: fs.StatOptions) => {
+      if (slash(String(p)) === file) {
+        entered.resolve()
+        await resume.promise
+      }
+      return stat(p, opts)
+    })
+    const response = call('POST', '/api/libraries/relocate' + (check ? '/check' : ''), { root: oldRoot, newRoot })
+    await Promise.race([entered.promise, response.then(status => assert.fail(`请求提前结束 ${status}`))])
+    t.after(() => resume.resolve())
+    return { response, resume: resume.resolve }
+  }
+
   it('成功后只通知一次；只核对位置不通知', async () => {
     fs.mkdirSync(newRoot, { recursive: true })
     for (const id of ['a', 'b', 'c']) fs.writeFileSync(`${newRoot}/${id}.jpg`, 'x')
@@ -153,6 +175,86 @@ describe('更改图库位置', () => {
   it('失败：不通知', async () => {
     assert.notEqual(await call('POST', '/api/libraries/relocate', { root: oldRoot, newRoot: `${newRoot}-none` }), 200)
     assert.deepEqual(sent(), NONE)
+  })
+
+  for (const [name, root] of [['父目录', slash(path.dirname(oldRoot))], ['相同根目录', oldRoot]]) {
+    it(`核对照片期间重置并重扫${name}，旧请求不改新库路径、相册条件和收录`, async (t) => {
+      const { scanOnce } = await import('../src/services/scan')
+      const { response, resume } = await pauseRelocate(t, `${newRoot}/a.jpg`)
+      assert.equal((await resetDatabase()).success, true)
+      fs.mkdirSync(oldRoot, { recursive: true })
+      const file = `${oldRoot}/fresh.jpg`
+      await sharp({ create: { width: 48, height: 32, channels: 3, background: '#096aa2' } }).jpeg().toFile(file)
+      assert.equal((await scanOnce(root)).added, 1)
+      const filter = { folders: [oldRoot] }
+      const album = createAlbum({ name: '新相册', filter })
+      const paths = () => getDB().prepare('SELECT id, scanRoot, storageKey, originalUrl, rawKey FROM photos').all()
+      const before = paths()
+      const members = listAlbumPhotos(album.id)
+      assert.equal(members.total, 1)
+      assert.deepEqual(before, [{
+        id: members.photos[0].id, scanRoot: root, storageKey: file,
+        originalUrl: `/local-image/${encodeURIComponent(file)}`, rawKey: null,
+      }])
+      resume()
+      assert.equal(await response, 409)
+      assert.deepEqual(sent(), NONE)
+      assert.deepEqual(paths(), before)
+      assert.deepEqual(getAlbum(album.id).filter, filter)
+      assert.deepEqual(listAlbumPhotos(album.id), members)
+    })
+  }
+
+  for (const file of [newRoot, `${newRoot}/a.jpg`]) {
+    it(`只读核对${file === newRoot ? '目录' : '照片'}时重置，拒绝返回旧结果`, async (t) => {
+      const { response, resume } = await pauseRelocate(t, file, true)
+      assert.equal((await resetDatabase()).success, true)
+      resume()
+      assert.equal(await response, 409)
+      assert.deepEqual(sent(), NONE)
+    })
+  }
+
+  it('重置刚开始、原连接尚未关闭时，不再开始核对文件', async (t) => {
+    const { checkRelocate, applyRelocate } = await import('../src/services/libraryRelocate')
+    const stat = t.mock.method(fs.promises, 'stat')
+    const db = getDB()
+    const resetting = resetDatabase()
+    assert.ok(db.open)
+    const check = assert.rejects(checkRelocate(oldRoot, newRoot), { code: 'busy' })
+    const apply = assert.rejects(applyRelocate(oldRoot, newRoot), { code: 'busy' })
+    const [result] = await Promise.all([resetting, check, apply])
+    assert.equal(result.success, true)
+    assert.equal(stat.mock.calls.some(c => c.arguments[0] === newRoot), false)
+  })
+
+  it('连接关闭时拒绝核对和更改，不重新打开数据库', async () => {
+    const { flushLibraryStorage } = await import('../src/services/libraryStorage')
+    await flushLibraryStorage()
+    closeDB()
+    try {
+      for (const url of ['/api/libraries/relocate/check', '/api/libraries/relocate']) {
+        assert.equal(await call('POST', url, { root: oldRoot, newRoot }), 409)
+        assert.equal(currentDatabaseId(), undefined)
+        assert.deepEqual(sent(), NONE)
+      }
+    } finally {
+      prepareDB()
+    }
+  })
+
+  it('核对照片后发现扫描正在运行，仍拒绝更改且不通知', async (t) => {
+    const { enqueueTask } = await import('../src/services/tasks')
+    const { response, resume } = await pauseRelocate(t, `${newRoot}/a.jpg`)
+    const scan = Promise.withResolvers<void>()
+    enqueueTask({ kind: 'scan', target: oldRoot, run: () => scan.promise })
+    try {
+      resume()
+      assert.equal(await response, 409)
+      assert.deepEqual(sent(), NONE)
+    } finally {
+      scan.resolve()
+    }
   })
 })
 
