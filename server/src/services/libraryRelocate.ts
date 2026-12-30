@@ -5,6 +5,7 @@ import { withAlbumFilterRewrites, rewriteAlbumFilter } from './albumMoves'
 import { normalizeKey } from '../utils/keys'
 import { folderCompareKey, normalizeFolderPath, resolveCanonicalPath, samePath, folderDisplayName } from '../utils/folderPath'
 import { isAncestorPath } from '../utils/scanRoot'
+import { changeAiRoot } from './ai/schema'
 import { resolveExistingLibraryRoot } from './libraryRoot'
 import { moveLibrarySettings } from './librarySettings'
 import { getPeopleFolders, setPeopleFolders } from './faceTask'
@@ -225,6 +226,7 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
     // 整张已删除的照片没有 photos 行，也按原来的相对路径找回。
     moveTrashPaths((_id, file) => newKeyOf(oldRoot, newRoot, file))
     moveLibrarySettings(oldRoot, newRoot)
+    changeAiRoot(db, oldRoot, newRoot)
     moveScanErrors(oldRoot, newRoot)
     remapFilterFolders(oldRoot, newRoot)
     const people = remapFolderList(getPeopleFolders(), oldRoot, newRoot)

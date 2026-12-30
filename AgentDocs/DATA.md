@@ -20,6 +20,9 @@
 
 | 表 | 存什么 | 本页哪一节 |
 |---|---|---|
+| `scene_prompts` / `scene_rules` / `scene_scores` / `scene_exclusions` | 场景描述向量、规则版本、各候选得分和人工排除。由 `services/scenes/schema.ts` 的 `prepareScenes` 随主库建立 | 2、4 |
+| `ocr_corrections` | 照片文字的人工订正。按照片、画面版本和行标记（原文与转正后四角的摘要）记录替换文字，不另存自动原文 | 2.1、4.2 |
+| `ai_jobs` / `ai_scopes` / `ai_results` | 识别方式和任务状态、用户选定的范围、按模型分开的派生结果。由 `services/ai/schema.ts` 的 `prepareAi` 随主库建立 | 2、3、4 |
 | `photos` | 每张照片一行：文件信息、EXIF、缓存记录、派生判定、手动成片标记和手动地点 | 全部 |
 | `albums` | 相册：名称、说明、封面、筛选条件（JSON）、顺序、来源预设 | 2、3、4.2 |
 | `album_photos` | 相册里的手动加入 / 移出 | 2、4.2 |
@@ -34,14 +37,14 @@
 | `deleted_photos` | 由软件删除的整张照片保留 30 天的手动数据：`portfolioPick`、`placeOverride`、当时的 `placeGroupId` 与它的整组手动地名 `groupName`、手动地点各列（`placeNameMode`、`gpsArea`、`manualLat`、`manualLng`、`manualName`、`manualCity`、`manualCountry`，与 `photos` 同名同义，列定义只在 `db.ts` 的 `RETAINED_PLACE_COLUMNS`）、`deletedAt` | 1、2、4.2 |
 | `deleted_files` | 由软件放进回收站的文件：`path` 主键、`photoId`、`fileSize`、`lastModified`、`deletedAt`；还原时凭它认出原来的照片 | 1、3.2 |
 | `people` | 人物，自动聚好的每一组也是一行：`name`（NULL = 没起名）、`hidden`（不在总览里显示）、`mergedInto` / `mergedAt`（合并只记这里，不改脸的归属）、`rootId`（合并后实际显示的人，由 `mergedInto` 推导）。没起名、没有脸也没有记录的行会自动清掉 | 4.2 |
-| `face_marks` | 主人整理过的脸：`photoId`、`personId`（NULL = 移出后没归到别人）、脸框（转正后画面的比例，NULL = 只记到照片）、整理时原图的 `fingerprint`、`lost`（原图变了、对不上位置），自带特征和头像。移动、拆分、合并、改名、隐藏时，涉及的人物当时所有的脸都会记进来，之后自动分组不再改动 | 2.1、4.2 |
+| `face_marks` | 主人整理过的脸：`photoId`、`personId`（NULL = 移出后没归到别人）、脸框（转正后画面的比例，NULL = 只记到照片）、整理时原图的 `fingerprint`、`lost`（画面变化或重检后无法唯一对位，保留原绑定供复核），自带特征和头像。移动、拆分、合并、改名、隐藏时，涉及的人物当时所有的脸都会记进来，之后自动分组不再改动 | 2.1、4.2 |
 | `face_exclusions` | 「不是这个人」：`markId` + `personId`，随 `face_marks` 级联删除。移走、拆出、移出时自动记下，自动分组据此不把两个人并回去 | 4.2 |
 | `people_ops` | 人物操作历史，一直留着：`detail` 是当时的名字、头像和张数（JSON），操作时就写定，之后改名、合并不会改它。撤销、重做也各是一条（`kind` 为 `undo`、`redo`），不改也不删原来那条。早期记录启动时按当时的数据倒推补上，推不出的留空 | 4.2 |
 | `people_op_links` | 一条撤销、重做或撤销合并（`actId`）针对的是哪几条操作（`opId`）。一条操作现在有没有被撤销，看最后一次针对它的是 `undo` 还是 `redo`。旧记录里定不下来的不写 | 4.2 |
 | `people_op_faces`、`people_op_crops` | 一条操作动了哪些脸，和历史里用的头像。头像另存一份，同一张照片的同一张脸只存一次，撤销、重新识别以后仍能看 | 4.2 |
 | `people_steps` | 撤销和重做用的数据：最近 30 步有效操作的 `before`（操作前的样子）；撤销过的另有 `after`（撤销前的样子）和 `undoneBy`（撤销它的那条 `people_ops`），有新的操作后删掉 | 4.2 |
 | `people_undone_marks` | 撤销时删掉的 `face_marks` 行，重做时放回；有新的操作后清空 | 4.2 |
-| `face_scans` / `faces` | 哪些照片用哪个模型分析过；找到的脸、特征、头像，`faces.personId` 是自动归入的人物（可重算；有 `markId` 时以 `face_marks` 为准）。按 `model` 隔离，不同模型的特征不互相比较 | 2.1、4.1 |
+| `face_scans` / `faces` | 哪些照片用哪个模型分析过；找到的脸、特征、头像，`faces.personId` 是自动归入的人物（可重算；有 `markId` 时以 `face_marks` 为准）。按 `model` 隔离，MT 为检测器/识别模型，MyPhotoMap AI 为 `ai:` 加完整 `modelKey`，两者不比较特征。`pending:` 前缀标记暂存结果，MT 单张失败也记在这里，重试成功后移除，`face_scans.needsGrouping` 是成功切换后待分组的照片，重启后继续 | 2.1、4.1 |
 | `settings` | 键值设置 | 3、4.2 |
 | `api-usage.sqlite3`（另一个文件） | `api_usage` 用量、`api_keys` 密钥；重置数据库不会清它 | 4.2 |
 
@@ -82,15 +85,19 @@
 
 | 位置 | 用途 | 外键 | 删除照片后 | 重新扫描回来 |
 |---|---|---|---|---|
+| `scene_scores.photoId` | 每类的平均分与各条描述得分 | 无 | 对应搜图向量替换或清除时由 `scene_replace` / `scene_clear` 同步删除，垃圾桶内不显示 | 按需重算，不从 RAW 转移 |
+| `scene_exclusions.photoId` | 人工排除的标签，按照片和类别保留 | 无 | 软件删除满保留期随 `purgeDeletedPhotos` 清理。移除图库不删 | 同 id 重新生效，`mergeRawRecord` 将 RAW 和 JPG 的排除取并集 |
+| `ai_results.photoId` | 按用途和模型保存向量、原文与文字框、模块完成标志或失败码 | 无 | `ai_drop_photo` 同事务删除，放进垃圾桶只排除命中 | 重新计算。合并 RAW 与 JPEG 不转移派生结果，人工数据由对应模块维护 |
 | `album_photos.photoId` | 相册里的手动加入（1）/ 移出（-1） | 无 | 记录留着；成员查询都 `JOIN`/`EXISTS` 到 `photos`，所以不计入张数 | id 相同则立即继续生效；id 不同则成孤儿。自动清理只有两处：`albums.ts` 的 `resetPhotos` 按 id 清；`deletedPhotos.ts` 的 `purgeDeletedPhotos` 清掉由软件删除满 30 天、仍不在库里的照片的记录 |
 | `album_moves.photoId` | 移动和移出记录（撤销用） | 无（`fromAlbumId` 有） | 同上 | 记录接上，但撤销不复活：删行时 `move_photo_DELETE` 已把明细标为 `photo`。`purgeDeletedPhotos` 先清明细再清它 |
 | `album_move_items.photoId` | 逐张撤销校验 | 无（`batchId` 有） | 明细留着，标 `photo` | 不复活。id 和 `movePhotoVersion` 列（`albumMoveSchema.ts`）变了也标 `photo` |
 | `albums.coverPhotoId` | 手动设定的封面 | 无；写入时 `checkCover` 校验照片存在 | 留着；读取时只有它仍是成员才用，否则退回自动封面（最早拍的成片，没有成片时取最早拍的成员），不报错 | id 相同则自动恢复；由软件删除满 30 天时 `purgeDeletedPhotos` 置 NULL |
 | `trash.photoId` | 软件垃圾桶里的照片 | 无 | `removePhotoRecord`、`removeLibrary` 同时删；`mergeRawRecord` 删 RAW 那行的 | 不恢复，还原的照片不在垃圾桶里 |
 | `deleted_photos.photoId`、`deleted_files.photoId` | 由软件删除的照片保留的手动数据和文件特征 | 无 | 软件删除时写入（`keepDeletedPhoto`、`keepDeletedFile`）；其他删除不写 | 认回原 id 后由 `finishRestores` 删；到期由 `purgeDeletedPhotos` 删 |
+| `ocr_corrections.photoId` | 文字订正 | 无 | 移除图库文件夹或撤销相册的文字搜索授权都保留订正。通过软件删除照片后，满 30 天仍不在库里才由 `purgeDeletedPhotos` 清掉订正。合并 RAW 与 JPEG 时 `mergeRawRecord` 迁到 JPEG，同一画面同一行有冲突时 JPEG 优先 | 换路径重扫后，若照片 id 改变，旧订正不会自动关联。id 相同时，画面版本和行标记都匹配才生效，未匹配的订正可查阅、不参与搜索 |
 | `face_marks.photoId` | 主人整理过的脸 | 无 | 记录留着，人物窗口和张数都 `JOIN photos`，所以不计入；由软件删除的满 30 天随 `purgeDeletedPhotos` 清掉 | id 相同则继续生效；id 不同则成孤儿。RAW 和 JPG 两行合并时由 `mergePhotoMarks` 改到保留的那行（保留的那行已有记录时用它自己的） |
 | `people_op_crops.photoId`、`people_undone_marks.photoId`，`people_steps` 的 `before`、`after`、`photos` 里的照片 id | 操作历史的头像、撤销和重做用的数据 | 无 | 记录留着，展开时不列不在图库里的照片。由软件删除的满 30 天，头像和待重做的脸随 `purgeDeletedPhotos` 清掉，文字和数量留着。RAW 与 JPG 合成一条时由 `mergePhotoMarks` 改成留下的 id | 同上 |
-| `faces.photoId`、`face_scans.photoId` | 分析结果 | 无 | 移除图库、扫描清理、删除照片都经 `dropPhotoFaces` 删掉 | 派生，开着人物识别且在识别范围内时重新分析 |
+| `faces.photoId`、`face_scans.photoId` | 分析结果 | 无 | 移除图库、扫描清理、删除照片都经 `dropPhotoFaces` 删掉。`face_version` 按 `ai/schema.ts` 的画面版本让两种服务的旧结果和暂存同时失效。主动清除仅影响指定来源，MT 使用所选文件夹，MyPhotoMap AI 使用本次选定的相册或图库 | 派生，开着人物识别且在识别范围内时重新分析 |
 | `albums.filter.placeGroupScopes`、`dismissed_suggestions.filter.placeGroupScopes` | 某个地点组只收哪些照片（数组）或排除哪些照片（`{ exclude: [...] }`），由纠偏并组写入，见 2.3 | 无 | 留着。名单里不在库的照片不命中，一个组的范围全部落空时分面把它列为已失效的值 | id 相同且仍在这个组里则继续生效，回来后进了别的组则不命中 |
 | `settings` 中以 `placeFillUndo:v1:` 开头的记录 | 保存填地点时改动的相册、已忽略建议的旧范围及匹配依据，范围可能引用照片 id | 无 | 不随照片删除逐条改写。撤销缺照时失败，记录到期后在下次保存时清理 | 同库重启仍校验整批旧值和手动版本，不给重扫回来的照片补做撤销 |
 | `photos.originalPhotoId` | 成片配对到的原片 | 无 | 派生，下次 `recomputeEditDetection` 整体重写 | 重算 |
@@ -145,6 +152,7 @@
 
 | 位置 | 存的是什么 | 路径变了要怎么办 |
 |---|---|---|
+| `ai_scopes.scope` | 图库根（含未归属的 null）或相册编号 | 图库根沿用 `resolveRootOpt`，整库搬家或移除同事务调用 `changeAiRoot`。删除相册经 `ai_drop_album` 移出范围 |
 | `photos.storageKey` | 文件绝对路径 | 换成新路径 |
 | `photos.rawKey` | 同名 RAW 的绝对路径，没有为 NULL | 和 `storageKey` 一起换成新路径（`applyRelocate`、`detectAndApplyMoves` 都已处理） |
 | `photos.scanRoot` | 图库根；所有「按图库」的 SQL 都是 `scanRoot = ?` 精确等值 | 换成新根 |
@@ -210,6 +218,8 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 
 | 数据 | 存在哪 | 由什么算出 | 重算入口 |
 |---|---|---|---|
+| 场景分类 | `scene_prompts`、`scene_rules`、`scene_scores` | 文字缓存按模型、实际设备、查询前缀和原文分开。`ai_results.device` 记录图像的实际执行器，`scene_rules.device` 记录文字的实际执行器，混用时按描述顺序用逗号分隔。得分按规则版本隔离。规则变化后旧分不参与筛选 | `services/scenes/index.ts` 的 `classifyScenes` 只补指定照片缺失或已失效的类别 |
+| 本机识别结果 | `ai_results` | 按照片 id、用途、模型身份与画面版本。大小、修改时间、类型、尺寸、方向或缩略图版本变化时由 `ai_version` 失效。向量、文字和人物的 `device` 记录该次推理的设备，缺失为 NULL，不参与模型身份 | `services/ai` 的预先建立与单张按需识别 |
 | 拍摄时间：`dateTaken`（照片里记录的钟点，不带时区）、`tzOffset`、`tzInferred` | `photos` | 原图的日期标签 → 文件名 → 文件修改时间；时区只有来自日期标签的才有：取照片里的记录，没有则按 GPS 等推断（`tzInferred = 1`） | 扫描；`services/captureTime.ts`。比较先后用 `days.ts` 的 `takenMs`（SQL 里 `taken_ms`），不直接排钟点。`timePending = 1` 表示升级时还没从原图补读，启动和扫描时接着补（`services/captureTimeUpgrade.ts`） |
 | 成片判定：`isEdited`、`editReasons`、`originalPhotoId` | `photos` | 照片行里的线索列、路径（`storageKey`、`scanRoot`、`title`）、设置 `editedFolders`；**不读文件** | `editDetection.ts` 的 `recomputeEditDetection()`；`pnpm recompute-edit-detection`。自动触发：扫描结束、`removeLibrary`、`applyRelocate`、改成片文件夹。线索列本身要读文件重取：`pnpm backfill-edit-signals` |
 | 最终成片结果：`isFinal` | `photos` 的虚拟计算列（不占存储） | `portfolioPick`，为 NULL 时取 `isEdited`；定义只在 `db.ts` 的 `FINAL_EXPR` | 不用重算，读取时现算。改表达式要在迁移里删列重建 |
@@ -223,7 +233,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 缩略图、迷你缩略图、占位图、HEIC 转换图、高像素预览 | 文件 + 对应列 | 原图 | 各补齐任务（`*Backfill.ts`，`fill` 补缺 / `rebuild` 重做；是否允许按图库设置，见 `cacheRules.ts`）；图库对话框「空间与维护」的「补齐 / 全部重新生成」；`pnpm backfill-previews` |
 | EXIF、尺寸、拍摄参数 | `photos.exif`、`width` 等 | 原图；扫描只在文件大小或修改时间变了才重读 | `pnpm backfill-shooting-info`、`backfill-focus-point`、`backfill-sony-makernote`、`update-aspect-ratio` |
 | 缓存占用统计 | 内存快照 | 四个缓存目录第一层普通文件与 `photos` 引用关系（`scanStorage()`，HEIC 转换图仅认领 `mimeType = 'image/heic'`） | `libraryStorage.ts` 的 `invalidateLibraryStorage()`、`scheduleLibraryStorageRefresh()`（5 秒节流合并 + 800ms 防抖，供 `screenPreview.ts` 的 `doEnsure()` 在按需生成预览后调用）；`getOnDemandPreviewDisplayBytes()` 优先按快照汇总按需图库占用（快照为 null 回退查库），淘汰逻辑仍查库；清理残留缓存见 `cleanOrphanCache()` |
-| 找到的脸、特征、自动分组：`faces`、`face_scans` | 同名表 | 高像素预览（没有时用 HEIC 转换图或原图现缩）+ 本机识别服务 | `faceTask.ts` 的 `startFaceTask()`（只分析新增和原图已变的）、`analyseAgain()`（全部重来）；只重新分组用 `people.ts` 的 `regroupAll()`，不连识别服务。都不改 `people`、`face_marks` 的归属和 `face_exclusions`，只更新 `face_marks` 对上的位置和 `lost` |
+| 找到的脸、特征、自动分组：`faces`、`face_scans` | 同名表 | 高像素预览（没有时用 HEIC 转换图或原图现缩）+ 本机识别服务 | MT 用 `faceTask.ts` 的 `startFaceTask()`、`analyseAgain()`，MyPhotoMap AI 由 `peopleAi.ts` 注册任务。`faceResults.ts` 的 `publishFaces` 在同一模型下只替换成功项并接回人工整理，切换来源需整批成功，`groupPublished` 完成分组；只重新分组用 `people.ts` 的 `regroupAll()`，不连识别服务。都不改 `people`、`face_marks` 的归属和 `face_exclusions`，只更新 `face_marks` 对上的位置和 `lost` |
 | 相册成员、实际封面、散页、相纸预览、建议草稿、图库列表的统计 | **不落库**，每次查询实时算 | — | — |
 
 **判断「是不是成片」一律读 `isFinal`**（SQL、接口返回、前端、命令行相同）。`isEdited` 只表示自动识别结果，仅识别过程、原片配对、修图信息、连拍挑重复文件使用；`server/test/final-rule.test.ts` 限定了能读 `isEdited` / `portfolioPick` 的文件和次数。`PRAGMA table_info` 不列出计算列，判断它是否存在要用 `table_xinfo`。
@@ -236,6 +246,10 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 
 | 数据 | 位置 | 谁会让它丢 |
 |---|---|---|
+| 排除的场景与物品 | `scene_exclusions` | 取消排除、软件删除照片满保留期、重置主库。切换模型、更改分类规则、清除搜图结果不删 |
+| 识别方式、范围、当前和待切换的模型 | `ai_jobs`、`ai_scopes` | 更改设置、清除指定范围、删除对应相册或图库、重置主库 |
+| 任务是否限定范围 | `ai_jobs.scopeLimited`，独立于当前剩余的范围条数 | 删除最后一项不解除限制。旧库默认受限。首次按需可不限范围，曾限定范围后须明确传 `unrestricted: true` 并选择空范围按需才能解除 |
+| 本机识别服务的手填地址和密钥 | 用量库 `api_keys` 的 `local-ai` 记录，v1 地址和密钥始终配对。显式选择原版 Immich ML 时 `key` 为空字符串，`secret` 存协议、回环地址、离线确认与模型选择的 JSON，读取时重新校验。环境变量和当前用户的自动凭据不写入数据库 | 切换到自动连接或重新保存，重置主库不清 |
 | 相册本身：名称、说明、手动封面、筛选条件、顺序、来源预设 | `albums` | 删相册；重置数据库 |
 | 相册里的手动加入 / 移出 | `album_photos` | 删相册（外键级联）；重置数据库。**删照片不会删它**，这是有意的（见第 2 节）；照片 id 变了会成孤儿 |
 | 移动和移出记录 | `album_moves`、`album_move_batches`、`album_move_items` | 删来源相册（`deleteAlbum` 删 `album_moves`，批次和明细级联）；撤销后用掉的行删除，批次的最后一条删掉时由 `move_row_DELETE` 顺带删批次；照片保留期满由 `purgeDeletedPhotos` 清；重置数据库 |
@@ -248,8 +262,9 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 被忽略的建议 | `dismissed_suggestions` | 在界面里取消忽略；重置数据库 |
 | 成片文件夹、常驻地、相册墙背景参数、扫描线程数、HEIC 同时解码张数、高像素预览缓存上限、垃圾桶默认删哪类文件 | `settings`：`editedFolders`、`residenceCities`、`albumBackdropTuning`、`scanThreadCount`、`heicDecodeCount`、`previewCacheLimitBytes`、`trashFiles`（`both` / `jpg` / `raw` / `none`，没有或无效时按 `both`） | 重置数据库 |
 | 软件垃圾桶里的照片 | `trash` | 恢复、删除完成；照片行被删（扫描清理、移除图库）；重置数据库 |
+| 照片文字的手动订正 | `ocr_corrections` | 恢复该行原文、删除保留期届满或重置主库。清除自动结果、换模型和关闭识别不删 |
 | 人物的名字、合并、隐藏，移动、拆分和移出过的脸 | `people`、`face_marks`、`face_exclusions`、`people_ops`、`people_op_links`、`people_op_faces`、`people_op_crops`、`people_steps`、`people_undone_marks` | 设置里「清除人物」；重置数据库。「重新识别」「清除识别结果」、换模型、移除图库都不会删。没整理过的自动人物不算在内，可以重算 |
-| 人物识别的开关、范围和识别服务地址 | `settings`：`peopleEnabled`、`peopleFolders`、`faceServiceAddress` | 重置数据库（识别服务的密钥在 `api_keys`，不受影响） |
+| 人物识别的开关、范围和识别服务地址 | `settings`：`peopleEnabled`、`peopleFolders`、`faceServiceAddress`（MT），`faceModel`（当前可查结果）、`previousMtFaceModel`（切回 MT 的模型）、`mtFaceRebuild`（中断的 MT 重算目标）。本机 AI 计划沿用 `ai_jobs`、`ai_scopes` | 重置数据库（识别服务的密钥在 `api_keys`，不受影响） |
 | 由软件删除的照片保留的手动数据 | `deleted_photos`、`deleted_files`，以及仍留在 `album_photos`、`album_moves`、`albums.coverPhotoId` 里的记录 | 到期：`deletedAt` 早于等于 `KEEP_DAYS`（30）天前，由 `purgeDeletedPhotos` 清，照片已在库里的不清；每个 `deleted_files` 行按自己的 `deletedAt` 到期。启动时一次（升级受阻时不跑）、之后每 24 小时、每次扫描处理前各调一次。重置数据库 |
 | 关掉了哪些确认框（「以后不再显示」） | `settings`：`skippedConfirms`（JSON 字符串数组，元素是 `web/src/composables/confirmSkip.ts` 的 `IDS` 里登记的标识；读写只走 `server/src/services/confirmSkip.ts`，一次只追加一个或整体清空，坏值按空数组） | 设置 → 通用 → 确认弹窗 →「全部恢复」；重置数据库 |
 | 图库级设置（预览方式、已关闭的项、上次扫描时间） | `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | 移除图库；重置数据库 |
