@@ -1,6 +1,6 @@
 <template>
   <div class="trash-page gallery-theme">
-    <PageTopBar :title="ui('垃圾桶')" :map-theme="mapTheme" lang="zh" :show-lang="false" variant="page" />
+    <SideNav />
 
     <div class="sky-band-stars" aria-hidden="true"></div>
     <main>
@@ -74,7 +74,7 @@ import { displayError } from '../locales/errors'
 /** 垃圾桶审核页：单张、选中、全部共用当前的文件选择和确认清单 */
 import { computed, watch, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import PageTopBar from '../components/PageTopBar.vue'
+import SideNav from '../components/nav/SideNav.vue'
 import '../components/gallery/galleryTheme.css'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
@@ -84,7 +84,6 @@ import SelectionMark from '../components/gallery/SelectionMark.vue'
 import SelectionBar from '../components/gallery/SelectionBar.vue'
 import { useToolbarAway } from '../components/gallery/useToolbarAway'
 import { selectCard, isAllSelected, toggleAllSelected } from '../utils/gallerySelection'
-import { useColorMode } from '../composables/colorMode'
 import { showResult, useNotice } from '../composables/useNotice'
 import { isSkipped, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
 import { isActive, trackConfirmedTasks, useTasks } from '../composables/tasks'
@@ -95,8 +94,6 @@ import { deletion, filesText, toggleFile, type TrashFiles } from '../utils/trash
 const router = useRouter()
 const photos = usePhotosStore()
 const trash = useTrashStore()
-const { value: colorMode } = useColorMode()
-const mapTheme = computed<'day' | 'night'>(() => (colorMode.value === 'dark' ? 'night' : 'day'))
 const { notice, notify, clear } = useNotice()
 
 const viewerId = ref<string | null>(null)
@@ -263,6 +260,7 @@ onUnmounted(() => {
 <style scoped>
 .trash-page {
   min-height: 100vh;
+  padding-left: var(--nav-w);
   overflow-x: clip;
   --t-danger: #b4472c;
   --t-danger-text: #fff8f5;

@@ -76,8 +76,8 @@ function onClick() {
     cursor: pointer;
     user-select: none;
     border-radius: 10px;
-    /* 时间轴、热力图跳转的落点：让开顶栏和固定行 */
-    scroll-margin-top: var(--pin-scroll-margin, 88px);
+    /* 时间轴、热力图跳转的落点：让开固定行 */
+    scroll-margin-top: var(--pin-scroll-margin, 56px);
     transition: background-color 0.2s, color 0.4s;
 }
 
@@ -107,6 +107,7 @@ function onClick() {
 .label {
     font-family: var(--font-kaiti);
     font-weight: 600;
+    white-space: nowrap;
     color: var(--g-text, var(--ui-text));
     transition: color 0.4s;
 }

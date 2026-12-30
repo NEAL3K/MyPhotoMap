@@ -160,7 +160,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .nokey-space {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 1;
   display: flex;
@@ -186,7 +186,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   gap: 28px;
-  padding: 76px 24px 32px;
+  padding: 32px 24px;
   text-align: center;
 }
 

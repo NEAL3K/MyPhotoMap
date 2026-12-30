@@ -1,5 +1,5 @@
 <template>
-  <div ref="rootRef" class="settings" :class="{ 'on-map': onMap }">
+  <div ref="rootRef" class="settings">
     <div class="gear-wrap">
       <button class="gear" :class="{ 'is-open': menuOpen, busy: ringState !== 'none' }" type="button"
         :aria-label="gearLabel" v-tooltip.bottom="menuLabel" aria-haspopup="menu" :aria-expanded="menuOpen"
@@ -220,9 +220,6 @@ watch(() => route.path, () => {
   const from = route.redirectedFrom
   picksWindow.value = from?.path === '/gallery/picks' ? (from.query.settings === '1' ? 'settings' : 'photos') : null
 }, { immediate: true })
-
-// 地图页左下角被 Mapbox 标志占用，设置按钮需要上移
-const onMap = computed(() => route.path === '/map')
 </script>
 
 <style scoped>
@@ -277,15 +274,11 @@ const onMap = computed(() => route.path === '/map')
 
 .settings {
   position: fixed;
-  left: 16px;
+  /* 在左侧导航的底部居中 */
+  left: calc((var(--nav-w) - 38px) / 2);
   bottom: 16px;
   /* 高于页面内容（时间轴 100），低于模态框（1000） */
   z-index: 500;
-}
-
-/* 地图页：避开左下角 Mapbox 标志 */
-.settings.on-map {
-  bottom: 44px;
 }
 
 /* 齿轮和菜单用中性灰，不影响从菜单打开的窗口 */

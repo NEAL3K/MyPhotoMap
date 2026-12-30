@@ -152,12 +152,12 @@ test('成片进入时占大图并替换普通照片，查看器照片和顺序�
   assert.deepEqual(d.thumbs, [finals[0], ps[0]])
 })
 
-test('光圈卡片避开顶栏、窗口四边和光圈，可在矮窗中侧放或缩小', () => {
+test('光圈卡片避开地图四边和光圈，可在矮窗中侧放或缩小', () => {
   for (const [w, h] of [[1280, 760], [900, 460], [390, 700], [320, 360]]) {
-    for (const x of [0, w / 2, w]) for (const y of [76, (76 + h) / 2, h]) {
-      const box = ringCardPosition({ x, y }, w, h, 76)
+    for (const x of [0, w / 2, w]) for (const y of [0, h / 2, h]) {
+      const box = ringCardPosition({ x, y }, w, h)
       const right = box.x + box.width * box.scale, bottom = box.y + box.height * box.scale
-      assert.ok(box.x >= 0 && box.y >= 76 && right <= w && bottom <= h)
+      assert.ok(box.x >= 0 && box.y >= 0 && right <= w && bottom <= h)
       assert.ok(right <= x - RING_RADIUS || box.x >= x + RING_RADIUS ||
         bottom <= y - RING_RADIUS || box.y >= y + RING_RADIUS)
     }

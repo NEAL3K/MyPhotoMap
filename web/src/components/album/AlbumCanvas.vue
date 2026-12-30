@@ -241,8 +241,8 @@ const LABEL_H = 50 // 簇上方给文字留的高度
 const LABEL_MIN_W = 200 // 每团至少占这么宽，日期和地点不至于被截得只剩一两个字
 const LABEL_SPILL = 30 // 标签最多伸进右侧间距这么宽，再长（多个城市）就截断
 const MAX_COLS = 40 // 单日照片极多时别摊得太宽
-// 适应视图的留白：顶部给导航和相册抬头，底部给控件
-const HEAD_BOTTOM = 124 // 外层没给 --album-head-bottom 时的抬头下沿
+// 适应视图的留白：顶部给相册抬头，底部给控件
+const HEAD_BOTTOM = 56 // 外层没给 --album-head-bottom 时的抬头下沿
 const HEAD_GAP = 40 // 抬头下沿到照片簇顶的距离，簇上方的日期标签在这里
 const PAD_B = 80
 const PAD_X = 60
@@ -1213,7 +1213,7 @@ watch(
 /* ---- 界面层：不随相机缩放 ---- */
 .minimap {
   position: absolute;
-  top: calc(var(--album-head-bottom, 124px) + 16px); /* 抬头下沿下方 */
+  top: calc(var(--album-head-bottom, 56px) + 16px); /* 抬头下沿下方 */
   right: 24px;
   width: 170px;
   height: 110px;
@@ -1290,7 +1290,7 @@ watch(
 
 .hint {
   position: absolute;
-  left: 72px; /* 让开左下角的设置按钮 */
+  left: 24px;
   bottom: 24px;
   font-family: var(--font-mono);
   font-size: 11px;

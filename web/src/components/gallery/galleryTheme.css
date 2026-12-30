@@ -180,7 +180,7 @@ html[data-motion='low'] .gallery-theme .top-cover::before {
   display: none;
 }
 
-/* 页面背景的复制层：底色、暖光与页面同一套变量，星云和星点与页面层共用下面的规则。排在 .top-veil 之后、盖住它 */
+/* 页面背景的复制层：底色、暖光与页面同一套变量，星云和星点与页面层共用下面的规则。垫在固定行后面 */
 .gallery-theme .top-cover {
   position: fixed;
   inset: 0;

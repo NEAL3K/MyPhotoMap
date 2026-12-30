@@ -85,7 +85,8 @@ function onTab(e: KeyboardEvent) {
 watchPostEffect(cleanup => {
   const anchor = props.anchor, el = floatingRef.value
   if (!anchor || !el) return
-  const padding = { top: 76, bottom: 8, left: 8, right: 8 }
+  // 不出地图，也就不会盖住左侧导航
+  const bounds = { boundary: anchor.closest('.mapboxgl-map') ?? undefined, padding: 8 }
   let active = true
   // 气泡出现和悬停时会缩放，按中心和原本尺寸定位，浮框不跟着挪
   const reference = {
@@ -101,8 +102,8 @@ watchPostEffect(cleanup => {
       placement: 'top',
       middleware: [
         floatingOffset(12),
-        flip({ fallbackPlacements: ['bottom', 'right', 'left'], crossAxis: false, padding }),
-        shift({ padding, crossAxis: true }),
+        flip({ fallbackPlacements: ['bottom', 'right', 'left'], crossAxis: false, ...bounds }),
+        shift({ ...bounds, crossAxis: true }),
       ],
     })
     if (!active) return
