@@ -22,7 +22,7 @@ export function cleanupNote(kind: CleanKind, libs: Lib[]): string {
     if (all) return ui('HEIC 转换已关闭，清理后查看器无法显示这些 HEIC 照片。')
     return ui('查看器在重新转换或扫描前无法显示这些 HEIC 照片{0}。', mixed ? ui('；已关闭的图库需先开启') : '')
   }
-  const fallback = kind === 'mini-thumb' ? ui('相册内页全貌视图会改用常规缩略图') : ui('画廊和相册内页的占位图会改用平均色')
+  const fallback = kind === 'mini-thumb' ? ui('相册内页全貌视图会改用常规缩略图') : ui('画廊、相册内页和查看器背景会改用平均色')
   if (all) return ui('{0}。{1}已关闭，不会再生成。', fallback, kind === 'mini-thumb' ? ui('迷你缩略图') : ui('占位图'))
   return ui('{0}，可随时补齐{1}。', fallback, mixed ? ui('；已关闭的图库不再生成') : '')
 }

@@ -556,6 +556,10 @@ html.dark .pe-root {
   z-index: 4;
 }
 
+.pe-mid .viewer-bg-wrap {
+  display: none;
+}
+
 .pe-mid .pe-view .frame {
   box-shadow: none;
 }
