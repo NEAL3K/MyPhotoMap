@@ -37,12 +37,17 @@
         </button>
       </template>
     </div>
+    <Teleport v-if="asking" to="body">
+      <ConfirmDialog :title="ui('把 {0} 张照片移出「{1}」？', asking.ids.length, asking.album.name)" :message="ui('其中 {0} 张不在当前结果中。', asking.outside)"
+        :confirm-label="ui('移出')" :busy="busy" @cancel="asking = null" @confirm="takeOut(asking.album, asking.ids)" />
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ui } from '../../composables/uiText'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import ConfirmDialog from './ConfirmDialog.vue'
 import {
   addToAlbum, albumPhotoGuard, createAlbum, fetchAlbums, fetchMembership, removeFromAlbum,
   type AlbumMembership, type AlbumSummary,
@@ -54,7 +59,7 @@ import { useAppEvents } from '../../composables/appEvents'
 /**
  * 相册选择器（弹出层）：画廊的批量加入 / 移出和查看器里的单张加入 / 移出共用。
  *   add    列出全部相册，点击把目标照片中尚不在该相册里的全部手动加入；已全部在内的相册置灰
- *   remove 只列出至少含一张目标照片的相册，点击把其中属于它的目标照片手动移出
+ *   remove 只列出至少含一张目标照片的相册，点击把其中属于它的目标照片手动移出；含画廊当前结果以外的照片时先确认
  *   toggle 每本相册一个勾选框，点击立即加入 / 移出（用于单张照片）
  * 成员状态来自服务端（成员 = 手动加入 ∪ 筛选条件归入 − 手动移出），相册被别处改动时自动刷新。
  */
@@ -65,6 +70,8 @@ const props = withDefaults(defineProps<{
   /** 弹出方向：向上（贴着底部操作条）或向下（贴着顶部按钮） */
   placement?: 'up' | 'down'
   align?: 'left' | 'right'
+  /** 不在画廊当前结果中的照片。要移出的照片里有它们时先确认 */
+  outsideIds?: ReadonlySet<string>
 }>(), { placement: 'down', align: 'left' })
 
 const emit = defineEmits<{
@@ -135,27 +142,42 @@ function fail(e: unknown) {
   emit('notice', (e as Error).message || ui('操作失败'), true)
 }
 
-async function onRow(r: Row) {
-  if (busy.value) return
-  const members = membership.value.get(r.album.id) ?? new Set<string>()
-  const name = r.album.name
+const asking = shallowRef<{ album: AlbumSummary; ids: string[]; outside: number } | null>(null)
+
+async function run(action: () => Promise<void>) {
   busy.value = true
   try {
-    if (props.mode === 'remove' || (props.mode === 'toggle' && r.state === 'all')) {
-      const ids = props.photoIds.filter((id) => members.has(id))
-      const n = await removeFromAlbum(r.album.id, ids)
-      finish(ui('已移出「{0}」· {1} 张', name, n))
-    } else {
-      const ids = props.photoIds.filter((id) => !members.has(id))
-      const n = await addToAlbum(r.album.id, ids)
-      finish(ui('已加入「{0}」· {1} 张', name, n))
-    }
+    await action()
     await reload()
   } catch (e) {
     fail(e)
   } finally {
     busy.value = false
+    asking.value = null
   }
+}
+
+function takeOut(album: AlbumSummary, ids: string[]) {
+  void run(async () => {
+    const n = await removeFromAlbum(album.id, ids)
+    finish(ui('已移出「{0}」· {1} 张', album.name, n))
+  })
+}
+
+function onRow(r: Row) {
+  if (busy.value) return
+  const members = membership.value.get(r.album.id) ?? new Set<string>()
+  if (props.mode === 'remove' || (props.mode === 'toggle' && r.state === 'all')) {
+    const ids = props.photoIds.filter((id) => members.has(id))
+    const outside = ids.filter((id) => props.outsideIds?.has(id)).length
+    if (outside) asking.value = { album: r.album, ids, outside }
+    else takeOut(r.album, ids)
+    return
+  }
+  void run(async () => {
+    const n = await addToAlbum(r.album.id, props.photoIds.filter((id) => !members.has(id)))
+    finish(ui('已加入「{0}」· {1} 张', r.album.name, n))
+  })
 }
 
 // ---- 新建相册 ----
@@ -216,6 +238,7 @@ async function doCreate() {
 // ---- 关闭：Esc 与点击外部 ----
 // Esc 在捕获阶段处理并拦下：先收起新建输入，再关闭选择器；不会传给查看器 / 画廊，它们不会同时响应 Esc
 function onKeydownCapture(e: KeyboardEvent) {
+  if (asking.value) return // 由确认框处理
   if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented) return
   e.stopPropagation()
   e.stopImmediatePropagation()
@@ -233,7 +256,7 @@ function onKeydownCapture(e: KeyboardEvent) {
 function onPointerDownCapture(e: PointerEvent) {
   const root = rootRef.value
   const target = e.target as Element | null
-  if (!root || !target) return
+  if (!root || !target || asking.value) return
   if (root.contains(target) || root.parentElement?.contains(target)) return
   emit('close')
   const swallow = (ev: MouseEvent) => {

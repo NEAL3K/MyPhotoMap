@@ -84,15 +84,34 @@
   --ui-border-inverted: #1f2937;
 
   /*
+    左侧导航（nav/SideNav.vue）的宽度，各页自己让出左边。
+    --bar-h 是画廊顶部栏（nav/TopBar.vue）的高度，其他页面没有顶部栏。窄窗口里工具和搜索框分两行。
+  */
+  --nav-w: 84px;
+  --bar-h: 62px;
+  /* 画廊照片区左边到导航、右边到窗口边缘的距离，右边放时间轴。顶部栏按同样的距离居中，搜索框就在照片区正中间 */
+  --inset: 8px;
+  --edge: 72px;
+
+  /*
     页面内容容器：相册墙的内容区和相册内页的抬头共用，左右边缘对齐。
-    --page-max 含左右留白；--page-inset 是容器内容左边到视口左边的距离（宽屏时居中，窄屏时等于留白）。
+    --page-max 含左右留白；--page-inset 是容器内容左边到导航右边的距离（宽屏时居中，窄屏时等于留白）。
     相册墙右侧常驻滚动条槽（scrollbar-gutter: stable），居中按去掉滚动条后的宽度算；
     不滚动的页面要对齐它，右边再多让出 --scrollbar-w。--scrollbar-w 由 AlbumPageShell 实测写入，覆盖式滚动条为 0。
   */
   --page-max: 1400px;
   --page-pad: 40px;
   --scrollbar-w: 0px;
-  --page-inset: max(var(--page-pad), calc((100vw - var(--scrollbar-w) - var(--page-max)) / 2 + var(--page-pad)));
+  --page-inset: max(var(--page-pad), calc((100vw - var(--nav-w) - var(--scrollbar-w) - var(--page-max)) / 2 + var(--page-pad)));
+}
+
+@media (max-width: 800px) {
+  :root {
+    --nav-w: 52px;
+    --bar-h: 96px;
+    --inset: 5px;
+    --edge: 38px;
+  }
 }
 
 @media (max-width: 720px) {
@@ -101,7 +120,7 @@
   }
 }
 
-/* 中性灰：画廊的底色、浮动按钮和筛选栏，以及各页共用的齿轮菜单 */
+/* 中性灰：画廊的底色、浮动按钮和筛选栏，以及各页共用的左侧导航和设置菜单 */
 :root {
   --gray-bg: #f4f4f4;
   --gray-panel: #fff;
@@ -109,6 +128,8 @@
   --gray-line: rgb(0 0 0 / 17%);
   --gray-text: #303030;
   --gray-muted: #666;
+  /* 日期面板、筛选弹窗的底色 */
+  --panel-bg: #fff;
 }
 
 .dark {
@@ -118,6 +139,15 @@
   --gray-line: rgb(255 255 255 / 18%);
   --gray-text: #ededed;
   --gray-muted: #b0b0b0;
+  --panel-bg: #262626;
+}
+
+/* 顶部栏、导航、条件和筛选里选中的文字：强调色掺一点正文色，小字看得清 */
+:root {
+  --gold: color-mix(in srgb, var(--sg-accent) 70%, var(--gray-text));
+  --gold-soft: color-mix(in srgb, var(--sg-accent) 22%, transparent);
+  /* 日期、月份和选中的导航项用描粗表示强调：霞鹜文楷自带的粗体笔画太细，和常规字几乎分不出来 */
+  --heavy: 0.036em;
 }
 
 /* 相册里弹出面板（建议抽屉、相册设置对话框）共用的色彩 */

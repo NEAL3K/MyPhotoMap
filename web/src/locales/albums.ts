@@ -128,6 +128,7 @@ export const albumsText = {
   '所选照片不在任何相册里': 'The selected photos are not in any albums',
   '还没有相册，点上面的「新建相册」': 'No albums yet. Choose “New album” above.',
   '操作失败': 'Action failed',
+  '把 {0} 张照片移出「{1}」？': 'Remove {0} {0:photo|photos} from “{1}”?',
   '已移出「{0}」· {1} 张': 'Removed {1} {1:photo|photos} from “{0}”',
   '已加入「{0}」· {1} 张': 'Added {1} {1:photo|photos} to “{0}”',
   '已新建「{0}」并加入 {1} 张': 'Created “{0}” and added {1} {1:photo|photos}',

@@ -149,18 +149,22 @@ export type PhotoLabels = {
   focalMm: number | null
   focalBand: FocalBandKey | null
   lightSlot: LightSlotKey | null
+  orientation: OrientationKey | null
   cameraName: string | null
   lensName: string | null
 }
 
 /** 照片接口随每张照片给出的分类和名称，界面只显示，不再从 EXIF 和拍摄时间自己推 */
-export function photoLabels(row: { exif?: string | null; dateTaken?: string | null }): PhotoLabels {
+export function photoLabels(row: {
+  exif?: string | null; dateTaken?: string | null; width?: number | null; height?: number | null; aspectRatio?: number | null
+}): PhotoLabels {
   const exif = parseExifObject(row.exif)
   const focalMm = exif ? parseFocalMmFromValue(exif.FocalLength) : null
   return {
     focalMm,
     focalBand: focalMm == null ? null : focalBandKeyOf(focalMm),
     lightSlot: lightSlotOf(row.dateTaken),
+    orientation: orientationOf(row.width, row.height, row.aspectRatio),
     cameraName: exif ? cameraDisplayName(exif.Make, exif.Model) : null,
     lensName: exif ? lensDisplayName(exif.LensMake, exif.LensModel) : null,
   }

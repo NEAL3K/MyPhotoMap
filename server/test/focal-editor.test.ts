@@ -5,16 +5,20 @@ import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { rememberFocalFocus, repeatedRemoval } from '../../web/src/components/album/filter/focalEditor'
 
-test('损坏的焦段链接不展示张数，但为右侧工具保留左侧摘要容器', async () => {
+test('损坏的焦段链接不在条件行展示张数', async () => {
   const page = readFileSync(new URL('../../web/src/pages/Gallery.vue', import.meta.url), 'utf8')
-  const template = page.match(/<div[^>]*class="summary">[\s\S]*?<\/div>/)?.[0]
-  assert.ok(template)
+  const row = readFileSync(new URL('../../web/src/components/gallery/GalleryConditions.vue', import.meta.url), 'utf8')
+  // 张数取自 rowTotal，没有值时整块不出现
+  const total = page.match(/const rowTotal = computed\(\(\) => (.*)\)/)?.[1]
+  const template = row.match(/<span v-if="total !== undefined"[\s\S]*?<\/span>/)?.[0]
+  assert.ok(total && template && /:total="rowTotal"/.test(page))
+  const rowTotal = new Function('linkError', 'reviewing', 'resultsReady', 'results', `return ${total}`)
   const render = async (linkError: string) => renderToString(createSSRApp({
     template,
-    setup: () => ({ linkError, isEnglish: false, hasActiveFilter: false, photos: [1, 2] }),
+    setup: () => ({ total: rowTotal({ value: linkError }, { value: null }, { value: true }, { value: [1, 2] }), isEnglish: false }),
   }))
   assert.match(await render(''), /共 2 张/)
-  assert.equal((await render('无效')).replace(/<!--.*?-->/g, '').trim(), '<div class="summary"></div>')
+  assert.equal((await render('无效')).replace(/<!--.*?-->/g, '').trim(), '')
 })
 
 test('快速移除不同位置的行可以连续生效，原位连点只移除一次，键盘不受限', () => {

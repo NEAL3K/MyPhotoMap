@@ -59,7 +59,7 @@
             <div ref="content" class="grid-scroll">
               <p v-if="multiple && !cards.length" class="empty">{{ ui('没有匹配的文件夹。') }}</p>
               <PhotoGroup v-if="ready && cards.length" :key="current.key" :content-width="contentWidth" :cards="cards"
-                :grid-columns="columns" :collapsed="false" @open="open">
+                :grid-columns="columns" @open="open">
                 <template v-if="!single" #location="{ pick }">
                   <button class="location" aria-haspopup="dialog" :aria-label="ui('查看存放位置') + ' ' + pick.label" @click="locationKey = pick.key">
                     <span v-tooltip.overflow="pick.label">{{ pick.label }}</span>

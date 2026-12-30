@@ -14,7 +14,6 @@ import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
 import { galleryReturn, galleryViewerOrder, resultPhotoId } from '../../web/src/utils/galleryViewer'
 import { transientReadError } from '../../web/src/utils/photoSync'
 import { queryPhotoIds } from '../../web/src/utils/suggestionsApi'
-import { reselect } from '../../web/src/utils/gallerySelection'
 
 function photo(id: string, dateTaken?: string, seqIndex?: number) {
   return {
@@ -76,13 +75,10 @@ describe('画廊大图的翻看范围', () => {
     assert.deepEqual(order(photos, false), desc)
   })
 
-  it('部分成员命中时按结果自身重新分组，临时展开不改变选中范围', () => {
+  it('部分成员命中时按结果自身重新分组', () => {
     const subset = photos.filter((p) => ['end', 'middle', 'single'].includes(p.id))
     assert.deepEqual(order(subset, true), ['single', 'middle', 'end'])
     assert.deepEqual(order(subset.slice(0, 1), false), ['end'])
-    const cards = new Map([['middle', ['middle', 'end']], ['single', ['single']]])
-    assert.deepEqual([...reselect(cards, ['end'])], ['middle'])
-    assert.deepEqual([...reselect(cards, ['cover'])], [])
   })
 })
 

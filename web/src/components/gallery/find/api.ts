@@ -14,7 +14,7 @@ const messages = {
   library: '查找失败，图库已更换', storage: '查找失败，无法读写分析结果', cancelled: '查找已停止',
   unavailable: '尚未设置搜图模型', reference: '参考照片尚未分析', expired: '当前查询已过期，请重新查找',
   size: '参考图不能超过 16 MB', failed: '查找失败，请重试', disabled: '搜图分析已关闭',
-  scope: '参考照片不在分析范围内。本次查找不保存分析结果。', paused: '搜图分析已暂停',
+  scope: '参考照片不在分析范围内', paused: '搜图分析已暂停',
 } as const
 export type Problem = keyof typeof messages
 export const problemText = (code: Problem) => ui(messages[code])

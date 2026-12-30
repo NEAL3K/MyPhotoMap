@@ -2,10 +2,12 @@
   <Transition name="sel-bar">
     <div v-if="selectMode" class="sel-bar" role="toolbar" :aria-label="ui('批量操作')">
       <!-- 张数与全选按钮的文字叠放一份隐藏的最长写法占位，数字或文字变化时操作条不左右移动 -->
-      <span class="sel-count sel-fixed">
-        <span class="sel-ghost" aria-hidden="true">{{ ui('已选 {0} 张', total) }}</span>
+      <span v-if="outside" class="sel-count" role="status">{{ ui('已选 {0} 张，其中 {1} 张不在结果中', count, outside) }}</span>
+      <span v-else class="sel-count sel-fixed">
+        <span class="sel-ghost" aria-hidden="true">{{ ui('已选 {0} 张', Math.max(total, count)) }}</span>
         <span>{{ ui('已选 {0} 张', count) }}</span>
       </span>
+      <button v-if="outside || reviewing" class="pill" :class="{ active: reviewing }" :aria-pressed="!!reviewing" @click="emit('review')">{{ ui('查看') }}</button>
       <button class="pill" :disabled="disabled || !total" @click="emit('all')">
         <span class="sel-fixed">
           <span class="sel-ghost" aria-hidden="true">{{ ui('取消全选') }}</span>
@@ -19,16 +21,22 @@
 </template>
 <script setup lang="ts">
 import { ui } from '../../composables/uiText'
-defineProps<{ selectMode: boolean; total: number; count: number; allSelected: boolean; disabled?: boolean }>()
-const emit = defineEmits<{ all: []; exit: [] }>()
+defineProps<{
+  selectMode: boolean; total: number; count: number; allSelected: boolean; disabled?: boolean
+  /** 已选的照片里有几张不在当前结果中 */
+  outside?: number
+  /** 正在只看已选的照片 */
+  reviewing?: boolean
+}>()
+const emit = defineEmits<{ all: []; exit: []; review: [] }>()
 </script>
 <style scoped src="./selectionWidth.css"></style>
 <style scoped>
-/* 选择模式底部的批量操作条：固定在视口底部居中，高于照片流与时间轴，低于查看器 */
+/* 选择模式底部的批量操作条：固定在视口底部，居中于导航右边的内容区，高于照片流与时间轴，低于查看器 */
 .sel-bar {
   position: fixed;
   /* 居中于“去掉滚动条的视口”：查看器锁定滚动期间滚动条消失，向左补回一半宽度（见 useScrollLock） */
-  left: calc(50% - var(--scroll-lock-w, 0px) / 2);
+  left: calc(50% + (var(--nav-w) - var(--scroll-lock-w, 0px)) / 2);
   bottom: 24px;
   z-index: 40;
   display: flex;
@@ -38,7 +46,7 @@ const emit = defineEmits<{ all: []; exit: [] }>()
   width: max-content;
   flex-wrap: wrap;
   justify-content: center;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100vw - var(--nav-w) - 32px);
   padding: 8px 14px;
   border: 1px solid var(--g-float-border);
   /* 单行时是胶囊形，窄窗口换行后不会变成椭圆 */

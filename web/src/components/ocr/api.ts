@@ -13,23 +13,8 @@ export type Search = {
   albums: { id: number; name: string }[]; ids: string[] | null; coverage: Coverage | null
   switching: boolean; active?: string
 }
-export type Plan = {
-  task: 'ocr'; mode: 'eager' | 'on-demand' | 'off'; scopes: { kind: 'album'; albumId: number }[]
-  model: { modelName: string } | null
-}
-export type Status = Plan & {
-  status: 'running' | 'queued' | 'paused' | 'failed' | 'idle'
-  coverage: Coverage; error: string | null
-}
 export const ocr = <T>(path: string, body: unknown, check?: () => void) =>
   mutate<T>(path === 'line' ? 'PUT' : 'POST', '/api/ocr/' + path, body, check)
-export const ai = <T>(path: string, body?: unknown, check?: () => void) =>
-  mutate<T>(path === 'status' ? 'GET' : path === 'plan' ? 'PUT' : 'POST', '/api/ai/' + path, body, check)
-export async function task() {
-  const status = (await ai<{ tasks: Status[] }>('status')).tasks.find(t => t.task === 'ocr')
-  if (!status) throw new Error(ui('无法读取文字识别设置'))
-  return status
-}
 
 export function manage() {
   const event = new CustomEvent('mpm-open-ai-settings', { cancelable: true, detail: { task: 'ocr' } })

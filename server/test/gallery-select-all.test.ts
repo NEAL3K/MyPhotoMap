@@ -1,9 +1,9 @@
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { useTempHome } from './helpers'
-import { isAllSelected, toggleAllSelected } from '../../web/src/utils/gallerySelection'
+import { isAllSelected, outsideResults, pickAll, pickCard, pickedCards, pickedInLibrary, toggleAllSelected } from '../../web/src/utils/gallerySelection'
 
-describe('画廊全选：按钮状态与点击结果', () => {
+describe('垃圾桶全选：按钮状态与点击结果', () => {
   const cards = new Map([['a', ['a']], ['b', ['b', 'b2', 'b3']]])
 
   it('没全选时选上全部卡片，已全选时清空', () => {
@@ -21,6 +21,42 @@ describe('画廊全选：按钮状态与点击结果', () => {
 
   it('没有任何卡片时不算全选', () => {
     assert.equal(isAllSelected(new Map(), new Set()), false)
+  })
+})
+
+describe('画廊勾选：换条件后保留', () => {
+  // 换条件前 b 组有三张命中，换条件后只剩 b2，另外多出 c 组
+  const before = new Map([['a', ['a']], ['b', ['b', 'b2', 'b3']]])
+  const after = new Map([['b2', ['b2']], ['c', ['c', 'c2']]])
+  const ids = (picked: ReadonlySet<string>) => [...picked].sort()
+
+  it('换条件不改变已选照片，写得出几张不在结果中，也不带上没勾过的照片', () => {
+    const picked = pickCard(pickCard(new Set(), before, ['a', 'b'], 'a', null, false), before, ['a', 'b'], 'b', 'a', false)
+    assert.deepEqual(ids(picked), ['a', 'b', 'b2', 'b3'])
+    assert.deepEqual([...pickedCards(after, picked).all], ['b2'])
+    assert.deepEqual(ids(outsideResults(picked, [{ id: 'b2' }, { id: 'c' }, { id: 'c2' }])), ['a', 'b', 'b3'])
+  })
+
+  it('全选只加上当前结果，取消全选只去掉当前结果', () => {
+    const all = pickAll(new Set(['a']), after)
+    assert.deepEqual(ids(all), ['a', 'b2', 'c', 'c2'])
+    assert.deepEqual(ids(pickAll(all, after)), ['a'])
+  })
+
+  it('一组里只选了几张时标为部分选中，点一下选上整组，再点去掉整组', () => {
+    const some = new Set(['a', 'c'])
+    assert.deepEqual([...pickedCards(after, some).some], ['c'])
+    const whole = pickCard(some, after, ['b2', 'c'], 'c', null, false)
+    assert.deepEqual(ids(whole), ['a', 'c', 'c2'])
+    assert.deepEqual(ids(pickCard(whole, after, ['b2', 'c'], 'c', null, false)), ['a'])
+  })
+
+  it('Shift+点击只加上范围内的卡片，结果以外的不变', () => {
+    assert.deepEqual(ids(pickCard(new Set(['a', 'b2']), after, ['b2', 'c'], 'c', 'b2', true)), ['a', 'b2', 'c', 'c2'])
+  })
+
+  it('照片已从图库删除时从已选里去掉', () => {
+    assert.deepEqual(ids(pickedInLibrary(new Set(['a', 'c']), [{ id: 'c' }, { id: 'd' }])), ['c'])
   })
 })
 

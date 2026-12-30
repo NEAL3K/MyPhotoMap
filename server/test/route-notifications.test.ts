@@ -74,6 +74,7 @@ const SILENT: Record<string, string> = {
   'POST /api/ocr/albums': '只列出文字搜索范围内的相册',
   'POST /api/ocr/gallery': '只查画廊条件下的已授权文字或未搜索照片编号',
   'POST /api/ocr/search': '只查询所选相册',
+  'POST /api/photos/search': '只按名字和识别出来的字查照片编号',
   'POST /api/ocr/extract': '临时提取，不保存',
   'POST /api/ocr/save': '按需识别由核心写入时通知，复用结果不通知；实际推理及通知见 ocr.test.ts',
   'POST /api/ai/check': '只验证连接，不保存地址和凭据',

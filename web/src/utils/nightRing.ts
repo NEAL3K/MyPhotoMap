@@ -138,15 +138,14 @@ export function createSpotFocus(
 }
 
 // 优先上下，再尝试左右。四边都不够时在空间最大的一侧等比缩小。
-export function ringCardPosition({ x, y }: Pixel, width: number, height: number, nav: number) {
+export function ringCardPosition({ x, y }: Pixel, width: number, height: number) {
   const w = 292, h = 218
   const margin = 6, gap = RING_RADIUS + 8
-  const top = nav + margin
   const available = [
-    [width - 2 * margin, y - gap - top],
+    [width - 2 * margin, y - gap - margin],
     [width - 2 * margin, height - margin - y - gap],
-    [x - gap - margin, height - top - margin],
-    [width - margin - x - gap, height - top - margin],
+    [x - gap - margin, height - 2 * margin],
+    [width - margin - x - gap, height - 2 * margin],
   ]
   const scales = available.map(([a, b]) => Math.min(1, a / w, b / h))
   const scale = Math.max(0, ...scales)
@@ -156,7 +155,7 @@ export function ringCardPosition({ x, y }: Pixel, width: number, height: number,
   const above = side === 0 ? y - gap - ch : side === 1 ? y + gap : y - ch / 2
   return {
     x: Math.max(margin, Math.min(width - margin - cw, left)),
-    y: Math.max(top, Math.min(height - margin - ch, above)),
+    y: Math.max(margin, Math.min(height - margin - ch, above)),
     width: w, height: h, scale,
   }
 }

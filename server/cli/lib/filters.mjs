@@ -24,7 +24,8 @@ export const FILTER_OPTIONS = {
   folder: { type: 'string', valueName: '路径', multiple: true, description: '文件夹路径（包含子文件夹，按目录边界匹配）；可重复（多个文件夹之间是“或者”）' },
   raw: { type: 'boolean', description: '只要有 RAW 文件的照片（同时有 JPG 的也算，不分哪种 RAW 格式）' },
   'file-name': { type: 'string', valueName: '文字', multiple: true, description: '文件名里包含这段文字（含扩展名，不分大小写，按普通字符匹配）；可重复（几段要同时包含，先后顺序不限）' },
-  'filter-json': { type: 'string', valueName: 'JSON', description: '用 JSON 对象一次给出全部筛选条件（字段：dateFrom dateTo dateRanges countries placeGroupIds placeGroupScopes placeNames cities edited cameraBrands cameras cameraLenses lenses focalBands focalMin focalMax focalRanges timeSlots orientations folders hasRaw fileNames）；不能与上面的单项参数混用' },
+  'path-name': { type: 'string', valueName: '文字', multiple: true, description: '文件名或所在文件夹的名字里包含这段文字（文件夹从图库自己的那一层算起，其余同 --file-name）；可重复（几段要同时包含）' },
+  'filter-json': { type: 'string', valueName: 'JSON', description: '用 JSON 对象一次给出全部筛选条件（字段：dateFrom dateTo dateRanges countries placeGroupIds placeGroupScopes placeNames cities edited cameraBrands cameras cameraLenses lenses focalBands focalMin focalMax focalRanges timeSlots orientations folders hasRaw fileNames pathNames）；不能与上面的单项参数混用' },
 }
 
 const FLAG_KEYS = Object.keys(FILTER_OPTIONS)
@@ -116,5 +117,6 @@ export function buildFilter(values) {
   if (values.folder) f.folders = values.folder
   if (values.raw) f.hasRaw = true
   if (values['file-name']) f.fileNames = values['file-name']
+  if (values['path-name']) f.pathNames = values['path-name']
   return f
 }

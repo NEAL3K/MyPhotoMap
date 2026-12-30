@@ -61,7 +61,7 @@
 
 <script setup lang="ts">
 /**
- * 年度画册：盖在画廊上的一层，画廊留在下面不动（筛选、勾选、滚动位置都在），关掉就回到原处。
+ * 一年的画册：盖在「年度画册」页上的一层，页面留在下面不动，关掉就回到原处。
  * 宽屏一页一屏左右翻，窄屏上下滚动。数据见 server/src/services/yearBook.ts；没有内容的页不出现
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch, type Component } from 'vue'

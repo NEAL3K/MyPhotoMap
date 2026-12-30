@@ -6,8 +6,6 @@ import { monthTitle, placeFailure, timeSpan } from '../../web/src/components/gal
 import { nameChoice, pickerGroups, suggestionChoice } from '../../web/src/utils/placesApi'
 import { lightLabel } from '../../web/src/utils/nightLights'
 import { formatExposureProgram, formatWhiteBalance } from '../../web/src/utils/shootingInfo'
-import { summaryText } from '../../web/src/components/gallery/sidebarStats'
-import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
 import { DIM_LABELS, filterSignature, formatDateChip, formatFocalChip, formatNameChip, formatPlaceChip, formatSlotChip } from '../../web/src/utils/filterSummary'
 import { parseFocalDraft } from '../../web/src/utils/focalRanges'
 import { applySearchSuggestion, buildSearchCandidates, matchSearchSuggestions } from '../../web/src/utils/gallerySearch'
@@ -213,9 +211,6 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(dayNumber('31'), '31')
     assert.deepEqual(timeSpan('2025-12-31T23:59:00', '2026-01-01T00:05:00'), { start: 'Dec 31 23:59', end: '–Jan 1 00:05' })
     assert.deepEqual(timeSpan('2026-01-01T00:05:00', '2026-01-01T00:25:00'), { start: 'Jan 1 00:05', end: '–00:25' })
-    const photos = [{ id: 'demo', dateTaken: '2026-01-01T00:05:00' }] as Photo[]
-    const days = groupPhotosByDate(photos)[0].months[0].days
-    assert.equal(summaryText(days, 'month'), '1 day · 1 photo')
     assert.equal(formatExposureProgram('Aperture-priority AE'), 'Aperture-priority AE')
     assert.equal(formatWhiteBalance('Auto', 5200), 'Auto · 5200K')
     assert.equal(placeFailure('保存失败', new Error('{"error":"已有同名的常用地点"}')), 'Save failed: A favorite with this name already exists')
@@ -229,7 +224,6 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(button.value, '保存方式')
     assert.equal(groups.value[0].title, '同时段拍摄')
     assert.equal(suggestion.value.meta, '前 2 分钟')
-    assert.equal(summaryText(days, 'month'), '拍摄 1 天 · 1 张')
     assert.equal(formatExposureProgram('Aperture-priority AE'), '光圈优先')
     assert.equal(formatWhiteBalance('Auto', 5200), '自动 · 5200K')
     assert.equal(mode.value, '关闭')

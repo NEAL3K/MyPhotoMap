@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import type { PhotoPlacePatch } from '../composables/appEvents'
 import { awaitingReconnect, subscribeAppEvents } from '../composables/appEvents'
 import { coalesce, isFullChange, mergePhotos, patchPhotos, transientReadError } from '../utils/photoSync'
-import type { FocalBandKey, LightSlotKey } from '../utils/suggestionsApi'
+import type { FocalBandKey, LightSlotKey, OrientationKey } from '../utils/suggestionsApi'
 
 /**
  * 照片的 EXIF 信息结构
@@ -94,10 +94,11 @@ export interface Photo {
   country?: string | null
   city?: string | null
   locationName?: string | null
-  // 分类和名称，服务端算好（server/src/services/filterDefs.ts 的 photoLabels）。焦段、时段是区间的 key，名称见 utils/albumFilter
+  // 分类和名称，服务端算好（server/src/services/filterDefs.ts 的 photoLabels）。焦段、时段、构图是 key，名称见 utils/albumFilter
   focalMm?: number | null
   focalBand?: FocalBandKey | null
   lightSlot?: LightSlotKey | null
+  orientation?: OrientationKey | null
   cameraName?: string | null
   lensName?: string | null
   // exif 字段在数据库中为 JSON 字符串，这里统一转换为对象，便于前端使用
