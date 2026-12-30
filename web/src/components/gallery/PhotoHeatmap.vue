@@ -2,6 +2,7 @@
     <!-- 拍摄热力图：类似 GitHub 贡献图，按年份展示每天的照片张数，点击格子跳转到该日 -->
     <section v-if="years.length > 0" class="hm">
         <div class="hm-head">
+            <HeatmapToggle v-model="expanded" />
             <div class="hm-year-nav">
                 <button class="hm-nav-btn" :disabled="yearIdx <= 0" :aria-label="isEnglish ? 'Previous year' : '上一年'" @click="shiftYear(-1)">‹</button>
                 <span class="hm-year">{{ year }}</span>
@@ -11,63 +12,76 @@
             <YearEntry :year="year" @open="emit('open-book', year)" />
         </div>
 
-        <div class="hm-body">
-            <div class="hm-main" :style="{ maxWidth: svgW * MAX_SCALE + 'px' }">
-                <!-- 放不下时只有网格左右滚动；图例、统计和气泡留在滚动区外面 -->
-                <div ref="scrollRef" class="hm-scroll" @scroll.passive="hover = null" @wheel.passive="markUserScrolled"
-                    @pointerdown="markUserScrolled" @keydown="markUserScrolled">
-                    <svg ref="svgRef" class="hm-svg" :style="{ minWidth: svgW + 'px' }" :viewBox="`0 0 ${svgW} ${svgH}`">
-                        <text v-for="l in monthLabels" :key="l.key" class="hm-lab" :x="l.x" :y="l.y">{{ l.text }}</text>
-                        <text v-for="l in rowLabels" :key="l.key" class="hm-lab" :x="l.x" :y="l.y"
-                            text-anchor="end">{{ l.text }}</text>
-                        <rect v-for="c in cells" :key="c.date" :class="['hm-cell', 'lv' + c.level, { clickable: c.count > 0 }]"
-                            :x="c.x" :y="c.y" :width="CELL" :height="CELL" rx="2" ry="2"
-                            @mouseenter="onHover(c)" @mouseleave="hover = null" @click="onCellClick(c)" />
-                    </svg>
-                </div>
+        <Transition name="hm-reveal">
+            <div v-if="expanded" class="hm-reveal">
+                <div class="hm-body">
+                    <div class="hm-main" :style="{ maxWidth: svgW * MAX_SCALE + 'px' }">
+                        <!-- 放不下时只有网格左右滚动；图例、统计和气泡留在滚动区外面 -->
+                        <div ref="scrollRef" class="hm-scroll" @scroll.passive="hover = null" @wheel.passive="markUserScrolled"
+                            @pointerdown="markUserScrolled" @keydown="markUserScrolled">
+                            <svg ref="svgRef" class="hm-svg" :style="{ minWidth: svgW + 'px' }" :viewBox="`0 0 ${svgW} ${svgH}`">
+                                <text v-for="l in monthLabels" :key="l.key" class="hm-lab" :x="l.x" :y="l.y">{{ l.text }}</text>
+                                <text v-for="l in rowLabels" :key="l.key" class="hm-lab" :x="l.x" :y="l.y"
+                                    text-anchor="end">{{ l.text }}</text>
+                                <rect v-for="c in cells" :key="c.date" :class="['hm-cell', 'lv' + c.level, { clickable: c.count > 0 }]"
+                                    :x="c.x" :y="c.y" :width="CELL" :height="CELL" rx="2" ry="2"
+                                    @mouseenter="onHover(c)" @mouseleave="hover = null" @click="onCellClick(c)" />
+                            </svg>
+                        </div>
 
-                <div v-if="hover" ref="bubbleRef" class="hm-bubble" :style="{ left: hover.x + 'px', top: hover.y + 'px' }">
-                    {{ hover.text }}
-                </div>
+                        <div v-if="hover" ref="bubbleRef" class="hm-bubble" :style="{ left: hover.x + 'px', top: hover.y + 'px' }">
+                            {{ hover.text }}
+                        </div>
 
-                <div class="hm-legend">
-                    <span>{{ isEnglish ? 'Less' : '少' }}</span>
-                    <svg :width="LEGEND_W" :height="CELL" :viewBox="`0 0 ${LEGEND_W} ${CELL}`">
-                        <rect v-for="lv in 5" :key="lv" :class="['hm-cell', 'lv' + (lv - 1)]" :x="(lv - 1) * STEP" y="0"
-                            :width="CELL" :height="CELL" rx="2" ry="2" />
-                    </svg>
-                    <span>{{ isEnglish ? 'More' : '多' }}</span>
+                        <div class="hm-legend">
+                            <span>{{ isEnglish ? 'Less' : '少' }}</span>
+                            <svg :width="LEGEND_W" :height="CELL" :viewBox="`0 0 ${LEGEND_W} ${CELL}`">
+                                <rect v-for="lv in 5" :key="lv" :class="['hm-cell', 'lv' + (lv - 1)]" :x="(lv - 1) * STEP" y="0"
+                                    :width="CELL" :height="CELL" rx="2" ry="2" />
+                            </svg>
+                            <span>{{ isEnglish ? 'More' : '多' }}</span>
+                        </div>
+                    </div>
+
+                    <div v-if="isEnglish" class="hm-stats">
+                        <div><b>{{ stats.days }}</b> {{ stats.days === 1 ? 'day' : 'days' }} with photos</div>
+                        <div><b>{{ stats.total.toLocaleString('en-US') }}</b> {{ stats.total === 1 ? 'photo' : 'photos' }}</div>
+                        <div>Longest streak <b>{{ stats.streak }}</b> {{ stats.streak === 1 ? 'day' : 'days' }}</div>
+                        <div>Daily high <b>{{ stats.maxCount.toLocaleString('en-US') }}</b><span v-if="stats.maxLabel" class="hm-stat-sub"> ({{ stats.maxLabel }})</span></div>
+                    </div>
+                    <div v-else class="hm-stats">
+                        <div>拍摄 <b>{{ stats.days }}</b> 天</div>
+                        <div>共 <b>{{ stats.total }}</b> 张</div>
+                        <div>最长连续 <b>{{ stats.streak }}</b> 天</div>
+                        <div>单日最多 <b>{{ stats.maxCount }}</b> 张<span v-if="stats.maxLabel" class="hm-stat-sub">（{{ stats.maxLabel
+                                }}）</span></div>
+                    </div>
                 </div>
             </div>
-
-            <div v-if="isEnglish" class="hm-stats">
-                <div><b>{{ stats.days }}</b> {{ stats.days === 1 ? 'day' : 'days' }} with photos</div>
-                <div><b>{{ stats.total.toLocaleString('en-US') }}</b> {{ stats.total === 1 ? 'photo' : 'photos' }}</div>
-                <div>Longest streak <b>{{ stats.streak }}</b> {{ stats.streak === 1 ? 'day' : 'days' }}</div>
-                <div>Daily high <b>{{ stats.maxCount.toLocaleString('en-US') }}</b><span v-if="stats.maxLabel" class="hm-stat-sub"> ({{ stats.maxLabel }})</span></div>
-            </div>
-            <div v-else class="hm-stats">
-                <div>拍摄 <b>{{ stats.days }}</b> 天</div>
-                <div>共 <b>{{ stats.total }}</b> 张</div>
-                <div>最长连续 <b>{{ stats.streak }}</b> 天</div>
-                <div>单日最多 <b>{{ stats.maxCount }}</b> 张<span v-if="stats.maxLabel" class="hm-stat-sub">（{{ stats.maxLabel
-                        }}）</span></div>
-            </div>
-        </div>
+        </Transition>
     </section>
 </template>
 
 <script setup lang="ts">
 import { isEnglish, monthName, photoCountText } from '../../composables/uiText'
-import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import type { YearGroup } from '../../utils/groupPhotosByDate'
 import YearEntry from '../yearbook/YearEntry.vue'
+import HeatmapToggle from './HeatmapToggle.vue'
+import { useDateJump } from './useDateJump'
+import { calendarDay } from './timeline'
 
 const props = defineProps<{
     groups: YearGroup[]
 }>()
 
 const emit = defineEmits<{ (e: 'open-book', year: string): void }>()
+
+const storageKey = 'gallery.heatmap.expanded'
+const expanded = ref(false)
+try {
+    expanded.value = localStorage.getItem(storageKey) === 'true'
+} catch { /* 禁用本地存储时仍可展开 */ }
 
 interface Cell {
     date: string   // "2025-04-15"
@@ -215,8 +229,7 @@ const stats = computed(() => {
     for (const [date, c] of dates) {
         total += c
         if (c > maxCount) { maxCount = c; maxDate = date }
-        const [yy, mm, dd] = date.split('-').map(Number)
-        const t = Date.UTC(yy, mm - 1, dd) / 86400000
+        const t = calendarDay(date)
         run = prev && t - prev === 1 ? run + 1 : 1
         prev = t
         if (run > streak) streak = run
@@ -255,6 +268,12 @@ async function onHover(c: Cell) {
 // ---------- 网格的横向位置 ----------
 // 网格放不下时默认让当年最近一个有照片的日子露出来；用户自己滚过之后不再改位置，直到这个日子变化（换年份、筛选）
 let userScrolled = false
+let savedLeft = 0
+watch(expanded, value => {
+    hover.value = null
+    if (!value) savedLeft = scrollRef.value?.scrollLeft ?? 0
+    try { localStorage.setItem(storageKey, String(value)) } catch { /* 只在本次浏览生效 */ }
+})
 
 function markUserScrolled() {
     userScrolled = true
@@ -276,73 +295,10 @@ watch(() => latestCell.value?.date, () => {
     void nextTick(showLatest)
 })
 
-// ---------- 跳转 ----------
-// 与 TimelineNav 相同的做法：瞬时跳转 + 每帧修正落点（分组懒加载会改变页面高度）
-let jumpRaf = 0
-
-function cancelJump() {
-    if (jumpRaf) {
-        cancelAnimationFrame(jumpRaf)
-        jumpRaf = 0
-    }
-}
-
-function instantScrollTo(top: number) {
-    // 'instant' 不受 CSS scroll-behavior 影响
-    window.scrollTo({ top, behavior: 'instant' as ScrollBehavior })
-}
-
-/** 查找某天对应的标题元素：日 → 月 → 年（分组被折叠时日标题不存在） */
-function findHeader(date: string): HTMLElement | null {
-    return (
-        document.getElementById(`day-${date}`) ||
-        document.getElementById(`month-${date.slice(0, 7)}`) ||
-        document.getElementById(`year-${date.slice(0, 4)}`)
-    )
-}
-
-/** 标题对齐页眉时的滚动位置 */
-function targetTop(date: string): number | null {
-    const el = findHeader(date)
-    if (!el) return null
-    const margin = parseFloat(getComputedStyle(el).scrollMarginTop) || 0
-    const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
-    return Math.min(max, Math.max(0, window.scrollY + el.getBoundingClientRect().top - margin))
-}
-
-function jumpToDate(date: string) {
-    cancelJump()
-    const first = targetTop(date)
-    if (first === null) return
-    instantScrollTo(first)
-    let settleStart = 0
-    let okFrames = 0
-
-    const step = (now: number) => {
-        jumpRaf = 0
-        const ty = targetTop(date)
-        if (ty === null) return
-        if (!settleStart) settleStart = now
-        if (Math.abs(ty - window.scrollY) <= 1.5) okFrames++
-        else {
-            okFrames = 0
-            instantScrollTo(ty)
-        }
-        if (okFrames >= 2 || now - settleStart > 300) {
-            return
-        }
-        jumpRaf = requestAnimationFrame(step)
-    }
-    jumpRaf = requestAnimationFrame(step)
-}
+const jumpToDate = useDateJump()
 
 function onCellClick(c: Cell) {
     if (c.count > 0) jumpToDate(c.date)
-}
-
-/** 用户自己滚动/按键时取消修正 */
-function onUserInterrupt() {
-    cancelJump()
 }
 
 // svg 在 v-if 内，挂载/卸载时重新监听。放不下时窗口变窄只有滚动区变、网格不变，所以两个都要看
@@ -350,6 +306,7 @@ watch(svgRef, el => {
     ro?.disconnect()
     ro = null
     if (!el || !scrollRef.value) return
+    if (userScrolled) scrollRef.value.scrollLeft = savedLeft
     ro = new ResizeObserver(() => {
         svgPx.value = el.getBoundingClientRect().width
         showLatest()
@@ -358,41 +315,28 @@ watch(svgRef, el => {
     ro.observe(scrollRef.value)
 })
 
-onMounted(() => {
-    window.addEventListener('wheel', onUserInterrupt, { passive: true })
-    window.addEventListener('touchstart', onUserInterrupt, { passive: true })
-    window.addEventListener('keydown', onUserInterrupt)
-})
-
-onBeforeUnmount(() => {
-    ro?.disconnect()
-    window.removeEventListener('wheel', onUserInterrupt)
-    window.removeEventListener('touchstart', onUserInterrupt)
-    window.removeEventListener('keydown', onUserInterrupt)
-    cancelJump()
-})
+onBeforeUnmount(() => ro?.disconnect())
 </script>
 
 <style scoped>
 .hm {
     max-width: 1400px;
-    margin: 12px auto 16px;
-    padding: 12px 4px 8px;
-    border-bottom: 1px solid var(--g-border);
-    transition: border-color 0.4s;
+    margin: 12px auto 0;
+    padding: 0 4px;
     user-select: none;
 }
 
 .hm-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    margin-bottom: 8px;
+    gap: 6px;
 }
 
 .hm-year-nav {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
+    gap: 4px;
     font-family: var(--font-kaiti);
     font-size: 18px;
     color: var(--g-text-muted);
@@ -405,8 +349,8 @@ onBeforeUnmount(() => {
 }
 
 .hm-nav-btn {
-    width: 24px;
-    height: 24px;
+    width: 32px;
+    height: 32px;
     line-height: 1;
     border-radius: 999px;
     border: 1px solid var(--g-border);
@@ -415,6 +359,11 @@ onBeforeUnmount(() => {
     font-size: 16px;
     cursor: pointer;
     transition: border-color 0.2s, color 0.2s;
+}
+
+.hm-nav-btn:focus-visible {
+    outline: 2px solid var(--g-accent);
+    outline-offset: 2px;
 }
 
 .hm-nav-btn:hover:not(:disabled) {
@@ -427,8 +376,26 @@ onBeforeUnmount(() => {
     cursor: not-allowed;
 }
 
+.hm-reveal {
+    display: grid;
+    grid-template-rows: 1fr;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    html:not([data-motion='low']) .hm-reveal-enter-active { transition: opacity .16s; }
+    html:not([data-motion='low']) .hm-reveal-leave-active {
+        overflow: hidden;
+        transition: grid-template-rows .2s, opacity .16s;
+    }
+    .hm-reveal-enter-from, .hm-reveal-leave-to { opacity: 0; }
+    .hm-reveal-leave-to { grid-template-rows: 0fr; }
+}
+
 /* 网格占满剩余宽度（在 min/max 宽度之间等比放大），统计靠右 */
 .hm-body {
+    min-width: 0;
+    min-height: 0;
+    margin-top: 8px;
     display: flex;
     /* 很窄时网格可视区不足 360px，统计换到下面一行 */
     flex-wrap: wrap;

@@ -101,6 +101,25 @@
   }
 }
 
+/* 中性灰：画廊的底色、浮动按钮和筛选栏，以及各页共用的齿轮菜单 */
+:root {
+  --gray-bg: #f4f4f4;
+  --gray-panel: #fff;
+  --gray-hover: #e8e8e8;
+  --gray-line: rgb(0 0 0 / 17%);
+  --gray-text: #303030;
+  --gray-muted: #666;
+}
+
+.dark {
+  --gray-bg: #1c1c1c;
+  --gray-panel: #282828;
+  --gray-hover: #414141;
+  --gray-line: rgb(255 255 255 / 18%);
+  --gray-text: #ededed;
+  --gray-muted: #b0b0b0;
+}
+
 /* 相册里弹出面板（建议抽屉、相册设置对话框）共用的色彩 */
 :root {
   --sg-accent: #a8812a;

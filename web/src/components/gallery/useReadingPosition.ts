@@ -50,20 +50,16 @@ export function useReadingPosition(groups: Ref<YearGroup[]>, deps: Ref<unknown>[
         }
     }
 
-    /** edge：盖层下沿（px）。日间的暖光画在整页上、随页面滚动，复制层按页面的实际位置对齐 */
+    /** edge：盖层下沿（px）。固定行与画廊共用纯色背景。 */
     function paintCover(amount: number, edge: number) {
         const node = cover.value
-        const page = node?.parentElement
-        if (!node || !page) return
+        if (!node) return
         node.style.visibility = amount ? 'visible' : 'hidden'
         if (!amount) return
-        const rect = page.getBoundingClientRect()
         node.style.opacity = String(amount)
         node.style.clipPath = `inset(0 0 calc(100% - ${edge}px) 0)`
         // 大半透明时照常点到下面的内容
         node.style.pointerEvents = amount < 0.5 ? 'none' : 'auto'
-        node.style.backgroundSize = `100% ${rect.height}px`
-        node.style.backgroundPosition = `0 ${rect.top}px`
     }
 
     function update() {
@@ -129,7 +125,7 @@ export function useReadingPosition(groups: Ref<YearGroup[]>, deps: Ref<unknown>[
         void nextTick(schedule)
     }, { flush: 'post' })
 
-    // 页面高度变化（展开筛选条等）也要重新对齐盖层里的背景
+    // 展开筛选条或热力图后重新判定阅读位置
     let resized: ResizeObserver | null = null
     onMounted(() => {
         if (cover.value?.parentElement) {

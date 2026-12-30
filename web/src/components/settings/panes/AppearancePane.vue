@@ -14,7 +14,7 @@
   </div>
   <div class="row">
     <div class="row-text">
-      <span class="row-label">{{ ui('夜空') }}</span><HelpTip :text="ui('仅在画廊的夜间模式下生效')" />
+      <span class="row-label">{{ ui('夜空') }}</span><HelpTip :text="ui('仅在垃圾桶的夜间模式下生效')" />
     </div>
     <SegmentedControl :aria-label="ui('夜空背景')" :options="skyOptions" :model-value="sky" @update:model-value="setSky" />
   </div>

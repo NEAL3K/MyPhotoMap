@@ -75,6 +75,7 @@ import { displayError } from '../locales/errors'
 import { computed, watch, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import PageTopBar from '../components/PageTopBar.vue'
+import '../components/gallery/galleryTheme.css'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
 import AlbumToast from '../components/album/AlbumToast.vue'
@@ -256,7 +257,6 @@ onUnmounted(() => {
 })
 </script>
 
-<style src="../components/gallery/galleryTheme.css"></style>
 <style scoped src="../components/gallery/selectedCard.css"></style>
 <style scoped src="../components/gallery/selectionWidth.css"></style>
 <style scoped src="../components/gallery/reviewPage.css"></style>

@@ -34,6 +34,7 @@ export type ShortcutId =
   | 'globe.replay'
   | 'globe.reset'
   | 'globe.copy'
+  | 'gallery.heatmap'
 
 export interface ShortcutAction {
   id: ShortcutId
@@ -66,6 +67,7 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'globe.replay', scope: 'globe', label: '重播入场', hint: '仅「入场」栏', defaultKey: 'r' },
   { id: 'globe.reset', scope: 'globe', label: '恢复默认参数', defaultKey: 'd' },
   { id: 'globe.copy', scope: 'globe', label: '复制参数', defaultKey: 'c' },
+  { id: 'gallery.heatmap', scope: 'gallery', label: '展开 / 收起拍摄热力图', defaultKey: 'h' },
 ]
 
 const ACTION_MAP = new Map(ACTIONS.map((a) => [a.id, a]))
@@ -152,7 +154,10 @@ export const SCOPES: ShortcutScopeDef[] = [
   {
     id: 'gallery',
     label: '画廊',
-    rows: [{ type: 'fixed', keys: 'Esc', label: '退出选择模式' }],
+    rows: [
+      { type: 'action', id: 'gallery.heatmap' },
+      { type: 'fixed', keys: 'Esc', label: '退出选择模式' },
+    ],
   },
   {
     id: 'album',

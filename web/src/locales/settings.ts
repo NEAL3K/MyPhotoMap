@@ -62,7 +62,7 @@ export const settingsText = {
   '动效': 'Motion',
   '动效等级': 'Motion level',
   '夜空': 'Night sky',
-  '仅在画廊的夜间模式下生效': 'Only affects Gallery in dark mode',
+  '仅在垃圾桶的夜间模式下生效': 'Only affects Trash in dark mode',
   '夜空背景': 'Night sky background',
   '导航': 'Navigation',
   '导航风格': 'Navigation style',
