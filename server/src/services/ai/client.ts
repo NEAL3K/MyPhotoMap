@@ -8,10 +8,11 @@ import {
   type AiTask, type ModelDownload, type ModelInfo, type ModelSource, type OcrResult,
 } from './contracts'
 
-const messages: Record<AiFailure, string> = {
+export const messages: Record<AiFailure, string> = {
   offline: '无法连接识别服务', key: '识别服务密钥无效', protocol: '识别服务返回的数据无效',
   model: '所选模型不可用或已变更', timeout: '识别服务响应超时', image: '无法读取照片',
   cancelled: '识别已停止', storage: '无法保存识别结果',
+  location_missing: '找不到存放模型的文件夹，请检查移动硬盘是否已连接',
 }
 export class AiError extends Error {
   constructor(public code: AiFailure) { super(messages[code]) }
@@ -57,11 +58,10 @@ async function request(service: AiConnection, path: Endpoint, signal?: AbortSign
       const status = res.statusCode
       if (meta && !service.protocol) meta.device = res.headers['x-photomap-ai-device']
       const management = path === '/v1/models/download' || path === '/v1/models/cancel'
-      const managedError = management && (status === 409 || status === 422 || status === 429)
-      if (status !== 200 && !(management && status === 202) && !managedError) {
+      const failed = status !== 200 && !(management && status === 202)
+      if (failed && (status === 401 || status === 403)) {
         res.destroy()
-        if (status === 401 || status === 403) return fail(service.protocol ? 'protocol' : 'key')
-        return fail(form && [404, 409, 503].includes(status ?? 0) ? 'model' : 'protocol')
+        return fail(service.protocol ? 'protocol' : 'key')
       }
       let size = 0
       const chunks: Buffer[] = []
@@ -75,16 +75,10 @@ async function request(service: AiConnection, path: Endpoint, signal?: AbortSign
       })
       res.on('end', () => {
         const body = Buffer.concat(chunks).toString('utf8')
+        if (failed) return reject(refusal(body, status ?? 0, management, !!form))
         if (path === '/ping') return body.trim() === 'pong' ? resolve(null) : fail('protocol')
         try {
           const json = JSON.parse(body)
-          if (managedError) {
-            const errors = new Map([
-              ['unknown_model', '模型不存在'], ['license_required', '请先接受模型许可协议'],
-              ['offline_only', '离线模式下无法下载模型'], ['busy', '模型正在使用，请稍后重试'],
-            ])
-            return reject(new ApiError(status, errors.get(json.detail) ?? '模型操作失败'))
-          }
           resolve(json)
         } catch { fail('protocol') }
       })
@@ -92,6 +86,21 @@ async function request(service: AiConnection, path: Endpoint, signal?: AbortSign
     req.on('error', disconnected)
     req.end(data)
   })
+}
+
+const refusals = new Map([
+  ['unknown_model', '模型不存在'], ['license_required', '请先接受模型许可协议'],
+  ['offline_only', '离线模式下无法下载模型'], ['busy', '模型正在使用，请稍后重试'],
+])
+/** 服务拒绝时只看它给的错误码，不转发原文 */
+function refusal(body: string, status: number, management: boolean, sent: boolean): Error {
+  let detail: unknown
+  try { detail = JSON.parse(body)?.detail } catch { /* 不是 JSON，按状态码判断 */ }
+  if (detail === 'location_missing') return new AiError('location_missing')
+  if (management && [409, 422, 429].includes(status)) {
+    return new ApiError(status, refusals.get(String(detail)) ?? '模型操作失败')
+  }
+  return new AiError(sent && [404, 409, 503].includes(status) ? 'model' : 'protocol')
 }
 
 function valid(value: unknown): asserts value {
@@ -122,8 +131,10 @@ export function modelKey(m: AiModel): string {
   return JSON.stringify(['jpeg-v1', m.task, m.modelName, m.revision, m.preprocessing, m.dimension, m.normalization])
 }
 
+export const ping = (service: AiConnection, signal?: AbortSignal) => request(service, '/ping', signal)
+
 export async function capabilities(service: AiConnection, signal?: AbortSignal, task?: AiTask): Promise<AiCapabilities> {
-  await request(service, '/ping', signal)
+  await ping(service, signal)
   if (service.protocol) {
     const models: AiModel[] = []
     for (const mapping of selectedModels(service, task)) {

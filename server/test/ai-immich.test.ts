@@ -16,6 +16,8 @@ const { aiRouter } = await import('../src/routes/ai')
 const { getToken } = await import('../src/services/runtime')
 const { connection } = await import('../src/services/ai/connection')
 const { aiLibrary, deviceOf, modelKey } = await import('../src/services/ai')
+const { inferPhoto, signalFor } = await import('../src/services/ai/inference')
+const { photo } = await import('../src/services/ai/store')
 const { predict } = await import('../src/services/ai/client')
 const { closeUsageDB, closeDB, prepareDB, getDB } = await import('../src/db')
 prepareDB()
@@ -82,7 +84,7 @@ test.after(() => {
 })
 
 test('默认关闭，拒绝未知协议、未确认的模型、密钥和非指定回环端口，v1 鉴权或能力失败不降级', async () => {
-  const status = await (await call('/status')).json()
+  const status = await (await call('/state')).json()
   assert.deepEqual(status.immich, { protocol, supportedModels: [clip, ocr], installedModels: null })
   assert.equal(status.configured, false)
   assert.equal((await fetch(api + '/check', { method: 'POST' })).status, 401)
@@ -105,7 +107,7 @@ test('默认关闭，拒绝未知协议、未确认的模型、密钥和非指�
 test('只探测已选模型，错误响应、空结果、错维度、重定向都不能保存连接', async () => {
   const only = { ...config, installedModels: [ocr] }
   assert.equal((await call('/check', only)).status, 200)
-  assert.equal(aiLibrary.status().configured, false)
+  assert.equal(aiLibrary.state().configured, false)
   assert.deepEqual(entries.splice(0), [{ ocr: {
     detection: { modelName: ocr, options: { minScore: 0.5, maxResolution: 960 } },
     recognition: { modelName: ocr, options: { minScore: 0.5 } },
@@ -124,7 +126,7 @@ test('只探测已选模型，错误响应、空结果、错维度、重定向�
     assert.equal((await call('/connection', config)).status, 503)
   }
   override = undefined
-  assert.equal(aiLibrary.status().configured, false)
+  assert.equal(aiLibrary.state().configured, false)
   assert.equal(photos, 0)
 })
 
@@ -138,13 +140,13 @@ test('显式保存并重读，禁止模型管理、人物和跨模型请求，�
   assert.equal(photos, 0)
   closeUsageDB()
   assert.deepEqual(await connection(), config)
-  const status = await (await call('/status')).json()
+  const status = await (await call('/state')).json()
   assert.deepEqual(status.immich.installedModels, [clip, ocr])
   assert.equal(status.source, 'manual')
   const [model, letters] = saved.models
   const before = urls.length
-  for (const action of ['/models', '/models/download', '/models/cancel']) {
-    assert.equal((await call(action, action === '/models' ? undefined : model)).status, 409)
+  for (const action of ['/models/download', '/models/cancel']) {
+    assert.equal((await call(action, model)).status, 409)
   }
   const service = await connection()
   const jpeg = await sharp({ create: { width: 80, height: 64, channels: 3, background: 'white' } }).jpeg().withMetadata().toBuffer()
@@ -157,7 +159,9 @@ test('显式保存并重读，禁止模型管理、人物和跨模型请求，�
   v1Result = { protocolVersion: 1, serviceVersion: '1', features: ['clip'], models: [model] }
   assert.equal((await call('/connection', { address, key: randomUUID() })).status, 503)
   assert.deepEqual(await connection(), config)
-  aiLibrary.configure({ task: 'clip', mode: 'on-demand', model, scopes: [] })
+  // 连上后自动选用这边的模型
+  assert.deepEqual([aiLibrary.activeModel('clip'), aiLibrary.activeModel('ocr')], [model, letters])
+  const ensureVector = (id: string) => inferPhoto('clip', model, photo(id)!, signalFor('use:clip'))
   entries.length = 0
   assert.equal(deviceOf(await aiLibrary.encodeText('blue')), null)
   const image = await aiLibrary.encodeImage(jpeg)
@@ -170,20 +174,19 @@ test('显式保存并重读，禁止模型管理、人物和跨模型请求，�
   getDB().prepare('INSERT INTO photos(id,storageKey,fileSize,lastModified,mimeType) VALUES (?,?,?,?,?)')
     .run('sample', file, jpeg.length, fs.statSync(file).mtime.toISOString(), 'image/jpeg')
   visual = 2
-  await assert.rejects(aiLibrary.ensureVector('sample'), { code: 'model' })
+  await assert.rejects(ensureVector('sample'), { code: 'model' })
   assert.equal(photos, 1)
   assert.equal(aiLibrary.vector('sample'), null)
   visual = 0
   flipOnPhoto = true
-  await assert.rejects(aiLibrary.ensureVector('sample'), { code: 'model' })
+  await assert.rejects(ensureVector('sample'), { code: 'model' })
   assert.equal(aiLibrary.vector('sample'), null)
   flipOnPhoto = false
   visual = 0
   override = { clip: '[]' }
   await assert.rejects(aiLibrary.encodeText('blue'), { code: 'protocol' })
   override = undefined
-  assert.equal((await aiLibrary.ensureVector('sample')).length, 768)
-  aiLibrary.configure({ task: 'ocr', mode: 'on-demand', model: letters, scopes: [] })
+  assert.equal((await ensureVector('sample')).length, 768)
   assert.deepEqual(await aiLibrary.ensureOcr('sample'), empty)
   assert.deepEqual(aiLibrary.ocr('sample'), empty)
   // 替身即使返回合法的 cuda 响应头，兼容连接也不采信，保存后仍为未知。

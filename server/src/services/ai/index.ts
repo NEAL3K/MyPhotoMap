@@ -1,31 +1,41 @@
+import { stat } from 'node:fs/promises'
 import { getDB } from '../../db'
 import { ApiError } from '../../utils/apiError'
 import { broadcastEvent, onAppEvent } from '../websocket'
 import { connectionStatus } from './connection'
-import { AiError, modelKey } from './client'
-import { aiTasks, type AiTask, type AiLibrary, type AiStatus, type AiFailure } from './contracts'
-import { check, encode, hooks, inferPhoto, serial, signalFor, stop } from './inference'
-import { analysisScopes, blockingFailure, completed, count, invalidate, loadJob, ocrRows, pending, photo, planJob, readableScopes,
-  removeResults, saveJob, scopesOf, selection, taskOf, vectors, writeResult, type Job } from './store'
+import { AiError, messages, modelKey } from './client'
+import { aiTasks, type AiFailure, type AiFeature, type AiLibrary, type AiLibraryState, type AiModel, type AiTask, type ModelId, type ModelOption } from './contracts'
+import { immichProtocol } from './immich'
+import { check, encode, inferPhoto, serial, signalFor, stop } from './inference'
+import { linkStatus, onLinkChange, relink, watchLink } from './link'
+import { canRun, external, moduleOf } from './modules'
+import { completed, count, countByRoot, dropUnselected, enabledRoots, hasResults, invalidate, isPaused, libraryRoots, loadFeature, losesPrevious,
+  markCleared, ocrOf, pending, photo, plan, removeResults, rootOf, rootsOf, saveFeature, savePaused, saveSwitches, selection, switches, switching,
+  taskOf, vectors, writeResult, type Feature } from './store'
 
 export * from './contracts'
-export { registerAiModule } from './inference'
+export { registerAiModule } from './modules'
 export { modelKey, deviceOf, AiError } from './client'
 
-/** 同步配置保留原提示，排队后范围失效则停止，等待重新选择。 */
-export class AiScopeError extends ApiError {
-  constructor(message: string) { super(409, message) }
-}
+/** 一次识别一项，按这个顺序 */
+const order: AiTask[] = ['facial-recognition', 'clip', 'ocr']
+/** 没选过模型时用哪一款：装了几款取最前面的，一款都没装时推荐第一款。没列出的排在后面 */
+const recommended = ['embeddinggemma-2-70-fp16', 'embeddinggemma-2-70-q8', 'siglip2-b16-224-fp16', 'chinese-clip-b16-rgb', 'siglip2-b16-224',
+  'PP-OCRv6_medium', 'PP-OCRv6_small', 'PP-OCRv5_server']
+/** 不是照片的问题。连上服务、模型能用以后自动接着识别 */
+const waiting: AiFailure[] = ['offline', 'key', 'model', 'timeout', 'location_missing']
 
 const queued = new Set<AiTask>()
-let running: AiTask | undefined
+/** 文件夹找不到的图库，例如移动硬盘没接上。先跳过，不把里面的照片记成失败 */
+const away = new Set<string>()
+let running: { task: AiTask; root: string | null } | undefined
 let suspended = false
 let progressTimer: NodeJS.Timeout | undefined
 let refreshTimer: NodeJS.Timeout | undefined
 
-function changed(progress = false) {
+export function aiChanged(progress = false) {
   if (progress) {
-    progressTimer ??= setTimeout(() => changed(), 1000)
+    progressTimer ??= setTimeout(() => aiChanged(), 1000)
     return
   }
   clearTimeout(progressTimer)
@@ -35,145 +45,256 @@ function changed(progress = false) {
 export function assertAiAvailable() {
   if (suspended) throw new AiError('cancelled')
 }
-function status(j: Job): AiStatus {
-  const { paused, scopeLimited, ...plan } = j
-  const coverage = count(j.task, j.model, j.scopes)
-  const activeCoverage = switching(j) ? count(j.task, j.activeModel, j.scopes) : coverage
-  const state = j.mode === 'off' ? 'idle' : paused ? 'paused' : j.error ? 'failed' : running === j.task ? 'running' : queued.has(j.task) ? 'queued'
-    : coverage.failed ? 'failed' : 'idle'
-  // 单张失败可提示重试，不写任务级 error，以免阻止后续新增照片。
-  const error = j.error ?? (state === 'failed' ? blockingFailure(j)?.error : null) ?? null
-  return { ...plan, error, status: state, coverage, activeCoverage }
-}
-export function switching(j: Job) {
-  return !!(j.model && j.activeModel && modelKey(j.model) !== modelKey(j.activeModel))
+
+// ---------- 模型 ----------
+
+const sameModel = (a: ModelId, b: ModelId) => a.modelName === b.modelName && a.revision === b.revision
+const rank = (m: ModelId) => (recommended.indexOf(m.modelName) + recommended.length + 1) % (recommended.length + 1)
+const accepted = (task: AiTask, m: AiModel) => m.task === task && (moduleOf(task)?.accepts?.(m) ?? true)
+const runnable = (task: AiTask) => linkStatus().models.filter(m => m.ready && accepted(task, m)).sort((a, b) => rank(a) - rank(b))
+
+/** 能选的模型。可运行与否来自服务声明的能力，大小、许可和下载进度来自它的模型清单 */
+function modelOptions(task: AiTask): ModelOption[] {
+  const { models, files } = linkStatus()
+  const known = models.filter(m => accepted(task, m))
+  const listed = files.filter(f => f.task === task)
+  const options = listed.map(f => ({ ...f, usable: known.some(m => m.ready && sameModel(m, f)) }))
+  for (const m of known) {
+    if (listed.some(f => sameModel(f, m))) continue
+    options.push({ task, modelName: m.modelName, revision: m.revision, source: '', license: '', requiresAcceptance: false, ready: m.ready,
+      downloadable: false, bytes: 0, downloadedBytes: 0, status: m.ready ? 'ready' : 'missing', error: null, usable: m.ready })
+  }
+  return options.sort((a, b) => rank(a) - rank(b))
 }
 
-function schedule(job: Job) {
-  if (suspended || job.mode !== 'eager' || !job.model || job.paused || job.error || !job.scopes.length) return
-  queued.add(job.task)
+/** 换上这款模型。原来的结果一直留到新模型全部识别完；还没有结果时直接换 */
+function useModel(f: Feature, model: AiModel) {
+  f.model = model
+  if (!f.active || !hasResults(f.task, f.active)) f.active = model
+  f.error = null
+}
+/** 识别服务有了能用的模型：没选过的自动选上，选好等下载的换上。返回有没有变化 */
+function adopt(task: AiTask) {
+  if (external(task) || !canRun(task)) return false
+  const f = loadFeature(task)
+  const models = runnable(task)
+  // 换到兼容连接或换回来时，两边的模型不通用，只能换成这边有的。回来时原来的还在就接着用
+  const immich = !!connectionStatus().immich.installedModels
+  const foreign = !!f.model && f.model.revision.startsWith(immichProtocol + ':') !== immich
+  if (foreign && models.length) f.chosen = null
+  const target = f.chosen ? models.find(m => sameModel(m, f.chosen!)) : f.model && !foreign ? undefined
+    : models.find(m => f.active && modelKey(m) === modelKey(f.active)) ?? models[0]
+  if (!target || (f.model && modelKey(f.model) === modelKey(target))) return false
+  useModel(f, target)
+  getDB().transaction(() => { saveFeature(f); dropUnselected(f) })()
+  stop(task)
+  return true
+}
+
+// ---------- 状态 ----------
+
+const failure = (code: AiFailure) => ({ code, message: messages[code] })
+/** 有模型但服务里已经没有它，例如在 MyPhotoMap AI 里删掉了。没连上时无从得知，按上次的情况 */
+function missing(f: Feature) {
+  const { connected, failure } = linkStatus()
+  if (failure === 'location_missing') return false
+  if (!connected) return !f.model && linkStatus().files.length > 0
+  return !f.model || !runnable(f.task).some(m => modelKey(m) === modelKey(f.model!))
+}
+function featureState(task: AiTask): AiFeature {
+  const f = loadFeature(task)
+  const link = linkStatus()
+  const other = external(task)
+  if (other) return { task, provider: 'mt', model: null, options: [], switching: false, ...other }
+  const options = modelOptions(task)
+  const chosen = f.chosen ?? f.model ?? options[0] ?? null
+  const none = missing(f)
+  const code = link.failure === 'location_missing' ? link.failure : f.error
+  const counts = countByRoot(task, f.model)
+  const usable = moduleOf(task)?.usable?.() ?? (switching(f)
+    ? new Map([...countByRoot(task, f.active)].map(([root, c]) => [root, c.analysed])) : undefined)
+  const libraries = [...switches(task)].map(([root, on]) => {
+    const { total = 0, analysed = 0, failed = 0, pending = 0 } = counts.get(root) ?? {}
+    const enabled = on && !none
+    const state: AiLibraryState = none ? 'missing' : !enabled ? 'off' : !pending && f.model ? 'done' : isPaused() ? 'paused'
+      : !link.connected || !f.model || code ? 'waiting' : away.has(root) ? 'away'
+      : running?.task === task && running.root === rootOf(root) ? 'running' : 'queued'
+    return { root: rootOf(root), enabled, state, total, analysed, failed, usable: usable ? usable.get(root) ?? 0 : analysed }
+  })
+  return { task, provider: connectionStatus().immich.installedModels ? 'immich' : 'ai', ready: !none && !!f.model,
+    model: chosen && { modelName: chosen.modelName, revision: chosen.revision }, options, active: f.active && hasResults(task, f.active) ? f.active.modelName : null,
+    switching: switching(f), error: code ? failure(code) : null, libraries }
+}
+/** 正在用别的服务识别时，它的进度在 external 里 */
+function runningNow() {
+  if (running) return running
+  for (const task of order) {
+    const lib = external(task)?.libraries.find(l => l.state === 'running')
+    if (lib) return { task, root: lib.root }
+  }
+  return null
+}
+
+// ---------- 识别 ----------
+
+function schedule(task: AiTask) {
+  if (suspended || isPaused() || external(task) || !canRun(task)) return
+  const f = loadFeature(task)
+  if (!f.model || f.error || ![...switches(task).values()].some(Boolean)) return
+  queued.add(task)
   if (!running) setImmediate(() => void drain())
 }
-function update(j: Job, beforeSave?: () => void): AiStatus {
+function halt(task: AiTask) {
+  stop(task)
+  queued.delete(task)
+}
+/** 停下正在识别的，按新的设置重新排队 */
+function apply(task: AiTask, save: () => void) {
   assertAiAvailable()
-  const next = getDB().transaction(() => {
-    beforeSave?.()
-    saveJob(j)
-    // 也在事务内检查范围可读，避免损坏的相册条件导致接口失败后仍启动任务。
-    return status(j)
-  })()
-  stop(j.task)
-  queued.delete(j.task)
-  schedule(j)
-  changed()
-  if (queued.has(j.task)) next.status = 'queued'
-  return next
+  getDB().transaction(save)()
+  halt(task)
+  publish(task)
+  schedule(task)
+  aiChanged()
 }
-function failure(error: unknown): AiFailure {
-  if (error instanceof AiScopeError) return 'cancelled'
-  return error instanceof AiError ? error.code : 'storage'
+
+async function isAway(root: string) {
+  if (root && !(await stat(root).catch(() => null))?.isDirectory()) away.add(root)
+  else away.delete(root)
+  return away.has(root)
 }
-function rememberFailure(task: AiTask, code: AiFailure) {
-  getDB().prepare('UPDATE ai_jobs SET error=? WHERE task=?').run(code, task)
+/** 已经识别好的先换上去。换模型、换服务期间要等全部识别完 */
+function publish(task: AiTask) {
+  if (external(task)) return
+  const f = loadFeature(task)
+  const plugin = moduleOf(task)
+  if (f.model && !switching(f) && plugin?.partial?.(f.model)) plugin.activate?.(f.model)
 }
 
 async function batch(task: AiTask, signal: AbortSignal) {
-  const job = loadJob(task)
-  if (job.mode !== 'eager' || job.paused || job.error || !job.model) return
-  const model = job.model
-  const plugin = hooks(task)
-  plugin?.validate?.(job)
-  let after = ''
-  for (;;) {
-    check(signal)
-    const ids = pending(loadJob(task), after)
-    if (!ids.length) break
-    for (const id of ids) {
-      after = id
-      await serial(signal, async () => {
-        if (completed(model, id)) return
-        const scopes = analysisScopes(loadJob(task))
-        const p = photo(id, scopes)
-        if (!p) return
-        try {
-          await inferPhoto(task, model, p, scopes, signal, true)
-        } catch (e) {
-          check(signal)
-          if (e instanceof AiScopeError) throw e
-          const code = failure(e)
-          if (code === 'cancelled') return
-          // 连接中断不是照片损坏。整批停止，保留该张为待处理，继续时无需把成功项重跑一遍。
-          if (photo(id, analysisScopes(loadJob(task)))?.fingerprint !== p.fingerprint) return
-          if (code === 'image' || code === 'protocol') writeResult(model, p, null, code)
-          if (code !== 'image') throw e
-        }
-        changed(true)
-      })
+  const { model, error } = loadFeature(task)
+  if (!model || error) return
+  // 开启的图库在前。换模型时还要识别已关闭的图库里识别过的照片
+  const list = [...switches(task)]
+  for (const [root] of [...list.filter(([, on]) => on), ...list.filter(([, on]) => !on)]) {
+    let after = ''
+    for (;;) {
+      check(signal)
+      const ids = pending(loadFeature(task), root, after)
+      if (!ids.length) break
+      if (!after) {
+        if (await isAway(root)) break
+        check(signal)
+        running = { task, root: rootOf(root) }
+        aiChanged()
+      }
+      for (const id of ids) {
+        after = id
+        await serial(signal, () => infer(task, model, id, root, signal))
+        if (away.has(root)) break
+      }
+      if (away.has(root)) break
     }
+    if (after) publish(task)
   }
   check(signal)
   // 最后一张写入后再次查询当前范围。新增、删除、移动都可能和上述 await 交错。
-  const current = loadJob(task)
-  const c = count(task, model, current.scopes)
-  if (c.pending) { schedule(current); return }
-  if (!c.analysed) return
+  const f = loadFeature(task)
+  const c = count(f)
+  if (c.pending) {
+    if (libraryRoots().some(root => !away.has(root) && pending(f, root, '').length)) schedule(task)
+    return
+  }
+  const plugin = moduleOf(task)
+  if (!c.analysed || (c.failed && losesPrevious(f))) return
   getDB().transaction(() => {
-    if (c.failed) {
-      const failed = blockingFailure(current)
-      if (failed?.error !== 'image' || failed.hasPrevious) return
-      const allowed = plugin?.canActivatePartial?.(model, current.scopes)
-      if (allowed === false || (task === 'facial-recognition' && !allowed)) return
-    }
-    plugin?.activate?.(model, current.scopes)
-    if (switching(current)) {
-      getDB().prepare('UPDATE ai_jobs SET active=model WHERE task=?').run(task)
-      // 旧的派生结果不再进入查询，不触碰插件的人工整理数据。
-      getDB().prepare('DELETE FROM ai_results WHERE task=? AND model<>?').run(task, modelKey(model))
-    }
+    plugin?.activate?.(model)
+    if (!switching(f)) return
+    // 旧的派生结果不再进入查询，不触碰插件的人工整理数据。
+    saveFeature({ ...f, active: model })
+    dropUnselected({ ...f, active: model })
   })()
-  if (switching(current)) stop(task)
+  if (switching(f)) stop(`use:${task}`)
 }
+
+async function infer(task: AiTask, model: AiModel, id: string, root: string, signal: AbortSignal) {
+  if (completed(model, id)) return
+  const p = photo(id, plan(loadFeature(task)))
+  if (!p) return
+  try {
+    await inferPhoto(task, model, p, signal, { planned: true })
+  } catch (e) {
+    check(signal)
+    const code = failureOf(e)
+    if (code === 'cancelled' || (code === 'image' && await isAway(root))) return
+    // 连接中断不是照片损坏。整批停止，保留该张为待处理，继续时无需把成功项重跑一遍。
+    if (photo(id, plan(loadFeature(task)))?.fingerprint !== p.fingerprint) return
+    if (code === 'image' || code === 'protocol') writeResult(model, p, null, code)
+    if (code !== 'image') throw e
+  }
+  aiChanged(true)
+}
+const failureOf = (error: unknown): AiFailure => error instanceof AiError ? error.code : 'storage'
 
 async function drain() {
   if (running || suspended) return
   for (;;) {
-    const task = aiTasks.find(t => queued.has(t))
+    const task = order.find(t => queued.has(t))
     if (!task || suspended) return
     queued.delete(task)
-    running = task
-    changed()
+    running = { task, root: null }
     const signal = signalFor(task)
     try {
       await batch(task, signal)
     } catch (e) {
       if (!signal.aborted && !suspended) {
-        try { rememberFailure(task, failure(e)) } catch { /* 存储不可写时停止，不记录服务或照片原文 */ }
+        try { getDB().prepare('UPDATE ai_features SET error=? WHERE task=?').run(failureOf(e), task) } catch { /* 存储不可写时停止，不记录服务或照片原文 */ }
       }
     } finally {
       running = undefined
-      changed()
+      if (!suspended) {
+        // 中途停下时，已经识别好的人物也要能看到
+        try { publish(task) } catch { /* 下次识别时再换上 */ }
+      }
+      aiChanged()
     }
   }
 }
 
-export function resumeAi(reconnected = false) {
+/** fresh：刚连上服务，或有了能用的模型 */
+export function resumeAi(fresh = false) {
   if (suspended) return
-  if (reconnected) getDB().exec("UPDATE ai_jobs SET error=NULL WHERE mode='eager' AND paused=0 AND error IN ('offline','key','model','timeout')")
-  for (const task of aiTasks) schedule(loadJob(task))
+  if (fresh) {
+    getDB().prepare('UPDATE ai_features SET error=NULL WHERE error IN (SELECT value FROM json_each(?))').run(JSON.stringify(waiting))
+    for (const task of aiTasks) publish(task)
+  }
+  // 重置数据库以后也要重新选上模型
+  for (const task of aiTasks) adopt(task)
+  for (const task of order) schedule(task)
 }
+onLinkChange(fresh => {
+  if (suspended) return
+  resumeAi(fresh)
+  aiChanged()
+})
+/** 软件启动后一直留意识别服务和照片的变化。返回停止 */
 export function watchAi() {
-  return onAppEvent(event => {
-    if (suspended || !['albums-changed', 'photos-changed', 'trash-changed', 'libraries-changed'].includes(event.type)) return
+  const offLink = watchLink()
+  const offEvents = onAppEvent(event => {
+    if (suspended || !['photos-changed', 'trash-changed', 'libraries-changed', 'task'].includes(event.type)) return
+    // 扫描进新照片、新图库只有任务事件
+    if (event.type === 'task' && (event.task.kind !== 'scan' || !event.task.finishedAt)) return
     if (event.type === 'photos-changed' && event.invalidated) {
       queued.clear()
       for (const task of aiTasks) stop(task)
     }
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => {
-      if (!suspended) { resumeAi(); changed() }
+      if (!suspended) { resumeAi(); aiChanged() }
     }, 300)
     refreshTimer.unref()
   })
+  return () => { offLink(); offEvents() }
 }
 export function suspendAi() {
   suspended = true
@@ -181,130 +302,143 @@ export function suspendAi() {
   clearTimeout(progressTimer)
   progressTimer = undefined
   queued.clear()
-  for (const task of aiTasks) stop(task)
+  for (const task of aiTasks) { stop(task); stop(`use:${task}`) }
   return () => { suspended = false }
 }
-export function connectionChanged() {
-  for (const task of aiTasks) stop(task)
-  resumeAi(true)
-  changed()
+/** 换了识别服务的连接 */
+export async function connectionChanged() {
+  for (const task of aiTasks) { stop(task); stop(`use:${task}`) }
+  await relink()
+  resumeAi(linkStatus().connected)
+  aiChanged()
+}
+/** 人物识别换用别的服务时，停下或接着用这里的 */
+export function providerChanged(task: AiTask) {
+  halt(task)
+  adopt(task)
+  schedule(task)
+  aiChanged()
 }
 
-function localVector(id: string) {
+// ---------- 单张 ----------
+
+function photoId(id: string) {
   assertAiAvailable()
   if (!id || typeof id !== 'string') throw new ApiError(400, '照片编号无效')
-  for (const row of vectors(undefined, id)) return row.vector
+  return id
+}
+function readVector(id: string) {
+  for (const row of vectors(photoId(id))) return row.vector
   return null
 }
-function localText(id: string) {
-  assertAiAvailable()
-  if (!id || typeof id !== 'string') throw new ApiError(400, '照片编号无效')
-  for (const row of ocrRows(undefined, id)) return row.result
-  return null
-}
-function one(task: AiTask, id: string, temporary = false) {
-  assertAiAvailable()
-  if (!id || typeof id !== 'string') throw new ApiError(400, '照片编号无效')
-  const signal = signalFor(task)
+const readText = (id: string) => ocrOf(photoId(id))
+
+/** 在大图里单独识别一张的文字，和图库的开关、暂停无关。用正在提供结果的模型，换模型期间也一样 */
+function oneText(id: string, persist: boolean) {
+  const signal = signalFor('use:ocr')
   return serial(signal, async () => {
-    const job = loadJob(task)
-    const model = job.activeModel
-    if (!model || job.mode === 'off' || job.paused || switching(job)) throw new AiError('model')
-    // 单张取字或明确保存这张文字独立于相册搜索范围。
-    const scopes = task === 'ocr' ? undefined : analysisScopes(job)
-    const p = photo(id, scopes)
-    if (!p) throw new ApiError(404, '照片不在识别范围内')
-    const plugin = hooks(task)
-    plugin?.validate?.(job)
-    if (!temporary && completed(model, id)) {
-      if (task === 'facial-recognition') plugin?.activate?.(model, job.scopes, id)
-      return
-    }
+    const { active: model } = loadFeature('ocr')
+    if (!model) throw new AiError('model')
+    const p = photo(id)
+    if (!p) throw new ApiError(404, '照片不存在或已移入垃圾桶')
+    if (persist && completed(model, id)) return
     try {
-      const result = await inferPhoto(task, model, p, scopes, signal, !temporary)
-      check(signal)
-      if (!temporary) {
-        if (task === 'facial-recognition') {
-          const current = loadJob(task)
-          if (!photo(id, analysisScopes(current))) throw new AiError('cancelled')
-          plugin?.activate?.(model, current.scopes, id)
-        }
-        changed()
-      }
+      const result = await inferPhoto('ocr', model, p, signal, { persist })
+      if (persist) aiChanged()
       return result
     } catch (e) {
       check(signal)
-      const current = task === 'ocr' ? undefined : analysisScopes(loadJob(task))
-      if (!temporary && failure(e) !== 'cancelled' && photo(id, current)?.fingerprint === p.fingerprint) {
-        writeResult(model, p, null, failure(e))
-        changed()
+      const code = failureOf(e)
+      if (persist && (code === 'image' || code === 'protocol') && photo(id)?.fingerprint === p.fingerprint) {
+        writeResult(model, p, null, code)
+        aiChanged()
       }
       throw e
     }
   })
 }
-function dropUnselected(j: Job) {
-  const keep = [j.model, j.activeModel].filter(m => m !== null).map(modelKey)
-  if (keep.length) getDB().prepare('DELETE FROM ai_results WHERE task=? AND model NOT IN (?,?)').run(j.task, keep[0], keep[1] ?? keep[0])
-}
 
 export const aiLibrary: AiLibrary = {
-  status() {
+  state() {
     assertAiAvailable()
-    return { ...connectionStatus(), tasks: aiTasks.map(t => status(loadJob(t))) }
+    const { connected, failure: code } = linkStatus()
+    return { ...connectionStatus(), connected, failure: code && failure(code), paused: isPaused(), running: runningNow(), features: order.map(featureState) }
   },
-  preview(plan) { assertAiAvailable(); return status(planJob(plan)) },
-  configure(plan) {
+  setSwitch(input, roots, enabled) {
+    const task = taskOf(input)
     assertAiAvailable()
-    const j = planJob(plan)
-    if (j.mode !== 'off') hooks(j.task)?.validate?.(j)
-    return update(j, () => dropUnselected(j))
+    if (typeof enabled !== 'boolean') throw new ApiError(400, '识别操作无效')
+    const keys = rootsOf(roots)
+    switches(task)
+    apply(task, () => {
+      saveSwitches(task, keys, enabled)
+      if (enabled) saveFeature({ ...loadFeature(task), error: null })
+    })
+    if (external(task)) moduleOf(task)?.externalAction?.('switch')
   },
-  action(task, action) {
+  setPaused(paused) {
     assertAiAvailable()
-    const j = loadJob(taskOf(task))
-    if (action === 'cancel') {
-      j.mode = 'off'
-      j.model = j.activeModel
-      j.paused = false
-      j.error = null
-      return update(j, () => dropUnselected(j))
-    } else if (action === 'pause' && j.mode !== 'off') j.paused = true
-    else if (action === 'resume' || action === 'retry') {
-      if (!j.model || j.mode === 'off') throw new ApiError(409, '请先选择识别方式')
-      j.paused = false
-      j.error = null
-    } else throw new ApiError(400, '识别操作无效')
-    return update(j, action === 'retry' ? () => invalidate(j, true) : undefined)
+    if (typeof paused !== 'boolean') throw new ApiError(400, '识别操作无效')
+    savePaused(paused)
+    for (const task of aiTasks) {
+      if (paused) { halt(task); publish(task) }
+      if (external(task)) moduleOf(task)?.externalAction?.(paused ? 'pause' : 'resume')
+    }
+    if (!paused) {
+      getDB().exec('UPDATE ai_features SET error=NULL')
+      for (const task of order) schedule(task)
+    }
+    aiChanged()
   },
-  clear(task, scopes) {
+  chooseModel(input, { modelName, revision }) {
+    const task = taskOf(input)
     assertAiAvailable()
-    const j = loadJob(taskOf(task))
-    const targets = scopesOf(task, scopes)
-    const selected = new Set(targets.map(s => JSON.stringify(s)))
-    if (task === 'ocr') j.scopes = j.scopes.filter(s => !selected.has(JSON.stringify(s)))
-    else if (j.mode === 'eager') j.paused = true
-    return update(j, () => {
-      const ids = removeResults(j, targets)
-      hooks(task)?.clear?.(ids)
+    if (external(task)) throw new ApiError(409, '人物识别正在用 MT Photos AI')
+    const option = modelOptions(task).find(o => sameModel(o, { modelName, revision }))
+    if (!option) throw new AiError('model')
+    const f = { ...loadFeature(task), chosen: { modelName, revision }, error: null }
+    const ready = runnable(task).find(m => sameModel(m, option))
+    // 还没下载的先记下，原来的模型接着用。换到一半又改主意，也回到原来的
+    if (f.active && sameModel(f.active, option)) f.model = f.active
+    else if (ready) useModel(f, ready)
+    else f.model = f.active ?? f.model
+    apply(task, () => { saveFeature(f); dropUnselected(f) })
+  },
+  retry(input, roots) {
+    const task = taskOf(input)
+    const keys = roots === undefined ? libraryRoots() : rootsOf(roots)
+    apply(task, () => {
+      const f = { ...loadFeature(task), error: null }
+      saveFeature(f)
+      invalidate(f, keys, true)
+    })
+    if (external(task)) moduleOf(task)?.externalAction?.('retry')
+  },
+  clear(input, roots) {
+    const task = taskOf(input)
+    const keys = rootsOf(roots)
+    switches(task)
+    if (external(task)) moduleOf(task)?.externalAction?.('pause')
+    apply(task, () => {
+      saveSwitches(task, keys, false)
+      const ids = removeResults(task, keys)
+      moduleOf(task)?.clear?.(ids)
+    })
+    if (external(task)) moduleOf(task)?.externalAction?.('switch')
+  },
+  rebuildFaces() {
+    const task = 'facial-recognition'
+    const f = loadFeature(task)
+    const roots = enabledRoots(task)
+    if (!f.model || !roots.length) throw new ApiError(409, '请先开启人物识别')
+    apply(task, () => {
+      saveFeature({ ...f, error: null })
+      invalidate(f, roots, false)
     })
   },
-  coverage(task, scopes) {
-    assertAiAvailable()
-    const j = loadJob(taskOf(task))
-    return count(task, j.activeModel, readableScopes(j, scopesOf(task, scopes, true)))
-  },
-  activeModel(task) { assertAiAvailable(); return loadJob(taskOf(task)).activeModel },
-  *vectors(scopes) { assertAiAvailable(); yield* vectors(scopes) },
-  vector: localVector,
-  async ensureVector(id) {
-    const cached = localVector(id)
-    if (cached) return cached
-    await one('clip', id)
-    const vector = localVector(id)
-    if (!vector) throw new AiError('cancelled')
-    return vector
-  },
+  activeModel(task) { assertAiAvailable(); return loadFeature(taskOf(task)).active },
+  *vectors() { assertAiAvailable(); yield* vectors() },
+  vector: readVector,
   encodeText(text) {
     assertAiAvailable()
     if (typeof text !== 'string' || !text.trim() || text.length > 8192) throw new ApiError(400, '搜索文字无效')
@@ -315,45 +449,37 @@ export const aiLibrary: AiLibrary = {
     if (!Buffer.isBuffer(bytes) || !bytes.length) throw new AiError('image')
     return encode(bytes)
   },
-  ocr: localText,
+  ocr: readText,
   async extractText(id) {
-    const cached = localText(id)
+    const cached = readText(id)
     if (cached) return cached
-    const result = await one('ocr', id, true)
-    if (!result || !('text' in result)) throw new AiError('cancelled')
+    const result = await oneText(id, false)
+    if (!result) throw new AiError('cancelled')
     return result
   },
   async ensureOcr(id) {
-    const cached = localText(id)
+    const cached = readText(id)
     if (cached) return cached
-    await one('ocr', id)
-    const result = localText(id)
+    await oneText(id, true)
+    const result = readText(id)
     if (!result) throw new AiError('cancelled')
     return result
   },
   ocrFailure(id) {
     assertAiAvailable()
-    const j = loadJob('ocr')
-    const q = selection(j.task, j.activeModel)
-    return getDB().prepare(`SELECT r.error ${q.sql} AND p.id=?`).pluck().get(...q.params, id) as AiFailure ?? null
+    const q = selection('ocr', loadFeature('ocr').active)
+    const error = getDB().prepare(`SELECT r.error ${q.sql} AND p.id=? AND r.error<>'cleared'`).pluck().get(...q.params, id)
+    return error as AiFailure ?? null
   },
   clearOcr(id) {
-    assertAiAvailable()
-    const j = loadJob('ocr')
-    if (!photo(id)) throw new ApiError(404, '照片不存在')
-    if (j.mode === 'eager' && photo(id, j.scopes)) j.paused = true
-    update(j, () => {
+    const p = photo(photoId(id))
+    if (!p) throw new ApiError(404, '照片不存在')
+    const f = loadFeature('ocr')
+    getDB().transaction(() => {
       getDB().prepare("DELETE FROM ai_results WHERE task='ocr' AND photoId=?").run(id)
-      hooks('ocr')?.clear?.([id])
-    })
-  },
-  *ocrRows(ids) { assertAiAvailable(); yield* ocrRows(ids) },
-  async ensureFaces(id) { await one('facial-recognition', id) },
-  rebuildFaces() {
-    assertAiAvailable()
-    const j = loadJob('facial-recognition')
-    if (!j.model || j.mode !== 'eager' || !j.scopes.length) throw new ApiError(409, '请选择人物识别范围')
-    hooks(j.task)?.validate?.(j)
-    return update({ ...j, paused: false, error: null }, () => invalidate(j, false))
+      for (const m of [f.active, f.model]) if (m) markCleared(m, p)
+      moduleOf('ocr')?.clear?.([id])
+    })()
+    aiChanged()
   },
 }

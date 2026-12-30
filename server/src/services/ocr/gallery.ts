@@ -1,16 +1,16 @@
 import { getDB } from '../../db'
 import { ApiError } from '../../utils/apiError'
-import { switching, type OcrResult } from '../ai'
+import type { OcrResult } from '../ai/contracts'
 import { fingerprint } from '../ai/schema'
-import { loadJob, scopeSql, selection } from '../ai/store'
+import { FAILED, loadFeature, selection, switching } from '../ai/store'
 import { filterToSql, validateFilter } from '../photoFilter'
 import { FROM_PHOTOS, orderLimitSql, validatePage } from '../photoQuery'
 import { keyword, linesOf, matchesLine } from './lines'
 
-type Reason = 'outside' | 'unavailable' | 'pending' | 'failed'
+type Reason = 'unavailable' | 'pending' | 'failed'
 type Row = {
   photoId: string
-  allowed: null | 0 | 1
+  allowed: 0 | 1
   failed: number
   saved: number
   resultId: string
@@ -21,7 +21,6 @@ type Hit = { index: number; original: string; text: string; box: number[] }
 type Item = { photoId: string; lines: Hit[] } | { photoId: string; reason: Reason }
 
 function unsearched(row: Row): Reason | null {
-  if (row.allowed === null) return 'outside'
   if (!row.allowed) return 'unavailable'
   if (row.failed) return 'failed'
   return row.saved ? null : 'pending'
@@ -53,12 +52,10 @@ export function galleryText(body: Record<string, unknown>, matchesOnly = false) 
 
   const db = getDB()
   return db.transaction(() => {
-    const job = loadJob('ocr')
-    const model = job.activeModel
-    const albums = job.scopes.filter(s => s.kind === 'album')
-    const scope = albums.length ? scopeSql(albums) : { where: '0', params: [] }
+    const feature = loadFeature('ocr')
+    const model = feature.active
     const current = selection('ocr', model)
-    // 从画廊每张照片出发，多个相册按 OR 判断一次。范围外保留编号用于统计，不连接识别结果。
+    // 识别过的照片都能搜，和图库的开关无关。
     // 先按行匹配。只有人工订正需要在分页前取框，核对原文和位置。
     const edits = `(SELECT json_group_object(e.anchor, e.replacement) FROM ocr_corrections e
       WHERE e.photoId=r.photoId AND e.fingerprint=r.fingerprint)`
@@ -67,23 +64,22 @@ export function galleryText(body: Record<string, unknown>, matchesOnly = false) 
     // 对临时结果做 LEFT JOIN 会让 SQLite 为每张照片重扫 available。
     // IN/NOT IN 只建一次编号集合。两支互斥，合并后再按画廊顺序分页。
     const rows = db.prepare(`WITH gallery AS MATERIALIZED (
-        SELECT p.id, CASE WHEN ${scope.where} THEN 1 ELSE 0 END AS selected
-        FROM ${FROM_PHOTOS} WHERE ${filter.where}
+        SELECT p.id FROM ${FROM_PHOTOS} WHERE ${filter.where}
       ), available AS MATERIALIZED (
         SELECT p.id, r.rowid AS resultId, ${search ? edits : 'NULL'} AS edits ${current.sql}
-        AND p.id IN (SELECT id FROM gallery WHERE selected=1)
+        AND p.id IN (SELECT id FROM gallery)
       ), classified AS (
         SELECT id, 1 AS allowed, resultId, edits FROM available
         ${matchesOnly ? 'WHERE resultId IS NOT NULL' : `UNION ALL
-        SELECT id, CASE WHEN selected THEN 0 END, NULL, NULL FROM gallery WHERE id NOT IN (SELECT id FROM available)`}
+        SELECT id, 0, NULL, NULL FROM gallery WHERE id NOT IN (SELECT id FROM available)`}
       )
       SELECT p.id AS photoId, c.allowed,
-        r.error IS NOT NULL AS failed, r.payload IS NOT NULL AS saved ${text}
+        ${FAILED} AS failed, r.payload IS NOT NULL AS saved ${text}
       FROM classified c JOIN photos p ON p.id=c.id
       LEFT JOIN ai_results r ON r.rowid=c.resultId AND r.fingerprint=${fingerprint('p')}
-      ${sort}`).iterate(...scope.params, ...filter.params, ...current.params) as Iterable<Row>
+      ${sort}`).iterate(...filter.params, ...current.params) as Iterable<Row>
 
-    const coverage = { total: 0, searchable: 0, unsearched: 0, outside: 0, unavailable: 0, pending: 0, failed: 0 }
+    const coverage = { total: 0, searchable: 0, unsearched: 0, unavailable: 0, pending: 0, failed: 0 }
     const items: Item[] = []
     const page: string[] = []
     let total = 0
@@ -108,13 +104,13 @@ export function galleryText(body: Record<string, unknown>, matchesOnly = false) 
       if (hit) collect(page, row.resultId)
     }
     if (page.length) {
-      // rowid 只来自上方已授权、版本匹配的命中，且在同一只读事务中使用，不接受外部传入。
+      // rowid 只来自上方版本匹配的命中，且在同一只读事务中使用，不接受外部传入。
       const details = db.prepare(`SELECT r.photoId, r.payload, ${edits} AS edits
         FROM json_each(?) ids JOIN ai_results r ON r.rowid=ids.value ORDER BY ids.key`)
       for (const row of details.iterate(JSON.stringify(page)) as Iterable<{ photoId: string; payload: Buffer; edits: string }>) {
         items.push({ photoId: row.photoId, lines: matchingLines(row.payload, key, row.edits) })
       }
     }
-    return { total, items, coverage, switching: switching(job), active: model?.modelName }
+    return { total, items, coverage, switching: switching(feature), active: model?.modelName }
   })()
 }

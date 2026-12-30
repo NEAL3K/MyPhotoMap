@@ -1,12 +1,11 @@
 import { Router, type RequestHandler } from 'express'
 import { currentDatabaseId } from '../db'
 import { requireToken } from '../middleware/auth'
-import { aiLibrary, assertAiAvailable, switching } from '../services/ai'
+import { aiLibrary, assertAiAvailable } from '../services/ai'
 import { AiError } from '../services/ai/client'
-import { loadJob, photo, scopesOf } from '../services/ai/store'
-import { getRow } from '../services/albums'
+import { loadFeature, switching } from '../services/ai/store'
 import { galleryText } from '../services/ocr/gallery'
-import { correctText, findText, keyword, linesOf, readText, requirePhoto } from '../services/ocr/lines'
+import { correctText, keyword, linesOf, readText, requirePhoto } from '../services/ocr/lines'
 import { broadcastEvent } from '../services/websocket'
 import { ApiError } from '../utils/apiError'
 
@@ -30,13 +29,12 @@ function handle(run: (body: Body) => unknown): RequestHandler {
 
 function inspect(body: Body) {
   const p = requirePhoto(body.photoId)
-  const job = loadJob('ocr')
+  const feature = loadFeature('ocr')
   const saved = readText(aiLibrary, p, keyword(body.query ?? ''))
-  return { ...saved, enabled: job.mode !== 'off', failure: aiLibrary.ocrFailure(p.id),
-    inScope: !!photo(p.id, job.scopes), eager: job.mode === 'eager', paused: job.paused, switching: switching(job) }
+  return { ...saved, failure: aiLibrary.ocrFailure(p.id), ready: !!feature.active, switching: switching(feature) }
 }
 
-// photo 只查本机。extract 只返回临时的行与四角坐标，save 才保存到本机。
+// photo 只查本机，ready 是有没有能用来识别的模型。extract 只返回临时的行与四角坐标，save 才保存到本机。
 ocrRouter.post('/photo', handle(inspect))
 ocrRouter.post('/extract', handle(async body => {
   const p = requirePhoto(body.photoId)
@@ -67,35 +65,12 @@ ocrRouter.put('/line', handle(body => {
   return inspect(body)
 }))
 
-function selectedAlbums(job: ReturnType<typeof loadJob>) {
-  return job.scopes.flatMap(s => s.kind === 'album' ? [{ id: s.albumId, name: getRow(s.albumId).name }] : [])
-}
-
 function checkLibrary(id: unknown) {
   if (!id || id !== currentDatabaseId()) throw new ApiError(409, '无法确认照片仍在当前图库')
 }
 
-// 画廊先只取已选相册的名称。选定目标之前不传搜索词，也不读取照片文字。
-ocrRouter.post('/albums', handle(({ databaseId }) => {
-  checkLibrary(databaseId)
-  return selectedAlbums(loadJob('ocr'))
-}))
-
-// 与单册查询分开，画廊不接受调用方指定授权范围。
+// 找全部识别过的照片，和图库的开关无关
 ocrRouter.post('/gallery', handle(body => {
   checkLibrary(body.databaseId)
   return galleryText(body)
-}))
-
-// 相册成员、覆盖率与可查版本都沿用核心。只返回匹配的编号，结果沿用相册的排布和大图。
-ocrRouter.post('/search', handle(({ albumId, query, databaseId }) => {
-  if (databaseId !== undefined) checkLibrary(databaseId)
-  const scopes = scopesOf('ocr', [{ kind: 'album', albumId }])
-  const key = keyword(query)
-  const job = loadJob('ocr')
-  const albums = selectedAlbums(job)
-  const selected = albums.some(a => a.id === albumId)
-  const coverage = selected ? aiLibrary.coverage('ocr', scopes) : null
-  const ids = key ? selected ? findText(aiLibrary, Number(albumId), key) : [] : null
-  return { albums, ids, coverage, switching: switching(job), active: job.activeModel?.modelName }
 }))

@@ -1,15 +1,14 @@
 import { Router } from 'express'
 import { requireToken } from '../middleware/auth'
 import { checkFaceService, cleanFaceKey, FaceServiceError, getFaceAddress, getFaceService, normalizeFaceAddress, saveFaceService, type FaceService } from '../services/faceClient'
-import { analyseAgain, clearFaces, pausePeople, resumeFaceTask, startPeople } from '../services/faceTask'
+import { resumeFaceTask } from '../services/faceTask'
 import {
   addPhotoPerson, allowPerson, assignFaces, clearPeople, cropOf, hidePeople, historyFaces, historyHead, listCandidates, listHistory, listLoose, listPeople, mergePeople, personDetail,
   previewReturn, redoOp, rejectFaces, renamePerson, returnTo, settleMark, sharedPhotos, similarPeople, undoOp, unmergePerson, type Destination,
 } from '../services/people'
-import { aiLibrary } from '../services/ai'
+import { aiChanged } from '../services/ai'
 import { AiError } from '../services/ai/client'
-import { faceTask, managingAi, photoRecognition, recognitionStatus, recognizePhoto, useMtFaces } from '../services/peopleAi'
-import { broadcastEvent } from '../services/websocket'
+import { photoRecognition, recognitionStatus, recognizeAgain } from '../services/peopleAi'
 import { ApiError, route } from '../utils/apiError'
 
 export const peopleRouter = Router()
@@ -47,45 +46,22 @@ peopleRouter.put('/service', requireToken, guard(async (req, res) => {
   const { model } = await checkFaceService(service)
   saveFaceService(service)
   res.json({ address: service.address, hasKey: true, model })
-  broadcastEvent({ type: 'people-changed' })
+  aiChanged()
   void resumeFaceTask().catch(() => {})
 }))
 
-// 仅确认人物计划才能启用 MyPhotoMap AI。保存任一服务的连接都不切换。
-peopleRouter.post('/provider', requireToken, guard(async (req, res) => {
-  if (req.body?.provider !== 'mt' || req.body?.confirm !== true) throw new ApiError(400, '请求格式不正确')
-  await useMtFaces()
-  res.json(recognitionStatus())
-}))
-peopleRouter.post('/photos/:id/recognize', requireToken, guard(async (req, res) => {
-  res.json(await recognizePhoto(String(req.params.id)))
-}))
+// ---- 情况、重新识别、清理 ----
 
-// ---- 开始、暂停、重新分析、清理 ----
-
+// 开关、暂停、重试、清除识别结果和换服务都在 /api/ai，三项功能共用
 peopleRouter.get('/status', route((_req, res) => res.json({ ...recognitionStatus(), head: historyHead() })))
-peopleRouter.post('/start', requireToken, guard(async (req, res) => {
-  if (managingAi()) {
-    if (req.body?.folders !== undefined) throw new ApiError(409, '请在 MyPhotoMap AI 中选择识别范围')
-    aiLibrary.action(faceTask, recognitionStatus().ai?.status === 'failed' ? 'retry' : 'resume')
-  } else await startPeople(req.body?.folders)
-  res.json(recognitionStatus())
-}))
-peopleRouter.post('/pause', requireToken, guard((_req, res) => {
-  if (managingAi()) aiLibrary.action(faceTask, 'pause')
-  else pausePeople()
-  res.json(recognitionStatus())
-}))
 peopleRouter.post('/again', requireToken, guard(async (_req, res) => {
-  if (managingAi()) aiLibrary.rebuildFaces()
-  else await analyseAgain()
+  await recognizeAgain()
   res.json(recognitionStatus())
 }))
-// faces：自动分析和分组的结果；names：主人起的名字和所有整理
+// names：主人起的名字和所有整理
 peopleRouter.post('/clear', requireToken, route(async (req, res) => {
-  if (req.body?.what === 'faces') clearFaces()
-  else if (req.body?.what === 'names') await clearPeople()
-  else throw new ApiError(400, '请求格式不正确')
+  if (req.body?.what !== 'names') throw new ApiError(400, '请求格式不正确')
+  await clearPeople()
   res.json(recognitionStatus())
 }))
 

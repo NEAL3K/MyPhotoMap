@@ -8,7 +8,8 @@ import { useTempHome } from './helpers'
 /** 人物的自动归入和主人的整理。特征用算好相似度的短向量，不需要识别服务 */
 const home = useTempHome()
 const { closeDB, getDB, prepareDB } = await import('../src/db')
-const { analyseAgain, peopleStatus, saveFaces, setPeopleFolders } = await import('../src/services/faceTask')
+const { analyseAgain, faceCounts, saveFaces } = await import('../src/services/faceTask')
+const { saveSwitches } = await import('../src/services/ai/store')
 const { saveFaceService } = await import('../src/services/faceClient')
 const { onTaskChange } = await import('../src/services/tasks')
 const people = await import('../src/services/people')
@@ -372,12 +373,11 @@ describe('整理人物', () => {
 })
 
 describe('重新识别和重启', () => {
-  it('缩小范围后重新识别，只重算所选且不在垃圾桶里的照片，恢复后原来的归属仍在', async (t) => {
+  it('关闭其他图库后重新识别，只重算开启的图库里不在垃圾桶里的照片，恢复后原来的归属仍在', async (t) => {
     const db = getDB()
     const root = home.dir.replaceAll('\\', '/')
     const folder = `${root}/selected`
     await mkdir(folder)
-    setPeopleFolders([root])
     for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
     const a = face('a1').personId!
     await people.renamePerson(a, '甲')
@@ -390,7 +390,8 @@ describe('重新识别和重启', () => {
     people.setFaceModel('other')
     for (const id of ['inside', 'other1', 'other2']) await shot(id, [vec(3)], { model: 'other' })
     people.setFaceModel(MODEL)
-    db.prepare(`UPDATE photos SET storageKey = CASE WHEN id IN ('inside', 'trashed', 'hidden') THEN ? ELSE ? END || '/' || id || '.jpg'`).run(folder, root)
+    db.prepare(`UPDATE photos SET scanRoot = CASE WHEN id IN ('inside', 'trashed', 'hidden') THEN ? ELSE ? END`).run(folder, root)
+    db.exec("UPDATE photos SET storageKey = scanRoot || '/' || id || '.jpg'")
     await sharp({ create: { width: 100, height: 80, channels: 3, background: 'white' } }).jpeg().toFile(`${folder}/inside.jpg`)
     const outside = () => ({
       faces: db.prepare("SELECT id, photoId, markId, personId FROM faces WHERE photoId <> 'inside' OR model <> ? ORDER BY id").all(MODEL),
@@ -399,9 +400,10 @@ describe('重新识别和重启', () => {
     })
     const before = outside()
     db.exec("INSERT INTO trash (photoId, addedAt) VALUES ('trashed', 'now'), ('hidden', 'now')")
-    setPeopleFolders([folder])
-    assert.equal(peopleStatus().total, 1)
-    assert.equal(peopleStatus().analysed, 1, '范围内原本已识别，重新识别仍会再次检测')
+    saveSwitches('facial-recognition', [folder], true)
+    saveSwitches('facial-recognition', [root], false)
+    assert.equal(faceCounts().get(folder)!.total, 1)
+    assert.equal(faceCounts().get(folder)!.analysed, 1, '范围内原本已识别，重新识别仍会再次检测')
 
     // 这次检测到的脸和范围外、垃圾桶里各一张零散脸相似，不能把三张拉成新人物。
     let calls = 0
@@ -429,10 +431,9 @@ describe('重新识别和重启', () => {
     await analyseAgain()
     await done
     assert.equal(calls, 1)
-    assert.equal(peopleStatus().analysed, 1)
+    assert.equal(faceCounts().get(folder)!.analysed, 1)
     assert.notEqual(face('inside').ref, `f${old}`)
     db.exec('DELETE FROM trash')
-    setPeopleFolders([root])
     assert.deepEqual(['a1', 'later', 'trashed', 'b1', 'inside', 'loose', 'hidden'].map((id) => face(id).personId), [a, a, a, b, null, null, null])
     assert.deepEqual(outside(), before)
   })
@@ -471,7 +472,8 @@ describe('重新识别和重启', () => {
     people.forgetVectors()
     prepareDB()
     assert.equal(people.personDetail(personId).photoCount, 3)
-    people.clearAnalysis()
+    people.clearAnalysis(['a1', 'a2', 'a3'])
+    assert.equal(count('faces'), 0)
     assert.equal(face('a1').name, '甲')
     assert.equal(people.personDetail(personId).faces.length, 3)
     assert.equal(people.cropOf(people.listPeople()[0].cover!).toString(), 'crop')
@@ -895,7 +897,7 @@ describe('回退和重做', () => {
 })
 
 describe('旧库升级', () => {
-  it('没有人物的旧库：补上表，原有照片不变，默认关闭', async () => {
+  it('没有人物的旧库：补上表，原有照片不变', async () => {
     const { peopleStatus } = await import('../src/services/faceTask')
     const db = getDB()
     db.prepare("INSERT INTO photos (id, storageKey) VALUES ('old', 'C:/lib/old.jpg')").run()
@@ -905,8 +907,7 @@ describe('旧库升级', () => {
     prepareDB()
     assert.equal(getDB().prepare('SELECT COUNT(*) FROM photos').pluck().get(), 1)
     const s = peopleStatus()
-    assert.equal(s.enabled, false)
-    assert.deepEqual([s.total, s.counts], [0, { people: 0, hidden: 0, loose: 0 }])
+    assert.deepEqual([s.hasFaces, s.counts], [false, { people: 0, hidden: 0, loose: 0 }])
   })
 
   it('早期预览版：待确认的组原样变成匿名人物，名字、建议、排除和撤销都接得上，不重新识别', async () => {

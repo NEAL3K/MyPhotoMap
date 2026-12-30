@@ -1,15 +1,16 @@
 import { getDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { AiError, modelKey } from './ai/client'
-import type { AiFailure, AiModel, AiModule, AiScope, FaceResult } from './ai/contracts'
-import { aiLibrary, AiScopeError, registerAiModule } from './ai'
-import { analysisScopes, loadJob, photo, scopeSql, selection, type Job } from './ai/store'
+import type { AiFailure, AiFeature, AiModel, AiModule, FaceResult } from './ai/contracts'
+import { aiChanged, aiLibrary, providerChanged, registerAiModule } from './ai'
+import { isPaused, loadFeature, selection } from './ai/store'
 import { checkFaceService, getFaceService, normalizeEmbedding, PREFERRED_MODEL } from './faceClient'
 import { groupPublished, publishFaces, staged, stageFaces, type FoundFace } from './faceResults'
-import { hasFacePlan, pausePeople, peopleStatus, prepareFaces, usingLocalFaces } from './faceTask'
-import { bumpFaces, getFaceModel, photoFaces } from './people'
+import { analyseAgain, faceCounts, mtLibraries, peopleProvider, peopleStatus, prepareFaces, resumeFaceTask, savePeopleProvider, stopFaceTask,
+  usingLocalFaces, watchFaceTask } from './faceTask'
+import { clearAnalysis, getFaceModel, photoFaces } from './people'
 import { findActiveTask } from './tasks'
-import { broadcastEvent, onAppEvent } from './websocket'
+import { broadcastEvent } from './websocket'
 
 export const faceTask = 'facial-recognition'
 const lastMt = 'previousMtFaceModel'
@@ -17,39 +18,29 @@ const lastMt = 'previousMtFaceModel'
 export const faceModelKey = (model: AiModel) => 'ai:' + modelKey(model)
 const prepared = new WeakMap<FaceResult[], FoundFace[]>()
 
-function checkModel(model: AiModel | null) {
-  if (!model || model.task !== faceTask || model.modelName !== PREFERRED_MODEL ||
-      model.revision !== 'd09715916a0778919a770c343533641e250b8699' ||
-      model.preprocessing !== 'rgb-scrfd640-arcface112-v1' || model.dimension !== 512 ||
-      model.normalization !== 'none') throw new AiError('model')
-}
-
-// 人物窗口只显示一个来源。选小相册不能把其他文件夹已有的识别结果一起换掉。
-// 计划提交与实际切换之间，相册成员仍可能改变，所以在激活事务中再检查一次。
-function checkCoverage(scopes: AiScope[]) {
-  if (usingLocalFaces() || !getFaceModel()) return
-  const q = selection(faceTask, null)
-  const selected = scopeSql(scopes)
-  const outside = getDB().prepare(`SELECT 1 ${q.sql} AND NOT COALESCE(${selected.where}, 0)
-    AND EXISTS (SELECT 1 FROM face_scans s WHERE s.photoId=p.id AND s.model=? AND s.error IS NULL) LIMIT 1`)
-    .get(...q.params, ...selected.params, getFaceModel())
-  if (outside) throw new AiScopeError('切换服务前，请选中所有已用 MT Photos AI 识别的照片')
-}
-
-function onDemand(job: Job) {
-  return job.mode === 'on-demand' && !job.paused && !!job.model && !!job.activeModel &&
-    modelKey(job.model) === modelKey(job.activeModel)
+const accepts = (model: AiModel) => model.task === faceTask && model.modelName === PREFERRED_MODEL &&
+  model.revision === 'd09715916a0778919a770c343533641e250b8699' &&
+  model.preprocessing === 'rgb-scrfd640-arcface112-v1' && model.dimension === 512 && model.normalization === 'none'
+function checkModel(model: AiModel) {
+  if (!accepts(model)) throw new AiError('model')
 }
 
 export const peopleModule: AiModule<typeof faceTask> = {
-  validate(plan) {
-    if (plan.mode === 'off') return
-    checkModel(plan.model)
-    if (findActiveTask('faces')) throw new ApiError(409, '正在识别人物，请先暂停')
-    if (plan.mode === 'eager') checkCoverage(plan.scopes)
-    if (plan.mode === 'on-demand' && !usingLocalFaces() && peopleStatus().hasFaces) {
-      throw new ApiError(409, '切换识别服务前，请先选择范围并完成识别')
-    }
+  accepts,
+  external() {
+    return peopleProvider() === 'mt' ? { active: usingLocalFaces() ? null : getFaceModel() || null, ...mtLibraries() } : null
+  },
+  externalAction(action) {
+    stopFaceTask(action !== 'pause')
+  },
+  // 人物窗口只显示一个来源。换过来之前，用 MT Photos AI 识别过的照片都要识别到，不然里面的人物会少。
+  previous() {
+    const model = getFaceModel()
+    if (!model || usingLocalFaces()) return null
+    return { where: 'EXISTS (SELECT 1 FROM face_scans s WHERE s.photoId=p.id AND s.model=? AND s.error IS NULL)', params: [model] }
+  },
+  usable() {
+    return new Map([...faceCounts()].map(([root, c]) => [root, c.usable]))
   },
   async prepare(model, result, picture) {
     checkModel(model)
@@ -65,101 +56,87 @@ export const peopleModule: AiModule<typeof faceTask> = {
     stageFaces(photoId, faceModelKey(model), fingerprint, picture, found)
     prepared.delete(result)
   },
-  canActivatePartial(model) {
+  partial(model) {
     // 初次识别或同一模型可只替换成功项。切换来源时旧人物仍依赖原来的整套结果。
     const current = getFaceModel()
     return !current || current === faceModelKey(model)
   },
-  activate(model, _scopes, photoId) {
+  activate(model) {
     checkModel(model)
-    // 相册或图库在排队或识别期间可能已移除。缓存命中也要按当前计划复核。
-    const job = loadJob(faceTask)
-    if (job.paused || !job.model || modelKey(job.model) !== modelKey(model) ||
-        (photoId === undefined ? job.mode !== 'eager' : !onDemand(job))) throw new AiError('cancelled')
-    const scopes = analysisScopes(job)
-    if (photoId !== undefined && !photo(photoId, scopes)) throw new AiError('cancelled')
-    checkCoverage(job.scopes)
     const target = faceModelKey(model)
     const db = getDB()
-    const q = selection(faceTask, model, scopes)
-    // 重试、断电或改范围后只接收本轮版本仍有效的已完成记录。
-    if (photoId !== undefined) q.params.push(photoId)
-    const ids = db.prepare(`SELECT p.id ${q.sql} ${photoId === undefined ? '' : 'AND p.id=?'} AND r.error IS NULL
+    const q = selection(faceTask, model)
+    // 只接收版本仍有效的已完成记录。图库后来关闭了，已经识别好的也照常能用。
+    const ids = db.prepare(`SELECT p.id ${q.sql} AND r.photoId IS NOT NULL AND r.error IS NULL
       AND EXISTS (SELECT 1 FROM face_scans s WHERE s.photoId=p.id AND s.model=? AND s.fingerprint=r.fingerprint)`)
       .pluck().all(...q.params, staged(target)) as string[]
     if (!ids.length && getFaceModel() === target) return
     db.transaction(() => {
-      if (!usingLocalFaces()) setSetting(lastMt, getFaceModel())
+      if (getFaceModel() && !usingLocalFaces()) setSetting(lastMt, getFaceModel())
       publishFaces(target, ids)
     })()
   },
-  clear(photoIds) {
-    for (const table of ['faces', 'face_scans']) {
-      getDB().prepare(`DELETE FROM ${table} WHERE photoId IN (SELECT value FROM json_each(?))
-        AND (model LIKE 'ai:%' OR model LIKE 'pending:ai:%')`).run(JSON.stringify(photoIds))
-    }
-    bumpFaces()
-  },
+  // 只清识别结果。名字、合并、拆分这些记在 people 和 face_marks 里，不动
+  clear: clearAnalysis,
 }
 
 export function registerPeopleAi() {
   registerAiModule(faceTask, peopleModule)
-  let managed = managingAi()
-  onAppEvent(event => {
-    if (event.type !== 'ai-changed') return
-    const wasManaged = managed
-    managed = managingAi()
-    if (managed || wasManaged) broadcastEvent({ type: 'people-changed' })
-  })
+  watchFaceTask(() => { if (!isPaused()) aiLibrary.setPaused(true) }, () => aiChanged(true))
   void groupPublished()
 }
-
-export const managingAi = () => usingLocalFaces() || hasFacePlan()
 
 /** 只读照片与失败记录。普通浏览不会调用推理服务。 */
 export function photoRecognition(id: string) {
   const result = photoFaces(id)
-  const job = loadJob(faceTask)
-  if (!job.model || job.mode === 'off' || result.analysed) return result
-  const q = selection(faceTask, job.model, analysisScopes(job))
-  const row = getDB().prepare(`SELECT r.error ${q.sql} AND p.id=?`).get(...q.params, id) as { error: AiFailure | null } | undefined
-  return { ...result, canRecognize: !!row && onDemand(job), error: row?.error && new AiError(row.error).message }
+  if (result.analysed || peopleProvider() === 'mt') return result
+  const q = selection(faceTask, loadFeature(faceTask).model)
+  const error = getDB().prepare(`SELECT r.error ${q.sql} AND p.id=?`).pluck().get(...q.params, id) as AiFailure | null | undefined
+  return { ...result, error: error && new AiError(error).message }
 }
 
-export async function recognizePhoto(id: string) {
-  const job = loadJob(faceTask)
-  if (!onDemand(job)) throw new ApiError(409, '请先开启按需识别')
-  if (!photo(id, analysisScopes(job))) throw new ApiError(404, '照片不在识别范围内')
-  await aiLibrary.ensureFaces(id)
-  return photoFaces(id)
-}
-
+/** 人物窗口用的总体情况，只算开启的图库。逐个图库的情况在 /api/ai/state 里 */
 export function recognitionStatus() {
-  const status = { ...peopleStatus(), aiAvailable: true }
-  const provider = usingLocalFaces() ? 'ai' : 'mt'
-  const mtModel = usingLocalFaces() ? getSetting(lastMt) : status.model
-  if (!managingAi()) return { ...status, provider, mtModel, switching: false, ai: null }
-  const state = aiLibrary.status()
-  const task = state.tasks.find(t => t.task === faceTask)!
-  const { total, analysed, failed } = task.coverage
+  const { features, paused, connected } = aiLibrary.state()
+  const feature = features.find(f => f.task === faceTask)!
+  const on = feature.libraries.filter(l => l.enabled)
+  const sum = (key: 'total' | 'analysed' | 'failed') => on.reduce((n, l) => n + l[key], 0)
+  const has = (state: AiFeature['libraries'][number]['state']) => on.some(l => l.state === state)
+  const status = has('running') ? 'running' : has('queued') ? 'queued' : has('paused') ? 'paused' : has('waiting') ? 'waiting' : 'idle'
   return {
-    ...status, provider, mtModel, total, analysed, failed,
-    switching: !usingLocalFaces(), model: usingLocalFaces() ? task.activeModel?.modelName : status.model,
-    enabled: task.mode !== 'off' && task.status !== 'paused',
-    connected: state.configured, ai: { mode: task.mode, status: task.status, error: task.error ? new AiError(task.error).message : failed ? new AiError('image').message : null },
-  }
+    ...peopleStatus(), provider: feature.provider, mtModel: usingLocalFaces() ? getSetting(lastMt) : getFaceModel() || null,
+    enabled: on.length > 0, ready: feature.ready, connected: feature.provider === 'mt' ? feature.ready : connected,
+    paused, status, error: feature.error?.message ?? null, total: sum('total'), analysed: sum('analysed'), failed: sum('failed'),
+  } as const
 }
 
-/** 明确切回 MT 后关闭 AI 人物计划，保留缓存和范围。已有 MT 结果在服务离线时也能恢复。 */
-export async function useMtFaces() {
+/**
+ * 换用哪个服务识别人物。换成 MT Photos AI 时立即恢复它已有的结果，服务离线也可以；
+ * 换成 MyPhotoMap AI 时，等它把识别过的照片都识别完才换上。两边的结果都留着，名字和手动整理一直不变
+ */
+export async function usePeopleProvider(provider: unknown) {
+  if (provider !== 'mt' && provider !== 'ai') throw new ApiError(400, '请求格式不正确')
+  if (provider === 'ai') {
+    if (peopleProvider() === 'ai') return
+    stopFaceTask()
+    savePeopleProvider('ai')
+    return providerChanged(faceTask)
+  }
   const service = getFaceService()
   if (!service) throw new ApiError(400, '请先在设置里连接识别服务')
-  const previous = getSetting(lastMt)
-  const model = usingLocalFaces() ? previous || (await checkFaceService(service)).model : getFaceModel()
-  if (!managingAi()) return
+  const local = usingLocalFaces()
+  const model = local ? getSetting(lastMt) || (await checkFaceService(service)).model : ''
   getDB().transaction(() => {
-    aiLibrary.configure({ ...loadJob(faceTask), mode: 'off' })
-    if (usingLocalFaces()) publishFaces(model, [])
-    pausePeople()
+    savePeopleProvider('mt')
+    if (local && usingLocalFaces()) publishFaces(model, [])
   })()
+  broadcastEvent({ type: 'people-changed' })
+  providerChanged(faceTask)
+  void resumeFaceTask().catch(() => {})
+}
+
+export async function recognizeAgain() {
+  if (peopleProvider() === 'mt') return analyseAgain()
+  if (findActiveTask('faces')) throw new ApiError(409, '正在识别人物，请先暂停')
+  aiLibrary.rebuildFaces()
 }

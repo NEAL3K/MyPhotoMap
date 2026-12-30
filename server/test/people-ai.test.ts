@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
-import type { AiPlan } from '../src/services/ai/contracts'
 import { model, pictures, services } from './people-fixture'
 
 const dir = mkdtempSync(join(tmpdir(), 'people-ai-'))
@@ -12,30 +11,30 @@ process.env.PHOTOMAP_DATA_DIR = process.env.PHOTOMAP_HOME = process.env.PHOTOMAP
 const root = dir.replaceAll('\\', '/') + '/pictures'
 const { getDB, prepareDB, closeDB, closeUsageDB } = await import('../src/db')
 const { aiLibrary: ai, resumeAi, suspendAi } = await import('../src/services/ai')
+const { relink } = await import('../src/services/ai/link')
 const { saveFaceService } = await import('../src/services/faceClient')
-const { clearFaces, setPeopleFolders, startPeople } = await import('../src/services/faceTask')
-const { registerPeopleAi, recognitionStatus, photoRecognition, recognizePhoto, peopleModule, useMtFaces } = await import('../src/services/peopleAi')
-const { addPhotos, createAlbum } = await import('../src/services/albums')
-const { removeLibrary } = await import('../src/services/libraries')
-const { findActiveTask } = await import('../src/services/tasks')
+const { resumeFaceTask } = await import('../src/services/faceTask')
+const { registerPeopleAi, recognitionStatus, photoRecognition, peopleModule, usePeopleProvider, recognizeAgain } = await import('../src/services/peopleAi')
+const { cancelTask, findActiveTask } = await import('../src/services/tasks')
 const p = await import('../src/services/people')
 
-const plan: AiPlan = { task: model.task, mode: 'eager', model, scopes: [{ kind: 'library', root }] }
+const task = model.task
 const photo = (i: number) => p.photoFaces(String(i))
 const face = (i: number) => photo(i).faces[0]
 const who = (i: number) => face(i).personId!
 const refs = (...ids: number[]) => ids.map(i => face(i).ref)
+const library = (at = root) => ai.state().features.find(f => f.task === task)!.libraries.find(l => l.root === at)!
 async function until(done: () => boolean) {
-  for (let i = 0; i < 500; i++) {
+  for (let i = 0; i < 300; i++) {
     if (done()) return
     await delay(20)
   }
-  assert.fail('等待识别超时 ' + JSON.stringify(recognitionStatus().ai))
+  assert.fail('等待识别超时 ' + JSON.stringify([recognitionStatus(), ai.state()]))
 }
-const finished = () => until(() => recognitionStatus().ai?.status === 'idle' &&
-  !getDB().prepare('SELECT 1 FROM face_scans WHERE needsGrouping=1').get())
+const idle = () => !ai.state().running && !findActiveTask('faces') && !getDB().prepare('SELECT 1 FROM face_scans WHERE needsGrouping=1').get()
+const settled = () => until(() => idle() && ['idle', 'waiting', 'paused'].includes(recognitionStatus().status))
 
-test('MT 与本机服务切换、重启与重检保留人工整理，失败或取消不切换', async t => {
+test('MT 与本机服务按图库开关，来回切换、重启、清除都保留人工整理', async t => {
   const mock = await services()
   t.after(() => {
     suspendAi()
@@ -49,17 +48,40 @@ test('MT 与本机服务切换、重启与重检保留人工整理，失败或�
   prepareDB()
   registerPeopleAi()
   await pictures(root)
-  for (let i = 0; i < 13; i++) {
-    const file = `${root}/${i}.jpg`
+  const add = (id: string, folder: string, from = id) => {
+    const file = `${root}/${from}.jpg`
     const stat = statSync(file)
     getDB().prepare('INSERT INTO photos(id,storageKey,scanRoot,fileSize,lastModified,mimeType) VALUES (?,?,?,?,?,?)')
-      .run(String(i), file, root, stat.size, stat.mtime.toISOString(), 'image/jpeg')
+      .run(id, file, folder, stat.size, stat.mtime.toISOString(), 'image/jpeg')
   }
+  // 第二个图库放 5 到 7，文件夹真实存在，只是照片都存在同一处
+  const second = dir.replaceAll('\\', '/')
+  for (let i = 0; i < 13; i++) add(String(i), i >= 5 && i < 8 ? second : root)
   saveFaceService(mock.mt)
-  await startPeople([root])
-  await until(() => !findActiveTask('faces'))
-  assert.equal(recognitionStatus().provider, 'mt')
+  await relink()
+  assert.equal(recognitionStatus().provider, 'mt', '已经在用 MT Photos AI 的不会自动换掉')
   assert.equal(mock.state.calls, 0)
+
+  // MT Photos AI 同样按图库开关
+  ai.setSwitch(task, [second], false)
+  await resumeFaceTask()
+  await settled()
+  assert.equal(mock.state.mtCalls, 10)
+  assert.deepEqual([library().state, library().analysed, library(second).state, library(second).analysed], ['done', 10, 'off', 0])
+  ai.setSwitch(task, [second], true)
+  await until(() => library(second).state === 'done')
+  await settled()
+  assert.equal(mock.state.mtCalls, 13)
+  add('later', second, '5')
+  ai.setPaused(true)
+  await resumeFaceTask()
+  assert.equal(findActiveTask('faces'), null)
+  assert.equal(library(second).state, 'paused')
+  ai.setPaused(false)
+  await until(() => library(second).analysed === 4)
+  await settled()
+  getDB().exec("DELETE FROM photos WHERE id='later'")
+
   const [a, b, c] = [who(0), who(5), who(8)]
   assert.equal(new Set([a, b, c]).size, 3)
   await p.renamePerson(a, '甲')
@@ -80,67 +102,57 @@ test('MT 与本机服务切换、重启与重检保留人工整理，失败或�
   check()
   // 旧库只记录文件大小和修改时间，服务名与特征维数同新模型相同。
   getDB().exec(`UPDATE face_marks AS m SET fingerprint=p.fileSize || ':' || p.lastModified FROM photos p WHERE p.id=m.photoId`)
-  assert.throws(() => ai.configure({ ...plan, model: { ...model, revision: 'other' } }), { code: 'model' })
-  assert.throws(() => ai.configure({ ...plan, model: { ...model, preprocessing: 'other' } }), { code: 'model' })
-  assert.throws(() => ai.configure({ ...plan, mode: 'on-demand' }), { status: 409 })
+  for (const patch of [{ revision: 'other' }, { preprocessing: 'other' }]) assert.equal(peopleModule.accepts!({ ...model, ...patch }), false)
 
-  assert.equal(recognitionStatus().aiAvailable, true)
-  getDB().exec("UPDATE photos SET scanRoot=NULL WHERE id='0'")
-  assert.throws(() => ai.configure(plan), { status: 409, message: /MT Photos AI/ })
-  assert.equal(mock.state.calls, 0)
-  getDB().prepare("UPDATE photos SET scanRoot=? WHERE id='0'").run(root)
-
+  // 换到 MyPhotoMap AI：全部识别完才换上，关掉的图库里识别过的也要识别
+  ai.setSwitch(task, [second], false)
   mock.state.fail = 2
-  ai.configure(plan)
-  await until(() => recognitionStatus().ai?.status === 'failed')
-  assert.equal(recognitionStatus().provider, 'mt')
+  await usePeopleProvider('ai')
+  await until(() => idle() && ai.state().features[0].error !== null)
   assert.equal(face(0).box.x, 70 / 400)
   check()
   let release!: () => void
   mock.state.hold = new Promise(resolve => { release = resolve })
-  ai.action(model.task, 'retry')
-  await until(() => mock.state.calls === 3)
-  ai.action(model.task, 'cancel')
+  await relink()
+  ai.setPaused(true)
   release()
-  assert.equal(recognitionStatus().provider, 'mt')
+  mock.state.hold = undefined
+  assert.equal(face(0).box.x, 70 / 400)
   check()
-
-  ai.configure(plan)
-  ai.action(model.task, 'pause')
   const hide = await p.hidePeople([split], true)
   const history = p.listHistory()
-  const restart = () => {
+  const restart = async () => {
     const resume = suspendAi()
     closeDB()
     p.forgetVectors()
     prepareDB()
     p.upgradeHistory()
     resume()
+    await relink()
     resumeAi()
   }
-  restart()
-  assert.equal(recognitionStatus().ai?.status, 'paused')
-  ai.action(model.task, 'resume')
-  await finished()
-  assert.equal(mock.state.calls, 15, '从已完成的第一张继续')
+  await restart()
+  assert.equal(recognitionStatus().status, 'paused')
+  ai.setPaused(false)
+  await until(() => face(0).box.x === 71 / 400)
+  await settled()
   assert.equal(recognitionStatus().provider, 'ai')
-  assert.equal(face(0).box.x, 71 / 400)
   assert.equal(p.personDetail(split).hidden, true)
   assert.deepEqual(p.listHistory(), history)
   check()
+  assert.equal(library(second).enabled, false)
+  assert.equal(library(second).usable, 3)
   const stored = getDB().prepare('SELECT embedding FROM faces WHERE photoId=? AND model=?').pluck().get('0', p.getFaceModel()) as Buffer
   assert.equal(stored.readFloatLE(8), 1)
   mock.state.offline = true
-  restart()
-  await finished()
+  await restart()
+  await settled()
   check()
   const undo = await p.undoOp(hide.opId)
   assert.equal(p.personDetail(split).hidden, false)
   await p.redoOp(undo.opId)
   assert.equal(p.personDetail(split).hidden, true)
-  ai.rebuildFaces()
-  await until(() => recognitionStatus().ai?.status === 'failed')
-  check()
+
   // 在新服务上整理，换回 MT 后还可以跨重启撤销、重做合并。
   await p.renamePerson(b, '乙')
   const other = (await p.assignFaces(refs(6, 7), { unnamed: true })).personId!
@@ -149,115 +161,78 @@ test('MT 与本机服务切换、重启与重检保留人工整理，失败或�
   assert.equal(face(6).name, '乙')
   mock.state.offline = false
   mock.state.ambiguous = true
-  ai.action(model.task, 'retry')
-  await finished()
+  await relink()
+  await recognizeAgain()
+  await until(() => library().state === 'done')
+  await settled()
   assert.equal(photo(0).loose[0].lost, true)
   assert.equal(photo(0).loose[0].personId, a)
   assert.ok(photo(0).faces.every(f => f.personId === null))
-  assert.equal(p.listPeople().length, 3)
   assert.equal(p.listLoose(20).items[0].lost, '甲')
   mock.state.offline = true
-  await useMtFaces()
-  await until(() => !getDB().prepare('SELECT 1 FROM face_scans WHERE needsGrouping=1').get())
+  await usePeopleProvider('mt')
+  await settled()
   assert.equal(recognitionStatus().provider, 'mt')
   assert.equal(photo(0).loose.length, 0)
-  assert.equal(recognitionStatus().enabled, false)
-  assert.deepEqual(recognitionStatus().folders, [root])
   assert.equal(face(6).name, '乙')
-  restart()
+  await restart()
+  assert.equal(recognitionStatus().provider, 'mt')
   assert.deepEqual(p.listHistory(), edited)
   const undone = await p.undoOp(merge.opId)
   assert.equal(who(6), other)
   assert.equal(face(5).name, '乙')
   await p.redoOp(undone.opId)
   assert.equal(who(6), b)
-  assert.equal(p.listPeople().length, 3)
   check()
 
-  // MT 清理限定在原服务和选中的文件夹，另一服务同一张照片的缓存继续可用。
-  const move = getDB().prepare("UPDATE photos SET storageKey=? WHERE id='6'")
-  move.run(root + '/small/6.jpg')
-  setPeopleFolders([root + '/small'])
-  clearFaces()
-  assert.equal(photo(6).analysed, false)
-  assert.equal(face(6).name, '乙')
-  assert.equal(photo(5).analysed, true)
-  setPeopleFolders([root])
-  move.run(root + '/6.jpg')
-
-  // 两边均离线。切回已有 AI 缓存无需推理，局部清除后只在按需操作时补单张。
-  ai.configure(plan)
-  await finished()
+  // 两边均离线。换回 MyPhotoMap AI 已有的结果无需推理
+  await usePeopleProvider('ai')
+  await until(() => photo(0).loose[0]?.lost === true)
   assert.equal(recognitionStatus().provider, 'ai')
-  assert.equal(photo(0).loose[0].lost, true)
-  assert.equal(photo(6).analysed, true)
-  getDB().exec("UPDATE photos SET scanRoot=NULL WHERE id='0'")
-  ai.clear(model.task, [{ kind: 'library', root: null }])
-  assert.equal(photo(6).analysed, true)
-  getDB().prepare("UPDATE photos SET scanRoot=? WHERE id='0'").run(root)
-  assert.equal(photo(0).analysed, false)
-  assert.equal(p.personDetail(a).name, '甲')
-  mock.state.offline = mock.state.ambiguous = false
-  ai.configure({ ...plan, mode: 'on-demand' })
-  assert.equal(photoRecognition('0').canRecognize, true)
-  assert.equal(photoRecognition('missing').canRecognize, false)
-  const calls = mock.state.calls
-  await ai.ensureFaces('0')
-  await ai.ensureFaces('0')
-  assert.equal(mock.state.calls, calls + 1)
-  assert.equal(who(0), a)
-  assert.equal(photoRecognition('0').canRecognize, undefined)
-  getDB().exec(`UPDATE photos SET exif='{"Orientation":6}' WHERE id='0'`)
-  assert.equal(photo(0).analysed, false)
-  assert.equal(photo(0).loose[0].lost, true)
-  assert.equal(getDB().prepare("SELECT COUNT(*) FROM faces WHERE photoId='0'").pluck().get(), 0)
 
-  await t.test('移除最后一个按需范围不会扩大为全库，旧人物和历史仍可读', async () => {
-    const before = p.listHistory()
-    const albumId = createAlbum({ name: '单张' }).id
-    addPhotos(albumId, { ids: ['0'] })
-    const scopes = [{ kind: 'album' as const, albumId }]
-    ai.configure({ ...plan, mode: 'on-demand', scopes })
-    assert.equal(photoRecognition('0').canRecognize, true)
-    const previous = mock.state.calls
-    mock.state.hold = new Promise(resolve => { release = resolve })
-    try {
-      const pending = assert.rejects(recognizePhoto('0'))
-      await until(() => mock.state.calls === previous + 1)
-      getDB().prepare('DELETE FROM albums WHERE id=?').run(albumId)
-      release()
-      await pending
-    } finally { release(); mock.state.hold = undefined }
-    const blocked = async () => {
-      assert.ok(!photoRecognition('0').canRecognize)
-      await assert.rejects(recognizePhoto('0'))
-      assert.throws(() => peopleModule.activate!(model, scopes, '0'), { code: 'cancelled' })
-      assert.equal(mock.state.calls, previous + 1)
-      assert.equal(getDB().prepare("SELECT 1 FROM face_scans WHERE photoId='0'").get(), undefined)
-      assert.equal(getDB().prepare("SELECT 1 FROM ai_results WHERE photoId='0' AND task=?").get(model.task), undefined)
-      assert.equal(photo(0).loose[0].personId, a)
-      assert.equal(face(6).name, '乙')
-      assert.deepEqual(p.listHistory(), before)
-    }
-    await blocked()
-    restart()
-    await blocked()
-    // 移除另一图库时，未被选择的照片仍在本机。
-    getDB().exec("UPDATE photos SET scanRoot=NULL WHERE id='12'")
-    ai.configure({ ...plan, mode: 'on-demand', scopes: [{ kind: 'library', root: null }] })
-    assert.equal(removeLibrary(null)?.removedPhotos, 1)
-    await blocked()
-    ai.configure({ ...plan, mode: 'on-demand', scopes: [] })
-    await blocked()
-    // 用户明确开启不限范围的按需识别，才允许补单张。
-    ai.configure({ ...plan, mode: 'on-demand', scopes: [], unrestricted: true })
-    ai.action(model.task, 'pause')
-    assert.ok(!photoRecognition('0').canRecognize)
-    await assert.rejects(recognizePhoto('0'), { status: 409 })
-    ai.action(model.task, 'resume')
-    assert.equal(photoRecognition('0').canRecognize, true)
-    await recognizePhoto('0')
-    assert.equal(mock.state.calls, previous + 2)
-    assert.equal(who(0), a)
+  await t.test('清除一个图库的识别结果后关闭，名字和手动整理还在，重新开启后接回', async () => {
+    const marks = () => getDB().prepare('SELECT id,photoId,personId,lost,confirmedAt FROM face_marks ORDER BY id').all()
+    const before = [marks(), p.listHistory(), getDB().prepare('SELECT id,name,hidden FROM people ORDER BY id').all()]
+    ai.clear(task, [root])
+    assert.equal(photo(0).analysed, false)
+    assert.equal(photo(6).analysed, true)
+    assert.equal(library().state, 'off')
+    assert.equal(library().usable, 0)
+    assert.equal(p.personDetail(a).name, '甲')
+    assert.equal(face(6).name, '乙')
+    assert.deepEqual([marks(), p.listHistory(), getDB().prepare('SELECT id,name,hidden FROM people ORDER BY id').all()], before)
+    mock.state.offline = mock.state.ambiguous = false
+    await relink()
+    resumeAi(true)
+    await delay(50)
+    assert.equal(photo(0).analysed, false, '清除后不会自动重新识别')
+    ai.setSwitch(task, [root], true)
+    await until(() => library().state === 'done')
+    await settled()
+    check()
+  })
+
+  await t.test('画面变了要重新识别，暂停时不识别，单张不再单独识别', async () => {
+    ai.setPaused(true)
+    getDB().exec(`UPDATE photos SET exif='{"Orientation":6}' WHERE id='0'`)
+    assert.equal(photoRecognition('0').analysed, false)
+    assert.equal(photo(0).loose[0].lost, true)
+    resumeAi()
+    await delay(50)
+    assert.equal(photo(0).analysed, false)
+    ai.setPaused(false)
+    await until(() => photo(0).analysed)
+  })
+
+  await t.test('在任务列表里取消 MT 的识别等于暂停', async () => {
+    await usePeopleProvider('mt')
+    await settled()
+    await p.renamePerson(a, '甲')
+    await recognizeAgain()
+    const { id } = findActiveTask('faces')!
+    cancelTask(id)
+    await until(idle)
+    assert.equal(ai.state().paused, true)
+    assert.equal(face(0).name, '甲')
   })
 })

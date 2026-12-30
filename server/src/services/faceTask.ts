@@ -1,7 +1,8 @@
 /**
- * 人物分析：把选定文件夹里的照片逐张缩成预览大小，发给本机的识别服务，记下脸的位置和特征，再分组。
+ * 人物分析：把开启了人物识别的图库里的照片逐张缩成预览大小，发给本机的识别服务，记下脸的位置和特征，再分组。
  *
- * - 默认关闭；开启后只处理主人选的文件夹。只处理没分析过的和原图变过的照片，已有的特征直接用
+ * - 这里只管用 MT Photos AI 识别。识别哪些图库、有没有暂停，和其他识别用同一份设置（ai/store.ts）
+ * - 只处理没分析过的和原图变过的照片，已有的特征直接用
  * - 每张的结果当场入库，停下来以后从没做的接着做
  * - 识别服务连不上、密钥不对、中途换了模型：整个任务停下并报原因；单张读不出来的记下来，下次再试
  */
@@ -13,17 +14,17 @@ import { getDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { heicPreviewFileName } from '../utils/cacheNames'
 import { mapInOrder } from '../utils/concurrency'
-import { folderPrefixOf, normalizeFolderPath } from '../utils/folderPath'
 import { checkFaceService, detectFaces, FaceServiceError, getFaceService, type DetectedFace, type FaceService } from './faceClient'
 import { fingerprint } from './ai/schema'
-import { loadJob } from './ai/store'
+import type { Clause, AiLibraryStatus } from './ai/contracts'
+import { eligible, enabledRoots, inRoots, isPaused, loadFeature, ROOT, rootOf, switches } from './ai/store'
 import { publishFaces, saveFaces, staged, stageFaces, type FoundFace } from './faceResults'
 export { saveFaces, type FoundFace } from './faceResults'
 import type { Box } from './faceGroup'
-import { clearAnalysis, getFaceModel, peopleCounts, placeFaces, setFaceModel } from './people'
+import { getFaceModel, peopleCounts, placeFaces, setFaceModel } from './people'
 import { imageSource } from './raw'
 import { screenPreviewPath } from './screenPreview'
-import { cancelTask, enqueueTask, findActiveTask, type TaskInfo } from './tasks'
+import { cancelTask, enqueueTask, findActiveTask, onTaskChange, type TaskContext, type TaskInfo } from './tasks'
 import { broadcastEvent } from './websocket'
 
 /** 送去分析的画面长边。识别服务找脸时会再缩小，这个尺寸够合照里的小脸取特征 */
@@ -37,35 +38,32 @@ const CONCURRENCY = 2
 const GROUP_EVERY = 100
 
 const KEY_REBUILD = 'mtFaceRebuild'
-const KEY_ENABLED = 'peopleEnabled'
-const KEY_FOLDERS = 'peopleFolders'
+const KEY_PROVIDER = 'peopleProvider'
+const faceTaskId = 'facial-recognition'
 
 export const usingLocalFaces = () => getFaceModel().startsWith('ai:')
-export const hasFacePlan = () => loadJob('facial-recognition').mode !== 'off'
-export const isPeopleEnabled = (): boolean => getSetting(KEY_ENABLED) === '1' && !usingLocalFaces() && !hasFacePlan()
-const setEnabled = (on: boolean) => setSetting(KEY_ENABLED, on ? '1' : '0')
-
-/** 主人选定的文件夹（含子文件夹），正斜杠绝对路径 */
-export function getPeopleFolders(): string[] {
-  try {
-    const v = JSON.parse(getSetting(KEY_FOLDERS) ?? '[]')
-    return Array.isArray(v) ? v.filter((f): f is string => typeof f === 'string' && f !== '') : []
-  } catch {
-    return []
-  }
+/**
+ * 人物识别用哪个服务。用户选过的按选的；没选过时，已经在用 MT Photos AI 的接着用它，
+ * 不会因为装了 MyPhotoMap AI 就自动换掉
+ */
+export function peopleProvider(): 'mt' | 'ai' {
+  const chosen = getSetting(KEY_PROVIDER)
+  if (chosen === 'mt' || chosen === 'ai') return chosen
+  if (usingLocalFaces() || loadFeature(faceTaskId).model) return 'ai'
+  return getFaceModel() || getFaceService() ? 'mt' : 'ai'
 }
-
-export const setPeopleFolders = (folders: string[]) => setSetting(KEY_FOLDERS, JSON.stringify([...new Set(folders)]))
+export const savePeopleProvider = (provider: 'mt' | 'ai') => setSetting(KEY_PROVIDER, provider)
+const isPeopleEnabled = () => peopleProvider() === 'mt' && !isPaused() && [...switches(faceTaskId).values()].some(Boolean)
 
 // ---------- 范围和进度 ----------
 
-/** 选定范围里的照片；一个文件夹都没选时一张也没有 */
-function scopeSql(folders = getPeopleFolders()): { where: string; params: unknown[] } {
-  if (!folders.length) return { where: '0', params: [] }
-  const parts = folders.map((f) => folderPrefixOf(f))
+/** 开启的图库里的照片。换了识别模型时，已关闭的图库里识别过的也要重新识别，否则换好以后原来的结果会丢 */
+function scopeSql(previous = ''): Clause {
+  const on = inRoots(enabledRoots(faceTaskId))
+  if (!previous) return { where: `${on.where} AND ${eligible}`, params: on.params }
   return {
-    where: `(${parts.map(() => 'in_folder_prefix(p.storageKey, ?, ?)').join(' OR ')}) AND p.rawNoPreview IS NOT 1 AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.photoId = p.id)`,
-    params: parts.flatMap((f) => [f.prefix, f.caseInsensitive ? 1 : 0]),
+    where: `(${on.where} OR EXISTS (SELECT 1 FROM face_scans old WHERE old.photoId=p.id AND old.model=? AND old.error IS NULL)) AND ${eligible}`,
+    params: [...on.params, previous],
   }
 }
 
@@ -77,48 +75,54 @@ const SCANS = `FROM photos p LEFT JOIN face_scans s ON s.photoId=p.id AND s.mode
   LEFT JOIN face_scans retry ON retry.photoId=p.id AND retry.model=? AND retry.error IS NOT NULL`
 const FAILED = '(s.error IS NOT NULL OR retry.error IS NOT NULL)'
 
-type PhotoRow = { id: string; storageKey: string; previewKey: string | null; fingerprint: string }
+type PhotoRow = { id: string; storageKey: string; previewKey: string | null; fingerprint: string; root: string }
 
 function pendingPhotos(model: string, s = scopeSql(), rebuild = false): PhotoRow[] {
   return getDB().prepare(
-    `SELECT p.id, p.storageKey, p.previewKey, ${FINGERPRINT} AS fingerprint ${SCANS}
-     WHERE ${s.where} AND p.storageKey IS NOT NULL AND (s.photoId IS NULL OR ${FAILED} OR NOT (${CURRENT}))
-     ORDER BY p.dateTaken DESC, p.id`,
+    `SELECT p.id, p.storageKey, p.previewKey, ${FINGERPRINT} AS fingerprint, ${ROOT} AS root ${SCANS}
+     WHERE ${s.where} AND (s.photoId IS NULL OR ${FAILED} OR NOT (${CURRENT}))
+     ORDER BY p.scanRoot IS NULL, lower(p.scanRoot), p.dateTaken DESC, p.id`,
   ).all(rebuild ? staged(model) : model, staged(model), ...s.params) as PhotoRow[]
 }
 
 export type PeopleStatus = {
-  enabled: boolean
-  /** 填过地址和密钥 */
-  connected: boolean
-  model: string
-  folders: string[]
-  /** 选定范围里的张数、已经分析的、上次没读出来的 */
-  total: number
-  analysed: number
-  failed: number
-  /** 有没有分析结果（可以清掉） */
+  /** 有没有识别结果 */
   hasFaces: boolean
   counts: { people: number; hidden: number; loose: number }
 }
 
 export function peopleStatus(): PeopleStatus {
-  const db = getDB()
-  const model = getFaceModel()
-  const s = scopeSql()
-  const n = db.prepare(
-    `SELECT COUNT(*) AS total, COALESCE(SUM(NOT ${FAILED} AND (${CURRENT})), 0) AS analysed,
-     COALESCE(SUM(${FAILED}), 0) AS failed ${SCANS} WHERE ${s.where}`,
-  ).get(model, staged(model), ...s.params) as { total: number; analysed: number; failed: number }
   return {
-    enabled: isPeopleEnabled(),
-    connected: getFaceService() !== null,
-    model,
-    folders: getPeopleFolders(),
-    ...n,
-    hasFaces: !!db.prepare('SELECT 1 FROM face_scans WHERE model=? AND error IS NULL LIMIT 1').get(model),
+    hasFaces: !!getDB().prepare('SELECT 1 FROM face_scans WHERE model=? AND error IS NULL LIMIT 1').get(getFaceModel()),
     counts: peopleCounts(),
   }
+}
+
+/** 正在识别的图库，和上次停下的原因 */
+let runningRoot: string | null = null
+let lastError = ''
+/** 正在使用的结果，按图库计数 */
+export function faceCounts() {
+  const model = getFaceModel()
+  const rows = getDB().prepare(
+    `SELECT ${ROOT} AS root, COUNT(*) AS total, COALESCE(SUM(NOT ${FAILED} AND (${CURRENT})), 0) AS analysed,
+     COALESCE(SUM(s.error IS NULL AND (${CURRENT})), 0) AS usable,
+     COALESCE(SUM(${FAILED}), 0) AS failed ${SCANS} WHERE ${eligible} GROUP BY 1`,
+  ).all(model, staged(model)) as { root: string; total: number; analysed: number; usable: number; failed: number }[]
+  return new Map(rows.map(r => [r.root, r]))
+}
+/** 用 MT Photos AI 识别时，每个图库的情况 */
+export function mtLibraries() {
+  const counts = faceCounts()
+  const connected = !!getFaceService()
+  const task = findActiveTask('faces')
+  const libraries = [...switches(faceTaskId)].map(([root, enabled]): AiLibraryStatus => {
+    const { total = 0, analysed = 0, failed = 0, usable = 0 } = counts.get(root) ?? {}
+    const state = !enabled ? 'off' : total <= analysed + failed && !(task && runningRoot === root) ? 'done' : isPaused() ? 'paused'
+      : !task || !connected ? 'waiting' : runningRoot === root ? 'running' : 'queued'
+    return { root: rootOf(root), enabled, state, total, analysed, failed, usable }
+  })
+  return { ready: connected, error: lastError ? { code: null, message: lastError } : null, libraries }
 }
 
 // ---------- 画面 ----------
@@ -194,155 +198,167 @@ async function analyse(service: FaceService, photo: PhotoRow, signal: AbortSigna
 export function startFaceTask(rebuild = false): TaskInfo | null {
   const service = getFaceService()
   if (!isPeopleEnabled() || !service) return null
+  lastError = ''
   const active = findActiveTask('faces')
   if (active) return active
   if (!rebuild && !getSetting(KEY_REBUILD) && !pendingPhotos(getFaceModel()).length) return null
+  stopping = false
   return enqueueTask({
     kind: 'faces',
     target: null,
-    run: async (ctx) => {
-      const { model } = await checkFaceService(service)
-      const db = getDB()
-      if (ctx.cancelled() || !isPeopleEnabled()) return
-      const previous = getSetting(KEY_REBUILD)
-      const replace = rebuild || !!previous || (!!getFaceModel() && model !== getFaceModel())
-      if (replace && (rebuild || previous !== model)) {
-        // 明确要求重算时才丢弃未完成的 MT 批次。暂停或重启后复用同一批的进度。
-        db.transaction(() => {
-          db.prepare('DELETE FROM faces WHERE model=?').run(staged(model))
-          db.prepare('DELETE FROM face_scans WHERE model=? AND error IS NULL').run(staged(model))
-          setSetting(KEY_REBUILD, model)
-        })()
-      }
-      if (!replace) setFaceModel(model)
-      const s = scopeSql()
-      const photos = pendingPhotos(model, s, replace)
-      // 分组会重试附近的旧脸。范围外的脸只供比对，不能跟着重分。
-      const scope = new Set(getDB().prepare(`SELECT p.id FROM photos p WHERE ${s.where}`).pluck().all(...s.params) as string[])
-      const result = { total: photos.length, processed: 0, faces: 0, failed: 0, cancelled: false }
-      ctx.report(0, photos.length)
-      let fresh: number[] = []
-      const group = async () => {
-        const ids = fresh
-        fresh = []
-        await placeFaces(ids, { scope })
-        broadcastEvent({ type: 'people-changed' })
-      }
-      let fatal: unknown = null
-      for await (const o of mapInOrder(photos, CONCURRENCY, (p) => analyse(service, p, ctx.signal), { stop: () => ctx.cancelled() || fatal !== null })) {
-        if (ctx.cancelled() || fatal !== null) continue
-        if (o.error instanceof FaceServiceError) {
-          fatal = o.error
-          continue
-        }
-        if (o.error || !o.found || !o.pic) {
-          result.failed++
-          db.prepare(`INSERT OR REPLACE INTO face_scans (photoId, model, fingerprint, error, scannedAt)
-            SELECT p.id, ?, ?, 'failed', ? FROM photos p WHERE p.id=? AND ${FINGERPRINT}=?`)
-            .run(staged(model), o.photo.fingerprint, new Date().toISOString(), o.photo.id, o.photo.fingerprint)
-        } else if (o.model !== model) {
-          fatal = new FaceServiceError('protocol', '识别服务换了模型，请重新开始')
-          continue
-        } else if (db.prepare(`SELECT 1 FROM photos p WHERE p.id=? AND ${FINGERPRINT}=?`).get(o.photo.id, o.photo.fingerprint)) {
-          if (replace) db.transaction(() => stageFaces(o.photo.id, model, o.photo.fingerprint, o.pic!, o.found!))()
-          else fresh.push(...saveFaces(o.photo.id, model, o.photo.fingerprint, o.pic, o.found))
-          result.faces += o.found.length
-        } else {
-          result.failed++
-        }
-        ctx.report(++result.processed, photos.length)
-        if (!replace && result.processed % GROUP_EVERY === 0) await group()
-      }
-      // 停下来或中途断开时，已经分析好的也分好组
-      if (!replace) await group()
-      if (fatal) throw fatal
-      if (replace && !ctx.cancelled()) {
-        const rows = db.prepare(`SELECT p.id, s.error FROM photos p JOIN face_scans s ON s.photoId=p.id
-          WHERE s.model=? AND s.fingerprint=${FINGERPRINT} AND ${s.where}`)
-          .all(staged(model), ...s.params) as { id: string; error: string | null }[]
-        const selected = rows.filter(r => !r.error).map(r => r.id)
-        // 只允许当前模型部分发布。换模型或范围发生变化，继续保留整批暂存结果。
-        const incomplete = new FaceServiceError('protocol', '重新识别失败，已保留原有结果')
-        if (rows.length !== scope.size || rows.some(r => !scope.has(r.id)) ||
-            (selected.length !== rows.length && model !== getFaceModel())) throw incomplete
-        db.transaction(() => {
-          if (selected.length) publishFaces(model, selected)
-          setSetting(KEY_REBUILD, '')
-        })()
-        if (result.failed && !selected.length) throw incomplete
-      }
-      // 在任务列表里取消等于暂停，否则下次扫描又会自己开始
-      result.cancelled = ctx.cancelled()
-      if (result.cancelled) setEnabled(false)
-      broadcastEvent({ type: 'people-changed' })
-      return result
-    },
+    run: (ctx) => run(ctx).catch((e: unknown) => {
+      waitForService(e)
+      throw e
+    }).finally(() => {
+      runningRoot = null
+      broadcastEvent({ type: 'ai-changed' })
+    }),
   }).task
+
+  async function run(ctx: TaskContext) {
+    const { model } = await checkFaceService(service!)
+    const db = getDB()
+    if (ctx.cancelled() || !isPeopleEnabled()) return
+    const previous = getSetting(KEY_REBUILD)
+    const replace = rebuild || !!previous || (!!getFaceModel() && model !== getFaceModel())
+    if (replace && (rebuild || previous !== model)) {
+      // 明确要求重算时才丢弃未完成的 MT 批次。暂停或重启后复用同一批的进度。
+      db.transaction(() => {
+        db.prepare('DELETE FROM faces WHERE model=?').run(staged(model))
+        db.prepare('DELETE FROM face_scans WHERE model=? AND error IS NULL').run(staged(model))
+        setSetting(KEY_REBUILD, model)
+      })()
+    }
+    if (!replace) setFaceModel(model)
+    const s = scopeSql(model !== getFaceModel() ? getFaceModel() : '')
+    const photos = pendingPhotos(model, s, replace)
+    // 分组会重试附近的旧脸。范围外的脸只供比对，不能跟着重分。
+    const scope = new Set(getDB().prepare(`SELECT p.id FROM photos p WHERE ${s.where}`).pluck().all(...s.params) as string[])
+    const result = { total: photos.length, processed: 0, faces: 0, failed: 0, cancelled: false }
+    ctx.report(0, photos.length)
+    let fresh: number[] = []
+    const group = async () => {
+      const ids = fresh
+      fresh = []
+      await placeFaces(ids, { scope })
+      broadcastEvent({ type: 'people-changed' })
+    }
+    let fatal: unknown = null
+    for await (const o of mapInOrder(photos, CONCURRENCY, (p) => analyse(service!, p, ctx.signal), { stop: () => ctx.cancelled() || fatal !== null })) {
+      if (ctx.cancelled() || fatal !== null) continue
+      if (runningRoot !== o.photo.root) {
+        runningRoot = o.photo.root
+        broadcastEvent({ type: 'ai-changed' })
+      }
+      if (o.error instanceof FaceServiceError) {
+        fatal = o.error
+        continue
+      }
+      // 图库的文件夹找不到，例如移动硬盘没接上：留着以后识别，不记成失败
+      if (o.error && o.photo.root && !fs.existsSync(o.photo.root)) continue
+      if (o.error || !o.found || !o.pic) {
+        result.failed++
+        db.prepare(`INSERT OR REPLACE INTO face_scans (photoId, model, fingerprint, error, scannedAt)
+          SELECT p.id, ?, ?, 'failed', ? FROM photos p WHERE p.id=? AND ${FINGERPRINT}=?`)
+          .run(staged(model), o.photo.fingerprint, new Date().toISOString(), o.photo.id, o.photo.fingerprint)
+      } else if (o.model !== model) {
+        fatal = new FaceServiceError('protocol', '识别服务换了模型，请重新开始')
+        continue
+      } else if (db.prepare(`SELECT 1 FROM photos p WHERE p.id=? AND ${FINGERPRINT}=?`).get(o.photo.id, o.photo.fingerprint)) {
+        if (replace) db.transaction(() => stageFaces(o.photo.id, model, o.photo.fingerprint, o.pic!, o.found!))()
+        else fresh.push(...saveFaces(o.photo.id, model, o.photo.fingerprint, o.pic, o.found))
+        result.faces += o.found.length
+      } else {
+        result.failed++
+      }
+      ctx.report(++result.processed, photos.length)
+      if (!replace && result.processed % GROUP_EVERY === 0) await group()
+    }
+    // 停下来或中途断开时，已经分析好的也分好组
+    if (!replace) await group()
+    if (fatal) throw fatal
+    if (replace && !ctx.cancelled()) {
+      const rows = db.prepare(`SELECT p.id, s.error FROM photos p JOIN face_scans s ON s.photoId=p.id
+        WHERE s.model=? AND s.fingerprint=${FINGERPRINT} AND ${s.where}`)
+        .all(staged(model), ...s.params) as { id: string; error: string | null }[]
+      const selected = rows.filter(r => !r.error).map(r => r.id)
+      // 只允许当前模型部分发布。换模型或范围发生变化，继续保留整批暂存结果。
+      const incomplete = new FaceServiceError('protocol', '重新识别失败，已保留原有结果')
+      if (rows.length !== scope.size || rows.some(r => !scope.has(r.id)) ||
+          (selected.length !== rows.length && model !== getFaceModel())) throw incomplete
+      db.transaction(() => {
+        if (selected.length) publishFaces(model, selected)
+        setSetting(KEY_REBUILD, '')
+      })()
+      if (result.failed && !selected.length) throw incomplete
+    }
+    result.cancelled = ctx.cancelled()
+    broadcastEvent({ type: 'people-changed' })
+    return result
+  }
+}
+/** 由软件停下的，不算用户取消。again：停稳以后按新的设置接着识别 */
+let stopping = false
+let restart = false
+export function stopFaceTask(again = false) {
+  const task = findActiveTask('faces')
+  restart = again && !!task
+  if (!task) return again ? void resumeFaceTask().catch(() => {}) : undefined
+  stopping = true
+  cancelTask(task.id)
+}
+/** 在任务列表里取消等于暂停，否则下次扫描又会自己开始 */
+export function watchFaceTask(pause: () => void, progress: () => void) {
+  return onTaskChange(task => {
+    if (task.kind !== 'faces') return
+    if ((task.cancelling || task.status === 'cancelled') && !stopping) pause()
+    if (task.finishedAt && restart) {
+      restart = false
+      setImmediate(() => void resumeFaceTask().catch(() => {}))
+    }
+    progress()
+  })
 }
 
 /** 扫描结束、软件启动时：开着人物识别就把新增和变过的照片补上。服务没开时不登记任务，免得每次都报错 */
 export async function resumeFaceTask(): Promise<void> {
+  clearTimeout(again)
   const service = getFaceService()
-  if (!isPeopleEnabled() || !service || findActiveTask('faces') || (!getSetting(KEY_REBUILD) && !pendingPhotos(getFaceModel()).length)) return
+  if (!isPeopleEnabled() || !service || findActiveTask('faces')) return
+  if (!getSetting(KEY_REBUILD) && !pendingPhotos(getFaceModel()).length) {
+    lastError = ''
+    return
+  }
   try {
     await checkFaceService(service, 3000)
-  } catch {
+  } catch (e) {
+    waitForService(e)
     return
   }
   startFaceTask()
 }
-
-/** 开始（或改范围后继续） */
-export async function startPeople(folders: unknown): Promise<void> {
-  assertMt()
-  const service = getFaceService()
-  if (!service) throw new ApiError(400, '请先在设置里连接识别服务')
-  if (folders !== undefined) {
-    if (!Array.isArray(folders) || folders.some((f) => typeof f !== 'string' || !normalizeFolderPath(f))) throw new ApiError(400, '请选择要识别的文件夹')
-    setPeopleFolders(folders.map((f) => normalizeFolderPath(f as string)))
-  }
-  if (!getPeopleFolders().length) throw new ApiError(400, '请选择要识别的文件夹')
-  const { model } = await checkFaceService(service)
-  assertMt()
-  if (!getFaceModel()) setFaceModel(model)
-  setEnabled(true)
-  startFaceTask(model !== getFaceModel() && getSetting(KEY_REBUILD) !== model)
-  broadcastEvent({ type: 'people-changed' })
-}
-
-export function pausePeople(): void {
-  setEnabled(false)
-  const task = findActiveTask('faces')
-  if (task) cancelTask(task.id)
-  broadcastEvent({ type: 'people-changed' })
-}
-
-function assertMt() {
-  if (usingLocalFaces() || hasFacePlan()) throw new ApiError(409, '请先切换到 MT Photos AI')
+/** 识别服务没开时记下原因，过一会儿再看，连上以后自动接着识别 */
+let again: NodeJS.Timeout | undefined
+function waitForService(e: unknown) {
+  lastError = e instanceof Error ? e.message : String(e)
+  if (!(e instanceof FaceServiceError) || e.kind !== 'offline') return
+  clearTimeout(again)
+  again = setTimeout(() => void resumeFaceTask().catch(() => {}), 30_000)
+  again.unref()
 }
 
 const assertIdle = () => {
   if (findActiveTask('faces')) throw new ApiError(409, '正在识别人物，请先暂停')
 }
 
-/** 选定范围内的照片全部重新分析、重新分组；主人整理过的人物不变 */
+/** 开启的图库全部重新分析、重新分组；主人整理过的人物不变 */
 export async function analyseAgain(): Promise<void> {
   assertIdle()
   const service = getFaceService()
   if (!service) throw new ApiError(400, '请先在设置里连接识别服务')
   await checkFaceService(service)
-  assertMt()
   assertIdle()
-  setEnabled(true)
+  if (!isPeopleEnabled()) throw new ApiError(409, '请先开启人物识别')
   startFaceTask(true)
   broadcastEvent({ type: 'people-changed' })
-}
-
-/** 清掉自动分析和分组的结果并停下；主人整理过的人物留着 */
-export function clearFaces(): void {
-  assertMt()
-  assertIdle()
-  setEnabled(false)
-  setSetting(KEY_REBUILD, '')
-  clearAnalysis(scopeSql())
 }

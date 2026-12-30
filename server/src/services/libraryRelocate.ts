@@ -9,7 +9,6 @@ import { isAncestorPath } from '../utils/scanRoot'
 import { changeAiRoot } from './ai/schema'
 import { resolveExistingLibraryRoot } from './libraryRoot'
 import { moveLibrarySettings } from './librarySettings'
-import { getPeopleFolders, setPeopleFolders } from './faceTask'
 import { moveScanErrors } from './scanErrors'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { recomputeEditDetection } from './editDetection'
@@ -243,8 +242,6 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
     changeAiRoot(db, oldRoot, newRoot)
     moveScanErrors(oldRoot, newRoot)
     remapFilterFolders(db, oldRoot, newRoot)
-    const people = remapFolderList(getPeopleFolders(), oldRoot, newRoot)
-    if (people?.changed) setPeopleFolders(people.next)
     return rows.length
   })
 

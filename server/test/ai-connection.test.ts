@@ -15,6 +15,7 @@ const { aiRouter } = await import('../src/routes/ai')
 const { listModels, modelKey, parseModel } = await import('../src/services/ai/client')
 const { getToken } = await import('../src/services/runtime')
 const { connection } = await import('../src/services/ai/connection')
+const { linkStatus } = await import('../src/services/ai/link')
 const { createAccountAgent } = await import('../src/services/ai/peer')
 const { closeUsageDB, closeDB, prepareDB } = await import('../src/db')
 prepareDB()
@@ -96,11 +97,12 @@ test('会话鉴权、只转发允许字段，拒绝把已存密钥发到其他�
   const call = (path: string, data?: object, method = data ? 'POST' : 'GET') => fetch(url + path, {
     method, headers: { 'X-PhotoMap-Token': getToken(), 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   })
-  assert.equal((await fetch(url + '/models')).status, 401)
+  assert.equal((await fetch(url + '/state')).status, 401)
   const checked = await call('/connection', { address, key }, 'PUT')
   assert.equal(checked.status, 200)
   assert(!(await checked.text()).includes(key))
-  assert.deepEqual(await (await call('/models')).json(), { models: [model] })
+  const files = async () => { await call('/refresh', {}); return linkStatus().files }
+  assert.deepEqual(await files(), [model])
   const ocr = { ...model, task: 'ocr', source: 'https://huggingface.co/sample/recognizer' }
   const sources = [
     { role: 'detection', source: 'https://huggingface.co/sample/detector' },
@@ -109,20 +111,18 @@ test('会话鉴权、只转发允许字段，拒绝把已存密钥发到其他�
   ]
   catalog = [{ ...ocr, sources: sources.map(s => ({ ...s, key, path: key })) }, model]
   const beforeList = calls
-  const listed = await call('/models')
-  const text = await listed.text()
-  assert(!text.includes(key))
-  assert.deepEqual(JSON.parse(text), { models: [{ ...ocr, sources }, model] })
-  assert.equal(calls, beforeList + 1)
+  assert.deepEqual(await files(), [{ ...ocr, sources }, model])
+  assert(!(await (await call('/state')).text()).includes(key))
+  assert.equal(calls, beforeList + 3)
   const before = calls
   assert.equal((await call('/check', { address: url })).status, 400)
   assert.equal(calls, before)
   assert.equal((await call('/models/download', model)).status, 409)
-  assert.deepEqual(await (await call('/models/download', { ...model, sources, accepted: true, address: url })).json(), { ok: true })
+  assert.equal((await call('/models/download', { ...model, sources, accepted: true, address: url })).status, 200)
   assert.deepEqual(body, { task: 'clip', modelName: 'sample', revision: 'r1', accepted: true })
   process.env.PHOTOMAP_AI_TOKEN = randomBytes(32).toString('base64url')
   process.env.PHOTOMAP_AI_URL = address
-  assert.equal((await call('/models')).status, 503)
+  assert.equal((await call('/models/download', model)).status, 503)
   assert.equal((await call('/connection', { address, key }, 'PUT')).status, 409)
 })
 

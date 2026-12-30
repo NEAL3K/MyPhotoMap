@@ -34,7 +34,8 @@ const { pickColumns, pickVersion } = await import('../src/services/picks')
 const { pickStamp } = await import('../src/services/pickWindows')
 const { peopleModule, faceTask, faceModelKey } = await import('../src/services/peopleAi')
 const { registerAiModule } = await import('../src/services/ai')
-const { photo, saveJob, writeResult } = await import('../src/services/ai/store')
+const { relink } = await import('../src/services/ai/link')
+const { photo, saveFeature, writeResult } = await import('../src/services/ai/store')
 const { stageFaces } = await import('../src/services/faceResults')
 const { model: faceModel } = await import('./people-fixture')
 const { saveFaceService } = await import('../src/services/faceClient')
@@ -71,15 +72,12 @@ for (const file of fs.readdirSync(routesDir).filter((f) => f.endsWith('.ts'))) {
 const SILENT: Record<string, string> = {
   'POST /api/scenes/query': '只读取画廊范围内的场景分类与排除',
   'POST /api/ocr/photo': '只查本机识别结果和订正',
-  'POST /api/ocr/albums': '只列出文字搜索范围内的相册',
-  'POST /api/ocr/gallery': '只查画廊条件下的已授权文字或未搜索照片编号',
-  'POST /api/ocr/search': '只查询所选相册',
+  'POST /api/ocr/gallery': '只查画廊条件下识别过的文字或未搜索的照片编号',
   'POST /api/photos/search': '只按名字和识别出来的字查照片编号',
   'POST /api/ocr/extract': '临时提取，不保存',
-  'POST /api/ocr/save': '按需识别由核心写入时通知，复用结果不通知；实际推理及通知见 ocr.test.ts',
+  'POST /api/ocr/save': '单张识别由核心写入时通知，复用结果不通知；实际推理及通知见 ocr.test.ts',
+  'POST /api/ai/refresh': '只重新检测识别服务，情况有变化才通知',
   'POST /api/ai/check': '只验证连接，不保存地址和凭据',
-  'POST /api/ai/preview': '只预览识别范围和已有结果',
-  'POST /api/ai/coverage': '只读取当前范围的识别进度',
   'POST /api/albums/preview': '只读：新建前预览',
   'POST /api/albums/preview/page': '只读：预览分批读取',
   'POST /api/albums/cover/preview': '只读：封面预览',
@@ -91,9 +89,8 @@ const SILENT: Record<string, string> = {
   'POST /api/photos/query': '只读：按条件查询',
   'POST /api/ai/find/preview': '只读：画廊筛选范围的搜图覆盖',
   'POST /api/ai/find/missing': '只读：分页查看缺少搜图分析的照片',
-  'POST /api/ai/find/query': '本地排序；仅缺少参考图时由 ensureVector 保存并通知 ai-changed',
+  'POST /api/ai/find/query': '本地排序；参考图没识别过时当场识别一次，不保存',
   'POST /api/ai/find/image': '只返回临时查询编号，不入库',
-  'POST /api/ai/find/fill': '确认后逐张调用 ensureVector，由图库分析模块通知 ai-changed',
   'POST /api/photos/filename-match': '只读：搜索建议的文件名张数',
   'POST /api/photos/stats': '只读：分组统计',
   'DELETE /api/photos/:id/tiles': '只释放内存里的放大用整图',
@@ -138,7 +135,7 @@ const newRoot = slash(path.join(home.dir, 'moved'))
 /** 每个请求前把数据摆回原样：两趟旅行、一次展会，都在同一个图库里 */
 function seed() {
   const db = getDB()
-  db.exec('DELETE FROM ai_jobs; DELETE FROM ai_scopes; DELETE FROM face_scans')
+  db.exec('DELETE FROM ai_features; DELETE FROM ai_switches; DELETE FROM face_scans')
   db.exec('DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM favorite_places; DELETE FROM dismissed_suggestions; DELETE FROM face_marks; DELETE FROM faces; DELETE FROM people; DELETE FROM people_ops; DELETE FROM people_steps; DELETE FROM settings')
   const g = db.prepare('INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, autoName) VALUES (?, ?, ?, ?, ?, ?)')
   g.run(1, 31.23, 121.47, 31.23, 121.47, '外滩')
@@ -152,6 +149,8 @@ function seed() {
   for (let d = 10; d <= 12; d++) for (let i = 0; i < 10; i++) add(`trip2-${d}-${i}`, 5, d, 9 + i, 0, '成都', 3)
   setSetting('residenceCities', JSON.stringify(['北京']))
   setSetting('faceModel', 'test/m')
+  // 后台识别的通知会混进来，这里只比对接口自己发的
+  setSetting('aiPaused', '1')
   const face = db.prepare("INSERT INTO faces (id, photoId, model, x, y, w, h, score, embedding) VALUES (?, ?, 'test/m', 0.1, 0.1, 0.2, 0.2, 0.9, ?)")
   ;['trip1-1-0', 'trip1-1-1', 'trip1-1-2'].forEach((id, i) => face.run(i + 1, id, Buffer.from(new Float32Array([i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0, 0]).buffer)))
 }
@@ -183,11 +182,11 @@ const aiChange = (action: string, body: unknown): Case => ({
   sends: ['ai-changed'], ok: post('/api/ai/' + action, body), bad: post('/api/ai/' + action, {}),
 })
 async function savedText() {
-  const { saveJob, writeResult } = await import('../src/services/ai/store')
+  const { writeResult } = await import('../src/services/ai/store')
   const { aiLibrary } = await import('../src/services/ai')
   const { readText, requirePhoto } = await import('../src/services/ocr/lines')
   const model = { ...aiModel, task: 'ocr' as const, dimension: null, normalization: 'none' }
-  saveJob({ task: 'ocr', model, mode: 'on-demand', scopes: [], paused: false, error: null, activeModel: model })
+  saveFeature({ task: 'ocr', model, active: model, chosen: null, error: null })
   const p = requirePhoto(PHOTO)
   writeResult(model, p, Buffer.from(JSON.stringify({ text: ['车站'], box: [0,0,1,0,1,1,0,1], boxScore: [1], textScore: [1] })), null)
   return { photoId: PHOTO, version: readText(aiLibrary, p).version }
@@ -214,8 +213,7 @@ const CASES: Record<string, Case> = {
     sends: ['ai-changed'],
     ok: async () => {
       const { previewModel: model, textKey, rules } = await import('../src/services/scenes/rules')
-      const { saveJob, photo, writeResult } = await import('../src/services/ai/store')
-      saveJob({ task: 'clip', model, activeModel: model, scopes: [], mode: 'on-demand', paused: false, error: null })
+      saveFeature({ task: 'clip', model, active: model, chosen: null, error: null })
       const bytes = Buffer.from(new Float32Array(model.dimension!).fill(1).buffer)
       writeResult(model, photo(PHOTO)!, bytes, null, 'cuda')
       const save = getDB().prepare('INSERT OR REPLACE INTO scene_prompts VALUES (?,?,?)')
@@ -249,9 +247,11 @@ const CASES: Record<string, Case> = {
   },
   'POST /api/ai/models/download': aiChange('models/download', aiModel),
   'POST /api/ai/models/cancel': aiChange('models/cancel', aiModel),
-  'PUT /api/ai/plan': aiChange('plan', { task: 'clip', mode: 'on-demand', model: aiModel, scopes: [] }),
-  'POST /api/ai/action': aiChange('action', { task: 'clip', action: 'cancel' }),
-  'POST /api/ai/clear': aiChange('clear', { task: 'clip', scopes: [{ kind: 'library', root }], confirm: true }),
+  'PUT /api/ai/switch': aiChange('switch', { task: 'clip', roots: [root], enabled: false }),
+  'PUT /api/ai/paused': aiChange('paused', { paused: true }),
+  'PUT /api/ai/model': { ...aiChange('model', aiModel), ok: async () => { await relink(); return { url: '/api/ai/model', body: aiModel } } },
+  'POST /api/ai/retry': aiChange('retry', { task: 'clip' }),
+  'POST /api/ai/clear': aiChange('clear', { task: 'clip', roots: [root], confirm: true }),
   'POST /api/albums': { sends: ['albums-changed'], ok: post('/api/albums', { name: 'a' }), bad: post('/api/albums', {}) },
   'PATCH /api/albums/:id': onAlbum('', () => ({ name: 'b' })),
   'DELETE /api/albums/:id': onAlbum('', () => undefined),
@@ -388,37 +388,35 @@ const CASES: Record<string, Case> = {
   'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
 
   // 识别服务用一个只会回答 pass 的本机假服务
-  'PUT /api/people/service': PEOPLE(() => ({ url: '/api/people/service', body: { address: faceUrl, key: 'k' } }), post('/api/people/service', { address: 'http://example.com', key: 'k' })),
-  'POST /api/people/provider': {
+  'PUT /api/people/service': {
+    sends: ['ai-changed'], ok: () => ({ url: '/api/people/service', body: { address: faceUrl, key: 'k' } }),
+    bad: post('/api/people/service', { address: 'http://example.com', key: 'k' }),
+  },
+  'PUT /api/ai/provider': {
     sends: ['ai-changed', 'people-changed'],
     ok: () => {
       saveFaceService({ address: faceUrl, key: 'k' })
-      saveJob({ task: faceTask, mode: 'on-demand', model: faceModel, activeModel: faceModel, scopes: [], paused: false, error: null })
-      return { url: '/api/people/provider', body: { provider: 'mt', confirm: true } }
+      const active = faceModelKey(faceModel)
+      setSetting('faceModel', active)
+      return { url: '/api/ai/provider', body: { provider: 'mt', confirm: true } }
     },
-    bad: post('/api/people/provider', { provider: 'mt' }),
+    bad: post('/api/ai/provider', { provider: 'mt' }),
   },
-  'POST /api/people/photos/:id/recognize': PEOPLE(() => {
-    // 已有完成记录、仍待激活的命中，不需要读取原图。
-    saveJob({ task: faceTask, mode: 'on-demand', model: faceModel, activeModel: faceModel, scopes: [], paused: false, error: null })
-    const p = photo(PHOTO)!
-    writeResult(faceModel, p, Buffer.alloc(0), null)
-    stageFaces(PHOTO, faceModelKey(faceModel), p.fingerprint, { width: 400, height: 220, source: 'original' }, [])
-    return { url: `/api/people/photos/${PHOTO}/recognize` }
-  }, post('/api/people/photos/missing/recognize')),
-  'POST /api/people/start': PEOPLE(() => {
-    saveFaceService({ address: faceUrl, key: 'k' })
-    return { url: '/api/people/start', body: { folders: [`${root}/none`] } }
-  }, post('/api/people/start', { folders: [] })),
-  'POST /api/people/pause': { sends: ['people-changed'], ok: post('/api/people/pause'), bad: post('/api/people/none/pause') },
-  'POST /api/people/again': PEOPLE(() => {
-    saveFaceService({ address: faceUrl, key: 'k' })
-    return { url: '/api/people/again' }
-  }, () => {
-    getUsageDB().exec('DELETE FROM api_keys')
-    return { url: '/api/people/again' }
-  }),
-  'POST /api/people/clear': { sends: ['people-changed'], ok: post('/api/people/clear', { what: 'faces' }), bad: post('/api/people/clear', { what: 'x' }) },
+  'POST /api/people/again': {
+    sends: ['ai-changed', 'people-changed'],
+    ok: () => {
+      saveFaceService({ address: faceUrl, key: 'k' })
+      setSetting('aiPaused', '0')
+      return { url: '/api/people/again' }
+    },
+    bad: async () => {
+      // 等上一次识别的进度通知发完
+      await new Promise(r => setTimeout(r, 1100))
+      getUsageDB().exec('DELETE FROM api_keys')
+      return { url: '/api/people/again' }
+    },
+  },
+  'POST /api/people/clear': { sends: ['people-changed'], ok: post('/api/people/clear', { what: 'names' }), bad: post('/api/people/clear', { what: 'x' }) },
   'POST /api/people/assign': { sends: ['people-changed'], ok: post('/api/people/assign', { refs: ['f1'], to: { name: '甲' } }), bad: post('/api/people/assign', { refs: ['f99'], to: { name: '甲' } }) },
   'POST /api/people/reject': { sends: ['people-changed'], ok: post('/api/people/reject', { refs: ['f1'] }), bad: post('/api/people/reject', { refs: [] }) },
   'POST /api/people/allow': {
