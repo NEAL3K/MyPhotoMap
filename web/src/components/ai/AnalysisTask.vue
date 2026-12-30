@@ -3,6 +3,7 @@
     <h3>{{ faces?.mt ? ui('改用 MyPhotoMap AI') : ui(taskNames[status.task]) }}</h3>
     <span v-if="!faces?.mt || faces.switching" class="ai-muted">{{ modeText(status.mode) }}</span>
     <span v-if="status.model && !switching" class="ai-muted">{{ status.model.modelName }}</span>
+    <slot />
   </div>
   <div v-if="saved" class="ai-line">
     <span class="ai-muted">{{ ui('已保存范围') }}</span>
@@ -43,8 +44,8 @@
     <p v-if="!faces && mode === 'on-demand' && !coverage.analysed" class="ai-muted">
       {{ status.task === 'ocr' ? ui('在大图中可按需识别文字。') : ui('按描述搜图需先选「预先」，指定范围并开始分析。') }}
     </p>
-    <ModelControl v-if="options.length" :options="options" :option="option" @select="chosen = $event" @refresh="emit('probe')" />
-    <p v-else-if="caps || !status.model" class="ai-muted">{{ caps ? ui('服务未提供此模型') : ui('连接识别服务后可选择模型') }}</p>
+    <ModelControl v-if="options.length" :options="options" :option="option" :checking="checking" @select="chosen = $event" @refresh="emit('probe')" />
+    <p v-else-if="caps && !blocker" class="ai-muted">{{ ui('服务未提供此模型') }}</p>
     <div v-if="mode === 'eager'" class="ai-line">
       <span>{{ ui('本次范围') }}</span>
       <span class="ai-truncate ai-muted" v-tooltip.overflow="draftNames">{{ draftNames || ui('未选择范围') }}</span>
@@ -54,7 +55,10 @@
   </template>
   <div class="ai-line commands">
     <button v-if="status.activeModel && !faces?.mt" type="button" class="act-btn danger" :disabled="busy" :aria-label="ui('清除结果')" @click="picker = 'clear'">{{ ui('清除结果') }}</button>
-    <button v-if="canSave" type="button" class="act-btn primary" :disabled="busy" :aria-label="submit" @click="review">{{ submit }}</button>
+    <template v-if="blocker !== null">
+      <span :id="reasonId" class="reason" role="status">{{ blocker }}</span>
+      <button type="button" class="act-btn primary" :disabled="busy || !!blocker" :aria-label="submit" :aria-describedby="blocker ? reasonId : undefined" @click="review">{{ submit }}</button>
+    </template>
   </div>
   <p v-if="error && !ask" class="ai-error" role="alert">{{ error }}</p>
 
@@ -66,7 +70,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, useId, watch } from 'vue'
 import { isEnglish, ui } from '../../composables/uiText'
 import { aiApi, type AiAction, type AiCapabilities, type AiCoverage, type AiMode, type AiPlan, type AiScope, type AiStatus, type ModelFile } from '../../utils/aiApi'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
@@ -74,9 +78,9 @@ import HelpTip from '../settings/HelpTip.vue'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import ModelControl from './ModelControl.vue'
 import ScopeDialog from './ScopeDialog.vue'
-import { failureText, fileId, identity, modelOptions, modeText, modes, planKey, scopeNames, taskActions, taskNames, taskText, type Choice, type PeoplePlan } from './analysis'
+import { failureText, fileId, identity, modelOptions, modeText, modes, planKey, scopeNames, startBlocker, taskActions, taskNames, taskText, type Choice, type PeoplePlan } from './analysis'
 
-const props = defineProps<{ faces?: PeoplePlan; status: AiStatus; caps: AiCapabilities | null; files: ModelFile[]; choices: Choice[]; check: () => void }>()
+const props = defineProps<{ faces?: PeoplePlan; status: AiStatus; caps: AiCapabilities | null; files: ModelFile[]; choices: Choice[]; checking: boolean; check: () => void }>()
 const emit = defineEmits<{ changed: []; probe: [] }>()
 const coverage = computed(() => props.status.coverage)
 const countText = (c: AiCoverage) => ui('已分析 {0} / {1} 张', c.analysed.toLocaleString(), c.total.toLocaleString())
@@ -94,9 +98,9 @@ const modeOptions = computed(() => (Object.keys(modes) as AiMode[]).map(value =>
   disabled: value === 'on-demand' && props.faces?.requireCoverage,
 })))
 // 从人物窗口进入时直接显示预建表单。必须另选范围并确认后才提交。
-const initialMode = () => props.faces?.mt && props.status.mode === 'off' ? 'eager' : props.status.mode
+const initialMode = () => props.faces?.first && props.status.mode === 'off' ? 'eager' : props.status.mode
 const mode = ref<AiMode>(initialMode())
-const initialScopes = () => props.faces?.mt && props.status.mode === 'off' ? [] : props.status.scopes
+const initialScopes = () => props.faces?.first && props.status.mode === 'off' ? [] : props.status.scopes
 const scopes = ref<AiScope[]>(initialScopes())
 const chosen = ref('')
 const draftNames = computed(() => scopeNames(scopes.value, props.choices))
@@ -111,14 +115,13 @@ const draft = computed<AiPlan>(() => ({
   task: props.status.task, mode: mode.value, scopes: mode.value === 'eager' ? scopes.value : props.status.scopes,
   model: mode.value === 'off' ? props.status.activeModel : option.value?.model ?? null,
 }))
-const canSave = computed(() => {
-  if (mode.value === 'off') return props.status.mode !== 'off'
-  if (!draft.value.model?.ready || option.value?.file?.ready === false) return false
-  if (mode.value === 'on-demand') return !props.faces?.requireCoverage && !changing.value && planKey(draft.value) !== planKey(props.status)
-  return !!scopes.value.length && (planKey(draft.value) !== planKey(props.status) ||
-    (props.status.status === 'idle' && coverage.value.pending > 0))
-})
-const submit = computed(() => mode.value === 'eager' ? ui('预览范围') : ui('保存方式'))
+const blocker = computed(() => mode.value === 'on-demand' && (props.faces?.requireCoverage || changing.value) ? null
+  : startBlocker(props.status, {
+    mode: mode.value, scopes: draft.value.scopes, option: option.value, options: options.value,
+    connected: !!props.caps, checking: props.checking,
+  }))
+const reasonId = useId()
+const submit = computed(() => mode.value === 'eager' ? ui('开始分析') : ui('保存方式'))
 const picker = ref<'analyse' | 'clear' | null>(null)
 const busy = ref(false)
 const error = ref('')
@@ -194,7 +197,7 @@ function onSelect(selection: AiScope[]) {
   })
 }
 function review() {
-  if (!canSave.value) return
+  if (blocker.value !== '') return
   const plan = draft.value
   const run = () => aiApi.configure(plan, props.check)
   if (plan.mode !== 'eager') {
@@ -211,7 +214,7 @@ function review() {
     const preview = await aiApi.preview(plan)
     const c = preview.coverage
     if (!c.total) throw new Error(ui('所选范围内没有可分析的照片'))
-    const change = identity(preview.activeModel) !== identity(plan.model)
+    const change = preview.activeModel && identity(preview.activeModel) !== identity(plan.model)
     const switchInfo = props.faces?.mt ? [
       props.faces.requireCoverage ? ui('范围须包含 MT Photos AI 已识别的全部照片。') : '',
       ui('分析完成后切换到 MyPhotoMap AI。自动分组可能变化，未匹配的人工标记可在「零散人脸」中复核。'),
@@ -245,5 +248,6 @@ progress { width: 100%; height: 8px; accent-color: var(--sg-accent); display: bl
 .settings { margin: 16px 0 8px; }
 .settings :deep(.seg) { margin-left: auto; }
 .commands { margin-top: 14px; }
-.commands .primary { margin-left: auto; }
+.commands .act-btn.primary:disabled { border-color: var(--ui-bg-accented); background: var(--ui-bg-accented); color: var(--ui-text-muted); opacity: 1; }
+.reason { margin-left: auto; color: var(--sd-warn); font-size: var(--sd-fs-body); }
 </style>

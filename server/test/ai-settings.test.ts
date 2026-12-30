@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { modelKey } from '../src/services/ai/client'
 import { aiApi, immichProtocol, type AiModel, type AiState, type AiStatus, type ModelFile } from '../../web/src/utils/aiApi'
-import { deviceText, identity, immichSupport, modelOptions, modelSources, peoplePlan, planKey, scopeNames, scopeRows, taskActions, taskText, type Choice } from '../../web/src/components/ai/analysis'
+import { deviceText, identity, immichSupport, modelOptions, modelSources, peoplePlan, planKey, scopeNames, scopeRows, startBlocker, taskActions, taskText, type Choice } from '../../web/src/components/ai/analysis'
 
 const model: AiModel = { task: 'clip', modelName: 'sample', revision: 'one', preprocessing: 'rgb',
   dimension: 2, normalization: 'l2', device: 'cpu', ready: true }
@@ -83,18 +83,43 @@ test('任务状态分开处理停服、暂停、重试、完成和关闭', () =>
 
 test('人物计划只在人物模块明确支持时开放，已有识别结果的 MT 用户须预建覆盖原范围', () => {
   const state: AiState = { source: 'auto', configured: true, address: '', tasks: [] }
-  const mt = { provider: 'mt', aiAvailable: true, hasFaces: true } as const
+  const mt = { provider: 'mt', aiAvailable: true, hasFaces: true, mtModel: 'buffalo_l' } as const
   assert.equal(peoplePlan({ hasFaces: true }, state), undefined)
   assert.equal(peoplePlan({ ...mt, aiAvailable: false }, state), undefined)
   assert.equal(peoplePlan(mt, { ...state, immich: { protocol: immichProtocol, supportedModels: ['test'], installedModels: ['test'] } }), undefined)
-  assert.deepEqual(peoplePlan(mt, state), { mt: true, switching: false, requireCoverage: true })
+  assert.deepEqual(peoplePlan(mt, state), { used: true, mt: true, first: true, switching: false, requireCoverage: true })
   assert.equal(peoplePlan({ ...mt, switching: true }, state)?.switching, true)
   assert.equal(peoplePlan({ ...mt, hasFaces: false }, state)?.requireCoverage, false)
   assert.equal(peoplePlan({ ...mt, provider: 'ai' }, state)?.requireCoverage, false)
+  const unused = { provider: 'mt', aiAvailable: true, hasFaces: false, mtModel: '', folders: [], connected: false, ai: null } as const
+  assert.deepEqual(peoplePlan(unused, state), { used: false, mt: false, first: true, switching: false, requireCoverage: false })
+  assert.equal(peoplePlan({ ...unused, connected: true }, state)?.mt, true)
+  // 有 AI 计划时 connected 说的是 MyPhotoMap AI，不能当作用过 MT Photos AI。
+  const ai = { mode: 'eager', status: 'running', error: null } as const
+  assert.equal(peoplePlan({ ...unused, connected: true, ai }, state)?.used, false)
+  assert.equal(peoplePlan({ ...unused, provider: 'ai', mtModel: null, connected: true, ai }, state)?.used, false)
   const face: AiModel = { ...model, task: 'facial-recognition', modelName: 'buffalo_l' }
   const options = modelOptions(face.task, { protocolVersion: 1, serviceVersion: 'test', features: [face.task],
     models: [{ ...face, modelName: 'other' }, face] }, [])
   assert.deepEqual(options.map(o => o.model), [face])
+})
+
+test('不能开始时写明最先缺的一项，按当前设置分析完后不显示按钮', () => {
+  const off: AiStatus = { ...active, mode: 'off', status: 'idle', model: null, activeModel: null, scopes: [] }
+  const missing = { id: 'x', title: '', file }
+  const ready = modelOptions('clip', { protocolVersion: 1, serviceVersion: 'test', features: ['clip'], models: [model] }, [])[0]
+  const draft = { mode: 'eager' as const, scopes: active.scopes, option: ready, options: [ready], connected: true, checking: false }
+  assert.equal(startBlocker(off, { ...draft, option: undefined, options: [], connected: false }), '先连接识别服务')
+  assert.equal(startBlocker(off, { ...draft, option: missing, scopes: [] }), '先下载模型')
+  assert.equal(startBlocker(off, { ...draft, mode: 'on-demand', option: missing }), '先下载模型')
+  assert.equal(startBlocker(off, { ...draft, option: { ...missing, file: { ...file, downloadable: false } } }), '先导入模型')
+  assert.equal(startBlocker(off, { ...draft, scopes: [] }), '先选择范围')
+  assert.equal(startBlocker(off, draft), '')
+  assert.equal(startBlocker(off, { ...draft, mode: 'off' }), null)
+  const complete: AiStatus = { ...active, status: 'idle', coverage: { ...coverage, analysed: 7, pending: 0 } }
+  assert.equal(startBlocker(complete, draft), null)
+  assert.equal(startBlocker(complete, { ...draft, option: undefined, options: [], connected: false }), null)
+  assert.equal(startBlocker({ ...complete, coverage }, draft), '')
 })
 
 test('兼容入口必须由后端明确提供，环境变量连接不提供切换', () => {

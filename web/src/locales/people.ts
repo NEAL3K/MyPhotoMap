@@ -11,7 +11,6 @@ export const peopleText = {
   '继续识别': 'Resume',
   '按人物查看照片': 'Browse photos by person',
   '选择识别范围': 'Choose folders',
-  '连接识别服务': 'Connect recognition service',
   '正在识别 {0} / {1}': 'Processing {0} / {1}',
   '识别范围': 'Folders to process',
   '暂停识别': 'Pause recognition',

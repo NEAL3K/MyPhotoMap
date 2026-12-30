@@ -30,11 +30,11 @@
 
       <p v-if="error && !status" class="landing" role="alert">{{ error }}</p>
 
-      <!-- 第一次用：先连上识别服务，再选范围 -->
+      <!-- 第一次用：到「AI 分析」准备模型和范围；已连上 MT Photos AI 的直接选范围 -->
       <div v-else-if="fresh" class="landing">
         <p class="landing-title">{{ ui('按人物查看照片') }}</p>
         <button v-if="status!.connected" type="button" class="act-btn primary" @click="scoping = true">{{ ui('选择识别范围') }}</button>
-        <button v-else type="button" class="act-btn primary" @click="openSettings('people', 'address')">{{ ui('连接识别服务') }}</button>
+        <button v-else type="button" class="act-btn primary" @click="manage">{{ ui('开始识别') }}</button>
       </div>
 
       <main v-else-if="status" class="main">

@@ -22,7 +22,7 @@
           </button>
         </nav>
         <section>
-          <div v-if="task === 'facial-recognition'" class="ai-line">
+          <div v-if="task === 'facial-recognition' && (faces ? faces.used : state || statusError)" class="ai-line">
             <h2 v-if="!faces">{{ ui('人物识别') }}</h2>
             <span v-else>{{ faces.mt ? 'MT Photos AI' : 'MyPhotoMap AI' }}</span>
             <span v-if="faces?.switching" class="ai-muted">{{ ui('分析完成后切换') }}</span>
@@ -30,7 +30,7 @@
             <button type="button" class="act-btn" :aria-label="ui('识别服务')" @click="close(); openSettings('people', 'address')">{{ ui('识别服务') }}</button>
             <button type="button" class="act-btn" :aria-label="ui('打开人物')" @click="close(); openPeople()">{{ ui('打开人物') }}</button>
           </div>
-          <template v-if="task !== 'facial-recognition' || faces">
+          <template v-if="task !== 'facial-recognition' || faces || !state">
             <p v-if="statusError" class="ai-error" role="alert">{{ statusError }}</p>
             <p v-else-if="!state" class="ai-muted" role="status">{{ ui('读取中…') }}</p>
             <template v-else>
@@ -42,8 +42,10 @@
               <p v-if="choiceError" class="ai-error" role="alert">{{ choiceError }}</p>
               <div v-for="item in managed" v-show="item.task === task" :key="item.task">
                 <AnalysisTask ref="editors" :faces="item.task === 'facial-recognition' ? faces : undefined"
-                  :status="item" :caps="capabilities" :files="files" :choices="choices" :check="check"
-                  @changed="refresh" @probe="connect()" />
+                  :status="item" :caps="capabilities" :files="files" :choices="choices" :checking="checking" :check="check"
+                  @changed="refresh" @probe="connect()">
+                  <button v-if="item.task === 'facial-recognition' && !faces?.used" type="button" class="act-btn open-people" :aria-label="ui('打开人物')" @click="close(); openPeople()">{{ ui('打开人物') }}</button>
+                </AnalysisTask>
               </div>
             </template>
           </template>
@@ -184,6 +186,7 @@ header, .ai-panel :deep(.ai-line) { display: flex; align-items: center; gap: 10p
 header { padding: 13px 14px 13px 24px; flex-wrap: wrap; }
 h2 { margin: 0 auto 0 0; font-size: var(--sd-fs-section); color: var(--ui-text-highlighted); font-weight: 400; }
 header :deep(.help-tip-btn) { margin: 0; }
+.open-people { margin-left: auto; }
 .close, nav button { border: none; background: transparent; color: inherit; cursor: pointer; border-radius: var(--sd-r-ctl); }
 .close { display: grid; place-items: center; width: 36px; height: 36px; }
 .ai-body { flex: 1; min-height: 0; display: flex; }

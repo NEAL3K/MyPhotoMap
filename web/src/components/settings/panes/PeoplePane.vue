@@ -47,6 +47,8 @@ import ConfirmDialog from '../../album/ConfirmDialog.vue'
 import HelpTip from '../HelpTip.vue'
 
 const PREFERRED = 'buffalo_l'
+/** MT Photos AI 官方的默认密钥。没有保存过时先填好，不自动连接或保存 */
+const DEFAULT_KEY = 'mt_photos_ai_extra'
 
 const { status } = usePeople()
 const service = ref<FaceServiceInfo | null>(null)
@@ -62,6 +64,7 @@ onMounted(async () => {
   try {
     service.value = await fetchService()
     address.value = service.value.address
+    if (!service.value.hasKey) key.value = DEFAULT_KEY
   } catch (e) {
     message.value = { text: ui('读取失败：{0}', (e as Error).message), error: true }
   }

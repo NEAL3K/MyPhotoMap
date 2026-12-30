@@ -11,14 +11,22 @@
     <button type="button" class="act-btn quiet" :aria-label="ui('来源与许可')" @click="showLicense = true">{{ ui('来源与许可') }}</button>
     <span class="ai-muted">{{ size }}</span>
     <span v-if="file.status === 'failed'" role="alert" class="ai-error">{{ ui('下载失败') }} {{ file.error }}</span>
-    <span v-if="file.ready" class="ai-muted">{{ option?.model?.ready ? ui('已下载') : ui('当前设备不可用') }}</span>
+    <span v-if="file.ready" class="ai-muted">{{ !option?.model?.ready ? ui('当前设备不可用') : file.downloadable ? ui('已下载') : ui('已导入') }}</span>
     <button v-else-if="file.status === 'downloading'" type="button" class="act-btn" :aria-label="ui('暂停下载')" :disabled="busy" @click="transfer('cancel')">{{ ui('暂停下载') }}</button>
-    <span v-else-if="!file.downloadable" class="ai-muted">{{ ui('请在识别服务中导入模型') }}</span>
+    <button v-else-if="!file.downloadable" type="button" class="act-btn" :aria-label="ui('导入模型')" @click="openImport">{{ ui('导入模型') }}</button>
     <button v-else-if="needsAcceptance" type="button" class="act-btn" :aria-label="ui('查看许可')" @click="showLicense = true">{{ ui('查看许可') }}</button>
     <button v-else type="button" class="act-btn" :disabled="busy" :aria-label="download" @click="transfer('download')">{{ download }}</button>
   </div>
   <p v-else-if="!option?.model?.ready" class="ai-muted">{{ ui('模型不可用') }}</p>
   <p v-if="error" role="alert" class="ai-error">{{ error }}</p>
+  <ConfirmDialog v-if="importing && file && !file.ready" :title="ui('导入{0}模型', ui(taskNames[file.task]))" :confirm-label="ui('导入好了')"
+    :busy="checking" :busy-label="ui('检测中…')" :error="missed ? ui('尚未检测到此模型') : ''" @cancel="importing = false" @confirm="recheck">
+    <ol class="steps">
+      <li>{{ ui('双击屏幕右下角的 MyPhotoMap AI 图标。') }}</li>
+      <li>{{ ui('选中「{0}」，点「自备导入」→「从文件夹导入…」。', trayName) }}</li>
+      <li>{{ ui('选中放模型的文件夹。') }}<template v-if="needed">{{ ui('里面要有 {0}。', needed) }}</template></li>
+    </ol>
+  </ConfirmDialog>
   <ConfirmDialog v-if="showLicense && file" :title="ui('来源与许可')" :confirm-label="needsAcceptance ? ui('同意许可') : ui('确定')"
     @cancel="showLicense = false" @confirm="accept">
     <p>{{ file.modelName }} · {{ file.revision }}</p>
@@ -38,15 +46,15 @@
 
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
-import { ui } from '../../composables/uiText'
+import { isEnglish, ui } from '../../composables/uiText'
 import { aiApi } from '../../utils/aiApi'
 import { formatBytes } from '../../utils/fileSize'
 import HelpTip from '../settings/HelpTip.vue'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
-import { deviceText, modelSources, type ModelOption } from './analysis'
+import { deviceText, importFiles, modelSources, taskNames, type ModelOption } from './analysis'
 
 const field = useId()
-const props = defineProps<{ options: ModelOption[]; option?: ModelOption }>()
+const props = defineProps<{ options: ModelOption[]; option?: ModelOption; checking: boolean }>()
 const emit = defineEmits<{ select: [id: string]; refresh: [] }>()
 const deviceDetails = computed(() => {
   const m = props.option?.model
@@ -68,7 +76,24 @@ const size = computed(() => {
   const total = m.bytes ? formatBytes(m.bytes) : ''
   return m.ready || !m.downloadedBytes ? total : [formatBytes(m.downloadedBytes), total].filter(Boolean).join(' / ')
 })
-watch(license, () => { showLicense.value = false; error.value = '' })
+watch(license, () => { showLicense.value = false; importing.value = false; error.value = '' })
+
+// 从 MyPhotoMap AI 切回来时窗口也会自动重新检测，检测到模型后同样关闭。
+const importing = ref(false)
+const tried = ref(false)
+const missed = ref(false)
+const trayName = computed(() => file.value ? ui(taskNames[file.value.task]) + ' · ' + file.value.modelName : '')
+const needed = computed(() => (importFiles[file.value?.modelName ?? ''] ?? []).join(isEnglish.value ? ', ' : '、'))
+function openImport() {
+  tried.value = missed.value = false
+  importing.value = true
+}
+function recheck() {
+  tried.value = true
+  emit('refresh')
+}
+watch(() => props.checking, checking => { if (!checking && tried.value) missed.value = true })
+watch(() => file.value?.ready, ready => { if (ready) importing.value = false })
 function accept() {
   if (needsAcceptance.value) accepted.value = license.value
   showLicense.value = false
@@ -103,6 +128,7 @@ select {
 }
 .transfer { justify-content: flex-end; font-variant-numeric: tabular-nums; }
 .transfer button:first-child { margin-right: auto; }
+.steps { margin: 0; padding-left: 22px; display: grid; gap: 10px; list-style: decimal; }
 .sources { border-collapse: collapse; font-size: var(--sd-fs-body); }
 .sources th { width: 1%; padding-right: 12px; white-space: nowrap; text-align: left; vertical-align: top; font-weight: 500; }
 .sources td { user-select: text; }

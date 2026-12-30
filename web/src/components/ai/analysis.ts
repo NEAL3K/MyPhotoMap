@@ -1,6 +1,7 @@
 import { ui } from '../../composables/uiText'
 import { immichProtocol, type AiState } from '../../utils/aiApi'
 import type { AiAction, AiCapabilities, AiFailure, AiMode, AiModel, AiPlan, AiScope, AiStatus, AiTask, ModelFile, ModelId } from '../../utils/aiApi'
+import type { PeopleStatus } from '../../utils/peopleApi'
 import type { AlbumSummary } from '../../utils/albumsApi'
 import { zeroLast, type CheckRow } from '../../utils/checkList'
 import { nameOf, type LibraryInfo } from '../library/types'
@@ -11,12 +12,14 @@ export function immichSupport(state?: AiState) {
 }
 
 // 人物模块可独立部署。旧接口、兼容连接和未知服务均保留原人物入口。
-type PeopleService = { aiAvailable?: boolean; provider?: 'mt' | 'ai'; switching?: boolean; hasFaces: boolean }
+type PeopleService = Pick<PeopleStatus, 'hasFaces'> & Partial<Pick<PeopleStatus, 'aiAvailable' | 'provider' | 'switching' | 'mtModel' | 'folders' | 'connected' | 'ai'>>
 export function peoplePlan(people: PeopleService | null, state?: AiState) {
   if (!state || state.immich?.installedModels?.length || people?.aiAvailable !== true) return
   if (people.provider !== 'mt' && people.provider !== 'ai') return
-  const mt = people.provider === 'mt'
-  return { mt, switching: mt && !!people.switching, requireCoverage: mt && people.hasFaces }
+  // 有 AI 计划时 connected 指 MyPhotoMap AI，此时只看 MT Photos AI 留下的模型和识别范围。
+  const used = !!people.mtModel || !!people.folders?.length || (!people.ai && !!people.connected)
+  const mt = used && people.provider === 'mt'
+  return { used, mt, first: people.provider === 'mt', switching: mt && !!people.switching, requireCoverage: mt && people.hasFaces }
 }
 export type PeoplePlan = NonNullable<ReturnType<typeof peoplePlan>>
 
@@ -102,6 +105,13 @@ export function modelSources(file?: ModelFile) {
   return list.map(item => ({ role: ui(sourceRoles[item.role]), source: item.source }))
 }
 
+/** 要自备的模型，导入时文件夹里须有的文件。与 MyPhotoMap AI 的模型清单一致 */
+export const importFiles: Record<string, string[] | undefined> = {
+  buffalo_l: ['det_10g.onnx', 'w600k_r50.onnx'],
+  'siglip2-b16-224': ['textual\\model.onnx', 'textual\\model.safetensors', 'textual\\tokenizer.json', 'visual\\model.onnx', 'visual\\model.safetensors'],
+  'chinese-clip-b16-rgb': ['tokenizer.json', 'onnx\\model.onnx'],
+}
+
 export type ModelOption = { id: string; title: string; model?: AiModel; file?: ModelFile }
 const presets = new Map<string, '高性能' | '轻量'>([
   ['embeddinggemma-2-70-fp16', '高性能'], ['embeddinggemma-2-70-q8', '高性能'],
@@ -125,4 +135,24 @@ export function modelOptions(task: AiTask, caps: AiCapabilities | null, files: M
     options.set(id, item)
   }
   return [...options.values()]
+}
+
+type Draft = { mode: AiMode; scopes: AiScope[]; option?: ModelOption; options: ModelOption[]; connected: boolean; checking: boolean }
+/** 开始前最先缺的一项，空字符串表示可以开始。没有可开始的内容时返回 null，不显示按钮 */
+export function startBlocker(status: AiStatus, { mode, scopes, option, options, connected, checking }: Draft): string | null {
+  if (mode === 'off') return status.mode === 'off' ? null : ''
+  const saved = !option || (status.model && option.id === fileId(status.model)) ? status.model : null
+  const same = planKey({ task: status.task, mode, scopes, model: option?.model ?? saved }) === planKey(status)
+  const waiting = status.status === 'idle' && status.coverage.pending > 0
+  if (same && (mode === 'on-demand' || (scopes.length && !waiting))) return null
+  if (checking && !option?.file && !option?.model?.ready) return ui('连接中…')
+  if (!connected) return ui('先连接识别服务')
+  if (!option) return options.length ? ui('先选择模型') : ui('服务未提供此模型')
+  const { file, model } = option
+  if (file && !file.ready) {
+    if (file.status === 'downloading') return ui('正在下载模型')
+    return file.downloadable ? ui('先下载模型') : ui('先导入模型')
+  }
+  if (!model?.ready) return file ? ui('当前设备不可用') : ui('模型不可用')
+  return mode === 'eager' && !scopes.length ? ui('先选择范围') : ''
 }
