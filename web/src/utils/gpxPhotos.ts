@@ -3,7 +3,7 @@ import { matchTrack, type GpxTrack, type LinkProblem } from './gpx'
 import { parseOffsetMinutes, photoDayKey, takenMs } from './localDay'
 import { isUnplaced } from './photoPoint'
 
-type GpxPhoto = Pick<Photo, 'id' | 'dateTaken' | 'tzOffset' | 'timeFromFile' | 'timePending' | 'timeMayBeFromName' | 'cameraName' | 'bodySerial' | 'exif'>
+type GpxPhoto = Pick<Photo, 'id' | 'dateTaken' | 'tzOffset' | 'tzInferred' | 'timeFromFile' | 'timePending' | 'timeMayBeFromName' | 'cameraName' | 'bodySerial' | 'exif'>
 
 // 只有能辨认机身的照片才共用补充时区。同一型号可能来自不同机身。
 export const zoneKey = (p: GpxPhoto) => JSON.stringify(p.bodySerial ? [p.bodySerial, p.cameraName || null] : [p.id])
@@ -38,8 +38,13 @@ export function keepReady(picked: Set<string>, ready: Set<string>) {
   return new Set([...picked].filter(id => ready.has(id)))
 }
 
-// 选择的时区只用于没有有效时区的照片，不根据附近的轨迹点调整照片时间。
-export const zoneOf = (p: GpxPhoto, fallback?: string) => parseOffsetMinutes(p.tzOffset) != null ? p.tzOffset! : fallback || null
+// 推断时区也要用户选择，不根据附近的轨迹点调整照片时间。
+export const zoneOf = (p: GpxPhoto, fallback?: string) => !p.tzInferred && parseOffsetMinutes(p.tzOffset) != null ? p.tzOffset! : fallback || null
+
+// 提交核对的是原库记录，不能把本次估算选用的时区写进核对条件。
+export const fillExpectation = (p: GpxPhoto) => ({
+  id: p.id, dateTaken: p.dateTaken!, tzOffset: p.tzOffset ?? null, tzInferred: p.tzInferred ?? null,
+})
 
 export function photoInstant(p: GpxPhoto, fallback?: string): number | null {
   const zone = zoneOf(p, fallback)

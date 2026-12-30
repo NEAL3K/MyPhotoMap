@@ -59,7 +59,7 @@ test('地点保存和撤销晚于清库到达，不能改写新库同路径照�
   })
   const writes = [
     fillPlaces(input, signal), restoreFill(previous, signal),
-    fillPlaces(input, signal, [{ id: 'same', dateTaken: '2032-03-15T09:01:00.000', tzOffset: null }]),
+    fillPlaces(input, store.bindPlaceWrite(), [{ id: 'same', dateTaken: '2032-03-15T09:01:00.000', tzOffset: null, tzInferred: null }]),
     store.setPlace('same', 'selection', '旧名', ['same'], signal), restoreName(name, signal),
     createFavorite({ ...point, radius: 200 }, signal), updateFavorite(1, { name: '改名' }, signal), deleteFavorite(1, signal),
   ]
@@ -76,6 +76,8 @@ test('地点保存和撤销晚于清库到达，不能改写新库同路径照�
   assert.deepEqual(replies, Array(writes.length).fill(412))
   assert.deepEqual(headers, Array(writes.length).fill(old))
   assert.ok(result.every(r => r.status === 'rejected'))
+  await assert.rejects(fillPlaces(input, undefined, [{ id: 'same', dateTaken: '2032-03-15T09:01:00.000', tzOffset: null, tzInferred: null }]))
+  assert.equal(replies.at(-1), 412)
   assert.deepEqual(snapshot(), before)
   assert.equal(store.version, 0)
   // 同库可正常提交；独立地点窗口不继承查看器的写入资格。
@@ -86,12 +88,13 @@ test('地点保存和撤销晚于清库到达，不能改写新库同路径照�
   assert.equal(db.prepare('SELECT name FROM favorite_places').pluck().get(), '独立窗口')
 })
 
-test('GPX 填位置同时携带照片预览条件和查看器的图库标识，独立窗口也要核对照片', async t => {
+test('GPX 在查看器和独立窗口都核对照片与原库，确认前换库不能改用新库标识', async t => {
   setActivePinia(createPinia())
   const store = usePhotosStore()
+  assert.equal(store.bindPlaceWrite().aborted, true)
   store.databaseId = 'current'
   const items = [{ photoIds: ['a'], place: { name: null, lat: 1, lng: 2, city: null, country: null, groupId: null } }]
-  const expected = [{ id: 'a', dateTaken: '2032-03-15T09:01:00.000', tzOffset: null }]
+  const expected = [{ id: 'a', dateTaken: '2032-03-15T09:01:00.000', tzOffset: null, tzInferred: null }]
   const headers: (string | null)[] = []
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     assert.equal(url, '/api/places/fill')
@@ -99,9 +102,14 @@ test('GPX 填位置同时携带照片预览条件和查看器的图库标识，�
     assert.deepEqual(JSON.parse(String(init.body)), { items, expected })
     return Response.json({ error: '照片有变化' }, { status: 409 })
   })
-  await assert.rejects(fillPlaces(items, new AbortController().signal, expected), /照片有变化/)
-  await assert.rejects(fillPlaces(items, undefined, expected), /照片有变化/)
-  assert.deepEqual(headers, ['current', null])
+  const standalone = store.bindPlaceWrite()
+  const pending = store.bindPlaceWrite()
+  await assert.rejects(fillPlaces(items, store.bindPlaceWrite(new AbortController().signal), expected), /照片有变化/)
+  await assert.rejects(fillPlaces(items, standalone, expected), /照片有变化/)
+  store.databaseId = 'new'
+  await assert.rejects(fillPlaces(items, pending, expected), { name: 'AbortError' })
+  await assert.rejects(restoreFill([], standalone), { name: 'AbortError' })
+  assert.deepEqual(headers, ['current', 'current'])
 })
 
 test('地点写入早于重置通知返回 412，只核实一次图库，旧操作不能用新库身份再发', async t => {

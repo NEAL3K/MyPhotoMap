@@ -193,7 +193,7 @@ describe('按照片拍摄时刻估算位置', () => {
     assert.deepEqual(withZone.ordered.map(p => p.id), ['early', 'zone', 'b', 'a', 'placed'])
   })
   it('补时区不扩大勾选，失效后再恢复也要重新选', () => {
-    const photos = [...'abcd'].map(id => photo({ id })).concat(photo({ id: 'e', tzOffset: null }), photo({ id: 'f', locationName: '湖边' }))
+    const photos = [...'abcd'].map(id => photo({ id })).concat(photo({ id: 'e', tzInferred: 1 }), photo({ id: 'f', locationName: '湖边' }))
     const ready = (zone?: string) => new Set(photos.filter(p => reason(p, zone) === 'ok').map(p => p.id))
     const first = ready(), more = ready('+08:00')
     assert.equal(first.size, 4)

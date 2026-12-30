@@ -210,7 +210,6 @@ async function locate(id: string) {
 }
 
 defineExpose({
-  viewPhoto: activateTile,
   locate,
   reveal,
   wanted,

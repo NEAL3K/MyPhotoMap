@@ -106,7 +106,7 @@ import { ui } from '../../../composables/uiText'
 import { usePhotosStore, type Photo } from '../../../stores/photos'
 import { trackNeighbors, GpxError, type GpxErrorCode, type GpxTrack } from '../../../utils/gpx'
 import { readGpx } from '../../../utils/gpxFile'
-import { zoneKey, hasReliableTime, keepReady, trackPhotos, matchPhoto, photoInstant, reviewPhotos, zoneOf, type PhotoMatch, type SkipReason } from '../../../utils/gpxPhotos'
+import { zoneKey, fillExpectation, hasReliableTime, keepReady, trackPhotos, matchPhoto, photoInstant, reviewPhotos, zoneOf, type PhotoMatch, type SkipReason } from '../../../utils/gpxPhotos'
 import { instantWallTime, localWallTime, parseOffsetMinutes, photoDayKey } from '../../../utils/localDay'
 import { isUnplaced, photoPoint } from '../../../utils/photoPoint'
 import { fillPlaces, restoreFill, type FillExpect, type FillItem } from '../../../utils/placesApi'
@@ -181,7 +181,7 @@ async function onFile(e: Event) {
 }
 
 // 只补本次匹配缺失的时区。没有机身序列号时，不能凭同型号就共用设置。
-const ZONES = [-12, -11, -10, -9.5, -9, -8, -7, -6, -5, -4, -3.5, -3, -2, -1, 0, 1, 2, 3, 3.5, 4, 4.5, 5, 5.5, 5.75, 6, 6.5, 7, 8, 8.75, 9, 9.5, 10, 10.5, 11, 12, 12.75, 13, 13.75, 14]
+const ZONES = [-12, -11, -10, -9.5, -9, -8, -7, -6, -5, -4, -3.5, -3, -2.5, -2, -1, 0, 1, 2, 3, 3.5, 4, 4.5, 5, 5.5, 5.75, 6, 6.5, 7, 8, 8.75, 9, 9.5, 10, 10.5, 11, 12, 12.75, 13, 13.75, 14]
   .map((h) => `${h < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(h)))}:${pad((Math.abs(h) % 1) * 60)}`)
 const zones = reactive(new Map<string, string>())
 const fallbackZone = (p: Photo) => zones.get(zoneKey(p))
@@ -376,7 +376,7 @@ function locate(id: string) {
 
 // ---- 保存与撤销 ----
 type PlanRow = { item: FillItem; expected: FillExpect; name: string; thumbnail?: string }
-type Plan = { rows: PlanRow[]; zones: string[] }
+type Plan = { signal: AbortSignal; rows: PlanRow[]; zones: string[] }
 const plan = shallowRef<Plan | null>(null)
 // 确认框在地点窗口内，移除后把焦点还给保存按钮，避免下一次 Tab 跳回页首。
 watch(plan, value => {
@@ -385,14 +385,15 @@ watch(plan, value => {
 const busy = ref(false)
 const message = ref('')
 const error = computed(() => fileError.value ? ui(FILE_ERRORS[fileError.value]) : message.value)
-const saves = shallowRef<{ ids: string[]; previous: unknown[]; trackId: number }[]>([])
+const saves = shallowRef<{ ids: string[]; previous: unknown[]; signal: AbortSignal; trackId: number }[]>([])
 const lastSave = computed(() => saves.value[saves.value.length - 1])
-const blocked = computed(() => !ready.value.length ? ui('没有可填的照片')
+const blocked = computed(() => !store.databaseId || store.writesInvalid || store.refreshing ? ui('读取中…')
+  : !ready.value.length ? ui('没有可填的照片')
   : !chosen.value.length ? ui('请先选择可填的照片') : chosen.value.length > MAX_SAVE ? ui('一次最多填 {0} 张', MAX_SAVE) : '')
 
-const signature = (list: { p: Photo; m: { lat: number; lng: number } }[]) => JSON.stringify(list.map(({ p, m }) => [p.id, m.lat, m.lng, p.dateTaken, p.tzOffset]))
+const signature = (list: typeof chosen.value) => JSON.stringify(list.map(({ p, m }) => [fillExpectation(p), m.at, m.lat, m.lng]))
 // 查看器重读期间先收起确认框。换库或查看器切换照片后，旧的回执和撤销不能沿用。
-watch(() => props.writesBlocked, blocked => {
+watch(() => props.writesBlocked || store.writesInvalid || store.refreshing, blocked => {
   if (!blocked) return
   stage.value?.unzoom()
   plan.value = null
@@ -401,10 +402,19 @@ watch(receipt, () => {
   plan.value = null
   saves.value = []
 }, { flush: 'sync' })
+watch([() => store.databaseId, () => store.libraryRevision], () => {
+  plan.value = null
+  saves.value = []
+  select(new Set())
+  zones.clear()
+  message.value = ''
+}, { flush: 'sync' })
 let planned = ''
 /** 按此刻的预览定下要保存的内容，保存的就是确认框里这一份 */
 function confirm() {
   if (busy.value || blocked.value) return
+  const signal = store.bindPlaceWrite(writeSignal())
+  if (signal.aborted) return
   message.value = ''
   planned = signature(chosen.value)
   const selectedZones = new Map<string, string>()
@@ -416,9 +426,10 @@ function confirm() {
     }
   }
   plan.value = {
+    signal,
     rows: chosen.value.map(({ p, m }) => ({
       item: { photoIds: [p.id], place: { name: null, lat: m.lat, lng: m.lng, city: null, country: null, groupId: null } },
-      expected: { id: p.id, dateTaken: p.dateTaken!, tzOffset: p.tzOffset || null },
+      expected: fillExpectation(p),
       name: p.storageKey?.split('/').pop() || p.title || p.id,
       thumbnail: p.miniThumbnailUrl || p.thumbnailUrl,
     })),
@@ -435,14 +446,15 @@ watch(chosen, (list) => {
 async function save() {
   const now = plan.value
   if (!now || busy.value || signature(chosen.value) !== planned) return
-  const signal = writeSignal()
-  if (signal?.aborted) return
+  const { signal } = now
+  const revision = store.libraryRevision
+  if (signal.aborted || writeSignal()?.aborted || blocked.value) return
   busy.value = true
   try {
     const r = await fillPlaces(now.rows.map(row => row.item), signal, now.rows.map(row => row.expected))
-    if (signal?.aborted) return
+    if (signal.aborted || store.libraryRevision !== revision) return
     const ids = now.rows.map(row => row.expected.id)
-    saves.value = [...saves.value, { ids, previous: r.previous, trackId: readToken }]
+    saves.value = [...saves.value, { ids, previous: r.previous, signal, trackId: readToken }]
     select(new Set())
     emit('changed')
   } catch (e) {
@@ -458,13 +470,13 @@ async function save() {
 async function undo() {
   const last = lastSave.value
   if (!last || busy.value) return
-  const signal = writeSignal()
-  if (signal?.aborted) return
+  const { signal } = last
+  if (signal.aborted || writeSignal()?.aborted) return
   busy.value = true
   message.value = ''
   try {
     await restoreFill(last.previous, signal)
-    if (signal?.aborted) return
+    if (signal.aborted || last !== lastSave.value) return
     saves.value = saves.value.slice(0, -1)
     if (last.trackId === readToken) select(keepReady(new Set([...picked.value, ...last.ids]), readyIds.value))
     emit('changed')

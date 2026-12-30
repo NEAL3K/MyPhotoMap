@@ -2,7 +2,7 @@
   <div class="ts">
     <div ref="host" class="ts-host"></div>
     <template v-if="map">
-      <canvas ref="canvas" class="ts-canvas" aria-hidden="true"</canvas>
+      <canvas ref="canvas" class="ts-canvas" aria-hidden="true"></canvas>
       <div v-if="active && nearby.length > 1" v-show="pin" class="ts-preview" :class="{ below }" :style="pin">
         <button v-if="nearby.length > 1" type="button" class="pe-icon" :aria-label="ui('上一张')" :disabled="index <= 0" @click="locate(nearby[index - 1])">
           <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
@@ -84,12 +84,12 @@ usePlaceMap(host, () => ({
 
 const legend = computed(() => [
   { key: 'picked', label: ui('已选'), on: !!props.picked.size },
-  { key: 'match', label: ui('可推算'), on: props.spots.some((s) => s.kind === 'match' && !props.picked.has(s.id)) },
+  { key: 'match', label: ui('可填'), on: props.spots.some((s) => s.kind === 'match' && !props.picked.has(s.id)) },
   { key: 'saved', label: ui('已填'), on: props.spots.some((s) => s.kind === 'saved') },
   { key: 'placed', label: ui('已有地点'), on: props.spots.some((s) => s.kind === 'placed') },
 ].filter((k) => k.on))
 
-// 可推算和已勾选的点画在上面，点中同一位置时也按这个顺序核对。
+// 可填和已勾选的点画在上面，点中同一位置时也按这个顺序核对。
 const groups = computed(() => {
   const out: Record<Spot['kind'] | 'picked', Spot[]> = { picked: [], match: [], saved: [], placed: [] }
   for (const s of props.spots) out[props.picked.has(s.id) ? 'picked' : s.kind].push(s)

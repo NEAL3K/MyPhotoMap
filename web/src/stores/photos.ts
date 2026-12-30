@@ -459,7 +459,14 @@ export const usePhotosStore = defineStore('photos', {
       if (!res.ok) throw new Error('读取失败')
       return await res.json()
     },
-    // 查看器的保存和撤销带发起时的库标识。独立地点窗口不依赖画廊是否加载过照片。
+    // GPX 从整库快照生成确认清单。独立窗口也在核对时绑定原库，保存和撤销都不能改用新库。
+    bindPlaceWrite(signal = new AbortController().signal) {
+      if (!this.databaseId || this.writesInvalid || this.refreshing || signal.aborted) return AbortSignal.abort()
+      const bound = placeDatabases.get(signal)
+      if (bound && bound !== this.databaseId) return AbortSignal.abort()
+      placeDatabases.set(signal, this.databaseId)
+      return signal
+    },
     async requestPlaceWrite(url: string, init: RequestInit, signal?: AbortSignal) {
       if (!signal) return fetch(url, init)
       signal.throwIfAborted()

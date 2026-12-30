@@ -97,7 +97,7 @@ export function validateFill(raw: unknown): FillItem[] {
 }
 
 /** 界面算位置时照片的拍摄时间；写入前要求照片仍然没有地点、时间也没变 */
-export type FillExpect = { id: string; dateTaken: string; tzOffset: string | null }
+export type FillExpect = { id: string; dateTaken: string; tzOffset: string | null; tzInferred: number | null }
 
 /** items 里的每张照片都要有一条，缺了或多了都拒绝。没传返回 undefined（不核对） */
 export function validateExpect(raw: unknown, items: FillItem[]): FillExpect[] | undefined {
@@ -105,8 +105,9 @@ export function validateExpect(raw: unknown, items: FillItem[]): FillExpect[] | 
   const wanted = new Set(items.flatMap((i) => i.photoIds))
   if (!Array.isArray(raw) || raw.length !== wanted.size) throw new ApiError(400, 'expected 必须与照片一一对应')
   return raw.map((x) => {
-    if (!wanted.delete(x?.id) || typeof x.dateTaken !== 'string' || (x.tzOffset !== null && typeof x.tzOffset !== 'string')) throw new ApiError(400, 'expected 必须与照片一一对应')
-    return { id: x.id, dateTaken: x.dateTaken, tzOffset: x.tzOffset }
+    if (!wanted.delete(x?.id) || typeof x.dateTaken !== 'string' || (x.tzOffset !== null && typeof x.tzOffset !== 'string')
+      || ![null, 0, 1].includes(x.tzInferred)) throw new ApiError(400, 'expected 必须与照片一一对应')
+    return { id: x.id, dateTaken: x.dateTaken, tzOffset: x.tzOffset, tzInferred: x.tzInferred }
   })
 }
 
@@ -115,6 +116,7 @@ function assertUnchanged(expected: FillExpect[]) {
   const same = getDB()
     .prepare(`SELECT COUNT(*) FROM json_each(?) j JOIN photos p ON p.id = json_extract(j.value, '$.id')
       WHERE ${UNPLACED_SQL()} AND p.dateTaken = json_extract(j.value, '$.dateTaken') AND p.tzOffset IS json_extract(j.value, '$.tzOffset')
+        AND p.tzInferred IS json_extract(j.value, '$.tzInferred')
         AND COALESCE(p.timeFromFile, 0) = 0 AND COALESCE(p.timePending, 0) = 0`)
     .pluck().get(JSON.stringify(expected))
   if (same !== expected.length) throw new ApiError(409, '照片的地点或拍摄时间已改变')

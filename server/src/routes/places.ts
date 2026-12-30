@@ -85,7 +85,7 @@ placesRouter.get('/unplaced', route((_req, res) => void res.json(listUnplaced())
 placesRouter.get('/suggest', route((req, res) => void res.json(suggestPlaces(String(req.query.photoId ?? '')))))
 
 // 填地点：{ items: [{ photoIds, place }] }，place 为 null = 清除。返回 { updated, previous, rev }，previous 交给 /fill/restore 即撤销。
-// 另带 expected: [{ id, dateTaken, tzOffset }] 时，只要有一张已有地点或拍摄时间变了就返回 409，一张都不写
+// 另带 expected: [{ id, dateTaken, tzOffset, tzInferred }] 时，只要有一张已有地点或拍摄时间变了就返回 409，一张都不写
 placesRouter.post(
   '/fill', checkPlaceDatabase,
   route((req, res) => {

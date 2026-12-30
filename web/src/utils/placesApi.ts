@@ -124,7 +124,7 @@ export const fetchHandNames = (at: number | LatLng[]) =>
 export const fetchFavorites = () => request<FavoritePlace[]>('/favorites')
 
 /** 按照片拍摄时间算出来的位置要带上它：照片已有地点或时间变了，服务端整批不写 */
-export type FillExpect = { id: string; dateTaken: string; tzOffset: string | null }
+export type FillExpect = { id: string; dateTaken: string; tzOffset: string | null; tzInferred: number | null }
 
 /** previous 交给 restoreFill 就是撤销 */
 export const fillPlaces = (items: FillItem[], signal?: AbortSignal, expected?: FillExpect[]) => change<Changed & { previous: unknown[] }>('/fill', 'POST', { items, expected }, signal)
