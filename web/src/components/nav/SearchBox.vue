@@ -77,7 +77,7 @@ async function pick(kind: SearchKind) {
   const changed = kind !== searchKind.value
   if (changed) emit('kind', kind)
   await focus()
-  if (changed) showHistory()
+  if (changed && !text.value) showHistory()
 }
 async function clear() {
   emit('clear')
@@ -85,7 +85,7 @@ async function clear() {
   showHistory()
 }
 
-// 搜索历史：点输入框、换了类型、把字删空时打开；开始打字、搜索、点别处、按 Esc 收起。没有历史时不打开
+// 搜索历史：点输入框、把字删空、没有字时换了类型就打开；开始打字、搜索、点别处、按 Esc 收起。没有历史时不打开
 const words = computed(() => historyOf(searchKind.value))
 const historyOpen = ref(false)
 const field = ref<HTMLElement | null>(null)
