@@ -5,6 +5,7 @@ import { trashText } from '../locales/trash'
 import { settingsText } from '../locales/settings'
 import { albumsText } from '../locales/albums'
 import { filterText } from '../locales/filter'
+import { sceneText } from '../locales/scenes'
 import { peopleText } from '../locales/people'
 import { ocrText } from '../locales/ocr'
 import { yearbookText } from '../locales/yearbook'
@@ -88,6 +89,7 @@ export const translations = {
   ...settingsText,
   ...albumsText,
   ...filterText,
+  ...sceneText,
   ...peopleText,
   '主导航': 'Main navigation',
   '画廊': 'Gallery',

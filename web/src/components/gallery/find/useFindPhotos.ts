@@ -12,6 +12,7 @@ type Context<T> = {
   database: () => string | null
   filter: () => PhotoFilter
   photos: () => Photo[]
+  filteredResults: () => Photo[]
   save: () => T
   restore: (state: T) => Promise<void>
   leave: () => void
@@ -43,8 +44,10 @@ export function useFindPhotos<T>(gallery: Context<T>) {
     for (const p of gallery.photos()) if (wanted.has(p.id)) byId.set(p.id, p)
     return ids.flatMap(id => byId.get(id) ?? [])
   })
-  const visible = computed(() => missing.value ? ranked.value : ranked.value.slice(0, layer.value?.shown))
-  const more = computed(() => visible.value.length < ranked.value.length)
+  // 画面结果先筛标签再分批。状态页没有可用的分类，直接翻看本页。
+  const results = computed(() => !active.value || missing.value ? ranked.value : gallery.filteredResults())
+  const visible = computed(() => missing.value ? results.value : results.value.slice(0, layer.value?.shown))
+  const more = computed(() => visible.value.length < results.value.length)
   function showMore() {
     const current = layer.value
     if (current && more.value) layer.value = { ...current, shown: current.shown + batch }
@@ -53,7 +56,7 @@ export function useFindPhotos<T>(gallery: Context<T>) {
   function reveal(id: string) {
     const current = layer.value
     if (!current || !more.value) return
-    const at = ranked.value.findIndex(p => p.id === id)
+    const at = results.value.findIndex(p => p.id === id)
     if (at >= current.shown) layer.value = { ...current, shown: Math.ceil((at + 1) / batch) * batch }
   }
   let search: AbortController | undefined
@@ -241,7 +244,7 @@ export function useFindPhotos<T>(gallery: Context<T>) {
     }
   }
   return { active, layer, ranked, coverage, busy, error, draft, progress, confirm, start, back, reset, fill, temporary,
-    missing, page, capped, visible, more, showMore, reveal,
+    missing, page, capped, results, visible, more, showMore, reveal,
     inspect: (group: MissingGroup, page = 1) => start({ kind: 'missing', group, page }),
     stop: () => filling?.abort(), retry: () => layer.value && run(failedSource ?? layer.value.source) }
 }

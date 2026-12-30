@@ -60,6 +60,7 @@ for (const file of fs.readdirSync(routesDir).filter((f) => f.endsWith('.ts'))) {
 
 /** 不用通知的接口和原因 */
 const SILENT: Record<string, string> = {
+  'POST /api/scenes/query': '只读取画廊范围内的场景分类与排除',
   'POST /api/ocr/photo': '只查本机识别结果和订正',
   'POST /api/ocr/albums': '只列出文字搜索范围内的相册',
   'POST /api/ocr/gallery': '只查画廊条件下的已授权文字或未搜索照片编号',
@@ -181,6 +182,28 @@ async function savedText() {
   return { photoId: PHOTO, version: readText(aiLibrary, p).version }
 }
 const CASES: Record<string, Case> = {
+  'POST /api/scenes/update': {
+    sends: ['ai-changed'],
+    ok: async () => {
+      const { previewModel: model, textKey, rules } = await import('../src/services/scenes/rules')
+      const { saveJob, photo, writeResult } = await import('../src/services/ai/store')
+      saveJob({ task: 'clip', model, activeModel: model, scopes: [], mode: 'on-demand', paused: false, error: null })
+      const bytes = Buffer.from(new Float32Array(model.dimension!).fill(1).buffer)
+      writeResult(model, photo(PHOTO)!, bytes, null, 'cuda')
+      const save = getDB().prepare('INSERT OR REPLACE INTO scene_prompts VALUES (?,?,?)')
+      for (const r of rules) for (const text of r.prompts) save.run(textKey('cuda'), text, bytes)
+      return { url: '/api/scenes/update', body: { ids: [PHOTO], confirm: true } }
+    },
+    bad: post('/api/scenes/update', { ids: [PHOTO] }),
+  },
+  'PUT /api/scenes/exclusion': {
+    sends: ['ai-changed'],
+    ok: () => {
+      getDB().prepare('INSERT INTO scene_exclusions VALUES (?,?)').run(PHOTO, 'food')
+      return { url: '/api/scenes/exclusion', body: { ids: [PHOTO], category: 'food', excluded: false } }
+    },
+    bad: post('/api/scenes/exclusion', { ids: [PHOTO], category: 'food', excluded: true }),
+  },
   'PUT /api/ocr/line': {
     sends: ['ai-changed'],
     ok: async () => ({ url: '/api/ocr/line', body: { ...await savedText(), index: 0, value: '车票' } }),

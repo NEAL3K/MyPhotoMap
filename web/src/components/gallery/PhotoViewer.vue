@@ -19,6 +19,8 @@
                         <span>{{ ui('找相似') }}</span>
                     </button>
                     <button v-if="!review && !inTrash" class="pill-btn" :class="{ active: textOn }" :aria-pressed="textOn" @click="toggleText">{{ ui('取文字') }}</button>
+                    <button v-if="sceneLabel" class="pill-btn" :aria-label="sceneLabel" :aria-expanded="sceneBusy"
+                        :disabled="readOnly" @click="openScene">{{ sceneLabel }}</button>
                     <button v-if="people.available.value" class="pill-btn" :class="{ active: peopleOn }" :aria-pressed="peopleOn" @click="togglePeople">{{ ui('人物') }}</button>
                     <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
                     <div class="album-anchor">
@@ -306,6 +308,8 @@ import { useViewerPeople } from '../people/useViewerPeople'
 const props = defineProps<{
     review?: boolean
     reviewBusy?: boolean
+    sceneLabel?: string
+    sceneBusy?: boolean
     // 查看器内切换的照片顺序（与画廊当前排序一致）
     photos: Photo[]
     // 当前查看的照片 id，为 null 时关闭
@@ -328,6 +332,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+    (e: 'scene', id: string): void
     (e: 'update:photoId', id: string | null): void
     (e: 'gallery-scope', scope: GalleryScope): void
     (e: 'similar', id: string): void
@@ -426,6 +431,13 @@ function startSimilar() {
     if (!id) return
     afterText(() => {
         if (props.findSimilar && photo.value?.id === id) emit('similar', id)
+    })
+}
+function openScene() {
+    const id = photo.value?.id
+    if (!id) return
+    afterText(() => {
+        if (props.sceneLabel && !props.readOnly && photo.value?.id === id) emit('scene', id)
     })
 }
 function toggleText() {
@@ -608,7 +620,7 @@ function onKeydown(e: KeyboardEvent) {
     // 人物窗口盖在这张大图上面，按键归它
     else if (peopleOpen.value) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
-    if (textPanel.value?.modal || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value) return
+    if (textPanel.value?.modal || props.sceneBusy || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value) return
     if (ignoreViewerKey(e)) return
     if (e.key === 'Escape') {
         if (copyMenuOpen.value) closeCopyMenu()

@@ -198,6 +198,8 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
     db.prepare('UPDATE OR IGNORE ocr_corrections SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)
     db.prepare('DELETE FROM ocr_corrections WHERE photoId = ?').run(rawId)
     mergePhotoMarks(jpegId, rawId)
+    db.prepare('UPDATE OR IGNORE scene_exclusions SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)
+    db.prepare('DELETE FROM scene_exclusions WHERE photoId = ?').run(rawId)
     db.prepare('DELETE FROM photos WHERE id = ?').run(rawId)
   })()
   for (const [dir, key] of [

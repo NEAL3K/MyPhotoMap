@@ -58,6 +58,7 @@
 
 | 数据 / 判断 | 唯一来源 | 谁在用 | 自动检查 |
 |---|---|---|---|
+| 场景标签、匹配依据、已分类张数、可补齐的范围 | `services/scenes/rules.ts` 的 `rules`、`compatible`、`verifiedDevice`、`unit` 和 `score`；`services/scenes/index.ts` 的 `inspect` 复用 `ai/store.ts` 的 `selection` 读取已有结果，补分类和写分前另用 `analysisScopes` 与 `scopeSql` 核对授权，按实际推理设备、当前类别版本、未舍入平均分与人工排除判断 | `/api/scenes`、画廊筛选和大图。更新分类与排除后发 `ai-changed`。`web/src/components/scenes/useScenes.ts` 的 `capture` 和 `restore` 只在同一图库恢复选择，按当前范围重读结果 | 行为：`server/test/scenes.test.ts`、`route-notifications.test.ts`、`scene-restore.test.ts` |
 | 本机识别任务状态、模型切换、已保存结果 | `server/src/services/ai/index.ts` 的 `aiLibrary`。向量、文字和人物的单次执行设备由 `client.ts` 的 `deviceOf` 读取，仅信任 v1 本次响应头 `X-PhotoMap-AI-Device`，缺失、无效或兼容连接均返回 null | `/api/ai`、各识别模块，进度与结果变化发 `ai-changed` | 行为：`server/test/ai-library.test.ts`、`server/test/ai-immich.test.ts` |
 | 新分析允许的范围 | `server/src/services/ai/store.ts` 的 `analysisScopes(loadJob(task))`，仅不限范围的非文字按需返回 `undefined`。空数组不允许新分析。单张取字和明确保存该张文字独立于相册搜索范围 | 补齐、单张分析、队列处理和结果提交前复查，另查开关、暂停及模型切换 | 行为：`server/test/ai-library.test.ts` |
 | 识别部分成功时能否激活 | `server/src/services/ai/index.ts` 的 `batch` 和 `store.ts` 的 `blockingFailure`。已无待办且有成功项，仅可跳过没有旧可用记录的单张读取失败，人物还需 `canActivatePartial` 许可 | 换模型、增量发布、失败原因与重试 | 行为：`server/test/ai-library.test.ts` |
