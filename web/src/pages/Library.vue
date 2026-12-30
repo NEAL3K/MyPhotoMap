@@ -467,7 +467,7 @@ import {
 } from '../components/library/aiWires'
 import { actAi } from '../components/ai/connection'
 import { taskNames } from '../components/ai/models'
-import { useAi } from '../composables/ai'
+import { recheckAi, useAi } from '../composables/ai'
 import { aiApi, type AiTask } from '../utils/aiApi'
 import {
   applyLibraryStates,
@@ -2751,6 +2751,7 @@ watch(() => route.query, ({ root, add, recognition }) => {
 }, { immediate: true })
 
 onMounted(() => {
+  void recheckAi()
   document.addEventListener('keydown', onKeydown)
   storage.start()
   void loadScanThreads()

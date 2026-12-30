@@ -8,8 +8,12 @@ import type { AiCapabilities, AiFailure, AiModel, ModelInfo } from './contracts'
 
 type Link = { connected: boolean; connecting: boolean; failure: AiFailure | null; models: AiModel[]; files: ModelInfo[] }
 const nothing: Link = { connected: false, connecting: false, failure: null, models: [], files: [] }
-/** 下载时看进度，没连上时等它打开，连上后留意模型和服务的变化 */
-const DOWNLOADING_MS = 1000, WAITING_MS = 10_000, CONNECTED_MS = 30_000
+/**
+ * 下载时看进度，没连上时等它打开，存放模型的硬盘不在时等它接上。
+ * 连上后很少再查：服务的空闲连接几秒就关闭，每次检测都是新连接，要启动一次 PowerShell 核对账户（约 1.7 秒）。
+ * 识别每张照片时本来就会核对服务，打开图库页或设置里的「智能识别」时界面会马上查一次
+ */
+const DOWNLOADING_MS = 1000, WAITING_MS = 10_000, FAILURE_MS = 30_000, CONNECTED_MS = 5 * 60_000
 
 let link = nothing
 let target = ''
@@ -76,7 +80,7 @@ export function refreshLink(): Promise<void> {
     clearTimeout(timer)
     try { apply(await read()) } finally {
       current = undefined
-      if (watching) schedule(link.files.some(f => f.status === 'downloading') ? DOWNLOADING_MS : link.connected ? CONNECTED_MS : WAITING_MS)
+      if (watching) schedule(link.files.some(f => f.status === 'downloading') ? DOWNLOADING_MS : !link.connected ? WAITING_MS : link.failure ? FAILURE_MS : CONNECTED_MS)
     }
   })()
   return current

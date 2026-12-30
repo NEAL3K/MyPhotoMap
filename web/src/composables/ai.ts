@@ -38,6 +38,9 @@ export async function changeAi(work: Promise<AiState>): Promise<void> {
   aiError.value = ''
 }
 
+/** 打开看识别情况的页面时马上检测一次服务，平时后端隔几分钟才查。没连上时原因已在状态里，不另外提示 */
+export const recheckAi = () => changeAi(aiApi.refresh()).catch(() => {})
+
 /** 组件挂载期间跟踪变化 */
 export function useAi() {
   if (users++ === 0) stop = subscribeAiEvents(later)

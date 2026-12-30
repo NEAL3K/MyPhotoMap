@@ -30,8 +30,8 @@
 
 <script setup lang="ts">
 /** 设置 →「智能识别」：有没有连上识别服务、三项功能用哪个模型、兼容连接。每个图库开启或关闭在图库里 */
-import { computed, ref } from 'vue'
-import { useAi } from '../../../composables/ai'
+import { computed, onMounted, ref } from 'vue'
+import { recheckAi, useAi } from '../../../composables/ai'
 import { ui } from '../../../composables/uiText'
 import { displayError } from '../../../locales/errors'
 import CompatDialog from '../../ai/CompatDialog.vue'
@@ -40,6 +40,7 @@ import { useAiConnection } from '../../ai/connection'
 import HelpTip from '../HelpTip.vue'
 
 const { state, error } = useAi()
+onMounted(recheckAi)
 const compat = ref(false)
 /** 从没连上过时还不知道有哪些模型 */
 const shown = computed(() => state.value!.features.filter(f => f.provider === 'mt' || f.model))
