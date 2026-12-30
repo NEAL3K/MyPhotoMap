@@ -8,6 +8,7 @@ const { getDB, prepareDB, closeDB } = await import('../src/db')
 const { aiLibrary: ai } = await import('../src/services/ai')
 const { withDevice } = await import('../src/services/ai/client')
 const { photo, saveJob, writeResult } = await import('../src/services/ai/store')
+const { addPhotos, createAlbum } = await import('../src/services/albums')
 const { previewModel: model, rules, unit, score, compatible } = await import('../src/services/scenes/rules')
 const { queryScenes, classifyScenes, setExclusion } = await import('../src/services/scenes')
 const { purgeDeletedPhotos } = await import('../src/services/deletedPhotos')
@@ -22,7 +23,7 @@ function index(id: string, v = vector(1), device: string | null = 'cuda') {
   writeResult(model, photo(id)!, Buffer.from(v.buffer), null, device)
 }
 function activate(activeModel = model) {
-  saveJob({ task: 'clip', activeModel, model: activeModel, scopes: [], mode: 'on-demand', paused: false, error: null })
+  saveJob({ task: 'clip', activeModel, model: activeModel, scopes: [], scopeLimited: false, mode: 'on-demand', paused: false, error: null })
 }
 const calls: string[] = []
 const library = { ...ai, async encodeText(text: string) { calls.push(text); return vector(1) } }
@@ -33,6 +34,44 @@ test.beforeEach(() => {
   calls.length = 0
 })
 test.after(home.cleanup)
+
+test('相册授权只限制新分类，撤回后保留旧标签、离线排除和恢复', async () => {
+  const ids = ['saved', 'pending', 'outside']
+  for (const id of ids) index(id)
+  const albumId = createAlbum({ name: '测试范围' }).id
+  addPhotos(albumId, { ids: ['saved', 'pending'] })
+  ai.configure({ task: 'clip', mode: 'on-demand', model, scopes: [{ kind: 'album', albumId }] })
+  assert.deepEqual(queryScenes(library, ids).pending.sort(), ['pending', 'saved'])
+  assert.equal(await classifyScenes(library, ['saved', 'outside']), 3)
+  const db = getDB()
+  db.prepare('DELETE FROM albums WHERE id=?').run(albumId)
+  const offline = { ...ai, encodeText: async () => { throw new Error('offline') } }
+  assert.equal(await classifyScenes(offline, ids), 0)
+  const state = queryScenes(offline, ids)
+  assert.deepEqual(state.pending, [])
+  assert.equal(state.available, 1)
+  assert.deepEqual(state.matches.map(m => m.photoId), ['saved', 'saved', 'saved'])
+  setExclusion(offline, ['saved'], 'dog', true)
+  assert.ok(queryScenes(offline, ids).matches.some(m => m.excluded))
+  setExclusion(offline, ['saved'], 'dog', false)
+  assert.equal(queryScenes(offline, ids).matches.filter(m => !m.excluded).length, 3)
+  assert.equal(db.prepare('SELECT count(*) FROM scene_scores').pluck().get(), 3)
+})
+
+test('文字向量返回前撤回最后一个范围，不再给照片评分', async () => {
+  index('a')
+  const albumId = createAlbum({ name: '撤回范围' }).id
+  addPhotos(albumId, { ids: ['a'] })
+  ai.configure({ task: 'clip', mode: 'on-demand', model, scopes: [{ kind: 'album', albumId }] })
+  const revoke = async (prompt: string) => {
+    calls.push(prompt)
+    getDB().prepare('DELETE FROM albums WHERE id=?').run(albumId)
+    return vector(1)
+  }
+  assert.equal(await classifyScenes({ ...ai, encodeText: revoke }, ['a']), 0)
+  assert.deepEqual(calls, [rules[0].prompts[0]])
+  assert.equal(getDB().prepare('SELECT count(*) FROM scene_scores').pluck().get(), 0)
+})
 
 test('仅开放经过验证的模型、精度、处理和描述，拒绝非法向量', () => {
   assert.deepEqual(rules.map(r => [r.id, r.prompts.length, r.threshold]),
