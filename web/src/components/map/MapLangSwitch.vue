@@ -30,7 +30,7 @@ const night = computed(() => colorMode.value.value === 'dark')
   --line: rgba(26, 24, 20, 0.2);
 
   position: fixed;
-  top: calc(var(--bar-h) + 16px);
+  top: 16px;
   right: 16px;
   z-index: 20;
   display: flex;

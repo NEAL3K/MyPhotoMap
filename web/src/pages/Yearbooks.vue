@@ -1,7 +1,6 @@
 <template>
   <div class="gray-page gallery-theme">
     <SideNav />
-    <TopBar />
     <main ref="page" class="annual" @scroll.passive="onScroll">
       <div v-if="!store.items.length && store.loadFailed" class="failed" role="alert">
         {{ ui('读取照片失败') }}
@@ -31,7 +30,6 @@ import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import PhotoHeatmap from '../components/gallery/PhotoHeatmap.vue'
 import YearStats from '../components/gallery/YearStats.vue'
 import SideNav from '../components/nav/SideNav.vue'
-import TopBar from '../components/nav/TopBar.vue'
 import BookImage from '../components/yearbook/BookImage.vue'
 import { ui } from '../composables/uiText'
 import { usePhotosStore } from '../stores/photos'
@@ -100,7 +98,7 @@ onMounted(() => { if (!store.items.length && !store.loading) void store.fetchAll
 <style scoped>
 .annual {
   position: fixed;
-  inset: var(--bar-h) 0 0 var(--nav-w);
+  inset: 0 0 0 var(--nav-w);
   overflow: auto;
   background: var(--g-bg);
   padding: 36px clamp(16px, 3vw, 64px) 90px;

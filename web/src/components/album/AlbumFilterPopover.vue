@@ -213,7 +213,7 @@ html.dark .filter {
   right: 0;
   width: 400px;
   max-width: calc(100vw - 32px);
-  max-height: min(600px, calc(100vh - var(--bar-h) - 210px));
+  max-height: min(600px, calc(100vh - 210px));
   display: flex;
   flex-direction: column;
   border: 1px solid var(--p-line);

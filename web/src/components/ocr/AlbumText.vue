@@ -215,7 +215,7 @@ button:disabled { opacity: .48; cursor: default; }
 .tool-btn:hover, .tool-btn[aria-expanded=true], .active { background: color-mix(in srgb, var(--p-text) 6%, transparent); text-decoration: none; }
 .panel {
   position: absolute; right: 0; top: calc(100% + 8px); z-index: 20;
-  box-sizing: border-box; width: min(410px, 100%); max-height: calc(100vh - var(--bar-h) - 180px);
+  box-sizing: border-box; width: min(410px, 100%); max-height: calc(100vh - 180px);
   padding: 16px; overflow-y: auto; scrollbar-gutter: stable;
   background: var(--p-bg); border: 1px solid var(--p-line); border-radius: 12px;
   box-shadow: 0 14px 40px rgba(40,30,10,.18); font-size: 14px; font-variant-numeric: tabular-nums;

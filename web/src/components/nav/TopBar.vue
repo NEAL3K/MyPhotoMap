@@ -1,34 +1,17 @@
 <template>
   <header class="top-bar">
     <div class="start"><slot name="start" /></div>
-    <slot name="search">
-      <SearchBox v-model="text" @submit="go" @image="send({ kind: 'image', file: $event })" @filter="send({ kind: 'filter' })" />
-    </slot>
+    <slot name="search" />
     <div class="tools" role="toolbar" :aria-label="ui('工具')"><slot /></div>
   </header>
 </template>
 
 <script setup lang="ts">
 /**
- * 各页共用的顶部固定栏：左边是画廊的日期，搜索框在正中间，右边工具。高度是 styles.css 的 --bar-h，各页自己按它让出上边。
- * 右端留给齿轮（SettingsCenter，全局只有一个）。画廊自己接管搜索框，其他页面提交后跳到画廊。
- * 工具那一格在每个页面都按画廊的宽度留着，窗口不宽时搜索框换页也不移动。
+ * 画廊的顶部固定栏：左边日期，搜索框在正中间，右边工具。高度是 styles.css 的 --bar-h，照片区按它让出上边。
+ * 查找时工具里少一个排序按钮，那一格按固定宽度留着，窗口不宽时搜索框也不移动。
  */
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { ui } from '../../composables/uiText'
-import SearchBox from './SearchBox.vue'
-import { searchInGallery, searchKind, type GallerySearch } from './searchBox'
-
-const router = useRouter()
-const text = ref('')
-
-function go(value: string) {
-  if (value) send({ kind: searchKind.value, text: value })
-}
-function send(search: GallerySearch) {
-  void searchInGallery(router, search)
-}
 </script>
 
 <style scoped>
@@ -70,8 +53,8 @@ function send(search: GallerySearch) {
   gap: 4px;
   box-sizing: border-box;
   min-width: var(--tools-w);
-  /* 让出齿轮：它宽 36px，离窗口右边 14px，见 SettingsCenter */
-  margin-right: calc(54px - var(--edge));
+  /* 伸到时间轴上面，离窗口右边 14px */
+  margin-right: calc(14px - var(--edge));
 }
 
 .tools :slotted(button),
@@ -146,7 +129,7 @@ function send(search: GallerySearch) {
   }
 
   .tools {
-    margin-right: 40px;
+    margin-right: 0;
   }
 }
 

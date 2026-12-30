@@ -8,7 +8,7 @@
 </template>
 
 <script setup lang="ts">
-/** 画廊、相册、足迹、年度画册共用的左侧导航。宽度是 styles.css 的 --nav-w，各页自己按它让出左边 */
+/** 画廊、相册、足迹、年度画册共用的左侧导航。宽度是 styles.css 的 --nav-w，各页自己按它让出左边。最下面的「设置」在 SettingsCenter.vue */
 import { ui } from '../../composables/uiText'
 import { RouterLink, useRoute } from 'vue-router'
 
@@ -25,6 +25,7 @@ const route = useRoute()
 const isCurrent = (to: string) => route.path === to || route.path.startsWith(to + '/')
 </script>
 
+<style scoped src="./navItem.css"></style>
 <style scoped>
 .side-nav {
   position: fixed;
@@ -42,78 +43,11 @@ const isCurrent = (to: string) => route.path === to || route.path.startsWith(to 
   transition: background-color 0.4s ease;
 }
 
-.item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 62px;
-  border-radius: 11px;
-  color: var(--gray-muted);
-  font-size: 15px;
-  line-height: 1.4;
-  text-decoration: none;
-  white-space: nowrap;
-  transition: color 0.2s ease, background-color 0.2s ease;
-}
-
-.item svg {
-  width: 22px;
-  height: 22px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.item:hover {
-  background: color-mix(in srgb, var(--gray-text) 6%, transparent);
-  color: var(--gray-text);
-}
-
-.item[aria-current] {
-  background: var(--sg-accent-soft);
-  color: var(--gold);
-  -webkit-text-stroke: var(--heavy);
-}
-
-.item:focus-visible {
-  outline: 2px solid var(--gold);
-  outline-offset: -2px;
-}
-
-/* 与 styles.css 里 --nav-w 收窄的宽度一致。四个字的名称分两行，两个字的仍是一行 */
+/* 与 styles.css 里 --nav-w 收窄的宽度一致 */
 @media (max-width: 800px) {
   .side-nav {
     gap: 6px;
     padding: 8px 3px;
-  }
-
-  .item {
-    min-height: 56px;
-    font-size: 13px;
-    line-height: 1.15;
-    text-align: center;
-  }
-
-  .item span {
-    max-width: 2em;
-    white-space: normal;
-  }
-
-  .item:lang(en) {
-    font-size: 11px;
-  }
-
-  .item:lang(en) span {
-    max-width: none;
-  }
-
-  .item svg {
-    width: 19px;
-    height: 19px;
   }
 }
 
@@ -121,14 +55,9 @@ const isCurrent = (to: string) => route.path === to || route.path.startsWith(to 
   .side-nav {
     gap: 4px;
   }
-
-  .item {
-    min-height: 54px;
-  }
 }
 
-html[data-motion='low'] .side-nav,
-html[data-motion='low'] .item {
+html[data-motion='low'] .side-nav {
   transition: none;
 }
 </style>

@@ -84,12 +84,11 @@
   --ui-border-inverted: #1f2937;
 
   /*
-    左侧导航（nav/SideNav.vue）的宽度和顶部固定栏（nav/TopBar.vue）的高度。用到它们的页面各自让出左边和上边。
-    齿轮（SettingsCenter.vue）固定在顶部栏右端，--bar-row 是它所在那一行的高度：窄窗口里工具和搜索框分两行。
+    左侧导航（nav/SideNav.vue）的宽度，各页自己让出左边。
+    --bar-h 是画廊顶部栏（nav/TopBar.vue）的高度，其他页面没有顶部栏。窄窗口里工具和搜索框分两行。
   */
   --nav-w: 84px;
-  --bar-row: 62px;
-  --bar-h: var(--bar-row);
+  --bar-h: 62px;
   /* 画廊照片区左边到导航、右边到窗口边缘的距离，右边放时间轴。顶部栏按同样的距离居中，搜索框就在照片区正中间 */
   --inset: 8px;
   --edge: 72px;
@@ -109,7 +108,6 @@
 @media (max-width: 800px) {
   :root {
     --nav-w: 52px;
-    --bar-row: 50px;
     --bar-h: 96px;
     --inset: 5px;
     --edge: 38px;
@@ -122,7 +120,7 @@
   }
 }
 
-/* 中性灰：画廊的底色、浮动按钮和筛选栏，以及各页共用的左侧导航、顶部栏和齿轮菜单 */
+/* 中性灰：画廊的底色、浮动按钮和筛选栏，以及各页共用的左侧导航和设置菜单 */
 :root {
   --gray-bg: #f4f4f4;
   --gray-panel: #fff;

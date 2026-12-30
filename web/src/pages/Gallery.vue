@@ -50,12 +50,6 @@
         <GalleryDate :position="position" :groups="groupedPhotos" :is-collapsed="isCollapsed" @jump="goToDay" @fold="foldYear" />
       </template>
       <template v-if="!reviewing" #status>
-        <button v-if="from && !finding" type="button" class="pill" @click="goBack">
-          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M7 2 1 8l6 6M1 8h14" />
-          </svg>
-          {{ backLabel }}
-        </button>
         <div v-if="!finding && text.active.value" class="text-status"><GalleryTextStatus :text="text" @toggle="toggleUnsearched" /></div>
         <span v-if="finding && !finder.missing.value" class="order">{{ finder.capped.value
           ? ui('相关性最高的 {0} 张', finder.ranked.value.length) : ui('按相关性排序') }}</span>
@@ -66,7 +60,7 @@
       <!-- 不查找时什么都不显示，仍要挂着：它接收「按这段描述找图」 -->
       <div v-show="!reviewing">
       <FindPhotos :finder="finder" :photos="photos" :filtered="hasActiveFilter" :has-photos-in-scope="!!scopePhotos.length"
-        :disabled="readOnly || !!linkError" :host="row?.statusHost ?? null" :back-label="from ? backLabel : undefined" @leave="goBack" />
+        :disabled="readOnly || !!linkError" :host="row?.statusHost ?? null" />
       </div>
 
       <div v-if="linkError" class="zero">
@@ -235,7 +229,7 @@ import { galleryReturn, galleryViewerOrder, resultPhotoId, type GalleryScope } f
 import SideNav from '../components/nav/SideNav.vue'
 import TopBar from '../components/nav/TopBar.vue'
 import SearchBox from '../components/nav/SearchBox.vue'
-import { searchKind, takeSearch } from '../components/nav/searchBox'
+import { searchKind } from '../components/nav/searchBox'
 // 全局样式。两个页面都用 <style src> 引它时，插件会误给其中一份加上组件作用域，压过画廊的灰底
 import '../components/gallery/galleryTheme.css'
 import GalleryConditions, { CONDITIONS_HEIGHT } from '../components/gallery/GalleryConditions.vue'
@@ -338,7 +332,7 @@ const narrow = ref(narrowScreen.matches)
 const onNarrow = () => { narrow.value = narrowScreen.matches }
 narrowScreen.addEventListener('change', onNarrow)
 onUnmounted(() => narrowScreen.removeEventListener('change', onNarrow))
-const hasRow = computed(() => narrow.value || !reviewing.value && (hasConditions.value || finding.value || text.active.value || !!from.value))
+const hasRow = computed(() => narrow.value || !reviewing.value && (hasConditions.value || finding.value || text.active.value))
 const conditionsHeight = computed(() => hasRow.value ? CONDITIONS_HEIGHT : 0)
 const rowTotal = computed(() => linkError.value || reviewing.value || !resultsReady.value ? undefined : results.value.length)
 const sceneText = computed(() => !scenes.selected ? '' : scenes.excluded ? `${ui('已排除')} · ${scenes.label}` : scenes.label)
@@ -1223,11 +1217,6 @@ if (arriving) onMounted(() => {
 
 // ---- 顶部搜索框 ----
 // 输入框和按画面找图共用 finder.draft：返回上一层时跟着恢复。文件名是筛选条件，记下哪个是从这里输入的，改搜别的时只换掉它。
-const incoming = takeSearch(router)
-/** 从相册、足迹、垃圾桶搜过来时的来处 */
-const from = ref(incoming?.from ?? '')
-const backLabel = computed(() => from.value.startsWith('/albums') ? ui('返回相册')
-  : from.value.startsWith('/gallery/trash') ? ui('返回垃圾桶') : ui('返回足迹'))
 const boxName = ref('')
 
 function showInBox() {
@@ -1246,12 +1235,6 @@ watch(() => activeFilter.value.fileNames, (names) => {
   boxName.value = had && names?.includes(had) ? had : names?.length === 1 ? names[0] : ''
   if (boxName.value !== had && !finder.active.value && !text.active.value) showInBox()
 }, { immediate: true })
-if (incoming) {
-  if (incoming.search.kind !== 'image' && incoming.search.kind !== 'filter') {
-    searchKind.value = incoming.search.kind
-    finder.draft.value = incoming.search.text
-  }
-}
 
 async function dropBoxName() {
   const name = boxName.value
@@ -1310,7 +1293,6 @@ function findSimilar(photoId: string, from?: 'grid' | 'results') {
 }
 
 async function clearSearch() {
-  from.value = ''
   const searching = finder.active.value || text.active.value || !!boxName.value
   text.clear()
   finder.reset()
@@ -1323,24 +1305,6 @@ function leaveSearch() {
   else if (finder.active.value) void finder.back()
   else if (text.active.value) void clearSearch()
 }
-
-function goBack() {
-  if (history.state?.back === from.value) router.back()
-  else void router.push(from.value)
-}
-
-// 从别的页面带来的搜索：图库读好以后执行一次
-onMounted(() => {
-  const search = incoming?.search
-  if (!search || search.kind === 'name') return
-  if (search.kind === 'filter') { filterOpen.value = !scopeError.value; return }
-  const stop = watch(() => !!store.databaseId && !loading.value && !readOnly.value && !!photos.value.length, (ready) => {
-    if (!ready) return
-    void nextTick(() => stop())
-    if (search.kind === 'image') void searchImage(search.file)
-    else void submitSearch(search.text)
-  }, { immediate: true })
-})
 
 // 成功读取会更新 store.version，由同一处刷新筛选和分面。
 function refresh() {
@@ -1423,7 +1387,7 @@ main.dated {
 .sizes {
   position: relative;
   display: inline-flex;
-  margin: 0 8px 0 6px;
+  margin-left: 6px;
   padding: 2px;
   border-radius: 9px;
   background: color-mix(in srgb, var(--gray-text) 6%, transparent);

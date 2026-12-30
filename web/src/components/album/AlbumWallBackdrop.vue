@@ -593,7 +593,7 @@ watch(columns, () => {
   --bd-spot: rgba(214, 162, 84, 0.065);
 
   position: fixed;
-  inset: var(--bar-h) 0 0 var(--nav-w);
+  inset: 0 0 0 var(--nav-w);
   z-index: -1; /* 外壳是独立层叠上下文：画在外壳底色之上、页面内容之下 */
   overflow: hidden;
   pointer-events: none;

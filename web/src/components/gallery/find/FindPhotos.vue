@@ -3,11 +3,11 @@
     <!-- 状态放进条件行：按相关性排序时那里没有日期 -->
     <Teleport v-if="host" :to="host">
     <div class="find-row">
-      <button type="button" class="pill" @click="leaving ? emit('leave') : finder.back()">
+      <button type="button" class="pill" @click="finder.back()">
         <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M7 2 1 8l6 6M1 8h14" />
         </svg>
-        {{ missing || from === 'results' ? ui('返回搜索') : reference && !from ? ui('返回大图') : backLabel ?? ui('返回画廊') }}
+        {{ missing || from === 'results' ? ui('返回搜索') : reference && !from ? ui('返回大图') : ui('返回画廊') }}
       </button>
       <template v-if="missing">
         <template v-if="coverage">
@@ -77,10 +77,7 @@ const props = defineProps<{
   finder: ReturnType<typeof useFindPhotos>; photos: Photo[]; filtered: boolean; hasPhotosInScope: boolean; disabled: boolean
   /** 状态行放在哪里 */
   host: HTMLElement | null
-  /** 从相册、足迹搜过来时，返回按钮写去哪里 */
-  backLabel?: string
 }>()
-const emit = defineEmits<{ leave: [] }>()
 const { draft, layer, coverage, busy, progress, error, confirm, ranked, missing } = props.finder
 const groupLabels = {
   pending: '计划内待分析 {0} 张', outside: '计划外未分析 {0} 张',
@@ -96,7 +93,6 @@ const reference = computed(() => {
 /** 从底部操作条找相似时，返回的是画廊或另一次查找的结果，而不是大图 */
 const from = computed(() => layer.value?.source.kind === 'photo' ? layer.value.source.from : undefined)
 const temporary = computed(() => layer.value?.source.kind === 'photo' && layer.value.source.temporary)
-const leaving = computed(() => !!props.backLabel && !missing.value && !reference.value)
 const imageUrl = ref('')
 const noSettings = ref(false)
 watch(() => layer.value?.source, (source, _, cleanup) => {
