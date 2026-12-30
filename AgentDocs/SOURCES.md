@@ -40,6 +40,7 @@
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
   | AI 分析设置、任务进度、清除结果 | `ai-changed`（`appEvents.ts` 的 `subscribeAiEvents`，重连也通知） | AI 分析窗口重读 `/api/ai/status`，同时派发窗口事件 `mpm-ai-changed` 供其他入口刷新 |
   | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、开始 / 暂停 / 重新识别、清除、识别服务设置 | `people-changed`（识别过程中也会发） | 人物窗口、查看器的人物面板、设置里的人物识别 |
+  | 加入选片夹（含中途失败）、改选片夹存放位置；扫描结束时库里有选片登记 | `picks-changed`（`routes/picks.ts`、`scan.ts`） | `web/src/composables/picks.ts` 的 `usePicked` 重新核对：画廊卡片标记、大图的加入按钮、选片夹窗口和设置示例；不带 `photos` 的 `photos-changed` 和重连同样重读 |
   | 后台任务（扫描、查地名、各类补齐、取消） | `task`。扫描清理照片记录或合并同名 JPEG 和 RAW 时，`scan.ts` 用 `removed` 统计撤下的记录，`cleaned` 只统计清理的缩略图。即使合并后清理旧缓存失败，`removed > 0` 时仍发一次带 `invalidated: true` 的 `photos-changed`。扫描和查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处。`SettingsCenter.vue` 收到扫描完成通知时，若 `removed > 0` 就不重复读取照片。足迹按扫描和查地名任务重读位置 |
 
   - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
@@ -71,6 +72,10 @@
 | 照片上能复制和搜索的文字 | `server/src/services/ocr/lines.ts` 的 `linesOf`、`readText` 和 `findText`。原文按行保留，订正以画面版本和原文、文字框核对；只用 `searchKey` 转简体、统一大小写和空白。可查相册取当前识别任务范围，单册结果与覆盖率取 `aiLibrary.ocrRows`、`coverage` | `/api/ocr`、画廊按字找图入口、大图文字面板和相册内页。保存、订正或清除后发 `ai-changed`，临时提取不写库 | 行为：`server/test/ocr.test.ts`、`route-notifications.test.ts` |
 | 画廊跨册按字找图的命中行、覆盖数和未搜索原因 | `server/src/services/ocr/gallery.ts` 的 `galleryText`。画廊条件用 `filterToSql`，拍摄顺序用 `orderLimitSql`，按照片与 `scopeSql` 的已选相册并集核对。逐行匹配用 `lines.ts` 的 `matchesLine`，当前页及需核对订正的照片由 `linesOf` 读取框。已识别无字算可查，范围外、不可用、未处理、失败分别计数 | `POST /api/ocr/gallery`，命中照片与未搜索照片分别分页 | 行为：`server/test/ocr.test.ts` |
 | 是不是成片 | `photos.isFinal` 计算列；定义只在 `server/src/db.ts` 的 `FINAL_EXPR` | 相册、筛选、分面、建议、照片查询与统计、图库成片数、命令行、前端 | 防绕过：`server/test/final-rule.test.ts` |
+| 选片夹各级目录、张数和实际格式 | `server/src/services/picks.ts` 的 `pickDetails` 核实登记，同一目录按照片合并格式。`web/src/utils/pickFolders.ts` 的 `pickTree`、`filterPickTree` 用实际存放目录分层，`photoCount` 每级按照片 id 去重，`viewKey` 用登记键区分多处存放的同一张 | 选片夹目录、搜索、网格和大图；`web/src/composables/picks.ts` 的 `picked`、`pickedLabel` 由同一份 `pickDetails` 按照片 id 合并格式，供画廊卡片标记和大图的加入按钮 | 行为：`pick-folders.test.ts`、`picks.test.ts` |
+| 加入选片夹时放哪个文件、放到哪里、能不能加入 | `server/src/services/picks.ts` 的 `planPicks`（格式偏好与只有一种格式时的回退、各项拒绝原因）和 `placeOf`（原图旁新建 `MyPhotoMap_picked` / 指定文件夹下的完整层级，`sameDestination` 复用已核实的旧去向，含旧 `picked`）。设置里的「示例」由 `pickFolderInfo` 调同一个 `placeOf` | 批量加入、大图单张加入、选片夹设置的示例 | 行为：`picks.test.ts` |
+| 选片随目录移动时是否更新登记、排除重复收录 | `server/src/services/picks.ts` 的 `planPickMoves` 核对软件创建的登记、扫描身份、目录身份、链接数和实际文件。扫描和重选图库外指定根可先后进行，按 `pick_sources` 暂存的旧路径或 `pickFolder` 指定的根核实另一端。`applyPickMoves` 只提交两端核实且原图未动或已唯一配对的登记。原目录与旁边的选片夹都消失时，`needPeer` 标记的单文件只允许普通移动配对，须有另一张身份相符的照片独立配对到相同起止目录，不更新选片登记 | `scan.ts` 的 `detectAndApplyMoves`，`setPickFolder` 重选同一指定根 | 行为：`scan-moved.test.ts`、`picks.test.ts` |
+| 选片格式偏好 | `web/src/composables/picks.ts` 的 `pickMode`、`rememberMode`（`localStorage` 的 `pick-mode`，默认 `raw`） | 批量加入弹框的初始值、选片夹设置、大图单张加入 | — |
 | 路径规范化与比较 | `server/src/utils/folderPath.ts`、`web/src/utils/folderPath.ts`（镜像）的 `normalizeFolderPath`、`pathCompareKey`、`samePath`；细则见 [DATA.md](DATA.md) 3.4 | 扫描、维护、图库设置、任务、文件夹筛选、图库窗口 | 两端比对：`path-compare.test.ts` |
 | 图库 / 文件夹显示名 | `server/src/utils/folderPath.ts`、`web/src/utils/folderPath.ts`（镜像）的 `folderDisplayName`（`libraryName`、`folderSelection.ts` 只是转出它）。添加图库时刚选中的文件夹、任务和照片信息里的根路径要当场显示，所以界面留一份 | 图库列表与提示、任务、文件夹筛选、相册条件、查看器 | 两端比对：`library-rules.test.ts` |
 | 传入的路径对应哪个图库根 | `server/src/services/libraryRoot.ts`（`resolveScanRoot`、`resolveExistingLibraryRoot`、`libraryRootClause`） | 扫描、查询、维护、移除、重新指定位置 | 行为：`path-compare.test.ts` |
@@ -151,7 +156,9 @@
 | 缩略图文件不在的照片（图库封面跳过） | `libraryStorage.ts` 的 `getMissingThumbIds`（同一次后台统计） | `libraries.ts` 的 `listLibraries` 封面挑选 | 行为：`cache-counts.test.ts` |
 | 关系图连线状态、黑白球、分支个数 | `web/src/components/library/graphWires.ts` 的 `computeWireStates` | 连线、端口、节点、详情卡片 | 行为：`graph-wires.test.ts` |
 | 后台任务的状态与排队 | `server/src/services/tasks.ts`（`listTasks`、`enqueueTask`、`findActiveTask`） | 任务接口、推送、任务菜单 | 行为：`tasks.test.ts` |
-| 画廊现在读到哪（固定行的月 / 日与换到下一个的进度、固定行背后的背景盖层与原标题淡出、宽屏侧栏的当前月份与日期） | `web/src/components/gallery/readingPosition.ts`（量页面元素与节流在 `useReadingPosition.ts`） | `GalleryPinnedHeader.vue`、`MonthSidebar.vue` | 行为：`reading-position.test.ts` |
+| 画廊现在读到哪（固定行的月 / 日与换到下一个的进度、固定行背后的背景盖层与原标题淡出、宽屏侧栏的当前月份与日期、时间轴的当前日期） | `web/src/components/gallery/readingPosition.ts`（量页面元素与节流在 `useReadingPosition.ts`） | `GalleryPinnedHeader.vue`、`MonthSidebar.vue`、`TimelineNav.vue` | 行为：`reading-position.test.ts` |
+| 画廊时间轴的日期与位置换算（按天数等距、没有照片时就近取哪天、刻度和年份的取舍） | `web/src/components/gallery/timeline.ts` 的 `timelineScale`；整天的换算用同文件的 `calendarDay` | `TimelineNav.vue`；`PhotoHeatmap.vue` 的最长连续天数（只用 `calendarDay`） | 行为：`gallery-timeline.test.ts` |
+| 画廊按日期跳转停在哪（并排标签、折叠时的上级标题、分组高度变化后的校正） | `web/src/components/gallery/useDateJump.ts` | `TimelineNav.vue`、`PhotoHeatmap.vue` | 无 |
 | 画廊侧栏按日 / 按月算哪几天、位置、张数、器材和说明文字 | `web/src/components/gallery/sidebarStats.ts`（读到哪天取自上一行的 `browsingDay`；选的是日还是月在 `web/src/composables/sidebarRange.ts`） | `MonthSidebar.vue`、`SidebarMiniMap.vue` | 行为：`sidebar-stats.test.ts` |
 | 足迹的照片位置与自动更新 | `/api/photos/locations`，`web/src/utils/mapRefresh.ts` 合并扫描、查地名的进度和结束通知、整体改动、重连，按响应去重；查看器用 `mapPhotoList.ts` 的 `viewerAfterScan` 按编号核对已无位置的照片 | `MapGlobe.vue` 的气泡、夜景、查看器 | 行为：`map-refresh.test.ts`、`night-viewer.test.ts` |
 | 足迹「夜景」的一盏灯含哪些照片、地名和张数 | `web/src/utils/nightLights.ts` 的 `buildLights`（城市）、`buildSpots`（距中心 5 米内，按拍摄时间排列）、`lightLabel`，光圈用 `nightRing.ts` 的 `indexSpots`（半径 48 屏幕像素）、`createRingReveal`（鼠标点灯自然落地后展开 280 毫秒）、`spotLit`（光圈触及光点才提亮，选片仍用完整半径）、`ringGroup`（照片编号去重，按张数选地名，缩略图优先选位置接口返回的 isFinal 成片）、`chronological`（按拍摄时间排列）（位置和城市取自 `/api/photos/locations`；日本的区在这里归到所在的市，只用于灯光，不改照片的城市） | `MapGlobe.vue` | 行为：`night-lights.test.ts` |

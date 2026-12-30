@@ -1,6 +1,5 @@
 import fs from 'node:fs'
-import path from 'node:path'
-import { spawn } from 'node:child_process'
+import { revealFile } from '../utils/revealFile'
 import { getDB, getSetting, setSetting } from '../db'
 import { normalizeFolderPath, resolveWithinBase, samePath } from '../utils/folderPath'
 import { isAncestorPath } from '../utils/scanRoot'
@@ -158,14 +157,6 @@ export function revealScanError(rootIn: string, rel: string): 'ok' | 'not-found'
   } catch {
     return 'inaccessible'
   }
-  // explorer.exe 退出码不可靠，不等待；不经过 shell。/select 的参数要自己加引号（Windows 路径里不会有引号）
-  const child =
-    process.platform === 'win32'
-      ? spawn('explorer.exe', [`/select,"${path.win32.normalize(file)}"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true })
-      : process.platform === 'darwin'
-        ? spawn('open', ['-R', file], { detached: true, stdio: 'ignore' })
-        : spawn('xdg-open', [path.dirname(file)], { detached: true, stdio: 'ignore' })
-  child.on('error', (e) => console.error('[ScanErrors] 打开文件位置失败:', e))
-  child.unref()
+  void revealFile(file).catch((e) => console.error('[ScanErrors] 打开文件位置失败:', e))
   return 'ok'
 }

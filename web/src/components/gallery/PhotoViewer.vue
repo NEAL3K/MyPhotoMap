@@ -2,7 +2,7 @@
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
             <PhotoView v-if="photo" ref="viewRef" class="viewer" :class="{ nested, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
-                :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="photo.id" :group-sequences="groupSequences" :open-from="openFrom"
+                :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="viewKey(photo)" :thumb-tip="pick ? pickTip : undefined" :group-sequences="groupSequences" :open-from="openFrom"
                 :gallery-scope="galleryScope" @gallery-scope="scope => afterText(() => emit('gallery-scope', scope))"
                 @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #frame-overlay="{ raw }">
@@ -46,6 +46,10 @@
                     </button>
                 </template>
                 <template #icons-after>
+                    <button v-if="!review" :disabled="readOnly" class="icon-btn" :class="{ active: inPicks }" v-tooltip.bottom.dark="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')"
+                        :aria-label="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')" :aria-busy="addingPicks.has(photo.id)" @click="addToPicks">
+                        <PickIcon :added="inPicks" />
+                    </button>
                     <button class="icon-btn" :class="{ active: infoOpen && !peopleOn && !textOn }"
                         :aria-label="ui('照片信息')" :aria-pressed="infoOpen && !peopleOn && !textOn" @click="toggleInfo">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -270,6 +274,10 @@ import { placeFailure } from './place/placeText'
 import PhotoMiniMap from './PhotoMiniMap.vue'
 import AlbumPicker from '../album/AlbumPicker.vue'
 import AlbumToast from '../album/AlbumToast.vue'
+import PickIcon from './PickIcon.vue'
+import { addPicks, picked, pickedLabel, usePicked, pickName, pickCaption } from '../../composables/picks'
+import { viewKey, type ViewPhoto } from '../../utils/pickFolders'
+import { displayError } from '../../locales/errors'
 import { useNotice, type Notice } from '../../composables/useNotice'
 import { copyText } from '../../utils/copyText'
 import { useAppEvents } from '../../composables/appEvents'
@@ -312,7 +320,7 @@ const props = defineProps<{
     sceneBusy?: boolean
     // 查看器内切换的照片顺序（与画廊当前排序一致）
     photos: Photo[]
-    // 当前查看的照片 id，为 null 时关闭
+    // 当前照片的浏览键（选片夹用登记键，其余用照片 id），为 null 时关闭
     photoId: string | null
     // 把列表里相邻、属于同一组连拍 / 包围曝光的照片当作一组：显示组内胶片条，主胶片条里一组只占一格。
     // 只有画廊这样传（它的列表把每组成员排在一起，且与画廊的正序 / 倒序一致）
@@ -342,11 +350,11 @@ const emit = defineEmits<{
 
 // 看图部分：图片加载、缩放、翻页、胶片条都在里面
 const viewRef = ref<InstanceType<typeof PhotoView> | null>(null)
-const index = computed(() => (props.photoId ? props.photos.findIndex((p) => p.id === props.photoId) : -1))
-const photo = computed<Photo | null>(() => (index.value >= 0 ? props.photos[index.value] : null))
+const index = computed(() => (props.photoId ? props.photos.findIndex((p) => viewKey(p) === props.photoId) : -1))
+const photo = computed<ViewPhoto | null>(() => (index.value >= 0 ? props.photos[index.value] : null))
 // 正在看的这张从列表里没了（图库被移除、数据库重置）：退出看图，回到列表
 watch(photo, (next, prev) => {
-    if (!next && prev && props.photoId === prev.id) emit('update:photoId', null)
+    if (!next && prev && props.photoId === viewKey(prev)) emit('update:photoId', null)
 })
 
 // ---- 成片：标记 / 取消（自动识别的修图默认已是成片）----
@@ -376,6 +384,25 @@ const {
     trash, canRef, inTrash, asking: askingTrash, returning, canUndo, dragging: draggingPhoto, over: overCan, ghost,
     toggle: toggleTrash, ask: askTrash, put: putInTrash, undo: undoTrash, onPointerDown: onPhotoPointerDown,
  } = useViewerTrash({ readOnly: () => !!props.readOnly || !!textPanel.value?.editing, photo, photos: () => props.photos, index, review: () => !!props.review, isLow, isZoomed, frameRef, select, notify })
+
+// ---- 选片夹：只加入当前这一张，和画廊里勾选的照片无关；再点一次不会移除 ----
+if (!props.review) usePicked()
+const inPicks = computed(() => !!photo.value && picked.value.has(photo.value.id))
+const addingPicks = ref(new Set<string>())
+async function addToPicks() {
+    const p = photo.value
+    if (!p || props.readOnly || addingPicks.value.has(p.id)) return
+    addingPicks.value.add(p.id)
+    try {
+        const [bad] = (await addPicks([p])).problems
+        if (bad) throw new Error(`${bad.name} · ${displayError(bad.reason)}`)
+        notify(ui('已加入选片夹'))
+    } catch (e) {
+        notify(ui('加入失败：{0}', displayError((e as Error).message)), true)
+    } finally {
+        addingPicks.value.delete(p.id)
+    }
+}
 
 // 当前照片所在的相册数，显示在按钮上；切换照片时稍等一下再读，连续翻页不会每张都请求
 const albumCount = ref(0)
@@ -600,6 +627,8 @@ const shortcutRows = computed(() => {
     const scope = SCOPES.find((x) => x.id === 'viewer')!
     return scope.rows.flatMap((r, i) => {
         if (r.type === 'action') {
+            if (props.review && ['viewer.pick', 'viewer.trash', 'viewer.undoTrash'].includes(r.id)) return []
+            if (r.id === 'viewer.source' && pick.value && !(pick.value.jpg && pick.value.raw)) return []
             if (r.id === 'viewer.scope' && !props.galleryScope) return []
             if (r.id === 'viewer.similar' && !props.findSimilar) return []
             const a = getAction(r.id)
@@ -633,6 +662,10 @@ function onKeydown(e: KeyboardEvent) {
         else close()
     }
     // matches 已排除带 Ctrl / Meta / Alt 的按键（如 Ctrl+P 打印不拦截）
+    else if (!props.review && matches(e, 'viewer.pick')) {
+        if (albumPickerOpen.value || e.repeat) return
+        void addToPicks()
+    }
     else if (matches(e, 'viewer.portfolio')) {
         // 相册选择器打开时不响应；按住不放不重复切换
         if (albumPickerOpen.value || e.repeat) return
@@ -656,11 +689,11 @@ function onKeydown(e: KeyboardEvent) {
         if (!props.findSimilar || albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || e.repeat) return
         startSimilar()
     }
-    else if (matches(e, 'viewer.trash')) {
+    else if (!props.review && matches(e, 'viewer.trash')) {
         if (albumPickerOpen.value || e.repeat) return
         askTrash()
     }
-    else if (matches(e, 'viewer.undoTrash')) {
+    else if (!props.review && matches(e, 'viewer.undoTrash')) {
         if (albumPickerOpen.value || e.repeat || !canUndo.value) return
         void undoTrash()
     }
@@ -710,6 +743,10 @@ function infoLabel(label: string) {
 
 type InfoRow = { label: string; value: string }
 
+const pick = computed(() => photo.value?.pick)
+function pickTip({ pick }: ViewPhoto) {
+    return pick ? pickCaption(pick) : ''
+}
 const fileName = computed(() => {
     const key = photo.value?.storageKey
     return key ? key.split('/').pop() || key : photo.value?.title || ''
@@ -722,7 +759,7 @@ const ownTitle = computed(() => {
     const t = photo.value?.title
     return t && t !== fileName.value && t !== fileStem.value ? t : ''
 })
-const heading = computed(() => ownTitle.value || (photo.value?.fileKind === 'jpg+raw' ? fileStem.value : fileName.value))
+const heading = computed(() => pick.value ? pickName(pick.value) : ownTitle.value || (photo.value?.fileKind === 'jpg+raw' ? fileStem.value : fileName.value))
 
 // t 是 localDay.ts 给出的钟点；认不出时显示原文
 function formatDateTime(t: Date | null, raw?: string | null) {
@@ -761,10 +798,10 @@ const basicRows = computed<InfoRow[]>(() => {
     const h = p.shotHeight || p.height || exif.ImageHeight
     return compactRows([
         // 旧记录没有扫描根目录，不显示这一行
-        ['图库', p.scanRoot ? libraryName(p.scanRoot) : ''],
+        ['图库', !pick.value && p.scanRoot ? libraryName(p.scanRoot) : ''],
         ['路径', folderPath.value],
         // JPG、RAW 都有的照片在「文件」一组里分别列出
-        ['文件名', ownTitle.value && p.fileKind !== 'jpg+raw' ? fileName.value : ''],
+        ['文件名', !pick.value && ownTitle.value && p.fileKind !== 'jpg+raw' ? fileName.value : ''],
         ['文件大小', p.fileKind === 'jpg+raw' ? '' : formatPhotoFileSize(p.fileSize)],
         ['分辨率', w && h ? `${w} × ${h}` : ''],
         ['像素', w && h ? `${((w * h) / 1e6).toFixed(2)} MP` : ''],
@@ -791,14 +828,15 @@ const fileRows = computed(() => {
     const f = files.value
     if (photo.value?.fileKind !== 'jpg+raw' || !f) return []
     const rows: { name: string; size: string; note: string }[] = []
-    if (f.jpg) rows.push({ name: f.jpg.name, size: formatPhotoFileSize(f.jpg.size ?? undefined), note: '' })
-    if (f.raw) rows.push({ name: f.raw.name, size: formatPhotoFileSize(f.raw.size ?? undefined), note: rawFileNote.value })
+    if (f.jpg && (!pick.value || pick.value.jpg)) rows.push({ name: f.jpg.name, size: formatPhotoFileSize(f.jpg.size ?? undefined), note: '' })
+    if (f.raw && (!pick.value || pick.value.raw)) rows.push({ name: f.raw.name, size: formatPhotoFileSize(f.raw.size ?? undefined), note: rawFileNote.value })
     return rows
 })
 
 // ---- 路径与复制 ----
 // storageKey 本身就是绝对路径；JPG 和同名 RAW 一定在同一个文件夹（见后端的配对规则）
 const folderKey = computed(() => {
+    if (pick.value) return pick.value.folder + '/'
     const key = photo.value?.storageKey ?? ''
     return key.slice(0, key.lastIndexOf('/') + 1)
 })
@@ -811,6 +849,13 @@ const folderPath = computed(() => {
 const copyTargets = computed<{ label: string; path: string }[]>(() => {
     const p = photo.value
     if (!p?.storageKey) return []
+    if (pick.value) {
+        const { jpg, raw } = pick.value
+        return [
+            ...(jpg ? [{ label: 'JPG', path: toDisplayPath(folderKey.value + jpg) }] : []),
+            ...(raw ? [{ label: 'RAW', path: toDisplayPath(folderKey.value + raw) }] : []),
+        ]
+    }
     const own = toDisplayPath(p.storageKey)
     if (p.fileKind !== 'jpg+raw') return [{ label: '', path: own }]
     const raw = files.value?.raw?.name
@@ -828,7 +873,7 @@ function resetCopy() {
     copied.value = false
     copyMenuOpen.value = false
 }
-watch(() => [photo.value?.id, infoOpen.value], resetCopy)
+watch(() => [props.photoId, infoOpen.value], resetCopy)
 
 function closeCopyMenu() {
     copyMenuOpen.value = false
@@ -861,13 +906,13 @@ function onCopyMenuKey(e: KeyboardEvent) {
 async function copyPath(path?: string) {
     if (!path) return
     if (copyMenuOpen.value) closeCopyMenu()
-    const id = photo.value?.id
+    const id = props.photoId
     const ok = await copyText(path)
     if (!ok) {
         notify(ui('复制路径失败'), true)
         return
     }
-    if (photo.value?.id !== id) return // 复制期间已经换了一张
+    if (props.photoId !== id) return // 复制期间已经换了一张
     copied.value = true
     clearTimeout(copiedTimer)
     copiedTimer = window.setTimeout(() => (copied.value = false), 1500)
@@ -1039,7 +1084,7 @@ const postProcess = computed(() => {
             if (!t) continue
             const sw = shortSoftware(t)
             const name = t.title || id
-            cards.push({ id, title: ui('查看成片'), sub: sw ? `${name} · ${sw}` : name, thumbnailUrl: t.thumbnailUrl })
+            cards.push({ id: viewKey(t), title: ui('查看成片'), sub: sw ? `${name} · ${sw}` : name, thumbnailUrl: t.thumbnailUrl })
         }
         // 成片都不在当前列表里时没有卡片，整个区块不显示，避免只剩一个空标题
         return cards.length ? { basis: '', software: '', exportTime: '', exportDelay: '', cards } : null
@@ -1047,7 +1092,7 @@ const postProcess = computed(() => {
 
     if (p.originalPhotoId) {
         const t = linkTarget(p.originalPhotoId)
-        if (t) cards.push({ id: t.id, title: ui('查看原片'), sub: t.title || t.id, thumbnailUrl: t.thumbnailUrl })
+        if (t) cards.push({ id: viewKey(t), title: ui('查看原片'), sub: t.title || t.id, thumbnailUrl: t.thumbnailUrl })
     }
     let reasons: string[] = []
     try {
@@ -1837,6 +1882,32 @@ html[data-motion='low'] .copy-btn,
     .viewer.info-open {
         --v-stage-reserve: 0px;
         --v-zone-right: calc(var(--v-card-w) + var(--v-card-gap));
+    }
+}
+
+/* 手机宽度放不下整排按钮：张数移到第二行右侧，与左侧的 JPG / RAW 同一行 */
+@media (max-width: 430px) {
+    .viewer:not(.has-source) {
+        --v-source-h: 26px;
+    }
+
+    .viewer :deep(.counter) {
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        margin: 0;
+        white-space: nowrap;
+    }
+
+    .viewer.has-source :deep(.counter) {
+        line-height: var(--v-btn-size);
+    }
+}
+
+@media (max-width: 340px) {
+    .viewer :deep(.icon-group) {
+        gap: 2px;
+        margin-left: 0;
     }
 }
 

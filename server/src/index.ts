@@ -44,6 +44,7 @@ import { initWebSocketServer, broadcastEvent } from './services/websocket'
 import { onTaskChange } from './services/tasks'
 import { onStorageChange, watchStorageTasks } from './services/libraryStorage'
 import { loopbackGuard, requireToken } from './middleware/auth'
+import { guardPickWrite, picksRouter } from './routes/picks'
 import { getToken, removeRuntimeFile, writeRuntimeFile } from './services/runtime'
 import { mountStaticWeb } from './services/staticWeb'
 
@@ -117,6 +118,8 @@ app.post('/api/shutdown', requireToken, (_req, res) => {
 if (upgradeBlocked) app.use(upgradeBlockedHandler(upgradeBlocked, { version: APP.VERSION, buildId: SERVER_BUILD_ID, packaged: APP.PACKAGED }))
 
 // API routes
+app.use(['/api/scan', '/api/reset', '/api/libraries', '/api/trash'], guardPickWrite)
+app.use('/api/picks', picksRouter)
 app.use('/api/photos', photosRouter)
 app.use('/api/scenes', scenesRouter)
 app.use('/api/scan', scanRouter)

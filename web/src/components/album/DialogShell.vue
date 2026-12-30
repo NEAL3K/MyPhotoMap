@@ -5,9 +5,9 @@
     </Transition>
     <Transition name="ds-pop" appear>
       <div ref="panelEl" @focusin="keys.remember" class="ds-panel" role="dialog" aria-modal="true" :aria-labelledby="titleId" tabindex="-1" :style="{ width: `min(${width}px, calc(100vw - 32px))` }">
-        <h2 :id="titleId" class="ds-title">{{ title }}</h2>
+        <h2 class="ds-title"><span :id="titleId">{{ title }}</span><slot name="title" /></h2>
         <div class="ds-body"><slot /></div>
-        <div class="ds-foot"><slot name="footer" /></div>
+        <div v-if="$slots.footer" class="ds-foot"><slot name="footer" /></div>
       </div>
     </Transition>
   </div>
@@ -15,7 +15,7 @@
 
 <script setup lang="ts">
 /**
- * 通用的模态对话框外壳：遮罩、居中的面板、标题、正文和底部按钮区（具名插槽 footer）。
+ * 通用的模态对话框外壳：遮罩、居中的面板、标题（具名插槽 title 放标题旁的「?」）、正文和底部按钮区（具名插槽 footer）。
  * 相册设置、确认删除共用。打开时焦点进面板（initialFocus 指定先落在哪个元素上），Tab 只在面板里循环；
  * Esc 或点遮罩关闭（busy 时不关）；关闭后焦点回到打开前的元素。固定键，不进快捷键设置。
  */
@@ -39,13 +39,18 @@ const titleId = `ds-title-${useId()}`
 const panelEl = ref<HTMLElement | null>(null)
 const keys = dialogKeys(() => panelEl.value, onBackdrop)
 
+// 「?」的说明开着时，Esc 只收起它
+function onKey(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !document.querySelector('.help-tip-bubble')) keys.onKey(e)
+}
+
 function onBackdrop() {
   if (!props.busy) emit('close')
 }
 
 onMounted(async () => {
   keys.open()
-  window.addEventListener('keydown', keys.onKey, true)
+  window.addEventListener('keydown', onKey, true)
   await nextTick()
   const panel = panelEl.value
   if (!panel) return
@@ -54,7 +59,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', keys.onKey, true)
+  window.removeEventListener('keydown', onKey, true)
   keys.close()
 })
 </script>

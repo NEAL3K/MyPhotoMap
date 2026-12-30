@@ -2,7 +2,7 @@
   <div ref="rootRef" class="settings">
     <div class="gear-wrap">
       <button class="gear" :class="{ 'is-open': menuOpen, busy: ringState !== 'none' }" type="button"
-        :aria-label="gearLabel" v-tooltip.bottom="ui('设置、图库、地点、人物与 AI 分析')" aria-haspopup="menu" :aria-expanded="menuOpen"
+        :aria-label="gearLabel" v-tooltip.bottom="menuLabel" aria-haspopup="menu" :aria-expanded="menuOpen"
         @click="toggleMenu">
         <svg v-if="ringState === 'check'" class="gear-check" viewBox="0 0 24 24" width="20" height="20" fill="none"
           stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -28,7 +28,7 @@
     </div>
 
     <Transition name="menu-pop">
-      <div v-if="menuOpen" class="menu" :class="{ wide: menuTasks.length }" role="menu" :aria-label="ui('设置与图库')">
+      <div v-if="menuOpen" class="menu" :class="{ wide: menuTasks.length }" role="menu" :aria-label="menuLabel">
         <div v-if="menuTasks.length" class="task-list">
           <p class="task-head">{{ ui('后台任务') }}</p>
           <div v-for="t in menuTasks" :key="t.id" class="task-row" :class="{ failed: t.status === 'failed' }"
@@ -52,6 +52,7 @@
         <button type="button" class="menu-item" role="menuitem" @click="pick('library')">{{ ui('图库') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('places')">{{ ui('地点') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('people')">{{ ui('人物') }}</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('picks')">{{ ui('选片夹') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('ai')">{{ ui('AI 分析') }}</button>
       </div>
     </Transition>
@@ -59,6 +60,7 @@
     <SettingsDialog v-model:show="settingsOpen" />
     <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" :start-add="libraryStartAdd" />
     <PlaceEditDialog v-model:show="placesOpen" />
+    <PicksWindow v-if="picksWindow" :start-settings="picksWindow === 'settings'" @close="picksWindow = null" />
     <Teleport to="body">
       <AiDialog v-if="aiSettingsTask" v-model:task="aiSettingsTask" @close="aiSettingsTask = null" />
       <Transition name="people-fade">
@@ -85,6 +87,7 @@ import { useRoute } from 'vue-router'
 import { dialogKeys } from '../composables/dialogKeys'
 import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
+import PicksWindow from './gallery/PicksWindow.vue'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
 import AiDialog from './ai/AiDialog.vue'
 import PeopleDialog from './people/PeopleDialog.vue'
@@ -92,7 +95,7 @@ import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { aiSettingsTask, openAiSettings, libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, settingsOpen } from '../composables/settingsControl'
+import { aiSettingsTask, openAiSettings, libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, picksWindow, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -114,15 +117,16 @@ const ringState = computed<'none' | 'progress' | 'wait' | 'check'>(() => {
   return showCheck.value ? 'check' : 'none'
 })
 const ringDash = computed(() => `${RING_C * (overall.value ?? 0)} ${RING_C}`)
+const menuLabel = computed(() => ui('设置、图库、地点、人物、选片夹与 AI 分析'))
 const gearLabel = computed(() => {
   const n = activeTasks.value.length
-  if (!n) return ui('设置、图库、地点、人物与 AI 分析')
+  if (!n) return menuLabel.value
   if (isEnglish.value) {
     const pct = overall.value === null ? '' : `, ${Math.floor(overall.value * 100)}% overall`
-    return `${ui('设置、图库、地点、人物与 AI 分析')} (${n} background ${n === 1 ? 'task' : 'tasks'} running${pct})`
+    return `${menuLabel.value} (${n} background ${n === 1 ? 'task' : 'tasks'} running${pct})`
   }
   const pct = overall.value === null ? '' : `，整体 ${Math.floor(overall.value * 100)}%`
-  return `设置、图库、地点、人物与 AI 分析（${n} 个后台任务进行中${pct}）`
+  return `${menuLabel.value}（${n} 个后台任务进行中${pct}）`
 })
 
 // 菜单里的任务：进行中的 + 打开时还没看过的失败任务（打开后红点消失，下次打开不再列出）
@@ -141,12 +145,13 @@ watch(menuOpen, (v) => {
   markFailedSeen()
 })
 
-function pick(which: 'settings' | 'library' | 'places' | 'people' | 'ai') {
+function pick(which: 'settings' | 'library' | 'places' | 'people' | 'picks' | 'ai') {
   menuOpen.value = false
   if (which === 'settings') openSettings()
   else if (which === 'places') placesOpen.value = true
   else if (which === 'ai') openAiSettings()
   else if (which === 'people') openPeople()
+  else if (which === 'picks') picksWindow.value = 'photos'
   else openLibrary()
 }
 
@@ -208,8 +213,13 @@ onBeforeUnmount(() => {
   offFinished?.()
 })
 
-// 浏览器后退、切到别的页面时，盖在上面的「地点」「人物」跟着关掉（和查看器一样）
-watch(() => route.path, () => { placesOpen.value = peopleOpen.value = false; aiSettingsTask.value = null })
+// 保留旧书签；从菜单打开时不改地址，切换页面则关闭覆盖在上面的窗口。
+watch(() => route.path, () => {
+  placesOpen.value = peopleOpen.value = false
+  aiSettingsTask.value = null
+  const from = route.redirectedFrom
+  picksWindow.value = from?.path === '/gallery/picks' ? (from.query.settings === '1' ? 'settings' : 'photos') : null
+}, { immediate: true })
 </script>
 
 <style scoped>
@@ -328,6 +338,8 @@ watch(() => route.path, () => { placesOpen.value = peopleOpen.value = false; aiS
   left: 0;
   bottom: 46px;
   min-width: 112px;
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
   padding: 4px;
   border-radius: 10px;
   border: 1px solid var(--ui-border-accented);
@@ -338,6 +350,7 @@ watch(() => route.path, () => { placesOpen.value = peopleOpen.value = false; aiS
 }
 
 .menu-item {
+  white-space: nowrap;
   display: block;
   width: 100%;
   padding: 7px 12px;
