@@ -1,27 +1,24 @@
 import { randomUUID } from 'node:crypto'
 import { currentDatabaseId, getDB } from '../../db'
 import { filterToSql, type PhotoFilter } from '../photoFilter'
-import { analysisScopes, loadJob, photo, scopeSql, selection } from './store'
+import { FAILED, loadFeature, photo, selection } from './store'
 import { inferPhoto, serial, signalFor } from './inference'
 import { AiError, modelKey } from './client'
 import { assertAiAvailable } from './index'
 import type { AiLibrary } from './contracts'
 
-type Library = Pick<AiLibrary, 'vector' | 'vectors' | 'ensureVector' | 'encodeImage' | 'encodeText'>
-type Query = { kind: 'text'; text: string } | { kind: 'photo'; photoId: string; saved?: boolean }
-  | { kind: 'temporary'; photoId: string }
+type Library = Pick<AiLibrary, 'vector' | 'vectors' | 'encodeImage' | 'encodeText'>
+type Query = { kind: 'text'; text: string } | { kind: 'photo'; photoId: string }
   | { kind: 'image'; bytes: Buffer } | { kind: 'saved'; key: string }
 type Match = { photoId: string; score: number }
 type Reference = { model: string; vector: Float32Array; expires: number; source?: { id: string; fingerprint: string } }
 const limit = 200
 const missingPageSize = 48
-export const missingGroups = ['pending', 'outside', 'failedInside', 'failedOutside'] as const
+export const missingGroups = ['pending', 'failed'] as const
 type MissingGroup = typeof missingGroups[number]
-const progressBatch = 8
-export const maxPage = 1024
 
 export class FindError extends Error {
-  constructor(public code: 'expired' | 'library' | 'invalid' | 'unavailable' | 'reference' | 'disabled' | 'paused' | 'scope') { super(code) }
+  constructor(public code: 'expired' | 'library' | 'invalid' | 'unavailable') { super(code) }
 }
 
 function magnitude(vector: Float32Array, dimension: number) {
@@ -62,41 +59,27 @@ export function rankPhotos(rows: ReturnType<Library['vectors']>, target: Float32
 function scope(database: string, filter: PhotoFilter) {
   assertAiAvailable()
   if (!database || database !== currentDatabaseId()) throw new FindError('library')
-  const job = loadJob('clip')
-  const { activeModel: model, mode, model: next, paused } = job
+  // 图库关闭、识别暂停、没连上服务时，已有的结果照常能搜，所以只看哪个模型正在提供结果
+  const { active: model } = loadFeature('clip')
   if (model && (model.task !== 'clip' || !model.dimension || model.normalization !== 'l2')) throw new AiError('model')
   const identity = model && modelKey(model)
-  const enabled = mode !== 'off' && !paused && !!next && modelKey(next) === identity
-  // 限定新分析。删除最后一个选择不等于授权全库，已有有效向量仍按画廊筛选读取。
-  const allowed = scopeSql(analysisScopes(job))
   const q = selection('clip', model)
   const f = filterToSql(filter)
   const sql = `${q.sql} AND (${f.where})`
   const params = [...q.params, ...f.params]
   const db = getDB()
-  // 计划暂停时仍按原范围分组。缺失和失败互斥，计划外的两类都不能补齐。
-  const inPlan = `COALESCE((${allowed.where}), 0)`
   function coverage() {
-    const { total, analysed, failed, pending, failedInside } = db.prepare(`SELECT COUNT(*) total,
-      COUNT(r.photoId)-COUNT(r.error) analysed, COUNT(r.error) failed,
-      COUNT(*) FILTER (WHERE r.photoId IS NULL AND ${inPlan}) pending,
-      COUNT(*) FILTER (WHERE r.error IS NOT NULL AND ${inPlan}) failedInside ${sql}`)
-      .get(...allowed.params, ...allowed.params, ...params) as Record<string, number>
-    const unanalysed = total - analysed - failed
-    const groups = { pending, outside: unanalysed - pending, failedInside, failedOutside: failed - failedInside }
-    const fillable = enabled ? pending + failedInside : 0
-    const pageSize = Math.min(maxPage, Math.ceil(progressBatch * total / Math.max(1, fillable)))
-    return { total, analysed, unanalysed, failed, groups, fillable, pageSize }
+    const { total, analysed, failed } = db.prepare(`SELECT COUNT(*) total, COUNT(r.payload) analysed,
+      COUNT(*) FILTER (WHERE ${FAILED}) failed ${sql}`).get(...params) as Record<string, number>
+    return { total, analysed, failed, unanalysed: total - analysed - failed }
   }
   function missingPage(group: MissingGroup, requested: number) {
     const counts = coverage()
-    const pages = Math.ceil(counts.groups[group] / missingPageSize)
+    const pages = Math.ceil((group === 'failed' ? counts.failed : counts.unanalysed) / missingPageSize)
     const page = Math.max(1, Math.min(requested, pages))
-    const state = group === 'pending' || group === 'outside' ? 'r.photoId IS NULL' : 'r.error IS NOT NULL'
-    const inside = group === 'pending' || group === 'failedInside'
-    const ids = pages ? db.prepare(`SELECT p.id ${sql} AND ${state} AND ${inside ? '' : 'NOT'} ${inPlan}
-      ORDER BY p.id LIMIT ? OFFSET ?`).pluck().all(...params, ...allowed.params, missingPageSize, (page - 1) * missingPageSize) as string[] : []
-    return { ...counts, identity, enabled, ids, page, pages }
+    const ids = pages ? db.prepare(`SELECT p.id ${sql} AND r.payload IS NULL AND COALESCE(${FAILED},0)=?
+      ORDER BY p.id LIMIT ? OFFSET ?`).pluck().all(...params, Number(group === 'failed'), missingPageSize, (page - 1) * missingPageSize) as string[] : []
+    return { ...counts, identity, ids, page, pages }
   }
   function* candidates() {
     const rows = db.prepare(`SELECT r.photoId,r.payload ${sql} AND r.payload IS NOT NULL`).iterate(...params)
@@ -105,14 +88,7 @@ function scope(database: string, filter: PhotoFilter) {
       yield { photoId, vector: new Float32Array(Uint8Array.from(payload).buffer) }
     }
   }
-  const missing = (ids: string[]) => db.prepare(`SELECT p.id ${sql} AND p.id IN (SELECT value FROM json_each(?))
-    AND r.payload IS NULL AND (${allowed.where})`).pluck().all(...params, JSON.stringify(ids), ...allowed.params) as string[]
-  function requireAnalysis() {
-    if (mode === 'off') throw new FindError('disabled')
-    if (paused) throw new FindError('paused')
-    if (!enabled) throw new AiError('model')
-  }
-  return { model, identity, enabled, coverage, candidates, missing, missingPage, requireAnalysis }
+  return { model, identity, coverage, candidates, missingPage }
 }
 
 export function listMissing(database: string, filter: PhotoFilter, group: MissingGroup, page: number) {
@@ -121,34 +97,7 @@ export function listMissing(database: string, filter: PhotoFilter, group: Missin
 
 export function previewFind(database: string, filter: PhotoFilter) {
   const s = scope(database, filter)
-  return { ...s.coverage(), identity: s.identity, enabled: s.enabled }
-}
-
-// 前端保留确认时筛出的照片，分批传编号。中止请求、换库、换模型或关闭分析后不再取下一张。
-export async function fillPhotos(library: Library, database: string, filter: PhotoFilter, identity: string, ids: string[], remaining: number, stopped: () => boolean) {
-  let added = 0, failed = 0
-  const start = scope(database, filter)
-  if (!start.enabled || identity !== start.identity) throw new AiError('model')
-  const missing = new Set(start.missing(ids))
-  let processed = 0
-  for (const id of ids) {
-    // 已有向量可以整页跳过。每批返回进度，下一批继续按原顺序取编号。
-    if (added + failed >= progressBatch) break
-    processed++
-    if (!missing.delete(id)) continue
-    if (stopped() || added + failed >= remaining) break
-    const s = scope(database, filter)
-    if (!s.model || !s.enabled || identity !== s.identity) throw new AiError('model')
-    if (!s.missing([id]).length) continue
-    try {
-      await library.ensureVector(id)
-      added++
-    } catch (e) {
-      if (!(e instanceof AiError) || e.code !== 'image') throw e
-      failed++
-    }
-  }
-  return { added, failed, processed }
+  return { ...s.coverage(), identity: s.identity }
 }
 
 export function createFinder(library: Library) {
@@ -162,7 +111,7 @@ export function createFinder(library: Library) {
   }
 
   return async function find(database: string, filter: PhotoFilter, query: Query) {
-    const { model, identity, requireAnalysis } = scope(database, filter)
+    const { model, identity } = scope(database, filter)
     if (!model || !identity || !model.dimension) throw new FindError('unavailable')
     const version = database + identity
     let target: Float32Array
@@ -170,36 +119,24 @@ export function createFinder(library: Library) {
     let source: Reference['source']
     switch (query.kind) {
       case 'text':
-        requireAnalysis()
         target = await library.encodeText(query.text)
         break
       case 'image':
-        requireAnalysis()
         target = await library.encodeImage(query.bytes)
         break
-      case 'photo':
-      case 'temporary': {
+      case 'photo': {
         const vector = library.vector(query.photoId)
         if (vector) {
           target = vector
           break
         }
-        requireAnalysis()
+        // 这张还没有识别过：当场识别一次，只用于这次查找，不写成功或失败记录
         const p = photo(query.photoId)
         if (!p) throw new AiError('image')
-        if (query.kind === 'photo') {
-          if (!scope(database, {}).missing([query.photoId]).length) throw new FindError('scope')
-          if (query.saved) throw new FindError('reference')
-          target = await library.ensureVector(query.photoId)
-          break
-        }
-        // 仅用户确认的这张参考图可越过计划范围。沿用单张派生 JPEG 与版本检查，不写成功或失败记录。
-        const signal = signalFor('clip')
+        const signal = signalFor('use:clip')
         target = await serial(signal, () => {
-          const current = scope(database, {})
-          current.requireAnalysis()
-          if (current.identity !== identity) throw new AiError('model')
-          return inferPhoto('clip', model, p, undefined, signal, false)
+          if (scope(database, {}).identity !== identity) throw new AiError('model')
+          return inferPhoto('clip', model, p, signal, { persist: false })
         })
         source = { id: p.id, fingerprint: p.fingerprint }
         break
@@ -220,9 +157,9 @@ export function createFinder(library: Library) {
       magnitude(target, model.dimension)
       return { key: remember(version, target) }
     }
-    const exclude = query.kind === 'photo' || query.kind === 'temporary' ? query.photoId : source?.id
+    const exclude = query.kind === 'photo' ? query.photoId : source?.id
     const result = rankPhotos(current.candidates(), target, model.dimension, exclude)
-    if (query.kind === 'text' || query.kind === 'temporary' && source) key = remember(version, target, source)
-    return { ...current.coverage(), identity, enabled: current.enabled, ...result, key }
+    if (query.kind === 'text' || query.kind === 'photo' && source) key = remember(version, target, source)
+    return { ...current.coverage(), identity, ...result, key }
   }
 }

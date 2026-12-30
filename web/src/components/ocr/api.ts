@@ -1,25 +1,16 @@
 import { onUnmounted } from 'vue'
 import { subscribeTrashEvents, useAppEvents } from '../../composables/appEvents'
-import { ui } from '../../composables/uiText'
 import { mutate } from '../../utils/albumsApi'
 
 export type Line = { original: string; text: string; box: number[]; hit: boolean }
 export type TextPhoto = {
   lines: Line[] | null; retained: string[]; version: string; failure: string | null
-  enabled: boolean; paused: boolean; switching: boolean; inScope: boolean; eager: boolean
-}
-export type Coverage = { total: number; analysed: number; pending: number; failed: number }
-export type Search = {
-  albums: { id: number; name: string }[]; ids: string[] | null; coverage: Coverage | null
-  switching: boolean; active?: string
+  /** 有没有能用来识别的模型 */
+  ready: boolean; switching: boolean
 }
 export const ocr = <T>(path: string, body: unknown, check?: () => void) =>
   mutate<T>(path === 'line' ? 'PUT' : 'POST', '/api/ocr/' + path, body, check)
 
-export function manage() {
-  const event = new CustomEvent('mpm-open-ai-settings', { cancelable: true, detail: { task: 'ocr' } })
-  return window.dispatchEvent(event) ? ui('文字识别设置暂不可用') : ''
-}
 export function changed() {
   window.dispatchEvent(new Event('mpm-ai-changed'))
 }

@@ -21,18 +21,21 @@ export type PhotoFace = FaceItem & {
   not: { id: number; name: string }[]
 }
 export type PhotoMark = { ref: string; personId: number; name: string | null; lost: boolean }
-export type PhotoFaces = { analysed: boolean; canRecognize?: boolean; error?: string | null; faces: PhotoFace[]; loose: PhotoMark[] }
+export type PhotoFaces = { analysed: boolean; error?: string | null; faces: PhotoFace[]; loose: PhotoMark[] }
 
 export type PeopleStatus = {
-  aiAvailable: boolean
   provider: 'mt' | 'ai'
   mtModel: string | null
-  switching: boolean
-  ai: { mode: 'off' | 'on-demand' | 'eager'; status: 'running' | 'queued' | 'paused' | 'idle' | 'failed'; error: string | null } | null
+  /** 有图库开启了人物识别 */
   enabled: boolean
+  /** 有能用来识别的模型 */
+  ready: boolean
   connected: boolean
-  model: string
-  folders: string[]
+  paused: boolean
+  /** waiting：没连上服务，或出错停下 */
+  status: 'running' | 'queued' | 'paused' | 'waiting' | 'idle'
+  error: string | null
+  /** 开启的图库里的照片 */
   total: number
   analysed: number
   failed: number
@@ -63,14 +66,9 @@ export const fetchService = () => get<FaceServiceInfo>('/service')
 export const testService = (address: string, key: string) => send<{ model: string }>('POST', '/service/test', { address, key })
 export const saveService = (address: string, key: string) => send<FaceServiceInfo & { model: string }>('PUT', '/service', { address, key })
 
-export const useMtFaces = () => send<PeopleStatus>('POST', '/provider', { provider: 'mt', confirm: true })
-export const recognizePhoto = (id: string) => send<PhotoFaces>('POST', `/photos/${encodeURIComponent(id)}/recognize`)
-
 export const fetchStatus = () => get<PeopleStatus>('/status')
-export const startPeople = (folders?: string[]) => send<PeopleStatus>('POST', '/start', { folders })
-export const pausePeople = () => send<PeopleStatus>('POST', '/pause')
 export const analyseAgain = () => send<PeopleStatus>('POST', '/again')
-export const clearPeople = (what: 'faces' | 'names') => send<PeopleStatus>('POST', '/clear', { what })
+export const clearPeople = () => send<PeopleStatus>('POST', '/clear', { what: 'names' })
 
 export const fetchPeople = () => get<PersonSummary[]>('/')
 export const fetchPerson = (id: number) => get<PersonDetail>(`/${id}`)

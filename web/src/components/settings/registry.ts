@@ -1,5 +1,5 @@
 // 设置分类注册表：侧栏分类 + 可搜索的设置项
-export type CategoryId = 'general' | 'appearance' | 'shortcuts' | 'library' | 'people' | 'api'
+export type CategoryId = 'general' | 'appearance' | 'shortcuts' | 'library' | 'ai' | 'api'
 
 export interface SettingsItem {
   title: string
@@ -62,12 +62,13 @@ export const categories: SettingsCategory[] = [
     ],
   },
   {
-    id: 'people',
-    label: '人物识别',
+    id: 'ai',
+    label: '智能识别',
     group: '数据与服务',
     items: [
-      { title: '人物', keywords: ['人脸', '确认', '合并', '识别范围'] },
-      { title: '识别服务', keywords: ['人脸', '密钥', '地址', '测试连接', 'MT Photos', 'buffalo_l', 'face'] },
+      { title: '识别服务', keywords: ['MyPhotoMap AI', '重新检测', 'AI'] },
+      { title: '模型', keywords: ['人物识别', '人脸', 'buffalo_l', 'face', '搜图', 'EmbeddingGemma', 'SigLIP2', 'Chinese-CLIP', '文本识别', 'OCR', '下载', '高性能', '轻量'] },
+      { title: '兼容连接', keywords: ['MT Photos AI', 'Immich', '密钥', '地址', '测试连接'] },
     ],
   },
   {

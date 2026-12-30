@@ -8,52 +8,62 @@ import path from 'node:path'
 import os from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import sharp from 'sharp'
-import type { AiModel, AiTask, AiScope } from '../src/services/ai/contracts'
+import type { AiModel, AiTask, ModelInfo } from '../src/services/ai/contracts'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-library-'))
 process.env.PHOTOMAP_DATA_DIR = process.env.PHOTOMAP_HOME = process.env.PHOTOMAP_AI_HOME = dir
 process.env.PHOTOMAP_AI_TOKEN = randomUUID()
 const { prepareDB, getDB, closeDB, closeUsageDB } = await import('../src/db')
-const { aiLibrary: ai, registerAiModule, resumeAi, suspendAi, deviceOf, watchAi, AiScopeError } = await import('../src/services/ai')
-const { ApiError } = await import('../src/utils/apiError')
+const { aiLibrary: ai, pace, registerAiModule, resumeAi, suspendAi, deviceOf, watchAi } = await import('../src/services/ai')
+const { relink } = await import('../src/services/ai/link')
 const { broadcastEvent } = await import('../src/services/websocket')
-const { addPhotos, createAlbum, removePhotos } = await import('../src/services/albums')
-const { changeAiRoot } = await import('../src/services/ai/schema')
-const { analysisScopes, loadJob } = await import('../src/services/ai/store')
 const { removeLibrary } = await import('../src/services/libraries')
+const { changeAiRoot } = await import('../src/services/ai/schema')
+
 const clip: AiModel = { task: 'clip', modelName: 'test', dimension: 2, revision: '1', preprocessing: 'rgb', normalization: 'l2', device: 'cuda', ready: true }
+const next = { ...clip, modelName: 'test2', revision: '2' }
 const ocr: AiModel = { ...clip, task: 'ocr', dimension: null, normalization: 'none' }
 const faces: AiModel = { ...clip, task: 'facial-recognition' }
 const result = { text: ['浮岚'], box: [0, 0, 1, 0, 1, 1, 0, 1], textScore: [1], boxScore: [1] }
+const file = (m: AiModel, patch: Partial<ModelInfo> = {}): ModelInfo => ({ task: m.task, modelName: m.modelName, revision: m.revision,
+  source: 'example', license: 'test', requiresAcceptance: false, ready: true, downloadable: true, bytes: 1000, downloadedBytes: 1000,
+  status: 'ready', error: null, ...patch })
+
 const calls: string[] = []
-let model = clip
+let models: AiModel[] = []
+let files: ModelInfo[] = []
 let device: string | undefined
 let invalid = false
 let hold: Promise<void> | undefined
+/** 接下来的几次识别怎样出错：状态码，或者中途断开 */
+let refuse: (number | 'drop')[] = []
 let meta: sharp.Metadata | undefined
 let captured: string | undefined
 const server = createServer(async (req, res) => {
   if (req.url === '/ping') return res.end('pong')
   if (req.url === '/v1/capabilities') return res.end(JSON.stringify({ protocolVersion: 1, serviceVersion: '1',
-    features: ['clip', 'ocr', 'facial-recognition'], models: [model, ocr, faces] }))
+    features: ['clip', 'ocr', 'facial-recognition'], models }))
+  if (req.url === '/v1/models') return res.end(JSON.stringify({ models: files }))
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
   const form = await new Response(Buffer.concat(chunks), { headers: { 'content-type': req.headers['content-type']! } }).formData()
   const task = Object.keys(JSON.parse(String(form.get('entries'))))[0]
-  const file = form.get('image') as File | null
-  if (file) {
-    meta = await sharp(Buffer.from(await file.arrayBuffer())).metadata()
-    captured = file.name
+  const image = form.get('image') as File | null
+  if (image) {
+    meta = await sharp(Buffer.from(await image.arrayBuffer())).metadata()
+    captured = image.name
   }
   calls.push(task)
   await hold
+  const refused = refuse.shift()
+  if (refused === 'drop') return req.socket.destroy()
+  if (refused) return res.writeHead(refused).end('{}')
   if (device) res.setHeader('X-PhotoMap-AI-Device', device)
-  res.end(JSON.stringify({ imageWidth: meta?.width, imageHeight: meta?.height, clip: invalid ? '[1]' : model === clip ? '[1,0]' : '[0,1]',
+  res.end(JSON.stringify({ imageWidth: meta?.width, imageHeight: meta?.height, clip: invalid ? '[1]' : models.includes(next) ? '[0,1]' : '[1,0]',
     ocr: result, 'facial-recognition': [] }))
 })
 const root = path.join(dir, 'photos').replaceAll('\\', '/')
 const other = root + '-two'
-const scope: AiScope = { kind: 'library', root }
 const source = await sharp({ create: { width: 2000, height: 1000, channels: 3, background: 'red' } })
   .jpeg().withMetadata({ orientation: 6 }).toBuffer()
 function insert(id: string, folder = root, reuseFile = false) {
@@ -64,14 +74,34 @@ function insert(id: string, folder = root, reuseFile = false) {
   getDB().prepare('INSERT INTO photos(id,storageKey,scanRoot,fileSize,lastModified,mimeType,exif) VALUES (?,?,?,?,?,?,?)')
     .run(id, file, folder, stat.size, stat.mtime.toISOString(), 'image/jpeg', JSON.stringify({ Orientation: 6 }))
 }
-const status = (task: AiTask = 'clip') => ai.status().tasks.find(t => t.task === task)!
+const feature = (task: AiTask = 'clip') => ai.state().features.find(f => f.task === task)!
+const library = (folder = root, task: AiTask = 'clip') => feature(task).libraries.find(l => l.root === folder)!
+const numbers = (folder = root) => { const { total, analysed, failed } = library(folder); return { total, analysed, failed } }
 async function until(check: () => boolean) {
   for (let i = 0; i < 500; i++) {
     if (check()) return
     await delay(10)
   }
-  assert.fail('等待识别状态超时')
+  assert.fail('等待识别状态超时 ' + JSON.stringify(ai.state().features.map(f => [f.task, f.error, f.libraries])))
 }
+const settled = (task: AiTask = 'clip') => until(() => !ai.state().running && feature(task).libraries.every(l => ['done', 'off', 'missing'].includes(l.state)))
+async function connect(...list: AiModel[]) {
+  models = list
+  await relink()
+}
+function restart() {
+  const resume = suspendAi()
+  closeDB()
+  prepareDB()
+  resume()
+}
+/** 请求发出后先停住，直到调用返回的函数 */
+function holding() {
+  let release!: () => void
+  hold = new Promise<void>(resolve => { release = resolve })
+  return () => { release(); hold = undefined }
+}
+
 test.before(async () => {
   prepareDB()
   server.listen(0, '127.0.0.1')
@@ -80,13 +110,16 @@ test.before(async () => {
   assert(addr && typeof addr === 'object')
   process.env.PHOTOMAP_AI_URL = 'http://127.0.0.1:' + addr.port
 })
-test.beforeEach(() => {
+test.beforeEach(async () => {
   suspendAi()()
-  getDB().exec('DELETE FROM photos; DELETE FROM albums; DELETE FROM ai_jobs; DELETE FROM ai_scopes')
+  files = []
+  await connect()
+  getDB().exec("DELETE FROM photos; DELETE FROM ai_features; DELETE FROM ai_switches; DELETE FROM settings WHERE key='aiPaused'")
   calls.length = 0
   device = 'cpu'
   invalid = false
-  model = clip
+  refuse = []
+  Object.assign(pace, { retry: 30_000, retryMax: 600_000, away: 30_000 })
   insert('a')
   insert('b', other)
 })
@@ -99,497 +132,498 @@ test.after(() => {
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-test('默认关闭、预览、并发按需只处理指定照片一次，方向与元数据、停服读取、删除与版本失效', async () => {
-  const plan = { task: 'clip', mode: 'on-demand', scopes: [scope], model: clip } as const
-  assert.equal(status().mode, 'off')
-  assert.equal(ai.preview(plan).coverage.total, 1)
-  assert.equal(calls.length, 0)
-  ai.configure(plan)
-  await assert.rejects(ai.ensureVector('b'), { status: 404 })
-  const [v] = await Promise.all([ai.ensureVector('a'), ai.ensureVector('a')])
-  assert.deepEqual(calls, ['clip'])
-  assert.equal(deviceOf(v), 'cpu')
-  assert.equal(deviceOf(await ai.encodeText('example')), 'cpu')
+test('自动开启：没有模型不算开启，有了模型就识别全部图库，后来下载的模型也一样', async () => {
+  files = [file(clip, { ready: false, status: 'missing', downloadedBytes: 0 })]
+  await connect()
+  assert.equal(feature().ready, false)
+  assert.equal(feature().options[0].bytes, 1000)
+  assert.deepEqual(feature().libraries.map(l => [l.root, l.enabled, l.state]), [[root, false, 'missing'], [other, false, 'missing']])
+  files = [file(clip, { ready: false, status: 'downloading', downloadedBytes: 400 })]
+  await connect()
+  assert.equal(feature().options[0].downloadedBytes, 400)
+  assert.deepEqual(calls, [])
+
+  files = [file(clip)]
+  await connect(clip)
+  assert.equal(library().enabled, true)
+  await settled()
+  assert.deepEqual(calls, ['clip', 'clip'])
+  assert.deepEqual(numbers(), { total: 1, analysed: 1, failed: 0 })
+  assert.equal(library(other).state, 'done')
+  assert.equal(library(root, 'ocr').state, 'missing')
   assert.equal(meta?.width, 960)
   assert.equal(meta?.height, 1920)
   assert(!meta?.exif && !meta?.icc && !meta?.orientation)
   assert.equal(captured, 'image.jpg')
   assert.deepEqual(fs.readFileSync(root + '/a.jpg'), source)
+
+  await connect(clip, ocr)
+  await settled('ocr')
+  assert.deepEqual(calls.slice(2), ['ocr', 'ocr'])
+  assert.deepEqual(ai.ocr('b'), result)
+})
+
+test('没有模型时也能存下关闭，下载好以后不会自己开始识别', async () => {
+  await connect()
+  assert.deepEqual([library().enabled, library().saved], [false, true])
+  ai.setSwitch('clip', [root], false)
+  assert.equal(library().saved, false)
+  await connect(clip)
+  await settled()
+  assert.equal(library().state, 'off')
+  assert.equal(ai.vector('a'), null)
+  assert(ai.vector('b'))
+})
+
+test('手动关过的图库不会再被自动打开，换模型、重新连接、重启都一样', async () => {
+  ai.setSwitch('clip', [root], false)
+  await connect(clip)
+  await settled()
+  assert.equal(library().state, 'off')
+  assert.equal(ai.vector('a'), null)
+  assert(ai.vector('b'))
+  await connect(clip, next)
+  ai.chooseModel('clip', next)
+  await settled()
+  restart()
+  await connect()
+  await connect(clip, next)
+  await settled()
+  assert.equal(library().enabled, false)
+  assert.equal(ai.vector('a'), null)
+  // 用户自己打开就识别，一次可以改多个图库
+  ai.setSwitch('clip', [root, other], true)
+  await settled()
+  assert(ai.vector('a'))
+  assert.throws(() => ai.setSwitch('clip', ['/no-such'], true), { status: 404 })
+  assert.throws(() => ai.setSwitch('clip', [], true), { status: 400 })
+})
+
+test('新图库跟着开启，其他图库全被手动关掉时不开', async () => {
+  await connect(clip)
+  ai.setSwitch('clip', [root], false)
+  insert('c', root + '-three')
+  resumeAi()
+  await settled()
+  assert.equal(library(root + '-three').enabled, true)
+  assert(ai.vector('c'))
+  ai.setSwitch('clip', [other, root + '-three'], false)
+  insert('d', root + '-four')
+  resumeAi()
+  await delay(50)
+  assert.equal(library(root + '-four').enabled, false)
+  assert.equal(ai.vector('d'), null)
+  // 移除后重新添加的算新图库
+  removeLibrary(root)
+  ai.setSwitch('clip', [other], true)
+  insert('a', root, true)
+  resumeAi()
+  await settled()
+  assert.equal(library().enabled, true)
+  assert(ai.vector('a'))
+})
+
+test('关闭以后停下，结果保留，照常能搜；服务关掉也能读', async () => {
+  await connect(clip)
+  await settled()
+  ai.setSwitch('clip', [root, other], false)
+  insert('c')
+  resumeAi()
+  await delay(50)
+  assert.equal(calls.length, 2)
+  assert.deepEqual([...ai.vectors()].map(v => v.photoId), ['a', 'b'])
+  assert.equal(library().usable, 1)
+  assert.equal(deviceOf(await ai.encodeText('example')), 'cpu')
   await ai.encodeImage(source)
-  assert.equal([...ai.vectors()].length, 1)
-  ai.configure({ ...plan, mode: 'off' })
+  ai.setPaused(true)
+  await ai.encodeText('example')
   const url = process.env.PHOTOMAP_AI_URL
   process.env.PHOTOMAP_AI_URL = 'http://127.0.0.1:1'
   try {
-    closeDB()
-    prepareDB()
-    assert.deepEqual(await ai.ensureVector('a'), v)
-    assert.equal(deviceOf(ai.vector('a')!), 'cpu')
+    restart()
+    await relink()
+    assert.equal(ai.state().connected, false)
+    assert.equal(ai.state().failure?.code, 'offline')
+    assert.deepEqual(ai.vector('a'), new Float32Array([1, 0]))
+    // 没连上时开关照常能改
+    ai.setPaused(false)
+    ai.setSwitch('clip', [root], true)
+    assert.equal(library().state, 'waiting')
   } finally { process.env.PHOTOMAP_AI_URL = url }
-  getDB().prepare("UPDATE photos SET storageKey='moved.jpg',scanRoot=? WHERE id='a'").run(other)
-  changeAiRoot(getDB(), root, other)
-  assert.deepEqual(ai.vector('a'), v)
-  assert.equal(status().coverage.total, 2)
-  getDB().exec(`UPDATE photos SET exif='{"Orientation":3}' WHERE id='a'`)
-  assert.equal(ai.vector('a'), null)
-  assert.equal(getDB().prepare('SELECT count(*) FROM ai_results').pluck().get(), 0)
-})
-
-test('人物和文字只记录本次响应头的执行设备，缺失或无效时不采用配置设备', async () => {
-  const task = 'facial-recognition'
-  const unregister = registerAiModule(task, { save() {} })
-  try {
-    ai.configure({ task, mode: 'on-demand', scopes: [], model: faces })
-    ai.configure({ task: 'ocr', mode: 'on-demand', scopes: [], model: ocr })
-    await ai.ensureFaces('a')
-    device = 'directml'
-    await ai.ensureOcr('a')
-    device = undefined
-    await ai.ensureFaces('b')
-    device = 'unknown'
-    await ai.ensureOcr('b')
-    const rows = getDB().prepare('SELECT task,photoId,device FROM ai_results ORDER BY photoId,task').all()
-    assert.deepEqual(rows, [
-      { task, photoId: 'a', device: 'cpu' }, { task: 'ocr', photoId: 'a', device: 'directml' },
-      { task, photoId: 'b', device: null }, { task: 'ocr', photoId: 'b', device: null },
-    ])
-    assert.equal(deviceOf(ai.ocr('a')!), 'directml')
-    assert.equal(deviceOf(ai.ocr('b')!), null)
-  } finally { unregister() }
-})
-
-test('删除最后一个按需相册后，不能对相册外照片新建索引', async () => {
-  const albumId = createAlbum({ name: 'one' }).id
-  addPhotos(albumId, { ids: ['a'] })
-  ai.configure({ task: 'clip', mode: 'on-demand', scopes: [{ kind: 'album', albumId }], model: clip })
-  getDB().prepare('DELETE FROM albums WHERE id=?').run(albumId)
-  assert.deepEqual(status().scopes, [])
-  await assert.rejects(ai.ensureVector('b'), { status: 404 })
-  for (const action of ['pause', 'resume', 'retry'] as const) ai.action('clip', action)
-  ai.configure(status())
-  ai.action('clip', 'cancel')
-  ai.configure({ ...status(), mode: 'on-demand' })
-  closeDB()
-  prepareDB()
-  resumeAi(true)
-  assert.deepEqual(analysisScopes(loadJob('clip')), [])
-  await assert.rejects(ai.ensureVector('a'), { status: 404 })
-  assert.deepEqual(calls, [])
-  ai.configure({ ...status(), scopes: [scope] })
-  await assert.rejects(ai.ensureVector('b'), { status: 404 })
-  await ai.ensureVector('a')
-  assert.deepEqual(calls, ['clip'])
-})
-
-test('删除最后一个预建图库后，不能对其他图库的照片补齐索引', async () => {
-  ai.configure({ task: 'clip', mode: 'eager', scopes: [scope], model: clip })
-  await until(() => status().status === 'idle')
-  removeLibrary(root)
-  assert.deepEqual(status().scopes, [])
-  await assert.rejects(ai.ensureVector('b'), { status: 404 })
-  assert.throws(() => ai.configure({ ...status(), model: { ...clip, revision: '2' } }), { status: 400 })
-  ai.action('clip', 'retry')
-  ai.configure({ ...status(), mode: 'on-demand' })
-  await assert.rejects(ai.ensureVector('b'), { status: 404 })
-  assert.deepEqual(calls, ['clip'])
-})
-
-test('不限范围的按需可重启续用，旧库空范围只读已有索引，明确重新授权后可补齐', async () => {
-  const plan = { task: 'clip' as const, mode: 'on-demand' as const, scopes: [], model: clip }
-  ai.configure(plan)
-  closeDB()
-  prepareDB()
-  assert.equal(analysisScopes(loadJob('clip')), undefined)
-  await ai.ensureVector('a')
-  getDB().exec('ALTER TABLE ai_jobs DROP COLUMN scopeLimited')
-  closeDB()
-  prepareDB()
-  assert.deepEqual(analysisScopes(loadJob('clip')), [])
-  ai.configure(plan)
-  assert.deepEqual(await ai.ensureVector('a'), new Float32Array([1, 0]))
-  await assert.rejects(ai.ensureVector('b'), { status: 404 })
-  assert.deepEqual(calls, ['clip'])
-  ai.configure({ ...plan, unrestricted: true })
-  await ai.ensureVector('b')
-  assert.deepEqual(calls, ['clip', 'clip'])
-})
-
-test('移除图库后同路径同编号重新扫描，丢弃在途结果，其他已选图库仍可用', async () => {
-  const second = { kind: 'library' as const, root: other }
-  ai.configure({ task: 'clip', mode: 'on-demand', scopes: [scope, second], model: clip })
-  let release!: () => void
-  try {
-    hold = new Promise<void>(resolve => { release = resolve })
-    const pending = ai.ensureVector('a')
-    await until(() => calls.length === 1)
-    removeLibrary(root)
-    insert('a', root, true)
-    release()
-    await assert.rejects(pending, { code: 'cancelled' })
-    assert.deepEqual(analysisScopes(loadJob('clip')), [second])
-    assert.equal(getDB().prepare('SELECT count(*) FROM ai_results').pluck().get(), 0)
-    await assert.rejects(ai.ensureVector('a'), { status: 404 })
-    await ai.ensureVector('b')
-    assert.deepEqual(calls, ['clip', 'clip'])
-  } finally { release?.(); hold = undefined }
-})
-
-test('人物单张识别在准备期间失去范围，不写入、不激活，也不能借用已缓存的结果激活', async () => {
-  const task = 'facial-recognition'
-  const events: string[] = []
-  const unregister = registerAiModule(task, {
-    async prepare() { if (calls.length === 2) changeAiRoot(getDB(), root) },
-    save() { events.push('save') },
-    activate() { events.push('activate') },
-  })
-  try {
-    insert('c')
-    ai.configure({ task, mode: 'on-demand', scopes: [scope], model: faces })
-    await ai.ensureFaces('a')
-    await assert.rejects(ai.ensureFaces('c'), { code: 'cancelled' })
-    await assert.rejects(ai.ensureFaces('a'), { status: 404 })
-    await assert.rejects(ai.ensureFaces('b'), { status: 404 })
-    assert.deepEqual(events, ['save', 'activate'])
-    assert.deepEqual(calls, [task, task])
-    assert.equal(getDB().prepare('SELECT count(*) FROM ai_results').pluck().get(), 1)
-  } finally { unregister() }
-})
-
-test('切换模型时删除最后一个相册，重试不启用新模型，旧结果仍可离线读取', async () => {
-  const albumId = createAlbum({ name: 'one' }).id
-  addPhotos(albumId, { ids: ['a'] })
-  const plan = { task: 'clip' as const, mode: 'eager' as const, scopes: [{ kind: 'album' as const, albumId }], model: clip }
-  ai.configure(plan)
-  await until(() => status().status === 'idle')
-  let release!: () => void
-  try {
-    hold = new Promise<void>(resolve => { release = resolve })
-    model = { ...clip, revision: '2' }
-    ai.configure({ ...plan, model })
-    await until(() => calls.length === 2)
-    getDB().prepare('DELETE FROM albums WHERE id=?').run(albumId)
-    release()
-    await until(() => status().status === 'idle')
-    assert.equal(ai.action('clip', 'retry').status, 'idle')
-    assert.equal(ai.activeModel('clip')?.revision, '1')
-    assert.equal(getDB().prepare('SELECT count(*) FROM ai_results').pluck().get(), 1)
-    assert.deepEqual(await ai.ensureVector('a'), new Float32Array([1, 0]))
-    await assert.rejects(ai.ensureVector('b'), { code: 'model' })
-    assert.deepEqual(calls, ['clip', 'clip'])
-  } finally { release?.(); hold = undefined }
-})
-
-test('换模型只跳过没有旧结果的不可读照片，保留原因，重试只补这一张', async () => {
-  const plan = { task: 'clip' as const, mode: 'eager' as const, scopes: [scope], model: clip }
-  ai.configure(plan)
-  await until(() => status().status === 'idle')
-  insert('c')
-  fs.renameSync(root + '/c.jpg', root + '/missing.jpg')
-  try {
-    model = { ...clip, revision: '2' }
-    ai.configure({ ...plan, model })
-    await until(() => status().status === 'failed')
-    assert.equal(ai.activeModel('clip')?.revision, '2')
-    assert.deepEqual(ai.vector('a'), new Float32Array([0, 1]))
-    assert.equal(status().error, 'image')
-    assert.deepEqual(status().coverage, { total: 2, analysed: 1, pending: 0, failed: 1 })
-    insert('d')
-    resumeAi()
-    await until(() => status().status === 'failed')
-    assert(ai.vector('d'))
-    assert.equal(calls.length, 3)
-  } finally { fs.renameSync(root + '/missing.jpg', root + '/c.jpg') }
-  ai.action('clip', 'retry')
-  await until(() => status().status === 'idle')
+  await relink()
+  await settled()
   assert(ai.vector('c'))
-  assert.equal(calls.length, 4)
 })
 
-test('换模型全部不可读或部分不可读且有旧结果时，重试成功前不切换', async () => {
-  const plan = { task: 'clip' as const, mode: 'eager' as const, scopes: [scope], model: clip }
-  ai.configure(plan)
-  await until(() => status().status === 'idle')
-  fs.renameSync(root + '/a.jpg', root + '/missing.jpg')
+test('正在识别时关闭，在途的一张不写入，其他图库继续', async () => {
+  const release = holding()
   try {
-    model = { ...clip, revision: '2' }
-    ai.configure({ ...plan, model })
-    await until(() => status().status === 'failed')
-    assert.equal(ai.activeModel('clip')?.revision, '1')
-    insert('c')
-    resumeAi()
-    await until(() => status().status === 'failed')
-    assert.equal(status().error, 'image')
-    assert.equal(status().coverage.analysed, 1)
+    await connect(clip)
+    await until(() => calls.length === 1)
+    assert.deepEqual(ai.state().running, { task: 'clip', root })
+    assert.equal(library().state, 'running')
+    assert.equal(library(other).state, 'queued')
+    ai.setSwitch('clip', [root], false)
+    release()
+    await settled()
+    assert.equal(ai.vector('a'), null)
+    assert(ai.vector('b'))
+  } finally { release() }
+})
+
+test('换模型时旧结果还能搜，已关闭的图库里识别过的照片也一起换，换到一半全部关闭时继续用原来的', async () => {
+  await connect(clip)
+  await settled()
+  ai.setSwitch('clip', [other], false)
+  insert('c', other)
+  const release = holding()
+  try {
+    await connect(clip, next)
+    ai.chooseModel('clip', next)
+    await until(() => calls.length === 3)
+    assert.equal(feature().switching, true)
+    assert.deepEqual(numbers(), { total: 1, analysed: 0, failed: 0 })
+    assert.equal(library().usable, 1)
     assert.equal(ai.activeModel('clip')?.revision, '1')
     assert.deepEqual(ai.vector('a'), new Float32Array([1, 0]))
-    assert.equal(ai.vector('c'), null)
-  } finally { fs.renameSync(root + '/missing.jpg', root + '/a.jpg') }
-  ai.action('clip', 'retry')
-  await until(() => status().status === 'idle')
+    await assert.doesNotReject(async () => { assert.equal([...ai.vectors()].length, 2) })
+    ai.setSwitch('clip', [root], false)
+    release()
+    await delay(50)
+    assert.equal(ai.activeModel('clip')?.revision, '1')
+    assert.deepEqual(ai.vector('a'), new Float32Array([1, 0]))
+  } finally { release() }
+  ai.setSwitch('clip', [root], true)
+  await settled()
   assert.equal(ai.activeModel('clip')?.revision, '2')
-  assert.equal(calls.length, 3)
+  assert.equal(feature().switching, false)
+  assert.deepEqual([...ai.vectors()].map(v => [v.photoId, ...v.vector]), [['a', 0, 1], ['b', 0, 1]])
+  assert.equal(getDB().prepare('SELECT count(*) FROM ai_results').pluck().get(), 2)
 })
 
-test('人物部分可读须模块许可才发布成功项，后台仅范围撤销记为取消', async () => {
-  const task = 'facial-recognition'
-  let allowed = false
-  let error: Error | undefined
-  let activated = 0
-  const unregister = registerAiModule(task, {
-    save() {},
-    canActivatePartial() { return allowed },
-    activate() { if (error) throw error; activated++ },
-  })
-  try {
-    fs.unlinkSync(root + '/a.jpg')
-    ai.configure({ task, mode: 'eager', scopes: [scope], model: faces })
-    await until(() => status(task).status === 'failed')
-    assert.equal(activated, 0)
-    insert('c')
-    resumeAi()
-    await until(() => status(task).status === 'failed')
-    assert.equal(activated, 0)
-    allowed = true
-    resumeAi()
-    await until(() => status(task).status === 'failed')
-    assert.equal(activated, 1)
-    error = new AiScopeError('范围已变更')
-    assert(error instanceof ApiError && error.status === 409)
-    resumeAi()
-    await until(() => status(task).error === 'cancelled')
-    error = new ApiError(409, '其他冲突')
-    ai.action(task, 'resume')
-    await until(() => status(task).error === 'storage')
-    assert.equal(calls.length, 1)
-  } finally { unregister() }
+test('先选还没下载的模型，下载好以后自动换上；改回原来的不用重新识别', async () => {
+  files = [file(clip), file(next, { ready: false, status: 'missing' })]
+  await connect(clip)
+  await settled()
+  ai.chooseModel('clip', next)
+  assert.equal(feature().model?.revision, '2')
+  assert.equal(feature().switching, false)
+  await settled()
+  assert.equal(calls.length, 2)
+  ai.chooseModel('clip', clip)
+  await connect(clip, next)
+  await settled()
+  assert.equal(calls.length, 2)
+  ai.chooseModel('clip', next)
+  await settled()
+  assert.equal(calls.length, 4)
+  assert.equal(ai.activeModel('clip')?.revision, '2')
+  assert.throws(() => ai.chooseModel('clip', { modelName: 'none', revision: '1' }), { code: 'model' })
 })
 
-test('同维度换模型先暂存，异常与取消保留旧版，重试后才切换，局部清除', async () => {
-  const scopes = [scope, { kind: 'library' as const, root: other }]
-  const plan = { task: 'clip' as const, mode: 'eager' as const, scopes, model: clip }
-  ai.configure(plan)
-  await until(() => status().status === 'idle')
-  assert.equal(status().coverage.analysed, 2)
-  const next = { ...clip, revision: '2' }
-  model = next
+test('服务里的同名模型换了版本时自动换上，不当成没有下载', async () => {
+  await connect(clip)
+  await settled()
+  ai.chooseModel('clip', clip)
+  await connect({ ...clip, revision: '2' })
+  assert.equal(library().enabled, true)
+  await until(() => ai.activeModel('clip')?.revision === '2')
+  await settled()
+  assert.equal(calls.length, 4)
+  await connect({ ...next, revision: '3' })
+  assert.equal(library().state, 'missing', '名称不同的不自动换')
+})
+
+test('换模型时有旧结果的照片识别失败就不换，重试成功后才换', async () => {
+  await connect(clip)
+  await settled()
   invalid = true
-  assert.equal(ai.preview({ ...plan, model }).coverage.pending, 2)
-  ai.configure({ ...plan, model })
-  await until(() => status().status === 'failed')
-  assert.equal(status().activeCoverage.analysed, 2)
-  assert.equal(status().coverage.failed, 1)
+  await connect(clip, next)
+  ai.chooseModel('clip', next)
+  await settled()
+  assert.equal(feature().error, null)
+  assert.deepEqual(numbers(), { total: 1, analysed: 0, failed: 1 })
   assert.equal(ai.activeModel('clip')?.revision, '1')
-  assert.deepEqual(ai.vector('a'), new Float32Array([1, 0]))
-  ai.action('clip', 'cancel')
-  assert.equal(ai.activeModel('clip')?.revision, '1')
-  ai.configure({ ...plan, model })
-  await until(() => status().status === 'failed')
   invalid = false
-  ai.action('clip', 'resume')
-  await until(() => status().status === 'failed')
-  assert.equal(status().coverage.analysed, 1)
-  assert.equal(status().error, 'protocol')
-  assert.equal(ai.activeModel('clip')?.revision, '1')
-  ai.action('clip', 'retry')
-  await until(() => status().status === 'idle')
+  fs.renameSync(root + '/a.jpg', root + '/missing.jpg')
+  try {
+    ai.retry('clip')
+    await settled()
+    assert.deepEqual(numbers(), { total: 1, analysed: 0, failed: 1 })
+    assert.equal(ai.activeModel('clip')?.revision, '1')
+    assert.deepEqual(ai.vector('a'), new Float32Array([1, 0]))
+  } finally { fs.renameSync(root + '/missing.jpg', root + '/a.jpg') }
+  const before = calls.length
+  ai.retry('clip', [root])
+  await settled()
+  assert.equal(calls.length, before + 1)
+  assert.equal(ai.activeModel('clip')?.revision, '2')
   assert.deepEqual(ai.vector('a'), new Float32Array([0, 1]))
-  ai.clear('clip', [scope])
-  assert.equal(ai.vector('a'), null)
-  assert(ai.vector('b'))
-  getDB().exec("DELETE FROM photos WHERE id='b'")
-  assert.equal(ai.vector('b'), null)
-  assert.equal(getDB().prepare('SELECT count(*) FROM ai_results').pluck().get(), 0)
 })
 
-test('单张提取不入搜索，保存与搜索分开，限制相册交集，清除一本不影响另一本', async () => {
-  const one = createAlbum({ name: 'one' }).id
-  const two = createAlbum({ name: 'two' }).id
-  const album = (albumId: number): AiScope => ({ kind: 'album', albumId })
-  addPhotos(one, { ids: ['a'] })
-  addPhotos(two, { ids: ['a', 'b'] })
-  const plan = { task: 'ocr' as const, model: ocr, mode: 'on-demand' as const, scopes: [] }
-  assert.throws(() => ai.configure({ ...plan, scopes: [scope] }))
-  ai.configure(plan)
+test('失败按图库计数，只重试失败的；图库文件夹不在时先跳过，不算失败', async () => {
+  insert('c')
+  fs.renameSync(root + '/c.jpg', root + '/missing.jpg')
+  fs.renameSync(other, other + '-away')
+  try {
+    await connect(clip)
+    await until(() => !ai.state().running && library(other).state === 'away')
+    assert.deepEqual(numbers(), { total: 2, analysed: 1, failed: 1 })
+    assert.deepEqual(numbers(other), { total: 1, analysed: 0, failed: 0 })
+  } finally {
+    fs.renameSync(root + '/missing.jpg', root + '/c.jpg')
+    fs.renameSync(other + '-away', other)
+  }
+  ai.retry('clip', [root])
+  await settled()
+  assert.equal(calls.length, 3)
+  assert.deepEqual(numbers(), { total: 2, analysed: 2, failed: 0 })
+  assert(ai.vector('b'))
+})
+
+test('离线的图库接回来以后自动接着识别', async () => {
+  pace.away = 30
+  fs.renameSync(other, other + '-away')
+  try {
+    await connect(clip)
+    await until(() => !ai.state().running && library(other).state === 'away')
+    await delay(100)
+    assert.equal(library(other).state, 'away')
+  } finally { fs.renameSync(other + '-away', other) }
+  await settled()
+  assert(ai.vector('b'))
+  assert.deepEqual(numbers(other), { total: 1, analysed: 1, failed: 0 })
+})
+
+test('清除按图库按功能，清除后算手动关过，在途结果不回写', async () => {
+  await connect(clip, ocr)
+  await settled('ocr')
+  insert('c')
+  const release = holding()
+  try {
+    resumeAi()
+    await until(() => calls.length === 5)
+    ai.clear('clip', [root])
+    release()
+  } finally { release() }
+  await settled('ocr')
+  resumeAi(true)
+  await settled()
+  assert.equal(library().state, 'off')
+  assert.deepEqual(getDB().prepare("SELECT photoId,error FROM ai_results WHERE task='clip'").all(), [{ photoId: 'b', error: null }])
+  assert.equal(library().usable, 0)
+  assert.deepEqual([...ai.vectors()].map(v => v.photoId), ['b'])
+  assert(ai.ocr('a') && ai.ocr('c'))
+})
+
+test('三项一起暂停，重启后还记得，继续后接着识别', async () => {
+  const unwatch = watchAi()
+  const release = holding()
+  try {
+    await connect(clip, ocr)
+    await until(() => calls.length === 1)
+    ai.setPaused(true)
+    release()
+    restart()
+    await relink()
+    resumeAi(true)
+    await delay(50)
+    assert.equal(ai.state().paused, true)
+    assert.equal(library().state, 'paused')
+    assert.equal(library(root, 'ocr').state, 'paused')
+    assert.equal(ai.vector('a'), null)
+    assert.equal(calls.length, 1)
+    ai.setPaused(false)
+    await settled()
+    await settled('ocr')
+    insert('c')
+    broadcastEvent({ type: 'libraries-changed' })
+    await until(() => !!ai.vector('c') && !!ai.ocr('c'))
+  } finally { release(); unwatch() }
+})
+
+test('识别中途断开，留着没做完的，连上后自动接着', async () => {
+  await connect(clip)
+  await settled()
+  insert('c')
+  const url = process.env.PHOTOMAP_AI_URL
+  process.env.PHOTOMAP_AI_URL = 'http://127.0.0.1:1'
+  try {
+    resumeAi()
+    await until(() => !ai.state().running && library().state === 'waiting')
+    assert.equal(feature().error?.code, 'offline')
+    assert.deepEqual(numbers(), { total: 2, analysed: 1, failed: 0 })
+  } finally { process.env.PHOTOMAP_AI_URL = url }
+  await relink()
+  await settled()
+  assert.equal(calls.length, 3)
+  assert(ai.vector('c'))
+})
+
+test('服务临时出错或中途断线又恢复时，隔一会儿自动再试，间隔逐次加长', async () => {
+  Object.assign(pace, { retry: 40, retryMax: 100 })
+  refuse = [503, 409, 'drop']
+  await connect(clip)
+  await until(() => feature().error?.code === 'model')
+  assert.equal(library().state, 'waiting')
+  await settled()
+  assert.equal(feature().error, null)
+  assert.equal(calls.length, 5)
+  assert.deepEqual(numbers(), { total: 1, analysed: 1, failed: 0 })
+  assert(ai.vector('b'))
+})
+
+test('同一张照片总让服务断开时记为失败，接着识别后面的', async () => {
+  Object.assign(pace, { retry: 20, retryMax: 20 })
+  refuse = ['drop', 'drop', 'drop']
+  await connect(clip)
+  await settled()
+  assert.deepEqual(numbers(), { total: 1, analysed: 0, failed: 1 })
+  assert(ai.vector('b'))
+  ai.retry('clip')
+  await settled()
+  assert(ai.vector('a'))
+})
+
+test('一张照片得不到有效结果时记为失败，接着识别后面的；接连五张都这样才停下', async () => {
+  refuse = [500]
+  await connect(clip)
+  await settled()
+  assert.equal(feature().error, null)
+  assert.deepEqual(numbers(), { total: 1, analysed: 0, failed: 1 })
+  assert(ai.vector('b'))
+  for (const id of ['c', 'd', 'e', 'f', 'g', 'h']) insert(id)
+  invalid = true
+  resumeAi()
+  await until(() => feature().error?.code === 'protocol' && !ai.state().running)
+  assert.equal(library().state, 'waiting')
+  assert.deepEqual(numbers(), { total: 7, analysed: 0, failed: 6 })
+  invalid = false
+  ai.retry('clip')
+  await settled()
+  assert.deepEqual(numbers(), { total: 7, analysed: 7, failed: 0 })
+})
+
+test('存放模型的文件夹找不到时说明原因，不当成没有下载', async () => {
+  await connect(clip)
+  await settled()
+  files = [file(clip, { ready: false, status: 'failed', error: 'location_missing' })]
+  await connect()
+  insert('c')
+  assert.equal(ai.state().connected, true)
+  assert.match(ai.state().failure!.message, /移动硬盘/)
+  assert.equal(library().enabled, true)
+  assert.equal(library().state, 'waiting')
+  files = [file(clip)]
+  await connect(clip)
+  await settled()
+  assert(ai.vector('c'))
+})
+
+test('照片移动或图库改位置后结果还在，画面变了才重新识别', async () => {
+  await connect(clip)
+  await settled()
+  ai.setSwitch('clip', [root], false)
+  getDB().prepare("UPDATE photos SET storageKey='moved.jpg',scanRoot=? WHERE id='a'").run(root + '-moved')
+  changeAiRoot(getDB(), root, root + '-moved')
+  assert(ai.vector('a'))
+  assert.equal(library(root + '-moved').enabled, false)
+  getDB().exec(`UPDATE photos SET exif='{"Orientation":3}' WHERE id='a'`)
+  assert.equal(ai.vector('a'), null)
+})
+
+test('单张文字识别和开关、暂停无关；提取不保存；清除一张后不自动补回', async () => {
+  await connect(ocr)
+  ai.setSwitch('ocr', [root, other], false)
+  await delay(20)
+  ai.clear('ocr', [root, other])
+  ai.setPaused(true)
   assert.deepEqual(await ai.extractText('a'), result)
   assert.equal(ai.ocr('a'), null)
-  assert.deepEqual(await ai.ensureOcr('b'), result)
-  assert.deepEqual([...ai.ocrRows([two])], [])
-  ai.configure({ ...plan, mode: 'eager', scopes: [album(one)] })
-  await until(() => status('ocr').status === 'idle')
-  assert.deepEqual([...ai.ocrRows([one, two])].map(r => r.photoId), ['a'])
-  assert.deepEqual([...ai.ocrRows([two])], [])
-  ai.configure({ ...plan, mode: 'eager', scopes: [album(one), album(two)] })
-  await until(() => status('ocr').status === 'idle')
-  ai.clear('ocr', [album(one)])
-  assert.deepEqual([...ai.ocrRows([one])], [])
-  assert.equal([...ai.ocrRows([two])].length, 2)
-  removePhotos(two, { ids: ['a'] })
-  assert.deepEqual([...ai.ocrRows([two])].map(r => r.photoId), ['b'])
-  ai.clearOcr('b')
-  assert.equal(ai.ocr('b'), null)
-  assert.equal(status('ocr').status, 'paused')
+  device = 'directml'
+  assert.deepEqual(await ai.ensureOcr('a'), result)
+  assert.equal(deviceOf(ai.ocr('a')!), 'directml')
+  device = 'unknown'
+  await ai.ensureOcr('b')
+  assert.equal(deviceOf(ai.ocr('b')!), null)
+  ai.clearOcr('a')
+  ai.setPaused(false)
+  ai.setSwitch('ocr', [root], true)
+  await settled('ocr')
+  assert.equal(ai.ocr('a'), null)
+  assert.equal(ai.ocrFailure('a'), null)
+  assert.equal(library(root, 'ocr').failed, 0)
+  await ai.ensureOcr('a')
+  assert(ai.ocr('a'))
 })
 
-test('暂停中止在途请求，重启恢复，扫描事件只增量补齐，清除不回写', async () => {
-  const unwatch = watchAi()
-  let release!: () => void
-  try {
-    hold = new Promise<void>(resolve => { release = resolve })
-    ai.configure({ task: 'clip', mode: 'eager', scopes: [scope], model: clip })
-    await until(() => calls.length > 0)
-    ai.action('clip', 'pause')
-    release()
-    hold = undefined
-    await delay(20)
-    closeDB()
-    prepareDB()
-    resumeAi()
-    assert.equal(status().status, 'paused')
-    assert.equal(ai.vector('a'), null)
-    ai.action('clip', 'resume')
-    await until(() => status().status === 'idle')
-    assert(ai.vector('a'))
-    insert('c')
-    broadcastEvent({ type: 'albums-changed' })
-    await until(() => !!ai.vector('c'))
-    assert.equal(calls.length, 3)
-    insert('d')
-    hold = new Promise<void>(resolve => { release = resolve })
-    resumeAi()
-    await until(() => calls.length === 4)
-    ai.clear('clip', [scope])
-    release()
-    await delay(20)
-    assert.deepEqual([...ai.vectors()], [])
-  } finally { unwatch(); hold = undefined; release?.() }
-})
-
-test('人物模块独立注册，准备、落库、激活顺序与同模型重建', async () => {
-  const plan = { task: 'facial-recognition' as const, mode: 'eager' as const, scopes: [scope], model: faces }
-  assert.throws(() => ai.configure(plan))
+test('人物模块独立注册：没有注册不识别，按图库换上结果，重新识别从头来', async () => {
+  const task = 'facial-recognition'
+  await connect(faces)
+  await delay(50)
+  assert.equal(calls.length, 0)
   const events: string[] = []
-  const unregister = registerAiModule('facial-recognition', {
+  let partial = false
+  const unregister = registerAiModule(task, {
     async prepare() { events.push('prepare') },
     save() { events.push('save') },
     activate() { events.push('activate') },
+    partial: () => partial,
   })
   try {
-    ai.configure(plan)
-    await until(() => status(plan.task).status === 'idle')
-    assert.deepEqual(events, ['prepare', 'save', 'activate'])
-    await ai.ensureFaces('a')
-    assert.equal(calls.length, 1)
+    resumeAi(true)
+    await settled(task)
+    assert.deepEqual(events, ['prepare', 'save', 'prepare', 'save', 'activate'])
+    partial = true
+    events.length = 0
     ai.rebuildFaces()
-    await until(() => status(plan.task).status === 'idle')
-    assert.equal(calls.length, 2)
-    assert.equal(events.at(-1), 'activate')
+    await settled(task)
+    assert.match(events.join(' '), /prepare save activate prepare save activate/)
+    assert.equal(calls.length, 4)
   } finally { unregister() }
 })
 
-test('服务中断保留已完成进度，恢复只补缺失，用户暂停优先于自动续跑', async () => {
-  const plan = { task: 'clip' as const, mode: 'eager' as const, scopes: [scope], model: clip }
-  ai.configure(plan)
-  await until(() => status().status === 'idle')
-  insert('c')
-  const url = process.env.PHOTOMAP_AI_URL
-  process.env.PHOTOMAP_AI_URL = 'http://127.0.0.1:1'
-  try {
-    resumeAi()
-    await until(() => status().status === 'failed')
-    assert.equal(status().error, 'offline')
-    assert.deepEqual(status().coverage, { total: 2, analysed: 1, pending: 1, failed: 0 })
-    assert(ai.vector('a'))
-    ai.action('clip', 'pause')
-  } finally { process.env.PHOTOMAP_AI_URL = url }
+test('旧设置升级后结果一条不少，范围和「按需」不再起作用，三项重新按新规则开启', async () => {
+  await connect(clip, ocr)
+  await settled('ocr')
+  const read = () => getDB().prepare('SELECT * FROM ai_results ORDER BY task,photoId').all()
+  const before = read()
+  assert.equal(before.length, 4)
+  getDB().exec(`DROP TABLE ai_features; DROP TABLE ai_switches;
+    CREATE TABLE ai_jobs (task TEXT PRIMARY KEY, mode TEXT NOT NULL, model TEXT, active TEXT, paused INTEGER NOT NULL, error TEXT, scopeLimited INTEGER NOT NULL DEFAULT 1);
+    CREATE TABLE ai_scopes (task TEXT NOT NULL, scope TEXT NOT NULL, PRIMARY KEY (task, scope));`)
+  const job = getDB().prepare('INSERT INTO ai_jobs(task,mode,model,active,paused) VALUES (?,?,?,?,?)')
+  job.run('clip', 'on-demand', JSON.stringify(clip), JSON.stringify(clip), 1)
+  job.run('ocr', 'off', JSON.stringify(ocr), JSON.stringify(ocr), 0)
+  getDB().prepare('INSERT INTO ai_scopes VALUES (?,?)').run('clip', JSON.stringify({ kind: 'library', root }))
+  insert('c', other)
+  calls.length = 0
+  restart()
+  assert.deepEqual(read(), before)
+  assert(ai.vector('a') && ai.vector('b') && ai.ocr('a') && ai.ocr('b'))
   resumeAi(true)
-  assert.equal(status().status, 'paused')
-  ai.action('clip', 'resume')
-  await until(() => status().status === 'idle')
-  assert.equal(calls.length, 2)
-  assert(ai.vector('c'))
-  insert('d')
-  fs.unlinkSync(root + '/d.jpg')
-  resumeAi()
-  await until(() => status().status === 'failed')
-  assert.equal(status().coverage.failed, 1)
-  assert.equal(status().coverage.analysed, 2)
-  assert.equal(status().error, 'image')
-  assert.equal(loadJob('clip').error, null)
+  await settled()
+  await settled('ocr')
+  assert.deepEqual(calls.sort(), ['clip', 'ocr'], '只补没识别过的一张')
+  assert.equal(library(other).enabled, true)
+  assert.deepEqual(read().filter((r: any) => r.photoId !== 'c'), before)
+  getDB().exec('DROP TABLE ai_jobs; DROP TABLE ai_scopes')
 })
 
-test('切换范围与移除照片不让在途结果回写，重新连接数据库不恢复旧请求', async () => {
-  const plan = { task: 'clip' as const, mode: 'eager' as const, scopes: [scope], model: clip }
-  let release!: () => void
-  try {
-    hold = new Promise<void>(resolve => { release = resolve })
-    ai.configure(plan)
-    await until(() => calls.length === 1)
-    ai.configure({ ...plan, scopes: [{ kind: 'library', root: other }] })
-    release()
-    hold = undefined
-    await until(() => status().status === 'idle')
-    assert.equal(ai.vector('a'), null)
-    assert(ai.vector('b'))
-    hold = new Promise<void>(resolve => { release = resolve })
-    ai.configure(plan)
-    await until(() => calls.length === 3)
-    getDB().exec("DELETE FROM photos WHERE id='a'")
-    release()
-    hold = undefined
-    await until(() => status().status === 'idle')
-    assert.equal(getDB().prepare("SELECT count(*) FROM ai_results WHERE photoId='a'").pluck().get(), 0)
-    insert('c')
-    hold = new Promise<void>(resolve => { release = resolve })
-    resumeAi()
-    await until(() => calls.length === 4)
-    const reset = suspendAi()
-    closeDB()
-    prepareDB()
-    reset()
-    release()
-    await delay(20)
-    assert.equal(ai.vector('c'), null)
-  } finally { release?.(); hold = undefined }
-})
-
-test('删除正在识别的相册丢弃这张结果，保留另一本的范围并继续', async () => {
-  const a = createAlbum({ name: 'a' }).id
-  const b = createAlbum({ name: 'b' }).id
-  addPhotos(a, { ids: ['a'] })
-  addPhotos(b, { ids: ['b'] })
-  const scopes = [a, b].map(albumId => ({ kind: 'album' as const, albumId }))
-  let release!: () => void
-  try {
-    hold = new Promise<void>(resolve => { release = resolve })
-    ai.configure({ task: 'ocr', mode: 'eager', scopes, model: ocr })
-    await until(() => calls.length === 1)
-    getDB().prepare('DELETE FROM albums WHERE id=?').run(a)
-    release()
-    hold = undefined
-    await until(() => ['idle', 'failed'].includes(status('ocr').status))
-    assert.equal(status('ocr').status, 'idle')
-    assert.deepEqual(status('ocr').scopes, [scopes[1]])
-    assert.equal(ai.ocr('a'), null)
-    assert.deepEqual(ai.ocr('b'), result)
-  } finally { release?.(); hold = undefined }
-})
-
-test('服务未就绪和重置期间拒绝新推理，不读取临时主库', async () => {
-  model = { ...clip, ready: false }
-  ai.configure({ task: 'clip', mode: 'eager', scopes: [scope], model: clip })
-  await until(() => status().status === 'failed')
-  assert.equal(status().error, 'model')
-  assert.equal(status().coverage.pending, 1)
-  assert.equal(calls.length, 0)
+test('重置期间拒绝新推理，不读取临时主库', async () => {
+  await connect(clip)
+  await settled()
   const release = suspendAi()
   try {
     assert.throws(() => ai.activeModel('clip'), { code: 'cancelled' })
     assert.throws(() => [...ai.vectors()], { code: 'cancelled' })
     assert.throws(() => ai.encodeText('test'), { code: 'cancelled' })
-    assert.throws(() => ai.clear('clip', [scope]), { code: 'cancelled' })
+    assert.throws(() => ai.clear('clip', [root]), { code: 'cancelled' })
+    assert.throws(() => ai.state(), { code: 'cancelled' })
   } finally { release() }
-  model = clip
-  resumeAi(true)
-  await until(() => status().status === 'idle')
-  assert.equal(calls.length, 1)
+  // 重置后换了新数据库，下一次扫描完就重新选上模型
+  getDB().exec('DELETE FROM ai_features; DELETE FROM ai_switches; DELETE FROM ai_results')
+  resumeAi()
+  await settled()
+  assert.equal(calls.length, 4)
 })

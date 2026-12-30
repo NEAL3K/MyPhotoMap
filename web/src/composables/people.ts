@@ -1,13 +1,7 @@
 import { onUnmounted, ref, watch } from 'vue'
 import { fetchStatus, redoOp, returnToOp, undoOp, type OpResult, type PeopleStatus, type TravelResult } from '../utils/peopleApi'
-import { subscribeAppEvents, subscribePeopleEvents } from './appEvents'
+import { subscribeAiEvents, subscribeAppEvents, subscribePeopleEvents } from './appEvents'
 import { ui } from './uiText'
-
-/** 由统一的 AI 设置面板接收，独立运行人物窗口时也给出明确反馈。 */
-export function manageFacePlan(unavailable: (message: string) => void) {
-  const event = new CustomEvent('mpm-open-ai-settings', { cancelable: true, detail: { task: 'facial-recognition' } })
-  if (window.dispatchEvent(event)) unavailable(ui('此版本暂不提供 AI 设置'))
-}
 
 /** 人物识别的状态和变化通知：人物窗口、大图和设置共用同一份 */
 export const peopleStatus = ref<PeopleStatus | null>(null)
@@ -18,6 +12,7 @@ export const peopleRev = ref(0)
 let users = 0
 let stops: (() => void)[] = []
 let seq = 0
+let timer: number | undefined
 
 export async function refreshStatus(): Promise<void> {
   const mine = ++seq
@@ -35,17 +30,26 @@ function changed() {
   peopleRev.value++
   void refreshStatus()
 }
+/** 识别的进度、开关变了：只重读状态，人物清单没有变。通知很密，合并成半秒一次 */
+function progressed() {
+  timer ??= window.setTimeout(() => {
+    timer = undefined
+    void refreshStatus()
+  }, 500)
+}
 
 /** 组件挂载期间跟踪人物的变化；照片增减也会影响人物 */
 export function usePeople() {
   if (users++ === 0) {
-    stops = [subscribePeopleEvents(changed), subscribeAppEvents((e) => { if (e.type === 'photos-changed') changed() }), watchPresses()]
+    stops = [subscribePeopleEvents(changed), subscribeAiEvents(progressed), subscribeAppEvents((e) => { if (e.type === 'photos-changed') changed() }), watchPresses()]
     void refreshStatus()
   }
   onUnmounted(() => {
     if (--users) return
     for (const stop of stops) stop()
     stops = []
+    clearTimeout(timer)
+    timer = undefined
   })
   return { status: peopleStatus, rev: peopleRev, error: peopleError }
 }

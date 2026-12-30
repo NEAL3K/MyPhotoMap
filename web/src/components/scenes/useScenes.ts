@@ -1,5 +1,6 @@
 import { computed, nextTick, onScopeDispose, reactive, ref, shallowRef, watch, type Ref } from 'vue'
 import { subscribeTrashEvents, useAppEvents } from '../../composables/appEvents'
+import { openRecognition } from '../../composables/settingsControl'
 import { ui, uiLabel } from '../../composables/uiText'
 import type { NoticeAction } from '../../composables/useNotice'
 import { usePhotosStore, type Photo } from '../../stores/photos'
@@ -39,9 +40,9 @@ export function useScenes(scope: Ref<Photo[]>, readOnly: Ref<boolean>, notify: N
   const empty = computed(() => {
     const s = state.value
     if (!s || !scope.value.length) return ''
-    if (!s.indexed && !s.failed) return ui('请先建立搜图索引')
+    if (!s.indexed && !s.failed) return ui('还没有搜图的识别结果')
     if (!s.supported || (s.indexed && !s.available)) return ui('试用需要已验证设备上的 EmbeddingGemma 2 FP16 70 搜图结果')
-    if (s.failed && !s.indexed) return ui('搜图分析失败 {0} 张', s.failed)
+    if (s.failed && !s.indexed) return ui('搜图识别失败 {0} 张', s.failed)
     if (!s.matches.length && !s.pending.length) return ui('没有匹配的照片')
     return ''
   })
@@ -84,9 +85,7 @@ export function useScenes(scope: Ref<Photo[]>, readOnly: Ref<boolean>, notify: N
       && excluded.value === frame.excluded && (!frame.selected || ids.value.size > 0)
   }
   function settings() {
-    if (window.dispatchEvent(new CustomEvent('mpm-open-ai-settings', { cancelable: true, detail: { task: 'clip' } }))) {
-      notify(ui('当前版本未提供搜图设置'))
-    }
+    openRecognition('clip')
   }
   function search() {
     const event = new CustomEvent('mpm-search-description', { cancelable: true, detail: { text: label.value } })

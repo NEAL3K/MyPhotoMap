@@ -248,6 +248,8 @@ Esc（关闭 / 返回，带逐层收起的逻辑）、回车（把建议直接�
     - `cacheBytesOf`：单个图库某类缓存占用的字节数（高像素预览在硬盘快照有该图库键时以快照为准，含 0 不回退，仅在快照未就绪缺键时回退 `maint-summary`；缩略图 / 迷你缩略图 / HEIC 取硬盘快照，占位图取 `thumbhashBytes`）；节点、卡片、明细、按需缓存上限、清理菜单和确认框共用。
     - `previewSplitOf`：高像素预览按「常驻 / 按需 / 关闭」拆分的统计（`totalBytes` 为常驻 + 按需之和供节点和卡片用，`allBytes` 含已关闭图库供顶部缓存总数用）；关系图节点、三张高像素预览卡片和清理按钮显隐共用。
   - `web/src/components/library/graphWires.ts`：`computeWireStates` 统一算出关系图每条连线的状态（锁住 / 已开启 / 已关闭 / 部分开启 / 分支线）、黑白球和虚线尾段（`tailDashed`）显隐以及分支个数标签，驱动连线、端口、节点和详情卡片；连 / 断 / 从黑白球补开 / 改连 / 切换常驻与按需的变更与撤销快照由同文件的纯函数生成，`executeChangesAtomically` 保证多批修改失败时自动回滚。
+  - 「智能识别」的状态文字和张数只从 `web/src/components/ai/status.ts` 取（`libraryView`、`totalsOf`、`modelView`、`aiJob`），没连上的原因只从 `ai/connection.ts` 的 `linkProblem` 取，关系图的连线由 `library/aiWires.ts` 算。图库页的列表、表格、关系图、设置和左下角的进度共用同一份 `aiState`。
+  - 某一项识别用不了时，入口处直接写原因，点它一律调 `settingsControl.ts` 的 `openRecognition` 去图库页，不另做提示框或跳转。
 - **界面只显示**：组件里不要再写一遍 `total - done`、`photoCount - miniDone`、「`previewMode === 'on-demand'` 就不算」这类判断，只调共用函数，拿到什么显示什么。
 
 ### 10.2 抽什么
@@ -299,6 +301,7 @@ Esc（关闭 / 返回，带逐层收起的逻辑）、回车（把建议直接�
 - **列表状态不用左侧色条**：列表的当前项、选中项、展开项统一用浅灰底表示，不用左侧色条；一行要同时表达两种状态时，一种由控件本身表达（如复选框），另一种用底色。
 - **「什么都不选」表示不限制，所以不提供「全选」**。界面上要看得出未选 = 不限，例如空位占位写「+ 地点」、底部说明写「不选表示不限」。
 - **遮罩包着面板的弹窗，点外面关闭用 `web/src/composables/overlayDismiss.ts` 的 `useOverlayDismiss`**，在遮罩上写 `v-on`，不用 `@click.self`。在面板里按下、拖到遮罩上松开时，浏览器把 click 派发给遮罩，`@click.self` 会误关；`useOverlayDismiss` 要求按下和松开都在遮罩上。遮罩和面板是并列元素时（如 `DialogShell.vue`）不会误关，但也统一用它，行为一致。
+- **智能识别的控件**都在 `web/src/components/ai/`：开关用 `AiSwitch.vue`，识别完的勾用 `AiTick.vue`，下载、取消和导入模型用 `ModelGet.vue`，清除确认用 `ClearResults.vue`。图库页和设置共用，不另写。
 - **确认框只用 `web/src/components/album/ConfirmDialog.vue`**，不另写弹窗。它基于 `DialogShell.vue`：焦点默认在「取消」，按回车不会误触确认；Esc、「取消」、点遮罩都发 `cancel`。会删东西的确认传 `danger`（确认按钮红色描边）。执行中传 `busy`，失败把文字放进 `error`，框不关。
 - **新增确认框先判断给不给「以后不再显示」**（主人看到的完整清单在 `docs/settings.md`「确认弹窗」）：
   - **不给，每次都确认**：删掉的东西在软件里撤销不了（相册、照片记录、整个图库、数据库），或会丢掉用户没保存的输入。重置数据库这一级再加强制勾选。
