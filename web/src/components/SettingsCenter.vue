@@ -606,7 +606,8 @@ watch(() => route.path, () => {
   border-radius: 8px;
   background: none;
   color: var(--ui-text-highlighted);
-  font: inherit;
+  font-family: inherit;
+  font-size: 13px;
   cursor: pointer;
 }
 

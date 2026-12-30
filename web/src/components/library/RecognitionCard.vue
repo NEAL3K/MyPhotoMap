@@ -89,7 +89,7 @@ const scopeText = (x: Item) => x.on === x.rows.length && x.on > 1 ? ui('全部 {
 const turn = (x: Item, on: boolean) => void actAi(() => aiApi.setSwitch(x.f.task, x.rows.map((r) => r.row.root), on))
 
 const clearing = ref(false)
-watch(() => [props.node, single.value?.row.root], () => { clearing.value = false })
+watch([() => props.node, () => single.value?.row.root], () => { clearing.value = false })
 </script>
 
 <style scoped>
