@@ -33,6 +33,7 @@ import { trashRouter } from './routes/trash'
 import { peopleRouter } from './routes/people'
 import { ocrRouter } from './routes/ocr'
 import { aiRouter } from './routes/ai'
+import { findPhotosRouter } from './routes/findPhotos'
 import { resumeAi, suspendAi, watchAi } from './services/ai'
 import { resumeFaceTask } from './services/faceTask'
 import { upgradeHistory } from './services/people'
@@ -133,6 +134,7 @@ app.use('/api/tasks', tasksRouter)
 app.use('/api/trash', trashRouter)
 app.use('/api/people', peopleRouter)
 app.use('/api/ai', aiRouter)
+app.use('/api/ai/find', findPhotosRouter)
 app.use('/api/ocr', ocrRouter)
 
 // API 的请求体解析错误（如 JSON 格式不对）也按 { error } 返回

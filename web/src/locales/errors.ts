@@ -1,3 +1,4 @@
+import { aiText } from './ai'
 import { isEnglish, ui } from '../composables/uiText'
 
 // 与接口错误原文精确对应，只在呈现错误时调用。未知响应原样显示，不改服务端判断。
@@ -17,6 +18,16 @@ const messages = new Map([
   ['无法读取照片', 'Cannot read the photo'],
   ['识别已停止', 'Recognition stopped'],
   ['无法保存识别结果', 'Cannot save recognition results'],
+  ['模型不存在', 'Model not found'],
+  ['请先接受模型许可协议', 'Accept the model license first'],
+  ['离线模式下无法下载模型', 'Model downloads are unavailable in offline mode'],
+  ['模型正在使用，请稍后重试', 'Model in use. Try again later.'],
+  ['模型操作失败', 'Model operation failed'],
+  ['请选择识别范围，最多 100 项', 'Select up to 100 albums or libraries'],
+  ['切换模型前，请选择范围并预先建立索引', 'Select the scope and analyze it before switching models'],
+  ['请先选择识别方式', 'Choose an analysis mode first'],
+  ['无法切换到自动连接', 'Cannot switch to automatic connection'],
+  ['识别操作失败', 'Recognition failed'],
   ['无效的移出记录', 'Invalid removal record'],
   ['移出记录已更改', 'Removal record changed'],
   ['目标相册已删除', 'Destination album deleted'],
@@ -116,6 +127,7 @@ const messages = new Map([
 
 export function displayError(text: string): string {
   if (!isEnglish.value || !text) return text
+  if (Object.prototype.hasOwnProperty.call(aiText, text)) return aiText[text as keyof typeof aiText]
   const known = messages.get(text)
   if (known) return known
   const warning = /^(?:删除已停止，已放入回收站 (\d+) 个文件。)?无法确认「(.+)」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。(后续文件未删除。)?$/u.exec(text)

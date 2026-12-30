@@ -38,6 +38,7 @@
   | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
+  | AI 分析设置、任务进度、清除结果 | `ai-changed`（`appEvents.ts` 的 `subscribeAiEvents`，重连也通知） | AI 分析窗口重读 `/api/ai/status`，同时派发窗口事件 `mpm-ai-changed` 供其他入口刷新 |
   | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、开始 / 暂停 / 重新识别、清除、识别服务设置 | `people-changed`（识别过程中也会发） | 人物窗口、查看器的人物面板、设置里的人物识别 |
   | 后台任务（扫描、查地名、各类补齐、取消） | `task`。扫描清理照片记录或合并同名 JPEG 和 RAW 时，`scan.ts` 用 `removed` 统计撤下的记录，`cleaned` 只统计清理的缩略图。即使合并后清理旧缓存失败，`removed > 0` 时仍发一次带 `invalidated: true` 的 `photos-changed`。扫描和查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处。`SettingsCenter.vue` 收到扫描完成通知时，若 `removed > 0` 就不重复读取照片。足迹按扫描和查地名任务重读位置 |
 
@@ -57,9 +58,14 @@
 
 | 数据 / 判断 | 唯一来源 | 谁在用 | 自动检查 |
 |---|---|---|---|
-| 本机识别任务状态、模型切换、已保存结果 | `server/src/services/ai/index.ts` 的 `aiLibrary`；单次执行设备从 `client.ts` 的 `deviceOf` 读取，缺失返回 null | `/api/ai`、各识别模块；进度与结果变化发 `ai-changed` | 行为：`server/test/ai-library.test.ts` |
+| 本机识别任务状态、模型切换、已保存结果 | `server/src/services/ai/index.ts` 的 `aiLibrary`。向量、文字和人物的单次执行设备由 `client.ts` 的 `deviceOf` 读取，仅信任 v1 本次响应头 `X-PhotoMap-AI-Device`，缺失、无效或兼容连接均返回 null | `/api/ai`、各识别模块，进度与结果变化发 `ai-changed` | 行为：`server/test/ai-library.test.ts`、`server/test/ai-immich.test.ts` |
+| 新分析允许的范围 | `server/src/services/ai/store.ts` 的 `analysisScopes(loadJob(task))`，仅不限范围的非文字按需返回 `undefined`。空数组不允许新分析。单张取字和明确保存该张文字独立于相册搜索范围 | 补齐、单张分析、队列处理和结果提交前复查，另查开关、暂停及模型切换 | 行为：`server/test/ai-library.test.ts` |
+| 识别部分成功时能否激活 | `server/src/services/ai/index.ts` 的 `batch` 和 `store.ts` 的 `blockingFailure`。已无待办且有成功项，仅可跳过没有旧可用记录的单张读取失败，人物还需 `canActivatePartial` 许可 | 换模型、增量发布、失败原因与重试 | 行为：`server/test/ai-library.test.ts` |
+| AI 分析窗口的范围、方式、状态和模型选项 | `web/src/components/ai/analysis.ts` 的 `scopeRows`、`taskText`、`taskActions`、`modelOptions`。`modelSources` 只展示 `/api/ai/models` 的多来源 `sources`，缺失或不支持时沿用 `source`，不影响许可确认。张数取后端预览和进度，不能累加相册。选模型时用 `identity` 当场对照后端 `modelKey`，不按设备分索引。只有服务能力确认可用才允许启动。人物入口由 `peoplePlan` 读取 `/api/people/status` 的 `aiAvailable`、`provider`、`switching` 和 `hasFaces`，已有 MT 结果时只允许预先切换，覆盖范围由后端复核 | 齿轮菜单的 AI 分析窗口，其他入口派发可取消的 `mpm-open-ai-settings`，由 `SettingsCenter.vue` 受理后阻止默认操作 | 行为与前后端对照：`server/test/ai-settings.test.ts` |
 | 识别范围、照片版本与已识别张数 | `server/src/services/ai/store.ts` 的 `scopeSql`、`selection` 和 `count`，相册沿用 `membershipSql`，画面版本见 `schema.ts` 的 `fingerprint` | 队列、预览、进度、向量与文字查询 | 行为：`server/test/ai-library.test.ts` |
-| 本机识别服务的连接来源、地址与认证 | `server/src/services/ai/connection.ts` 的 `connectionStatus` 和 `connection` | 连接、模型管理、推理 | 行为：`server/test/ai-connection.test.ts` |
+| 本机识别服务的连接来源、地址与认证 | `server/src/services/ai/connection.ts` 的 `connectionStatus` 和 `connection`。Windows 自动连接由 `peer.ts` 的 `createAccountAgent` 核对当前连接的对端进程所属账户，无法核对不发请求 | 连接、模型管理、推理 | 行为：`server/test/ai-connection.test.ts` |
+| 原版 Immich ML 兼容协议、可选映射与模型身份 | `server/src/services/ai/immich.ts` 的 `immichConnection`、`immichStatus`、`selectedModels` 和 `immichModel`，由 `client.ts` 的 `capabilities` 用合成样本核验 | `/api/ai/status`、连接检查、搜图与照片文字识别。旧协议无模型管理与人物识别 | 行为：`server/test/ai-immich.test.ts` |
+| 识别模型各组件的下载来源 | `server/src/services/ai/client.ts` 的 `listModels` 和 `displaySources`，角色来自 `contracts.ts` 的 `modelSourceRoles`。多来源仅供展示，缺省沿用 `source` | 模型清单 | 行为：`server/test/ai-connection.test.ts` |
 | 本机识别服务的能力、模型兼容性和推理格式 | `server/src/services/ai/client.ts` 的 `capabilities`、`modelKey`、`predict`，地址和密钥沿用 `faceClient.ts` 的校验 | 搜图、文字和人脸模块 | 行为：`server/test/ai-client.test.ts` |
 | 照片上能复制和搜索的文字 | `server/src/services/ocr/lines.ts` 的 `linesOf`、`readText` 和 `findText`。原文按行保留，订正以画面版本和原文、文字框核对；只用 `searchKey` 转简体、统一大小写和空白。可查相册取当前识别任务范围，单册结果与覆盖率取 `aiLibrary.ocrRows`、`coverage` | `/api/ocr`、画廊按字找图入口、大图文字面板和相册内页。保存、订正或清除后发 `ai-changed`，临时提取不写库 | 行为：`server/test/ocr.test.ts`、`route-notifications.test.ts` |
 | 画廊跨册按字找图的命中行、覆盖数和未搜索原因 | `server/src/services/ocr/gallery.ts` 的 `galleryText`。画廊条件用 `filterToSql`，拍摄顺序用 `orderLimitSql`，按照片与 `scopeSql` 的已选相册并集核对。逐行匹配用 `lines.ts` 的 `matchesLine`，当前页及需核对订正的照片由 `linesOf` 读取框。已识别无字算可查，范围外、不可用、未处理、失败分别计数 | `POST /api/ocr/gallery`，命中照片与未搜索照片分别分页 | 行为：`server/test/ocr.test.ts` |
@@ -124,7 +130,8 @@
 | 某个城市算不算外地 | `server/src/services/residence.ts` 的 `isAwayCity`（没有城市、没有常驻地时无法判断） | 自动建议 | 行为：`filter-single-source.test.ts` |
 | 图库的高像素预览方式、已关闭的项 | `server/src/services/librarySettings.ts` 的 `getPreviewMode`、`getDisabledFeatures` | 补齐、按需生成、图库列表接口 | 行为：`cache-rules.test.ts`、`preview-default.test.ts` |
 | 给界面的高像素预览地址（含「已关闭」的图库怎么给） | `server/src/services/screenPreview.ts` 的 `photoPreviewUrl`（查询结果经 `photoQuery.ts` 的 `briefRows`，整行照片经 `withPreviewUrl`） | 照片、查询、相册、散页接口，放大瓦片；说明扉页的封面（`AlbumReader.vue`，没有或读取失败时退回缩略图，不读原图） | 行为：`live-refresh.test.ts` |
-| 画廊大图的翻看顺序与切回筛选结果的落点 | `web/src/utils/galleryViewer.ts` 的 `galleryViewerOrder`、`resultPhotoId`。两种范围都按 `groupPhotosByDate` 的卡片展开，整个画廊取画廊未筛选时的照片。选择和批量操作始终用原网格。退出定位由 `galleryReturn` 将最后看的照片交给最新查询 | 画廊、查看器及胶片条 | `gallery-viewer.test.ts` |
+| 画廊按画面找图与找相似 | `server/src/services/ai/findPhotos.ts` 的 `scope` 以 `selection` 叠加 `filterToSql` 取得可查照片。未分析与失败分开统计，`coverage`、`missingPage`、补齐和参考图保存都按 `store.ts` 的 `analysisScopes` 判断有效范围，按状态每页取 48 个编号。计划外参考图须确认「仅本次查找」，沿用 `inferPhoto` 的单张临时推理，不保存分析结果或改变范围。`rankPhotos` 按余弦相似度取前 200 张，排除参考照片，同分按编号。`web/src/components/gallery/find/useFindPhotos.ts` 的 `ranked` 决定翻看顺序，`visible` 让相关性结果每次展开 24 张 | 画廊、查看器与补齐确认 | `find-photos.test.ts`、`find-photo-scopes.test.ts` |
+| 画廊大图的翻看顺序与切回筛选结果的落点 | `web/src/utils/galleryViewer.ts` 的 `galleryViewerOrder`、`resultPhotoId`。时间排序的两种范围都按 `groupPhotosByDate` 的卡片展开，整个画廊取画廊未筛选时的照片。选择和批量操作始终用原网格。退出定位由 `galleryReturn` 将最后看的照片交给最新查询 | 画廊、查看器及胶片条 | `gallery-viewer.test.ts` |
 | 整库刷新失败与画廊旧结果的可用范围 | `web/src/stores/photos.ts` 的 `loadFailed` 记录最新一次整库读取是否失败。`web/src/utils/photoSync.ts` 的 `transientReadError` 判断是否为临时故障。`Gallery.vue` 单独核对筛选条件和请求版本。图库失效通知、权限失效或重连后无法确认原图库时撤下旧照片 | 画廊、查看器、建册与批量操作 | `gallery-viewer.test.ts`、`live-refresh.test.ts` |
 | 画廊里的地点组、按组建册与大图地点写入所属的数据库 | `server/src/db.ts` 的 `currentDatabaseId` 取数据库主文件标识。整库照片响应通过 `X-PhotoMap-Database` 交给照片 store。画廊为带地点组的历史记录保留标识，建册和查看器地点写入时由服务端核对原库 | 画廊、建册窗口、查看器 | `gallery-database.test.ts`、`gallery-place-database.test.ts` |
 | 画廊重读时的地点保存、撤销与新建相册后加入照片 | `web/src/stores/photos.ts` 用 `refreshing` 表示正在重读，`writesInvalid` 表示读取失败或需要重新确认图库。`PhotoViewer.vue` 和 `place/placeWrites.ts` 还核对筛选读取状态与当前照片。`PlaceEditDialog.vue` 用 `useNotice` 暂停计时。`albumsApi.ts` 的 `albumPhotoGuard` 在建册后加入照片前检查写入状态与 `libraryRevision` | `PlaceEditDialog.vue`、`AlbumPicker.vue` | `gallery-viewer.test.ts`、`live-refresh.test.ts` |

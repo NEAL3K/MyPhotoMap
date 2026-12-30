@@ -42,7 +42,7 @@
 
     <div class="gf-side">
       <template v-if="hasCondition">
-        <button type="button" class="gf-btn primary" :disabled="saveDisabled" @click="emit('save-album')">{{ ui('存成相册') }}</button>
+        <button v-if="!hideSave" type="button" class="gf-btn primary" :disabled="saveDisabled" @click="emit('save-album')">{{ ui('存成相册') }}</button>
         <button type="button" class="gf-btn ghost" @click="onClear">{{ ui('清空') }}</button>
       </template>
       <button v-else type="button" class="gf-btn ghost" @click="onClose">{{ ui('收起筛选') }}</button>
@@ -108,6 +108,7 @@ import FilterSentence from '../album/filter/FilterSentence.vue'
 
 const props = defineProps<{
   saveDisabled?: boolean
+  hideSave?: boolean
   filter: PhotoFilter
   facets: AlbumFacetsResult | null
   facetsLoading: boolean

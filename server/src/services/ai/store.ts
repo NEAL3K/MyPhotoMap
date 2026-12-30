@@ -7,7 +7,7 @@ import { AiError, isAiTask, modelKey, parseModel, withDevice } from './client'
 import type { AiCoverage, AiFailure, AiModel, AiPlan, AiScope, AiTask, OcrResult } from './contracts'
 import { fingerprint } from './schema'
 
-export type Job = AiPlan & { activeModel: AiModel | null; paused: boolean; error: AiFailure | null }
+export type Job = AiPlan & { activeModel: AiModel | null; paused: boolean; error: AiFailure | null; scopeLimited?: boolean }
 export type Photo = { id: string; fingerprint: string; storageKey: string; previewKey: string | null; mimeType: string | null; fileSize: number; lastModified: string }
 type Clause = { where: string; params: unknown[] }
 type Stored = { photoId: string; payload: Buffer; device: string | null }
@@ -39,16 +39,17 @@ export function scopesOf(task: AiTask, input: unknown, allowEmpty = false): AiSc
 export function loadJob(task: AiTask): Job {
   const db = getDB()
   const r = db.prepare('SELECT * FROM ai_jobs WHERE task=?').get(task) as
-    { mode: AiPlan['mode']; model: string; active: string; paused: number; error: AiFailure | null } | undefined
+    { mode: AiPlan['mode']; model: string; active: string; paused: number; error: AiFailure | null; scopeLimited: number } | undefined
   const scopes = db.prepare('SELECT scope FROM ai_scopes WHERE task=?').pluck().all(task) as string[]
   return { task, scopes: scopes.map(s => JSON.parse(s)), mode: r?.mode ?? 'off',
     model: r?.model ? JSON.parse(r.model) : null, activeModel: r?.active ? JSON.parse(r.active) : null,
-    paused: !!r?.paused, error: r?.error ?? null }
+    paused: !!r?.paused, error: r?.error ?? null, scopeLimited: r ? r.scopeLimited !== 0 : false }
 }
 export function saveJob(j: Job) {
   const db = getDB()
-  db.prepare('INSERT OR REPLACE INTO ai_jobs(task,mode,model,active,paused,error) VALUES (?,?,?,?,?,?)')
-    .run(j.task, j.mode, JSON.stringify(j.model), JSON.stringify(j.activeModel), Number(j.paused), j.error)
+  const limited = j.scopes.length > 0 || j.mode === 'eager' || (j.scopeLimited ?? loadJob(j.task).scopeLimited)
+  db.prepare('INSERT OR REPLACE INTO ai_jobs(task,mode,model,active,paused,error,scopeLimited) VALUES (?,?,?,?,?,?,?)')
+    .run(j.task, j.mode, JSON.stringify(j.model), JSON.stringify(j.activeModel), Number(j.paused), j.error, Number(limited))
   db.prepare('DELETE FROM ai_scopes WHERE task=?').run(j.task)
   const add = db.prepare('INSERT INTO ai_scopes(task,scope) VALUES (?,?)')
   for (const scope of j.scopes) add.run(j.task, JSON.stringify(scope))
@@ -66,7 +67,15 @@ export function planJob(plan: AiPlan): Job {
   if (mode !== 'eager' && modelKey(activeModel) !== modelKey(model)) {
     throw new ApiError(409, '切换模型前，请选择范围并预先建立索引')
   }
-  return { task, mode, scopes, model, activeModel, paused: false, error: null }
+  const scopeLimited = scopes.length > 0 || (current.scopeLimited && plan.unrestricted !== true)
+  return { task, mode, scopes, model, activeModel, paused: false, error: null, scopeLimited }
+}
+
+/** 新分析的范围。只有明确不限范围的按需返回 undefined，授权对象全部移除后返回 []。
+ * 暂停、关闭和模型切换另行检查。已保存结果的读取不受新分析权限影响。 */
+export function analysisScopes(job: Job): AiScope[] | undefined {
+  if (job.task !== 'ocr' && job.mode === 'on-demand' && job.scopeLimited === false && !job.scopes.length) return undefined
+  return job.scopes
 }
 
 export function scopeSql(scopes?: AiScope[]): Clause {
@@ -101,6 +110,15 @@ export function count(task: AiTask, model: AiModel | null, scopes: AiScope[]): A
   const c = getDB().prepare(`SELECT count(*) total, count(r.photoId)-count(r.error) analysed, count(r.error) failed ${q.sql}`)
     .get(...q.params) as AiCoverage
   return { ...c, pending: c.total - c.analysed - c.failed }
+}
+/** 先报告任务级错误，再查不可读照片中是否有仍能使用的旧结果。只看本次授权的照片。 */
+export function blockingFailure(j: Job) {
+  const q = selection(j.task, j.model, j.scopes)
+  return getDB().prepare(`SELECT r.error, EXISTS (
+    SELECT 1 FROM ai_results old WHERE old.task=r.task AND old.photoId=p.id AND old.model=? AND old.payload IS NOT NULL
+  ) AS hasPrevious ${q.sql} AND r.error IS NOT NULL
+    ORDER BY r.error <> 'image' DESC, hasPrevious DESC LIMIT 1`)
+    .get(j.activeModel && modelKey(j.activeModel), ...q.params) as { error: AiFailure; hasPrevious: number } | undefined
 }
 export function readableScopes(job: Job, scopes: AiScope[]) {
   if (job.task !== 'ocr') return scopes
@@ -140,8 +158,8 @@ export function* vectors(scopes?: AiScope[], id?: string) {
 export function* ocrRows(albumIds?: number[], id?: string) {
   const job = loadJob('ocr')
   const scopes = albumIds ? scopesOf('ocr', albumIds.map(albumId => ({ kind: 'album', albumId })), true) : job.scopes
-  for (const { photoId, payload } of rows(job, id === undefined ? readableScopes(job, scopes) : undefined, id)) {
-    yield { photoId, result: JSON.parse(payload.toString()) as OcrResult }
+  for (const { photoId, payload, device } of rows(job, id === undefined ? readableScopes(job, scopes) : undefined, id)) {
+    yield { photoId, result: withDevice(JSON.parse(payload.toString()) as OcrResult, device) }
   }
 }
 
