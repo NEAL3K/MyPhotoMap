@@ -213,7 +213,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 
 | 数据 | 存在哪 | 由什么算出 | 重算入口 |
 |---|---|---|---|
-| 本机识别结果 | `ai_results` | 按照片 id、用途、模型身份与画面版本。大小、修改时间、类型、尺寸、方向或缩略图版本变化时由 `ai_version` 失效。向量的 `device` 记录该次推理的设备，缺失为 NULL，不参与模型身份 | `services/ai` 的预先建立与单张按需识别 |
+| 本机识别结果 | `ai_results` | 按照片 id、用途、模型身份与画面版本。大小、修改时间、类型、尺寸、方向或缩略图版本变化时由 `ai_version` 失效。向量、文字和人物的 `device` 记录该次推理的设备，缺失为 NULL，不参与模型身份 | `services/ai` 的预先建立与单张按需识别 |
 | 拍摄时间：`dateTaken`（照片里记录的钟点，不带时区）、`tzOffset`、`tzInferred` | `photos` | 原图的日期标签 → 文件名 → 文件修改时间；时区只有来自日期标签的才有：取照片里的记录，没有则按 GPS 等推断（`tzInferred = 1`） | 扫描；`services/captureTime.ts`。比较先后用 `days.ts` 的 `takenMs`（SQL 里 `taken_ms`），不直接排钟点。`timePending = 1` 表示升级时还没从原图补读，启动和扫描时接着补（`services/captureTimeUpgrade.ts`） |
 | 成片判定：`isEdited`、`editReasons`、`originalPhotoId` | `photos` | 照片行里的线索列、路径（`storageKey`、`scanRoot`、`title`）、设置 `editedFolders`；**不读文件** | `editDetection.ts` 的 `recomputeEditDetection()`；`pnpm recompute-edit-detection`。自动触发：扫描结束、`removeLibrary`、`applyRelocate`、改成片文件夹。线索列本身要读文件重取：`pnpm backfill-edit-signals` |
 | 最终成片结果：`isFinal` | `photos` 的虚拟计算列（不占存储） | `portfolioPick`，为 NULL 时取 `isEdited`；定义只在 `db.ts` 的 `FINAL_EXPR` | 不用重算，读取时现算。改表达式要在迁移里删列重建 |
