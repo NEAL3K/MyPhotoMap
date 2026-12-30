@@ -5,6 +5,7 @@ import { PATHS } from '../config'
 import { invalidateLibraryStorage, pauseLibraryStorage } from './libraryStorage'
 import { forgetVectors } from './people'
 import { cancelTask, findActiveTask } from './tasks'
+import { suspendAi } from './ai'
 
 export interface ResetResult {
   success: boolean
@@ -24,8 +25,10 @@ export function isResettingDatabase() {
 export async function resetDatabase(): Promise<ResetResult> {
   pendingResets++
   let resumeStorage: (() => void) | undefined
+  let releaseAi: (() => void) | undefined
   try {
     resumeStorage = await pauseLibraryStorage()
+    releaseAi = suspendAi()
     const result: ResetResult = {
       success: true,
       dbFilesDeleted: 0,
@@ -179,7 +182,8 @@ export async function resetDatabase(): Promise<ResetResult> {
       error: error instanceof Error ? error.message : String(error)
     }
   } finally {
-    pendingResets--
+    releaseAi?.()
     resumeStorage?.()
+    pendingResets--
   }
 }

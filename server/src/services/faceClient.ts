@@ -185,9 +185,13 @@ function parseFace(v: unknown): DetectedFace {
     throw new FaceServiceError('protocol', '识别服务返回的内容不对')
   }
   const embedding = Float32Array.from(raw as number[])
-  // 归一化后点积就是余弦相似度
+  normalizeEmbedding(embedding)
+  return { x, y, w, h, score, embedding }
+}
+
+/** MT 和本机服务的原始向量都先转成单位向量，分组时点积就是余弦相似度。 */
+export function normalizeEmbedding(embedding: Float32Array): void {
   const norm = Math.sqrt(embedding.reduce((s, n) => s + n * n, 0))
   if (!Number.isFinite(norm) || norm === 0) throw new FaceServiceError('protocol', '识别服务返回的内容不对')
   for (let i = 0; i < embedding.length; i++) embedding[i] /= norm
-  return { x, y, w, h, score, embedding }
 }

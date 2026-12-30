@@ -1,11 +1,14 @@
 import { Router } from 'express'
 import { requireToken } from '../middleware/auth'
 import { checkFaceService, cleanFaceKey, FaceServiceError, getFaceAddress, getFaceService, normalizeFaceAddress, saveFaceService, type FaceService } from '../services/faceClient'
-import { analyseAgain, clearFaces, pausePeople, peopleStatus, resumeFaceTask, startPeople } from '../services/faceTask'
+import { analyseAgain, clearFaces, pausePeople, resumeFaceTask, startPeople } from '../services/faceTask'
 import {
   addPhotoPerson, allowPerson, assignFaces, clearPeople, cropOf, hidePeople, historyFaces, historyHead, listCandidates, listHistory, listLoose, listPeople, mergePeople, personDetail,
-  photoFaces, previewReturn, redoOp, rejectFaces, renamePerson, returnTo, settleMark, sharedPhotos, similarPeople, undoOp, unmergePerson, type Destination,
+  previewReturn, redoOp, rejectFaces, renamePerson, returnTo, settleMark, sharedPhotos, similarPeople, undoOp, unmergePerson, type Destination,
 } from '../services/people'
+import { aiLibrary } from '../services/ai'
+import { AiError } from '../services/ai/client'
+import { faceTask, managingAi, photoRecognition, recognitionStatus, recognizePhoto, useMtFaces } from '../services/peopleAi'
 import { broadcastEvent } from '../services/websocket'
 import { ApiError, route } from '../utils/apiError'
 
@@ -17,6 +20,7 @@ const guard = (fn: Parameters<typeof route>[0]) =>
     try {
       await fn(req, res)
     } catch (e) {
+      if (e instanceof AiError) throw new ApiError(e.code === 'cancelled' ? 409 : 503, e.message)
       throw e instanceof FaceServiceError ? new ApiError(502, e.message) : e
     }
   })
@@ -30,6 +34,7 @@ function serviceFrom(body: { address?: unknown; key?: unknown } | undefined): Fa
   const address = normalizeFaceAddress(body?.address)
   const saved = getFaceService()
   if (body?.key || !saved) return { address, key: cleanFaceKey(body?.key) }
+  if (address !== saved.address) throw new ApiError(400, '更改地址后请重新输入密钥')
   return { address, key: saved.key }
 }
 
@@ -46,27 +51,42 @@ peopleRouter.put('/service', requireToken, guard(async (req, res) => {
   void resumeFaceTask().catch(() => {})
 }))
 
+// 仅确认人物计划才能启用 MyPhotoMap AI。保存任一服务的连接都不切换。
+peopleRouter.post('/provider', requireToken, guard(async (req, res) => {
+  if (req.body?.provider !== 'mt' || req.body?.confirm !== true) throw new ApiError(400, '请求格式不正确')
+  await useMtFaces()
+  res.json(recognitionStatus())
+}))
+peopleRouter.post('/photos/:id/recognize', requireToken, guard(async (req, res) => {
+  res.json(await recognizePhoto(String(req.params.id)))
+}))
+
 // ---- 开始、暂停、重新分析、清理 ----
 
-peopleRouter.get('/status', route((_req, res) => res.json({ ...peopleStatus(), head: historyHead() })))
+peopleRouter.get('/status', route((_req, res) => res.json({ ...recognitionStatus(), head: historyHead() })))
 peopleRouter.post('/start', requireToken, guard(async (req, res) => {
-  await startPeople(req.body?.folders)
-  res.json(peopleStatus())
+  if (managingAi()) {
+    if (req.body?.folders !== undefined) throw new ApiError(409, '请在 MyPhotoMap AI 中选择识别范围')
+    aiLibrary.action(faceTask, recognitionStatus().ai?.status === 'failed' ? 'retry' : 'resume')
+  } else await startPeople(req.body?.folders)
+  res.json(recognitionStatus())
 }))
-peopleRouter.post('/pause', requireToken, route((_req, res) => {
-  pausePeople()
-  res.json(peopleStatus())
+peopleRouter.post('/pause', requireToken, guard((_req, res) => {
+  if (managingAi()) aiLibrary.action(faceTask, 'pause')
+  else pausePeople()
+  res.json(recognitionStatus())
 }))
 peopleRouter.post('/again', requireToken, guard(async (_req, res) => {
-  await analyseAgain()
-  res.json(peopleStatus())
+  if (managingAi()) aiLibrary.rebuildFaces()
+  else await analyseAgain()
+  res.json(recognitionStatus())
 }))
 // faces：自动分析和分组的结果；names：主人起的名字和所有整理
 peopleRouter.post('/clear', requireToken, route(async (req, res) => {
   if (req.body?.what === 'faces') clearFaces()
   else if (req.body?.what === 'names') await clearPeople()
   else throw new ApiError(400, '请求格式不正确')
-  res.json(peopleStatus())
+  res.json(recognitionStatus())
 }))
 
 // ---- 清单 ----
@@ -80,7 +100,7 @@ peopleRouter.get('/history/:id/faces', route((req, res) => res.json(historyFaces
 // 只查不改；脸的编号可能很多，放在请求体里
 peopleRouter.post('/similar', requireToken, route((req, res) => res.json(similarPeople(req.body ?? {}))))
 peopleRouter.post('/shared', requireToken, route((req, res) => res.json(sharedPhotos(req.body?.ids))))
-peopleRouter.get('/photos/:id', route((req, res) => res.json(photoFaces(req.params.id))))
+peopleRouter.get('/photos/:id', route((req, res) => res.json(photoRecognition(req.params.id))))
 peopleRouter.get('/crop/:ref', route((req, res) => {
   // 编号在重置数据库后会重新从头用，每次都核对一下内容有没有变
   res.set('Cache-Control', 'private, no-cache').type('image/webp').send(cropOf(req.params.ref))

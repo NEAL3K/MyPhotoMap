@@ -203,29 +203,36 @@ export function overlap(a: Box, b: Box): number {
 type MarkLike = { id: number; box: Box; fingerprint: string | null; model: string | null; vec: Float32Array | null }
 type FaceLike = { box: Box; vec: Float32Array }
 
+// 旧 MT 记录只有文件大小和修改时间。只用于同一照片内的对位，绝不证明模型相同。
+function samePicture(old: string | null, current: string) {
+  if (old === current) return true
+  if (!old || old.startsWith('[') === current.startsWith('[')) return false
+  const [full, legacy] = old.startsWith('[') ? [old, current] : [current, old]
+  const [size, time] = JSON.parse(full)
+  return size != null && !!time && legacy === `${size}:${time}`
+}
+
 /**
  * 返回 mark id → 新脸的下标；对不上的不在里面。
  * 原图没变：按位置对。原图变过（裁剪、旋转、换了内容）：位置不可信，只按同一模型的特征对，换了模型就对不上
  */
 export function matchMarks(marks: MarkLike[], faces: FaceLike[], fingerprint: string, model: string): Map<number, number> {
-  const pairs: { mark: number; face: number; score: number }[] = []
+  const candidates = new Map<number, number>()
+  const uses = new Uint32Array(faces.length)
   for (const m of marks) {
+    const moved = !samePicture(m.fingerprint, fingerprint)
     faces.forEach((f, i) => {
-      const moved = m.fingerprint !== fingerprint
       if (moved && (m.model !== model || !m.vec)) return
       const score = moved ? similarity(m.vec!, f.vec) : overlap(m.box, f.box)
-      if (score >= (moved ? SAME_FACE_SIMILARITY : SAME_FACE_OVERLAP)) pairs.push({ mark: m.id, face: i, score })
+      if (score >= (moved ? SAME_FACE_SIMILARITY : SAME_FACE_OVERLAP)) {
+        candidates.set(m.id, candidates.has(m.id) ? -1 : i)
+        uses[i]++
+      }
     })
   }
-  pairs.sort((a, b) => b.score - a.score)
-  const out = new Map<number, number>()
-  const used = new Set<number>()
-  for (const p of pairs) {
-    if (out.has(p.mark) || used.has(p.face)) continue
-    out.set(p.mark, p.face)
-    used.add(p.face)
-  }
-  return out
+  // 一个旧框能对上多张新脸，或几条旧记录争同一张脸，都不能凭返回顺序决定。
+  for (const [mark, face] of candidates) if (face < 0 || uses[face] !== 1) candidates.delete(mark)
+  return candidates
 }
 
 /**
