@@ -157,6 +157,7 @@ function create(tok: string) {
     if (!panned) aim(false)
   })
   ro.observe(mapEl.value)
+  v.onMap?.(m)
   aim(false)
   draw()
 }
@@ -199,6 +200,7 @@ function drawLights(m: mapboxgl.Map, v: PlaceMapView) {
 }
 
 function destroy() {
+  props.view?.onMap?.(null)
   clearLights()
   ro?.disconnect()
   ro = null
@@ -217,7 +219,7 @@ useMapWithToken(source, create, destroy)
 /** 视野对准：有范围圆时让圆占满大部分画面 */
 function aim(animate: boolean) {
   const v = props.view
-  if (!map || !v) return
+  if (!map || !v || v.onMap) return
   panned = false
   const duration = animate && document.documentElement.dataset.motion !== 'low' ? 600 : 0
   if (v.radius == null) {
@@ -265,10 +267,15 @@ function draw() {
 
 watch(isEnglish, () => draw())
 watch(() => props.view, (v, old) => {
+  if (old?.onMap !== v?.onMap) old?.onMap?.(null)
   if (!v) return
   // 读到密钥时还没有要显示的地点：等有了再创建
   if (!map && token.value) return create(token.value)
   draw()
+  if (v.onMap) {
+    if (v.onMap !== old?.onMap) v.onMap(map)
+    return
+  }
   if (v.key !== old?.key) return aim(!!old)
   const target = v.markers?.find(s => s.active)
   if (!map || !target) return
