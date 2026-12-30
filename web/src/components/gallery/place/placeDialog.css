@@ -1,4 +1,4 @@
-/* 三个标签共用同一个窗口，尺寸只随视口改变。 */
+/* 各页签共用同一个窗口，尺寸只随视口改变。 */
 .pe-backdrop {
   position: fixed;
   inset: 0;
@@ -72,7 +72,7 @@ html.dark .pe-root {
 .pe-main {
   display: grid;
   flex: 1 1 auto;
-  /* 三个标签页的左栏同宽 */
+  /* 各页签的左栏同宽 */
   grid-template-columns: clamp(224px, 20%, 310px) minmax(0, 1fr) clamp(272px, 22%, 348px);
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
@@ -1093,6 +1093,17 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
 
   .pe-top .seg-btn {
     min-width: 0;
+    padding-inline: clamp(4px, 6vw - 15px, 12px);
+    font-size: var(--sd-fs-body);
+    min-height: 32px;
+  }
+
+  .pe-top .seg {
+    height: 36px;
+  }
+
+  .pe-close {
+    right: 4px;
   }
 
   .pe-main {

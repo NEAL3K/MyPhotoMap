@@ -1,6 +1,7 @@
 <template>
   <button ref="btnRef" type="button" class="help-tip-btn" :class="{ rich: $slots.default }" :aria-label="label ?? ui('说明')" :aria-describedby="visible ? id : undefined"
-    @mouseenter="onEnter" @mouseleave="hide" @focus="show" @blur="hide"
+    :aria-expanded="clickOnly ? visible : undefined"
+    @mouseenter="!clickOnly && onEnter()" @mouseleave="!clickOnly && hide()" @focus="!clickOnly && show()" @blur="hide"
     @pointerdown="shownBefore = visible" @click.prevent="toggle">?</button>
   <Teleport to="body" :disabled="inline">
     <div v-if="visible" :id="id" ref="tipRef" class="help-tip-bubble app-tooltip is-on" :class="{ rich: $slots.default }" role="tooltip" :style="styles">
@@ -15,10 +16,10 @@ import { computed, nextTick, onBeforeUnmount, ref, useSlots, watch } from 'vue'
 import { computePosition, flip, shift, offset, autoUpdate } from '@floating-ui/dom'
 
 /**
- * 小问号，停上去或键盘选中时显示说明。说明是文字用 text，要放别的内容写在默认插槽里。
+ * 小问号，停上去或键盘选中时显示说明，clickOnly 时只有点按才显示。说明是文字用 text，要放别的内容写在默认插槽里。
  * 气泡默认挂在 body 上，插槽里的内容用不到页面或面板自己定义的颜色变量
  */
-const props = defineProps<{ text?: string | string[]; label?: string; inline?: boolean }>()
+const props = defineProps<{ text?: string | string[]; label?: string; inline?: boolean; clickOnly?: boolean }>()
 const slots = useSlots()
 const lines = computed(() => [props.text ?? []].flat())
 

@@ -62,6 +62,13 @@ export function parseDateFromFileName(fileName: string): string | undefined {
 }
 
 /**
+ * 没有时区，拍摄时间又和文件名里的时间完全相同：可能只是从文件名推出来的（也可能是相机按时间命名），
+ * 库里分不出来。要拿时间去定位置时按不可靠处理
+ */
+export const timeMayBeFromName = (r: { dateTaken?: string | null; tzOffset?: string | null; storageKey?: string | null }) =>
+  !r.tzOffset && !!r.dateTaken && parseDateFromFileName(r.storageKey ?? '') === r.dateTaken
+
+/**
  * tags 是 readExifTags 的结果（读不到传 null）。只有照片里没记时区时才另读一次做推断：
  * 按组读标签（-G1）时 ExifTool 不做时区推断，要不带 -G1 读
  */

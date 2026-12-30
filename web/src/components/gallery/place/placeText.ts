@@ -98,6 +98,7 @@ const errors = new Map([
   ['照片已不在原地点组', 'The photo is no longer in this place group'],
   ['照片的地点已修改，无法撤销', 'The photo’s location changed and this edit can no longer be undone.'],
   ['照片不存在', 'Photo not found'],
+  ['照片的地点或拍摄时间已改变', 'The location or capture time of a photo changed'],
   ['地理编码失败', 'Could not look up the location'],
   ['获取失败', 'Could not load places'],
 ])
