@@ -110,6 +110,7 @@ export const peopleText = {
   '回到此操作之后': 'Return to just after this',
   '回到此操作之后？': 'Return to just after this action?',
   '保留': 'Keep',
+  '{0} 人': '{0} {0:person|people}',
   '{0} 位人物': '{0} {0:person|people}',
   '{0} 张人脸': '{0} {0:face|faces}',
   '{0} 张人脸已不在图库中': '{0} {0:face is|faces are} no longer in the library',

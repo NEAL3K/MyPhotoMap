@@ -229,7 +229,7 @@ async function runReturn() {
 
 .undo-bar .n {
   margin-right: auto;
-  font-size: 15px;
+  font-size: var(--pf-sub, 15px);
 }
 
 .list {
@@ -253,7 +253,7 @@ async function runReturn() {
   gap: 6px;
   padding: 9px 14px;
   border-radius: 12px;
-  font-size: 16px;
+  font-size: var(--pf-main, 16px);
   transition: box-shadow 0.3s ease;
 }
 
@@ -295,7 +295,7 @@ async function runReturn() {
   border: 0;
   background: none;
   color: var(--p-text);
-  font-size: 17px;
+  font-size: var(--pf-main, 17px);
   text-align: left;
   cursor: inherit;
 }
@@ -304,7 +304,7 @@ async function runReturn() {
 .n,
 .link {
   color: var(--p-muted);
-  font-size: 14px;
+  font-size: var(--pf-sub, 14px);
   font-variant-numeric: tabular-nums;
 }
 
@@ -323,7 +323,7 @@ async function runReturn() {
   border-radius: 8px;
   background: none;
   color: var(--p-text);
-  font-size: 15px;
+  font-size: var(--pf-sub, 15px);
   cursor: pointer;
 }
 
@@ -385,7 +385,7 @@ html.dark .act.primary {
   align-items: center;
   gap: 4px 12px;
   padding: 4px 8px;
-  font-size: 15px;
+  font-size: var(--pf-sub, 15px);
   text-align: left;
 }
 
@@ -468,14 +468,14 @@ html.dark .act.primary {
   margin: 0;
   padding: 120px 0;
   color: var(--p-muted);
-  font-size: 16px;
+  font-size: var(--pf-main, 16px);
   text-align: center;
 }
 
 .error {
   margin: 0 0 12px;
   color: #b4472c;
-  font-size: 15px;
+  font-size: var(--pf-sub, 15px);
 }
 
 html.dark .error {

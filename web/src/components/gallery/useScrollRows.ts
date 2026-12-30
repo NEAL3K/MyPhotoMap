@@ -61,5 +61,16 @@ export function useScrollRows(source: {
     function toTop() {
         source.scroller.value?.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
     }
-    return { host, layout, range, toTop }
+    /** 滚到能看见这张照片为止，返回它在不在；照片放好以后才返回 */
+    async function reveal(id: string) {
+        const box = source.scroller.value
+        const cell = layout.value.rows.flatMap((row) => row.cells).find((c) => c.card.photo.id === id)
+        if (!box || !cell) return false
+        if (cell.top < box.scrollTop) box.scrollTop = cell.top
+        else if (cell.top + cell.height > box.scrollTop + box.clientHeight) box.scrollTop = cell.top + cell.height - box.clientHeight
+        updateRange()
+        await nextTick()
+        return true
+    }
+    return { host, layout, range, toTop, reveal }
 }

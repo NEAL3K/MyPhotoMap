@@ -24,11 +24,6 @@
       <div class="ts-tools">
         <button type="button" class="pe-icon" :aria-label="ui('放大')" @click="map.zoomIn()"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
         <button type="button" class="pe-icon" :aria-label="ui('缩小')" @click="map.zoomOut()"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M5 12h14" /></svg></button>
-        <button type="button" class="pe-icon" :aria-expanded="expanded" :aria-label="expandLabel" v-tooltip="expandLabel" @click="emit('toggleExpand')">
-          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
-            <path :d="expanded ? 'M4 9h5V4M15 4v5h5M20 15h-5v5M9 20v-5H4' : 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'" />
-          </svg>
-        </button>
         <button type="button" class="pe-icon ts-fit" :aria-label="ui('适应')" v-tooltip="ui('显示全部轨迹')" @click="fit()">{{ ui('适应') }}</button>
       </div>
     </template>
@@ -40,7 +35,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ui } from '../../../composables/uiText'
 import { useColorMode } from '../../../composables/colorMode'
 import type { Map as MapboxMap, MapMouseEvent } from 'mapbox-gl'
-import { usePlaceMap } from '../place/placeMap'
+import { fitVisible, usePlaceMap } from '../place/placeMap'
 import { trackGeometry, showTrack, hideTrack } from './trackLayers'
 import type { GpxTrack } from '../../../utils/gpx'
 
@@ -49,14 +44,12 @@ const props = defineProps<{
   track: GpxTrack
   spots: Spot[]
   picked: Set<string>
-  expanded: boolean
-  expandLabel: string
   currentId?: string
   limitMs: number
   record: number | null
   estimate: [number, number] | null
 }>()
-const emit = defineEmits<{ (e: 'locate', id: string): void; (e: 'toggleExpand'): void }>()
+const emit = defineEmits<{ (e: 'locate', id: string): void }>()
 type Hit = { id: string; x: number; y: number; radius: number }
 let hits: Hit[] = []
 const pin = shallowRef<{ left: string; top: string; '--tip-offset': string } | null>(null)
@@ -106,15 +99,18 @@ function fit() {
     south = Math.min(south, lat[i]); north = Math.max(north, lat[i])
   }
   m.stop()
+  // 地图还没放进这一页：有了大小再对准
+  if (!m.getContainer().clientHeight) return void m.once('resize', fit)
   m.resize()
-  m.fitBounds([[west, south], [east, north]], { duration: 0, retainPadding: false, maxZoom: 17, padding: Math.min(64, m.getContainer().clientHeight / 4) })
+  fitVisible(m, [{ lng: west, lat: south }, { lng: east, lat: north }], { margin: 64, maxZoom: 17, duration: 0 })
 }
 
 function locate(id: string) {
   // 放大后原来重叠的点可能已经分开。只有主动翻到画面外的照片才把它移回来。
   const s = props.spots.find(s => s.id === id)
   const m = map.value
-  if (m && s && !hits.some(h => h.id === id)) {
+  const low = m ? m.getContainer().clientHeight - (m.getPadding().bottom ?? 0) : 0
+  if (m && s && !hits.some(h => h.id === id && h.y < low)) {
     m.panTo([s.lng, s.lat], { duration: document.documentElement.dataset.motion === 'low' ? 0 : 350 })
   }
   emit('locate', id)
@@ -137,10 +133,7 @@ function inspect() {
   const pair = estimate.map(point)
   const dx = Math.max(...pair.map(p => Math.abs(p.lng - target.lng)))
   const dy = Math.max(...pair.map(p => Math.abs(p.lat - target.lat)))
-  const bounds = m.getContainer()
-  const padding = Math.min(72, bounds.clientWidth / 4, bounds.clientHeight / 4)
-  m.fitBounds([[target.lng - dx, target.lat - dy], [target.lng + dx, target.lat + dy]],
-    { padding, retainPadding: false, maxZoom: 19, duration })
+  fitVisible(m, [{ lng: target.lng - dx, lat: target.lat - dy }, { lng: target.lng + dx, lat: target.lat + dy }], { margin: 72, maxZoom: 19, duration })
 }
 defineExpose({ inspect })
 
@@ -278,7 +271,7 @@ onBeforeUnmount(() => bind(null))
 .ts-preview.below { transform: translate(-50%, 18px); }
 .ts-preview::after { content: ''; position: absolute; left: calc(50% + var(--tip-offset)); top: 100%; transform: translateX(-50%); border: 6px solid transparent; border-top-color: var(--pe-panel); pointer-events: none; }
 .ts-preview.below::after { top: auto; bottom: 100%; border-color: transparent transparent var(--pe-panel); }
-.ts-index { position: absolute; inset: auto 0 0; background: #000a; color: white; font-size: 11px; border-radius: 0 0 6px 6px; }
+.ts-index { position: absolute; inset: auto 0 0; background: #000a; color: white; font-size: var(--pf-badge, 11px); border-radius: 0 0 6px 6px; }
 .ts-pin { position: relative; width: 56px; height: 56px; border: 2px solid var(--ts-match); padding: 0; overflow: hidden; border-radius: 8px; box-shadow: 0 2px 6px #0004; cursor: pointer; }
 .ts-pin.is-saved { border-color: var(--ts-saved); }
 .ts-pin.is-placed { border-color: var(--ts-placed); }
@@ -287,7 +280,7 @@ onBeforeUnmount(() => bind(null))
 .ts-check, .ts-legend .is-picked { display: grid; place-items: center; background: var(--ts-picked); color: white; border-radius: 50%; font: bold 12px/1 sans-serif; }
 .ts-check { position: absolute; right: -5px; top: -5px; width: 17px; height: 17px; border: 1px solid white; }
 .ts-pin img { width: 100%; height: 100%; object-fit: cover; }
-.ts-legend { position: absolute; left: 10px; bottom: 32px; padding: 4px 8px; background: var(--pe-panel); border-radius: 7px; display: flex; flex-wrap: wrap; gap: 2px 12px; max-width: 65%; font-size: var(--sd-fs-cap); color: var(--ui-text); pointer-events: none; }
+.ts-legend { position: absolute; left: 10px; top: var(--y, 100%); transform: translateY(calc(-100% - 32px)); padding: 4px 8px; background: var(--pe-panel); border-radius: 7px; display: flex; flex-wrap: wrap; gap: 2px 12px; max-width: 65%; font-size: var(--sd-fs-cap); color: var(--ui-text); pointer-events: none; }
 .ts-legend span { display: flex; align-items: center; gap: 5px; }
 .ts-legend i { width: 9px; height: 9px; border-radius: 50%; }
 .ts-legend .is-match { background: var(--ts-match); }
@@ -295,7 +288,8 @@ onBeforeUnmount(() => bind(null))
 .ts-legend .is-picked::before { content: '✓'; }
 .ts-legend .is-saved { background: var(--ts-saved); }
 .ts-legend .is-placed { background: var(--ts-placed); }
-.ts-tools { position: absolute; left: 8px; top: 8px; display: flex; gap: 2px; border-radius: 9px; background: var(--pe-panel); box-shadow: 0 1px 6px #0003; }
-.ts-tools .ts-fit { width: auto; padding-inline: 9px; font-size: var(--sd-fs-body); }
+/* 左边让给「地图占满中间」 */
+.ts-tools { position: absolute; left: 66px; top: 14px; align-items: center; height: 42px; padding-inline: 4px; display: flex; gap: 2px; border-radius: 9px; background: var(--pe-panel); box-shadow: 0 1px 6px #0003; }
+.ts-tools .ts-fit { width: auto; padding-inline: 9px; font-size: var(--pf-btn, var(--sd-fs-body)); }
 .ts-preview svg, .ts-tools svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 </style>

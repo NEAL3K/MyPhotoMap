@@ -113,7 +113,7 @@ function submit() {
   border-radius: 8px;
   background: transparent;
   color: var(--p-text);
-  font-size: 16px;
+  font-size: var(--pf-main, 16px);
 }
 
 .name:focus {
@@ -174,7 +174,7 @@ function submit() {
   max-width: 100%;
   margin-top: 6px;
   overflow: hidden;
-  font-size: 16px;
+  font-size: var(--pf-main, 16px);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -182,7 +182,7 @@ function submit() {
 .person-n {
   margin-top: 3px;
   color: var(--p-muted);
-  font-size: 14px;
+  font-size: var(--pf-sub, 14px);
   font-variant-numeric: tabular-nums;
 }
 
@@ -194,7 +194,7 @@ function submit() {
 .error {
   margin: 10px 0 0;
   color: #b4472c;
-  font-size: 14px;
+  font-size: var(--pf-sub, 14px);
 }
 
 html.dark .error {

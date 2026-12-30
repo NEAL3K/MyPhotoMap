@@ -16,12 +16,9 @@
       <PhotoRows :rows="rows">
         <template #part="{ row }"><h3>{{ monthText(row.part.key) }}</h3></template>
         <template #cell="{ cell }">
-          <button type="button" class="photo" :class="{ used: used.has(cell.card.photo.id), here: here === cell.card.photo.id }"
-            :style="{ left: `${cell.left}px`, top: `${cell.top}px`, width: `${cell.width}px`, height: `${cell.height}px`, ...placeholderStyle(cell.card.photo) }"
+          <RowPhoto class="photo" :class="{ used: used.has(cell.card.photo.id), here: here === cell.card.photo.id }" :cell="cell"
             :aria-label="ui('用「{0}」做封面', cell.card.photo.title ?? '')" :aria-pressed="here === cell.card.photo.id"
-            @click="emit('pick', cell.card.photo.id)">
-            <img :src="cell.card.photo.thumbnailUrl" alt="" decoding="async" draggable="false" />
-          </button>
+            @click="emit('pick', cell.card.photo.id)" />
         </template>
       </PhotoRows>
     </div>
@@ -35,8 +32,8 @@ import { ui } from '../../composables/uiText'
 import { usePhotosStore, type Photo } from '../../stores/photos'
 import { useTrashStore } from '../../stores/trash'
 import { localWallTime } from '../../utils/localDay'
-import { placeholderStyle } from '../../utils/thumbhash'
 import PhotoRows from '../gallery/PhotoRows.vue'
+import RowPhoto from '../gallery/RowPhoto.vue'
 import type { Part } from '../gallery/galleryRows'
 import { useScrollRows } from '../gallery/useScrollRows'
 import SegmentedControl from '../settings/SegmentedControl.vue'
@@ -199,27 +196,6 @@ h3 {
   color: var(--ui-text-muted);
 }
 
-.photo {
-  position: absolute;
-  padding: 0;
-  overflow: hidden;
-  border: 0;
-  border-radius: 3px;
-  background-color: var(--ui-bg-accented);
-  cursor: pointer;
-}
-
-.photo img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.photo:hover img {
-  filter: brightness(1.1);
-}
-
 .photo:is(.used, .here)::after {
   content: '';
   position: absolute;
@@ -233,8 +209,7 @@ h3 {
 }
 
 .photo:focus-visible {
-  outline: 2px solid var(--ui-text-highlighted);
-  outline-offset: -2px;
+  outline-color: var(--ui-text-highlighted);
 }
 
 .none {

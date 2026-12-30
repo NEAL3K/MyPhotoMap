@@ -253,6 +253,7 @@ import TopBar from '../components/nav/TopBar.vue'
 import SearchBox from '../components/nav/SearchBox.vue'
 import { searchKind, type SearchKind } from '../components/nav/searchBox'
 import { blockedReason } from '../components/nav/searchBlocked'
+import { remember } from '../components/nav/searchHistory'
 // 全局样式。两个页面都用 <style src> 引它时，插件会误给其中一份加上组件作用域，压过画廊的灰底
 import '../components/gallery/galleryTheme.css'
 import GalleryConditions, { CONDITIONS_HEIGHT } from '../components/gallery/GalleryConditions.vue'
@@ -1381,6 +1382,7 @@ function changeKind(kind: SearchKind) {
 function searchPictures(word: string) {
   if (blockedReason('clip')) return openRecognition('clip')
   searchKind.value = 'clip'
+  remember('clip', word)
   void submitSearch(word)
 }
 

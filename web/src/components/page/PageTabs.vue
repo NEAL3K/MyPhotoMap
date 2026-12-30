@@ -21,7 +21,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 }
 
 .page-tabs :deep(.seg-btn) {
-  min-width: 96px;
+  min-width: var(--tab-w, 96px);
   height: 100%;
   padding: 0 14px;
   border-radius: 8px;
@@ -40,7 +40,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
   }
 
   .page-tabs :deep(.seg-btn) {
-    min-width: 113px;
+    min-width: var(--tab-w, 113px);
   }
 }
 

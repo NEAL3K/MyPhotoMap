@@ -1,108 +1,102 @@
 <template>
+  <component :is="paged ? ToolPage : PlaceWindow" class="pe-root" :label="ui('地点')" tabindex="-1" @focusin="keys.remember"
+    v-bind="paged ? {} : { show, frozen, onClose: tryClose, onClosed: releaseScrollLock }">
+    <template #center>
+      <component :is="paged ? PageTabs : SegmentedControl" :inert="writesBlocked || (paged && frozen)" :model-value="tab" :aria-label="ui('照片范围')" :options="TABS" @update:model-value="requestTab" />
+    </template>
+
+    <!-- 轨迹、补充的时区和勾选随窗口保留，切到其他页签时不销毁。 -->
+    <GpxPane v-show="tab === 'gpx'" ref="gpx" :writes-blocked="writesBlocked" :active="tab === 'gpx'" :inert="confirmOpen || writesBlocked" @changed="onTrackChanged" />
+    <div v-if="tab !== 'gpx'" class="pe-main" :class="`tab-${tab}`" :inert="confirmOpen || writesBlocked" @click="onMainClick">
+      <!-- 左侧列表；窄屏时「全部」「未标地点」换成下拉选择 -->
+      <aside class="pe-side">
+        <template v-if="tab === 'all'">
+          <div class="pe-search">
+            <input v-model="search" type="text" :placeholder="ui('地名或城市')" spellcheck="false" :aria-label="ui('搜索照片组')" />
+          </div>
+          <div class="pe-checks">
+            <label class="pe-only"><input :checked="onlyNamed" type="checkbox" @change="toggleNamed" />{{ ui('仅看手动修改过的照片') }}</label>
+            <label v-if="incompleteCount" class="pe-only"><input v-model="onlyIncomplete" type="checkbox" />{{ isEnglish ? `Incomplete places only (${incompleteCount})` : `仅看未完成的地点（${incompleteCount}）` }}</label>
+          </div>
+          <select class="pe-select pe-narrow" :value="selectedKey" :aria-label="ui('照片组')" @change="onGroupChange">
+            <option v-if="!groupListed" :value="selectedKey" disabled>{{ groupsHint || ui('选择照片组') }}</option>
+            <optgroup v-for="sec in sectionsFiltered" :key="sec.key" :label="sec.title">
+              <option v-for="g in sec.items" :key="rowKey(g)" :value="rowKey(g)">{{ optionText([groupName(g), changeLabel(g)].filter(Boolean).join(' · '), g.startWall, g.endWall, g.photoCount) }}</option>
+            </optgroup>
+          </select>
+          <nav ref="listRef" class="pe-list pe-wide" :aria-label="ui('照片组')">
+            <p v-if="groupsHint" class="pe-hint" :class="{ 'pe-err': groupsError }">{{ groupsHint }}</p>
+            <div v-for="sec in sectionsFiltered" :key="sec.key" class="pe-gsec" :style="{ '--rows': sec.items.length }">
+              <div class="pe-gsec-title">{{ sec.title }}</div>
+              <PlaceRow v-for="g in sec.items" :key="rowKey(g)" :data-gid="rowKey(g)" :thumb="g.coverThumbnailUrl" :name="groupName(g)" :change="changeLabel(g)" :tip="originalTip(g)" :start="g.startWall" :end="g.endWall"
+                :count="g.photoCount" :active="rowKey(g) === selectedKey" @click="requestGroup(g)" />
+            </div>
+          </nav>
+        </template>
+
+        <template v-else-if="tab === 'unplaced'">
+          <div class="pe-checks">
+            <label class="pe-only"><input type="checkbox" :checked="onlySuggested" @change="onOnlyChange" />{{ ui('仅看有推荐的照片') }}</label>
+          </div>
+          <select class="pe-select pe-narrow" :value="entry?.id ?? ''" :aria-label="ui('没有地点的照片')" @change="onEntryChange">
+            <option v-if="!entry" value="" disabled>{{ unplacedHint }}</option>
+            <optgroup v-for="sec in unplacedSections" :key="sec.key" :label="sec.title">
+              <option v-for="r in sec.items" :key="r.id" :value="r.id">{{ optionText(r.name, r.start, r.end, r.photos.length) }}</option>
+            </optgroup>
+          </select>
+          <nav ref="listRef" class="pe-list pe-wide" :aria-label="ui('没有地点的照片')">
+            <p v-if="unplacedHint" class="pe-hint" :class="{ 'pe-err': unplacedError }">{{ unplacedHint }}</p>
+            <div v-for="sec in unplacedSections" :key="sec.key" class="pe-gsec" :style="{ '--rows': sec.items.length }">
+              <div class="pe-gsec-title">{{ sec.title }}</div>
+              <PlaceRow v-for="r in sec.items" :key="r.id" :data-gid="r.id" :thumb="r.photos[0].thumbnailUrl" :name="r.name" :start="r.start" :end="r.end"
+                :count="r.photos.length" :active="r.id === entry?.id" @click="requestEntry(r.id)" />
+            </div>
+          </nav>
+        </template>
+
+        <template v-else>
+          <nav ref="listRef" class="pe-list pe-favorites" :aria-label="ui('常用地点')">
+            <p v-if="favoritesError" class="pe-hint pe-err">{{ favoritesError }}</p>
+            <div v-for="f in favoriteRows" :key="f.id" :data-gid="f.id" class="pe-fav" :class="{ active: f.id === favoriteId }">
+              <PlaceRow :thumb="f.coverThumbnailUrl" :name="f.name" :active="f.id === favoriteId" :count="f.photoCount"
+                :tip="f.originalNames.length ? isEnglish ? `${f.name}\nOriginal names: ${f.originalNames.join(', ')}` : `${f.name}\n原地名：${f.originalNames.join('、')}` : f.name" @click="requestFavorite(f.id)" />
+              <button type="button" class="pe-icon pe-trash" :aria-label="isEnglish ? `Remove “${f.name}”` : `移除「${f.name}」`" v-tooltip="ui('移除')" :disabled="removing" @click="removeFavorite(f)">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 7h16M9 7V4.5h6V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5" />
+                </svg>
+              </button>
+            </div>
+            <ListAdd :adding="adding" :label="ui('添加常用地点')" thumb-class="pe-gthumb" data-gid="new"
+              :class="{ 'pe-gitem active': adding }" @add="guard(startAdding)">
+              <span class="pe-gname">{{ ui('新地点') }}</span>
+            </ListAdd>
+          </nav>
+        </template>
+      </aside>
+
+      <PlaceFillPane v-if="tab === 'all' && nameEntry" ref="paneRef" :entry="nameEntry" :favorites="favorites" :groups="locatedGroups" :current-id="currentId" :resume="resume" name-only
+        @moved="onMoved" @star="star" @open-favorite="openFavorite" @notice="notify" />
+      <GroupNamePane v-else-if="tab === 'all' && selectedId !== null" ref="paneRef" :group-id="selectedId" :resume="resume" :hand-name="selectedHand" :row-name="rowName" :rev="groupRev" :current-id="currentId" :favorites="favorites"
+        @moved="onMoved" @loaded="applyGroupToList" @saved="onNamed" @star="star" @open-favorite="openFavorite" @notice="notify" />
+      <PlaceFillPane v-else-if="tab === 'unplaced' && entry" ref="paneRef" :entry="entry" :favorites="favorites" :groups="locatedGroups" :current-id="currentId" @saved="onFilled"
+        @star="star" @open-favorite="openFavorite" @notice="notify" />
+      <FavoritePlacePane v-else-if="tab === 'favorites'" ref="paneRef" :favorite="favorite" :favorites="favorites" :adding="adding" :groups="locatedGroups" :select-name="selectName"
+        @saved="onFavoriteSaved" @summary="value => liveSummary = value" />
+    </div>
+
+    <!-- 复用画廊的重试操作，放进当前对话框的 Tab 顺序，避免被遮罩挡住。 -->
+    <div v-if="readNotice && !confirmOpen" class="pe-toast-host">
+      <AlbumToast class="pe-toast" :notice="readNotice" variant="gallery" />
+    </div>
+    <div ref="mapHolder" hidden></div>
+    <Teleport v-if="mapSeen && mapTarget" :to="mapTarget"><PlaceMap :view="mapSlot.view.value" @pan="p => mapSlot.center.value = p" /></Teleport>
+
+    <ConfirmDialog v-if="confirmOpen" :title="ui('有未保存的修改')" :message="ui('放弃后，这些修改将丢失。')"
+      :cancel-label="ui('继续编辑')" :confirm-label="ui('放弃修改')" danger @cancel="keepEditing" @confirm="discard" />
+  </component>
   <Teleport to="body">
-    <Transition name="pe-fade" @after-leave="releaseScrollLock">
-      <div v-if="show" class="pe-backdrop" v-on="dismiss">
-      <div ref="rootRef" class="settings-dialog pe-root" role="dialog" aria-modal="true" :aria-label="ui('地点')" tabindex="-1" @keydown.stop @focusin="keys.remember">
-        <header class="pe-top" :inert="confirmOpen || gpx?.confirming || (gpx?.busy && !writesBlocked)">
-          <SegmentedControl :inert="writesBlocked" :model-value="tab" :aria-label="ui('照片范围')" :options="TABS" @change="(t) => requestTab(t)" />
-          <button type="button" class="pe-icon pe-close" :aria-label="ui('关闭')" @click="tryClose">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-          </button>
-        </header>
-
-        <!-- 轨迹、补充的时区和勾选随窗口保留，切到其他页签时不销毁。 -->
-        <GpxPane v-show="tab === 'gpx'" ref="gpx" :writes-blocked="writesBlocked" :active="tab === 'gpx'" :inert="confirmOpen || writesBlocked" @changed="onTrackChanged" />
-        <div v-if="tab !== 'gpx'" class="pe-main" :class="`tab-${tab}`" :inert="confirmOpen || writesBlocked" @click="onMainClick">
-          <!-- 左侧列表；窄屏时「全部」「未标地点」换成下拉选择 -->
-          <aside class="pe-side">
-            <template v-if="tab === 'all'">
-              <div class="pe-search">
-                <input v-model="search" type="text" :placeholder="ui('地名或城市')" spellcheck="false" :aria-label="ui('搜索照片组')" />
-              </div>
-              <div class="pe-checks">
-                <label class="pe-only"><input :checked="onlyNamed" type="checkbox" @change="toggleNamed" />{{ ui('仅看手动修改过的照片') }}</label>
-                <label v-if="incompleteCount" class="pe-only"><input v-model="onlyIncomplete" type="checkbox" />{{ isEnglish ? `Incomplete places only (${incompleteCount})` : `仅看未完成的地点（${incompleteCount}）` }}</label>
-              </div>
-              <select class="pe-select pe-narrow" :value="selectedKey" :aria-label="ui('照片组')" @change="onGroupChange">
-                <option v-if="!groupListed" :value="selectedKey" disabled>{{ groupsHint || ui('选择照片组') }}</option>
-                <optgroup v-for="sec in sectionsFiltered" :key="sec.key" :label="sec.title">
-                  <option v-for="g in sec.items" :key="rowKey(g)" :value="rowKey(g)">{{ optionText([groupName(g), changeLabel(g)].filter(Boolean).join(' · '), g.startWall, g.endWall, g.photoCount) }}</option>
-                </optgroup>
-              </select>
-              <nav ref="listRef" class="pe-list pe-wide" :aria-label="ui('照片组')">
-                <p v-if="groupsHint" class="pe-hint" :class="{ 'pe-err': groupsError }">{{ groupsHint }}</p>
-                <div v-for="sec in sectionsFiltered" :key="sec.key" class="pe-gsec" :style="{ '--rows': sec.items.length }">
-                  <div class="pe-gsec-title">{{ sec.title }}</div>
-                  <PlaceRow v-for="g in sec.items" :key="rowKey(g)" :data-gid="rowKey(g)" :thumb="g.coverThumbnailUrl" :name="groupName(g)" :change="changeLabel(g)" :tip="originalTip(g)" :start="g.startWall" :end="g.endWall"
-                    :count="g.photoCount" :active="rowKey(g) === selectedKey" @click="requestGroup(g)" />
-                </div>
-              </nav>
-            </template>
-
-            <template v-else-if="tab === 'unplaced'">
-              <div class="pe-checks">
-                <label class="pe-only"><input type="checkbox" :checked="onlySuggested" @change="onOnlyChange" />{{ ui('仅看有推荐的照片') }}</label>
-              </div>
-              <select class="pe-select pe-narrow" :value="entry?.id ?? ''" :aria-label="ui('没有地点的照片')" @change="onEntryChange">
-                <option v-if="!entry" value="" disabled>{{ unplacedHint }}</option>
-                <optgroup v-for="sec in unplacedSections" :key="sec.key" :label="sec.title">
-                  <option v-for="r in sec.items" :key="r.id" :value="r.id">{{ optionText(r.name, r.start, r.end, r.photos.length) }}</option>
-                </optgroup>
-              </select>
-              <nav ref="listRef" class="pe-list pe-wide" :aria-label="ui('没有地点的照片')">
-                <p v-if="unplacedHint" class="pe-hint" :class="{ 'pe-err': unplacedError }">{{ unplacedHint }}</p>
-                <div v-for="sec in unplacedSections" :key="sec.key" class="pe-gsec" :style="{ '--rows': sec.items.length }">
-                  <div class="pe-gsec-title">{{ sec.title }}</div>
-                  <PlaceRow v-for="r in sec.items" :key="r.id" :data-gid="r.id" :thumb="r.photos[0].thumbnailUrl" :name="r.name" :start="r.start" :end="r.end"
-                    :count="r.photos.length" :active="r.id === entry?.id" @click="requestEntry(r.id)" />
-                </div>
-              </nav>
-            </template>
-
-            <template v-else>
-              <nav ref="listRef" class="pe-list pe-favorites" :aria-label="ui('常用地点')">
-                <p v-if="favoritesError" class="pe-hint pe-err">{{ favoritesError }}</p>
-                <div v-for="f in favoriteRows" :key="f.id" :data-gid="f.id" class="pe-fav" :class="{ active: f.id === favoriteId }">
-                  <PlaceRow :thumb="f.coverThumbnailUrl" :name="f.name" :active="f.id === favoriteId" :count="f.photoCount"
-                    :tip="f.originalNames.length ? isEnglish ? `${f.name}\nOriginal names: ${f.originalNames.join(', ')}` : `${f.name}\n原地名：${f.originalNames.join('、')}` : f.name" @click="requestFavorite(f.id)" />
-                  <button type="button" class="pe-icon pe-trash" :aria-label="isEnglish ? `Remove “${f.name}”` : `移除「${f.name}」`" v-tooltip="ui('移除')" :disabled="removing" @click="removeFavorite(f)">
-                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M4 7h16M9 7V4.5h6V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5" />
-                    </svg>
-                  </button>
-                </div>
-                <ListAdd :adding="adding" :label="ui('添加常用地点')" thumb-class="pe-gthumb" data-gid="new"
-                  :class="{ 'pe-gitem active': adding }" @add="guard(startAdding)">
-                  <span class="pe-gname">{{ ui('新地点') }}</span>
-                </ListAdd>
-              </nav>
-            </template>
-          </aside>
-
-          <PlaceFillPane v-if="tab === 'all' && nameEntry" ref="paneRef" :entry="nameEntry" :favorites="favorites" :groups="locatedGroups" :current-id="currentId" :resume="resume" name-only
-            @moved="onMoved" @star="star" @open-favorite="openFavorite" @notice="notify" />
-          <GroupNamePane v-else-if="tab === 'all' && selectedId !== null" ref="paneRef" :group-id="selectedId" :resume="resume" :hand-name="selectedHand" :row-name="rowName" :rev="groupRev" :current-id="currentId" :favorites="favorites"
-            @moved="onMoved" @loaded="applyGroupToList" @saved="onNamed" @star="star" @open-favorite="openFavorite" @notice="notify" />
-          <PlaceFillPane v-else-if="tab === 'unplaced' && entry" ref="paneRef" :entry="entry" :favorites="favorites" :groups="locatedGroups" :current-id="currentId" @saved="onFilled"
-            @star="star" @open-favorite="openFavorite" @notice="notify" />
-          <FavoritePlacePane v-else-if="tab === 'favorites'" ref="paneRef" :favorite="favorite" :favorites="favorites" :adding="adding" :groups="locatedGroups" :select-name="selectName"
-            @saved="onFavoriteSaved" @summary="value => liveSummary = value" />
-        </div>
-
-        <!-- 复用画廊的重试操作，放进当前对话框的 Tab 顺序，避免被遮罩挡住。 -->
-        <div v-if="readNotice && !confirmOpen" class="pe-toast-host">
-          <AlbumToast class="pe-toast" :notice="readNotice" variant="gallery" />
-        </div>
-        <div ref="mapHolder" hidden></div>
-        <Teleport v-if="mapSeen && mapTarget" :to="mapTarget"><PlaceMap :view="mapSlot.view.value" @pan="p => mapSlot.center.value = p" /></Teleport>
-
-        <ConfirmDialog v-if="confirmOpen" :title="ui('有未保存的修改')" :message="ui('放弃后，这些修改将丢失。')"
-          :cancel-label="ui('继续编辑')" :confirm-label="ui('放弃修改')" danger @cancel="keepEditing" @confirm="discard" />
-      </div>
-      </div>
-    </Transition>
     <!-- 放在外面：从查看器打开时保存即关闭，撤销仍要能点 -->
-    <div ref="toastHost" class="pe-toast-host" :inert="confirmOpen || gpx?.confirming || (gpx?.busy && !writesBlocked)">
+    <div ref="toastHost" class="pe-toast-host" :inert="frozen">
       <AlbumToast v-if="!writesBlocked" class="pe-toast" :notice="notice" :variant="!show && currentId ? 'viewer' : 'gallery'" />
     </div>
   </Teleport>
@@ -110,13 +104,15 @@
 
 <script setup lang="ts">
 import { ui, isEnglish, photoCountText } from '../../composables/uiText'
-/** 「地点」：左边选一组照片，中间看照片、勾选，右边选地名 */
-import { watchPostEffect, ref, computed, shallowRef, watch, nextTick, onBeforeUnmount } from 'vue'
+/** 「地点」：左边选一组照片，中间是地图和照片，右边选地名。平时是整页（paged），从大图里打开时是盖在照片上的窗口 */
+import { watchPostEffect, ref, computed, shallowRef, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { usePhotosStore } from '../../stores/photos'
 import type { Photo, PlaceGroup, PlaceGroupSummary } from '../../stores/photos'
-import { useOverlayDismiss } from '../../composables/overlayDismiss'
 import { dialogKeys } from '../../composables/dialogKeys'
 import '../settings/settings.css'
+import PageTabs from '../page/PageTabs.vue'
+import ToolPage from '../page/ToolPage.vue'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { changeText, type PlaceSelection, findSegment, photoAfterSave, visibleSegments } from './placeScope'
@@ -129,6 +125,7 @@ import {
   createFavorite, updateFavorite, deleteFavorite, FAVORITE_RADIUS, fetchFavorites, fetchSuggestions, fetchUnplaced, placeLabel, restoreFill, restoreName, UNNAMED_PLACE,
   type FavoriteChange, type FavoritePlace, type FavoriteSummary, type LatLng, type UnplacedGroup,
 } from '../../utils/placesApi'
+import PlaceWindow from './PlaceWindow.vue'
 import FavoritePlacePane from './place/FavoritePlacePane.vue'
 import GpxPane from './gpx/GpxPane.vue'
 import GroupNamePane from './place/GroupNamePane.vue'
@@ -143,9 +140,10 @@ import './place/placeDialog.css'
 
 const props = defineProps<{
   show: boolean
+  paged?: boolean
   writesBlocked?: boolean
   readNotice?: Notice | null
-  // 从 PhotoViewer 打开时传入当前照片：默认选中它所在的组；从菜单打开时不传
+  // 从 PhotoViewer 打开时传入当前照片：默认选中它所在的组；整页时不传
   photo?: Photo | null
 }>()
 const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
@@ -183,10 +181,13 @@ const fail = (what: '撤销失败' | '移除失败' | '设置失败', e: unknown
 let openToken = 0
 
 // ---- 打开 / 关闭 ----
-const rootRef = ref<HTMLElement | null>(null)
+const mapHolder = ref<HTMLElement | null>(null)
+// 整页和窗口的外框不同，从里面往上找
+const rootRef = computed(() => mapHolder.value?.closest<HTMLElement>('.pe-root') ?? null)
 const toastHost = ref<HTMLElement | null>(null)
+const frozen = computed(() => confirmOpen.value || !!gpx.value?.confirming || (!!gpx.value?.busy && !props.writesBlocked))
 
-// 提示和遮罩平级，点击不会关窗。窗口下方空间不够时，跟随勾选行或地图滚动。
+// 提示和遮罩平级，点击不会关窗。窗口下方空间不够和整页时，放在地图上方的正中间，不挡照片和按钮。
 watchPostEffect((cleanup) => {
   const host = toastHost.value
   const root = rootRef.value
@@ -196,11 +197,10 @@ watchPostEffect((cleanup) => {
     return
   }
   if (!notice.value) return
-  const map = tab.value === 'favorites'
   const main = root.querySelector<HTMLElement>(tab.value === 'gpx' ? '.gx-main' : '.pe-main:not(.gx-main)')!
   const toast = host.querySelector<HTMLElement>('.pe-toast:last-child')
   if (!toast) return
-  const anchor = map ? main.querySelector('.pe-mid.is-map') : activeStage.value?.countRow
+  const anchor = main.querySelector('.pe-mid')
   const position = () => {
     const box = root.getBoundingClientRect()
     const gap = window.innerHeight - box.bottom
@@ -212,7 +212,7 @@ watchPostEffect((cleanup) => {
       y = box.top + box.height / 2
       if (rect) {
         x = rect.left + rect.width / 2
-        y = map ? rect.bottom - 48 - height / 2 : rect.top + rect.height / 2
+        y = rect.top + 14 + height / 2
       }
     }
     host.style.visibility = y - height / 2 < main.getBoundingClientRect().top ? 'hidden' : ''
@@ -242,15 +242,19 @@ const keys = dialogKeys(() => rootRef.value, () => {
   if (props.writesBlocked || !activeStage.value?.unzoom()) tryClose()
 })
 
-watch(() => props.show, (open) => {
+function onShow(open: boolean) {
   if (open) {
-    keys.open()
-    unlockScroll ??= lockPageScroll('padding')
     window.addEventListener('keydown', onWindowKeydown, true)
-    void nextTick(() => rootRef.value?.focus({ preventScroll: true }))
+    if (!props.paged) {
+      keys.open()
+      unlockScroll ??= lockPageScroll('padding')
+      void nextTick(() => rootRef.value?.focus({ preventScroll: true }))
+    }
     start()
   } else if (unlockScroll) stopEditing()
-}, { immediate: true })
+}
+watch(() => props.show, onShow)
+onMounted(() => { if (props.show) onShow(true) })
 
 // 暂停编辑前记住输入位置。重试成功后恢复，不能从上层确认框抢回焦点。
 let draftFocus: HTMLElement | null = null
@@ -355,14 +359,20 @@ const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disa
 function onWindowKeydown(e: KeyboardEvent) {
   if (!props.show || confirmOpen.value || gpx.value?.confirming) return
   // 只读时仍由当前弹层处理 Esc 和 Tab，方向键、空格不再改变照片或勾选。
-  if (props.writesBlocked) return keys.onKey(e)
+  if (props.writesBlocked && !props.paged) return keys.onKey(e)
   const t = e.target as HTMLElement
   const inside = !!rootRef.value?.contains(t)
+  // 整页时左侧导航和盖在上面的设置照常用键盘，Tab 不在这里打转，只有大图例外
+  if (props.paged && (!inside || (e.key === 'Tab' && !t.closest('dialog[open]')))) return
   // 按键不传给下面的查看器和画廊；焦点在里面的放行给控件自己（地图上的圆点要用方向键），由最外层的 @keydown.stop 拦下
   // 先让问号提示和单选菜单接管 Esc，再轮到中心输入框或地点窗口。
   if (e.key === 'Escape' && rootRef.value?.querySelector('.rm-btn[aria-expanded="true"], .help-tip-btn[aria-expanded="true"], .help-tip-bubble')) return
   if (e.key !== 'Escape' && e.key !== 'Tab' && t.closest?.('.pe-provider, .pe-save-mode')) return
   if (e.key === 'Escape' && t.closest?.('.pe-center')) return
+  if (e.key === 'Escape' && props.paged) {
+    if (!e.isComposing && !e.repeat && activeStage.value?.unzoom()) e.preventDefault()
+    return
+  }
   if (e.key === 'Escape') return keys.onKey(e)
   if (!inside) e.stopPropagation()
   if (e.key === 'Tab') return trapTab(e)
@@ -401,26 +411,35 @@ function onMainClick(e: MouseEvent) {
 // ---- 未保存的修改 ----
 const confirmOpen = ref(false)
 let pendingAction: (() => void) | null = null
+let onKeep: (() => void) | null = null
 
-/** 有未保存的修改时先问一声 */
-function guard(action: () => void, closing = false) {
-  if (gpx.value?.confirming) return
-  if ((paneRef.value?.isSaving() || gpx.value?.busy) && !receipt()?.aborted) return
+/** 有未保存的修改时先问一声。keep：留下来继续编辑时调用 */
+function guard(action: () => void, closing = false, keep?: () => void) {
+  onKeep?.()
+  onKeep = null
+  if (gpx.value?.confirming) return keep?.()
+  if ((paneRef.value?.isSaving() || gpx.value?.busy) && !receipt()?.aborted) return keep?.()
   if (!paneRef.value?.isDirty() && !(closing && gpx.value?.dirty)) return action()
+  onKeep = keep ?? null
   pendingAction = action
   confirmOpen.value = true
 }
 function discard() {
   const action = pendingAction
+  onKeep = null
   keepEditing()
   action?.()
 }
 function keepEditing() {
   confirmOpen.value = false
   pendingAction = null
+  onKeep?.()
+  onKeep = null
   rootRef.value?.focus({ preventScroll: true })
 }
-const dismiss = useOverlayDismiss(tryClose)
+// 从整页去别的页面，和关窗口一样先问
+if (props.paged) onBeforeRouteLeave(() => new Promise<boolean>((resolve) => guard(() => resolve(true), true, () => resolve(false))))
+
 /** 下拉框、勾选框：先还原显示，真的切换后再由数据驱动 */
 function revert(e: Event, value: string | number | null) {
   const el = e.target as HTMLSelectElement
@@ -960,7 +979,6 @@ function star(name: string, at: LatLng) {
 
 // ---- 地图：三个标签页共用一个 ----
 const mapSlot = providePlaceMap()
-const mapHolder = ref<HTMLElement | null>(null)
 const mapTarget = computed(() => mapSlot.host.value ?? mapHolder.value)
 const mapSeen = ref(false)
 watch(() => mapSlot.view.value, (v) => { if (v) mapSeen.value = true })

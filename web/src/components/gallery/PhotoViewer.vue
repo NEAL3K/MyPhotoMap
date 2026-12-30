@@ -257,7 +257,7 @@
     <AlbumToast :notice="readOnly && notice?.action ? null : notice" variant="viewer" />
 
     <!-- 修改地点对话框 -->
-    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" :writes-blocked="readOnly" :read-notice="readNotice" />
+    <PlaceView v-model:show="placeDialogOpen" :photo="photo" :writes-blocked="readOnly" :read-notice="readNotice" />
 </template>
 
 <script setup lang="ts">
@@ -266,7 +266,7 @@ import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } fr
 import PhotoView from './PhotoView.vue'
 import type { Photo } from '../../stores/photos'
 import type { GalleryScope } from '../../utils/galleryViewer'
-import PlaceEditDialog from './PlaceEditDialog.vue'
+import PlaceView from './PlaceView.vue'
 import { provideViewerPlaceWrites } from './place/placeWrites'
 import { isFilled, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import { fetchSuggestions, fillPlaces, offsetText, restoreFill, suggestionPlace, UNNAMED_PLACE, type PlaceSuggestion } from '../../utils/placesApi'
@@ -312,8 +312,12 @@ import { usePhotoScenes } from '../scenes/usePhotoScenes'
 import PhotoText from '../ocr/PhotoText.vue'
 import FaceBoxes from '../people/FaceBoxes.vue'
 import PersonPick from '../people/PersonPick.vue'
+import { providePageText } from '../page/pageText'
 import PhotoPeople from '../people/PhotoPeople.vue'
 import { useViewerPeople } from '../people/useViewerPeople'
+
+// 大图有自己的字号，从人物、选片夹、地点页打开时不跟着放大
+providePageText(false)
 
 const props = defineProps<{
     review?: boolean

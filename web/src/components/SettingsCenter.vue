@@ -61,7 +61,7 @@
     <Teleport to="body">
       <!-- 只从大图里打开：盖在照片上，关掉回到这张照片 -->
       <Transition name="people-fade">
-        <PeopleDialog v-if="personWindow !== null" @close="personWindow = null" />
+        <PeopleView v-if="personWindow !== null" windowed @close="personWindow = null" />
       </Transition>
     </Teleport>
     <TaskCancelConfirm />
@@ -83,7 +83,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { dialogKeys } from '../composables/dialogKeys'
 import SettingsDialog from './settings/SettingsDialog.vue'
-import PeopleDialog from './people/PeopleDialog.vue'
+import PeopleView from './people/PeopleView.vue'
 import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
 import { useAi } from '../composables/ai'
