@@ -4,6 +4,7 @@ import test from 'node:test'
 import { aiState } from '../../web/src/composables/ai'
 import { aiApi, immichProtocol, type AiFeature, type AiState, type ModelFile, type ModelOption } from '../../web/src/utils/aiApi'
 import { chosenOption, immichSupport, modelName, modelSources, modelTag, usableCount, usingImmich } from '../../web/src/components/ai/models'
+import { libraryView, serviceProblem } from '../../web/src/components/ai/status'
 import { blockedReason } from '../../web/src/components/nav/searchBlocked'
 import { formatModelSize } from '../../web/src/utils/fileSize'
 
@@ -13,7 +14,7 @@ const option: ModelOption = { ...file, usable: false }
 const library = { root: 'C:/a', enabled: true, state: 'done' as const, total: 9, analysed: 2, failed: 0, usable: 7 }
 const feature: AiFeature = { task: 'clip', provider: 'ai', model: { modelName: file.modelName, revision: 'one' }, ready: true,
   options: [{ ...option, revision: 'two' }, option], active: null, switching: false, error: null, libraries: [library, { ...library, root: null, usable: 3 }] }
-const state: AiState = { source: 'none', configured: false, address: '', connected: true, failure: null, paused: false, running: null, features: [feature] }
+const state: AiState = { source: 'none', configured: false, address: '', connected: true, connecting: false, failure: null, paused: false, running: null, features: [feature] }
 
 test('模型按编号和版本认，名称和档次照设置页的写法，大小按 1000 换算', () => {
   assert.equal(chosenOption(feature), option)
@@ -62,6 +63,20 @@ test('有识别结果时关闭以后照样能搜。照片里的字不连服务�
   assert.equal(blockedReason('name'), '')
   aiState.value = undefined
   assert.equal(blockedReason('clip'), '')
+})
+
+test('没连上时写明正在连接、没有连接或具体原因，已经识别的张数还在', () => {
+  const waiting = { ...library, state: 'waiting' as const }
+  const text = (patch: Partial<AiState>, row = waiting, f = feature) => { aiState.value = { ...state, ...patch }; return libraryView(f, row).text }
+  assert.equal(text({ connected: false, connecting: true }, { ...waiting, analysed: 0 }), '正在连接 MyPhotoMap AI')
+  assert.equal(text({ connected: false }), '已识别 2 / 9 张，没有连接 MyPhotoMap AI')
+  assert.equal(text({ connected: false, failure: { code: 'timeout', message: '识别服务响应超时' } }), '已识别 2 / 9 张，识别服务响应超时')
+  // MT Photos AI 单独连接，不看 MyPhotoMap AI 有没有连上
+  const mt = { ...feature, provider: 'mt' as const }
+  assert.equal(serviceProblem(mt), '')
+  assert.equal(text({}, waiting, { ...mt, ready: false }), '已识别 2 / 9 张，没有连接 MT Photos AI')
+  assert.equal(serviceProblem(feature), '')
+  aiState.value = undefined
 })
 
 test('兼容入口必须由后端明确提供，环境变量连接不提供切换', () => {

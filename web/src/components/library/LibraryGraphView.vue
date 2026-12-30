@@ -247,7 +247,7 @@ import {
 import { useAi } from '../../composables/ai'
 import type { AiTask } from '../../utils/aiApi'
 import { taskNames } from '../ai/models'
-import { AI_TASKS, featureOf, modelView, rowOf, totalsOf } from '../ai/status'
+import { AI_TASKS, featureOf, modelView, rowOf, serviceProblem, totalsOf } from '../ai/status'
 import OrphanCacheRow from './OrphanCacheRow.vue'
 import CacheTotal from './CacheTotal.vue'
 import GraphLegend from './GraphLegend.vue'
@@ -773,6 +773,7 @@ const aiNodes = computed(() => AI_TASKS.map((task) => {
   const n = (x: number) => x.toLocaleString()
   const sub = !f || !t ? ui('加载中…') : none ? none.text : !t.on ? ui('已关闭')
     : !t.left ? (t.failed ? ui('{0} 张失败', n(t.failed)) : ui('已识别 {0} 张', n(t.analysed)))
+      : rows.some((l) => l.state === 'waiting') && serviceProblem(f) ? serviceProblem(f)
       : `${t.running ? ui('正在识别') : ui('已识别')} ${n(t.analysed)} / ${n(t.photos)}`
   return {
     task, sub, off: !t?.on, running: !!t?.running, progress: t?.photos ? t.analysed / t.photos : 0,

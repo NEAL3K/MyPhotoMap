@@ -361,8 +361,8 @@ function oneText(id: string, persist: boolean) {
 export const aiLibrary: AiLibrary = {
   state() {
     assertAiAvailable()
-    const { connected, failure: code } = linkStatus()
-    return { ...connectionStatus(), connected, failure: code && failure(code), paused: isPaused(), running: runningNow(), features: order.map(featureState) }
+    const { connected, connecting, failure: code } = linkStatus()
+    return { ...connectionStatus(), connected, connecting, failure: code && failure(code), paused: isPaused(), running: runningNow(), features: order.map(featureState) }
   },
   setSwitch(input, roots, enabled) {
     const task = taskOf(input)

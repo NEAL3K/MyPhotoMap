@@ -6,7 +6,6 @@ export const findPhotosText = {
   '以文搜图': 'Describe a photo',
   '以文搜图：“{0}”': 'Describe a photo: “{0}”',
   '选一张图片，找相似的': 'Find photos like an image',
-  '没有连接 MyPhotoMap AI': 'MyPhotoMap AI not connected',
   '未开启': 'Off',
   '点这里选一张图片，也可以拖进来或粘贴': 'Choose an image, drop it here, or paste',
   '去掉这张图片': 'Remove image',

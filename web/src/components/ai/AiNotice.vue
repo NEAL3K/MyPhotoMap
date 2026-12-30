@@ -1,8 +1,8 @@
 <template>
-  <span v-if="state && (offline || fault)" class="notice" role="status">
-    <i aria-hidden="true" />{{ fault || ui('没有连接 {0}', service) }}
+  <span v-if="linkProblem()" class="notice" role="status">
+    <i aria-hidden="true" />{{ linkProblem() }}
     <HelpTip v-if="offline && !immich" :text="ui('双击电脑右下角的 MyPhotoMap AI 图标，点「启动」。已经识别的结果照常能用。')" />
-    <button type="button" class="act-btn" :disabled="checking" @click="recheck">{{ checking ? ui('检测中…') : ui('重新检测') }}</button>
+    <button v-if="!connecting" type="button" class="act-btn" :disabled="checking" @click="recheck">{{ checking ? ui('检测中…') : ui('重新检测') }}</button>
   </span>
   <span v-else-if="state?.paused" class="notice" role="status">
     <i aria-hidden="true" />{{ ui('识别已暂停') }}
@@ -17,9 +17,9 @@ import { ui } from '../../composables/uiText'
 import { showResult } from '../../composables/useNotice'
 import { aiApi } from '../../utils/aiApi'
 import HelpTip from '../settings/HelpTip.vue'
-import { actAi, useAiConnection } from './connection'
+import { actAi, linkProblem, useAiConnection } from './connection'
 
-const { immich, service, fault, offline, checking, checkError, check } = useAiConnection()
+const { immich, connecting, offline, checking, checkError, check } = useAiConnection()
 async function recheck() {
   await check()
   if (checkError.value) showResult(checkError.value, true)

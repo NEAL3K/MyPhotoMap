@@ -2,7 +2,7 @@ import http from 'node:http'
 import { ApiError } from '../../utils/apiError'
 import { cleanFaceKey, normalizeFaceAddress } from '../faceClient'
 import { immichModel, immichProtocol, immichSample, selectedModels, type ImmichConnection } from './immich'
-import { createAccountAgent } from './peer'
+import { createAccountAgent, VERIFY_MS } from './peer'
 import {
   aiTasks, modelSourceRoles, type AiCapabilities, type AiModel, type AiFailure, type AiPicture, type AiResults,
   type AiTask, type ModelDownload, type ModelInfo, type ModelSource, type OcrResult,
@@ -48,12 +48,15 @@ async function request(service: AiConnection, path: Endpoint, signal?: AbortSign
     headers['Content-Type'] = 'application/json'
     headers['Content-Length'] = String(data.length)
   }
-  const timeout = AbortSignal.timeout(form ? 120_000 : 5000)
+  const limit = form ? 120_000 : 5000
+  const late = new AbortController()
+  // 自动连接先核对对方账户才能发请求，这段时间另算，服务本身仍要在 limit 内答复
+  let timer = setTimeout(() => late.abort(), service.automatic ? Math.max(limit, VERIFY_MS + 1000) : limit)
   return new Promise((resolve, reject) => {
     const fail = (code: AiFailure) => reject(new AiError(code))
-    const disconnected = () => fail(signal?.aborted ? 'cancelled' : timeout.aborted ? 'timeout' : 'offline')
+    const disconnected = () => fail(signal?.aborted ? 'cancelled' : late.signal.aborted ? 'timeout' : 'offline')
     const req = http.request(url, {
-      agent: service.automatic ? automaticAgent : agent, headers, method: form ? 'POST' : 'GET', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      agent: service.automatic ? automaticAgent : agent, headers, method: form ? 'POST' : 'GET', signal: signal ? AbortSignal.any([signal, late.signal]) : late.signal,
     }, (res) => {
       const status = res.statusCode
       if (meta && !service.protocol) meta.device = res.headers['x-photomap-ai-device']
@@ -83,6 +86,11 @@ async function request(service: AiConnection, path: Endpoint, signal?: AbortSign
         } catch { fail('protocol') }
       })
     })
+    if (service.automatic && !form) req.once('socket', () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => late.abort(), limit)
+    })
+    req.once('close', () => clearTimeout(timer))
     req.on('error', disconnected)
     req.end(data)
   })

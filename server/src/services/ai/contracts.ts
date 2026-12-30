@@ -65,6 +65,8 @@ export type AiConnectionStatus = {
 }
 export type AiState = AiConnectionStatus & {
   connected: boolean
+  /** 第一次检测还没有结果，不知道服务开没开 */
+  connecting: boolean
   /** 上次连接失败的原因 */
   failure: { code: AiFailure; message: string } | null
   paused: boolean

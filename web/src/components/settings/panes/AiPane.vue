@@ -43,8 +43,8 @@ const { state, error } = useAi()
 const compat = ref(false)
 /** 从没连上过时还不知道有哪些模型 */
 const shown = computed(() => state.value!.features.filter(f => f.provider === 'mt' || f.model))
-const { immich, service, fault, offline, checking, checkError, check } = useAiConnection()
-const linkText = computed(() => fault.value || (state.value!.connected ? ui('已连接') : ui('没有连接')))
+const { immich, service, fault, connecting, offline, checking, checkError, check } = useAiConnection()
+const linkText = computed(() => fault.value || (connecting.value ? ui('正在连接') : state.value!.connected ? ui('已连接') : ui('没有连接')))
 </script>
 
 <style scoped src="../../ai/aiRow.css"></style>

@@ -15,7 +15,7 @@ const { aiRouter } = await import('../src/routes/ai')
 const { listModels, modelKey, parseModel } = await import('../src/services/ai/client')
 const { getToken } = await import('../src/services/runtime')
 const { connection } = await import('../src/services/ai/connection')
-const { linkStatus } = await import('../src/services/ai/link')
+const { linkStatus, refreshLink } = await import('../src/services/ai/link')
 const { createAccountAgent } = await import('../src/services/ai/peer')
 const { closeUsageDB, closeDB, prepareDB } = await import('../src/db')
 prepareDB()
@@ -124,6 +124,26 @@ test('会话鉴权、只转发允许字段，拒绝把已存密钥发到其他�
   process.env.PHOTOMAP_AI_URL = address
   assert.equal((await call('/models/download', model)).status, 503)
   assert.equal((await call('/connection', { address, key }, 'PUT')).status, 409)
+})
+
+test('换了服务后第一次检测还没有结果时是正在连接，之后写明原因', async t => {
+  const waiting: (() => void)[] = []
+  const server = createServer((_req, res) => { waiting.push(() => res.writeHead(401).end()) })
+  process.env.PHOTOMAP_AI_TOKEN = key
+  process.env.PHOTOMAP_AI_URL = 'http://127.0.0.1:1'
+  await refreshLink()
+  assert.deepEqual([linkStatus().connecting, linkStatus().failure], [false, 'offline'])
+  process.env.PHOTOMAP_AI_URL = await listen(server)
+  t.after(() => { delete process.env.PHOTOMAP_AI_TOKEN; server.closeAllConnections(); server.close() })
+  for (const first of [true, false]) {
+    const asked = once(server, 'request')
+    const checked = refreshLink()
+    await asked
+    assert.equal(linkStatus().connecting, first)
+    waiting.pop()!()
+    await checked
+    assert.deepEqual([linkStatus().connected, linkStatus().connecting, linkStatus().failure], [false, false, 'key'])
+  }
 })
 
 test('多来源仅用于展示，过滤危险地址与未知角色，按组件和仓库去重，旧清单仍可用', async t => {

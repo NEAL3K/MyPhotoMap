@@ -2,6 +2,7 @@ import { isEnglish, ui } from '../../composables/uiText'
 import { displayError } from '../../locales/errors'
 import type { AiFeature, AiLibraryStatus, AiState, AiTask } from '../../utils/aiApi'
 import { keyOf } from '../library/types'
+import { linkProblem } from './connection'
 import { chosenOption, downloadPercent, downloadProblem } from './models'
 
 /** 「智能识别」的状态文字和张数。图库页的列表、表格、关系图和左下角的进度都从这里取，不另算 */
@@ -43,6 +44,9 @@ export function modelView(f: AiFeature): AiView | null {
   return { tone: 'warn', text, short: pct === null ? text : `${pct}%`, done: false, progress: pct === null ? null : pct / 100 }
 }
 
+/** 这一项用的识别服务没连上时的原因，正常时为空 */
+export const serviceProblem = (f: AiFeature) => f.provider !== 'mt' ? linkProblem() : f.ready ? '' : ui('没有连接 {0}', 'MT Photos AI')
+
 /** 一个图库的一项 */
 export function libraryView(f: AiFeature, l: AiLibraryStatus): AiView {
   const none = modelView(f)
@@ -62,8 +66,10 @@ export function libraryView(f: AiFeature, l: AiLibraryStatus): AiView {
   if (l.state === 'running') return make(ui('正在识别 {0} 张', part), part, l.total ? l.analysed / l.total : 0)
   if (l.state === 'queued') return make(ui('排队等待识别'), ui('排队中'))
   if (l.state === 'away') return make(ui('图库离线，已识别 {0} 张', part), ui('离线'))
+  const reason = l.state === 'waiting' ? serviceProblem(f) : ''
+  // 张数在前：标题旁已经写了原因，放不下时先省略后面
+  if (reason) return make((l.analysed ? ui('已识别 {0} 张', part) + (isEnglish.value ? ', ' : '，') : '') + reason, part)
   if (l.state === 'waiting' && f.error && f.error.code !== 'offline') return make(displayError(f.error.message), part)
-  if (l.state === 'waiting' && f.provider === 'mt' && !f.ready) return make(ui('没有连接 {0}', 'MT Photos AI'), part)
   return make(ui('已识别 {0} 张', part), part)
 }
 

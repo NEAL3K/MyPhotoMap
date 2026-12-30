@@ -59,6 +59,8 @@ export type AiState = {
   source: 'auto' | 'env' | 'manual' | 'none'
   immich?: ImmichSupport
   connected: boolean
+  /** 第一次检测还没有结果 */
+  connecting: boolean
   failure: { code: AiFailure; message: string } | null
   paused: boolean
   running: { task: AiTask; root: string | null } | null

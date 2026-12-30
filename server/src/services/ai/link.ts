@@ -6,8 +6,8 @@ import { connection, connectionStatus } from './connection'
 import { AiError, capabilities, listModels, ping } from './client'
 import type { AiCapabilities, AiFailure, AiModel, ModelInfo } from './contracts'
 
-type Link = { connected: boolean; failure: AiFailure | null; models: AiModel[]; files: ModelInfo[] }
-const nothing: Link = { connected: false, failure: null, models: [], files: [] }
+type Link = { connected: boolean; connecting: boolean; failure: AiFailure | null; models: AiModel[]; files: ModelInfo[] }
+const nothing: Link = { connected: false, connecting: false, failure: null, models: [], files: [] }
 /** 下载时看进度，没连上时等它打开，连上后留意模型和服务的变化 */
 const DOWNLOADING_MS = 1000, WAITING_MS = 10_000, CONNECTED_MS = 30_000
 
@@ -31,7 +31,7 @@ function apply(next: Link) {
 }
 /** 识别照片时顺带得知的情况，不用等下一次检测 */
 export function seen(info: AiCapabilities) {
-  if (!link.connected) apply({ ...link, connected: true, failure: null, models: info.models })
+  if (!link.connected) apply({ ...link, connected: true, connecting: false, failure: null, models: info.models })
 }
 export function lost(failure: AiFailure) {
   if (link.connected) apply({ ...link, connected: false, failure })
@@ -46,6 +46,8 @@ async function read(): Promise<Link> {
   target = key
   const last = same ? link : nothing
   if (!status.configured) return nothing
+  // 第一次核对可能要十几秒，让界面写明正在连接
+  if (!same && !link.connected) apply({ ...nothing, connecting: true })
   try {
     const service = await connection()
     // 兼容连接没有状态接口，检查模型要实际识别一次样片。连着的时候只确认服务还在
@@ -57,7 +59,7 @@ async function read(): Promise<Link> {
     const files = service.protocol ? [] : await listModels(service).catch(() => last.files)
     // 服务开着，但存放模型的硬盘不在
     const failure = files.some(f => f.error === 'location_missing') ? 'location_missing' : null
-    return { connected: true, failure, models, files }
+    return { connected: true, connecting: false, failure, models, files }
   } catch (e) {
     return { ...last, connected: false, failure: e instanceof AiError ? e.code : 'offline' }
   }
