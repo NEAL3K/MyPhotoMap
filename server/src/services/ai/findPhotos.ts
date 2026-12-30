@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { currentDatabaseId, getDB } from '../../db'
 import { filterToSql, type PhotoFilter } from '../photoFilter'
-import { loadJob, photo, scopeSql, selection } from './store'
+import { analysisScopes, loadJob, photo, scopeSql, selection } from './store'
 import { inferPhoto, serial, signalFor } from './inference'
 import { AiError, modelKey } from './client'
 import { assertAiAvailable } from './index'
@@ -62,11 +62,13 @@ export function rankPhotos(rows: ReturnType<Library['vectors']>, target: Float32
 function scope(database: string, filter: PhotoFilter) {
   assertAiAvailable()
   if (!database || database !== currentDatabaseId()) throw new FindError('library')
-  const { activeModel: model, mode, model: next, paused, scopes } = loadJob('clip')
+  const job = loadJob('clip')
+  const { activeModel: model, mode, model: next, paused } = job
   if (model && (model.task !== 'clip' || !model.dimension || model.normalization !== 'l2')) throw new AiError('model')
   const identity = model && modelKey(model)
   const enabled = mode !== 'off' && !paused && !!next && modelKey(next) === identity
-  const allowed = scopeSql(scopes.length || !model ? scopes : undefined)
+  // 限定新分析。删除最后一个选择不等于授权全库，已有有效向量仍按画廊筛选读取。
+  const allowed = scopeSql(analysisScopes(job))
   const q = selection('clip', model)
   const f = filterToSql(filter)
   const sql = `${q.sql} AND (${f.where})`

@@ -14,7 +14,7 @@ const home = useTempHome()
 process.env.PHOTOMAP_DATA_DIR = process.env.PHOTOMAP_HOME = process.env.PHOTOMAP_AI_HOME = home.dir
 const { prepareDB, currentDatabaseId, getDB } = await import('../src/db')
 const { aiLibrary, modelKey, AiError } = await import('../src/services/ai')
-const { saveJob, loadJob, photo, writeResult } = await import('../src/services/ai/store')
+const { saveJob, loadJob, planJob, photo, writeResult } = await import('../src/services/ai/store')
 const { rankPhotos } = await import('../src/services/ai/findPhotos')
 const { findPhotosRouter } = await import('../src/routes/findPhotos')
 const { getToken } = await import('../src/services/runtime')
@@ -71,7 +71,7 @@ test('按描述和参考图查找共用真实画廊筛选、版本与范围，�
 
   const insert = db.prepare('INSERT INTO photos (id,storageKey,city,fileSize) VALUES (?,?,?,1)')
   for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) insert.run(id, id + '.jpg', id === 'b' ? '山城' : '海城')
-  const job = { ...loadJob('clip'), mode: 'on-demand' as const, activeModel: model, model }
+  const job = planJob({ task: 'clip', mode: 'on-demand', model, scopes: [] })
   saveJob(job)
   put('a', vector(1, 0))
   put('b', vector(0, 1))
@@ -125,7 +125,7 @@ test('按描述和参考图查找共用真实画廊筛选、版本与范围，�
   assert.equal((await send('preview', { filter })).fillable, 0)
   assert.deepEqual(ensured, [])
   const album = createAlbum({ name: '山城', filter: { cities: ['山城'] } })
-  saveJob({ ...job, scopes: [{ kind: 'album', albumId: album.id }] })
+  saveJob(planJob({ task: 'clip', mode: 'on-demand', model, scopes: [{ kind: 'album', albumId: album.id }] }))
   await t.test('未分析与失败按计划范围分开，只读当前筛选内的一页编号', async () => {
     const missing = (group: string, page = 1, scope = {}) => send('missing', { group, page, filter: scope })
     assert.equal((await send('missing', { filter, group: 'outside', page: 1 }, '')).status, 401)
@@ -191,6 +191,8 @@ test('按描述和参考图查找共用真实画廊筛选、版本与范围，�
     const plan = loadJob('clip')
     const previous = count()
     const onceOnly = { kind: 'temporary', photoId: 'd', confirm: true }
+    assert.equal((await query({ kind: 'temporary', photoId: 'd' })).status, 400)
+    assert.equal((await query({ ...onceOnly, confirm: false })).status, 400)
     assert.equal((await query({ ...onceOnly, confirm: 'true' })).status, 400)
     assert.equal((await query({ ...onceOnly, photoId: file })).code, 'image')
     assert.equal((await query({ kind: 'photo', photoId: 'd' })).code, 'scope')
