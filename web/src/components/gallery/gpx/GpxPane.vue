@@ -12,14 +12,11 @@
     </div>
 
     <template v-else>
-      <PlacePhotos ref="stage" :picked="picked" class="pe-fill" :inert="!!plan || busy" :photos="tiles" set-key="gpx" :start-id="null" track-view @update:picked="select" @locate="focusPhoto" @notice="text => message = text">
-        <template #default="{ expanded, expandLabel, toggleExpand }">
-          <div class="pe-map">
-            <TrackMap v-if="active" ref="trackMap" :track="track" :spots="spots" :picked="picked" :limit-ms="limitMs"
-              :expanded="expanded" :expand-label="expandLabel" @toggle-expand="toggleExpand"
-              :current-id="viewed?.id" :record="record" :estimate="estimate" @locate="locate" />
-          </div>
-        </template>
+      <PlacePhotos ref="stage" :picked="picked" :inert="!!plan || busy" :photos="tiles" set-key="gpx" :start-id="null" track-view @update:picked="select" @locate="focusPhoto" @notice="text => message = text">
+        <div class="pe-map">
+          <TrackMap v-if="active" ref="trackMap" :track="track" :spots="spots" :picked="picked" :limit-ms="limitMs"
+            :current-id="viewed?.id" :record="record" :estimate="estimate" @locate="locate" />
+        </div>
         <template #selection>
           <div class="gx-summary">
             <span class="gx-scope" v-tooltip.overflow="timeRange">{{ scope }}<span v-if="timeRange"> · {{ timeRange }}</span></span>
@@ -509,9 +506,9 @@ onBeforeUnmount(() => {
 .gx-empty svg { color: #007e79; }
 html.dark .gx-empty svg { color: #6fcfc7; }
 .gx-main { grid-template-columns: minmax(0, 1fr) clamp(280px, 25%, 364px); }
+@media (min-width: 1700px) { .tool-page .gx-main { grid-template-columns: minmax(0, 1fr) 465px; } }
 .gx-summary { display: flex; align-items: center; min-width: 0; margin-right: auto; }
 .gx-scope { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.gx-main :deep(.pe-map-frame) { min-height: 0; }
 .gx-main :deep(.pe-count-row .pe-link) { flex: none; }
 .gx-main :deep(.pe-link:disabled) { opacity: .55; cursor: default; }
 .gx-main :deep(.pe-select-photo:not(.picked) img) { opacity: .9; }
@@ -548,7 +545,7 @@ div.gx-record i { background: var(--ui-text-muted); }
 .gx-setting { display: flex; align-items: center; gap: 4px; }
 .gx-block > :deep(.seg) { width: 100%; }
 .gx-block > :deep(.seg .seg-btn) { flex: 1; padding-inline: 4px; white-space: nowrap; }
-.gx-main h3 { margin: 0; font-size: var(--sd-fs-body); font-weight: 600; color: var(--ui-text-muted); }
+.gx-main h3 { margin: 0; font-size: var(--pf-btn, var(--sd-fs-body)); font-weight: 600; color: var(--ui-text-muted); }
 .gx-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
 .gx-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gx-file { gap: 1px; }
@@ -573,21 +570,8 @@ div.gx-record i { background: var(--ui-text-muted); }
 @container (max-width: 570px) {
   .gx-scope span { display: none; }
 }
-@container (max-width: 460px) {
-  .gx-main :deep(.pe-grid) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@container (max-width: 340px) {
-  .gx-main :deep(.pe-grid) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media (max-width: 760px) {
   .gx-main { scroll-padding-bottom: 84px; }
-  .gx-main :deep(.pe-mid) { height: auto; }
-  .gx-main :deep(.pe-map-frame) { flex: none; height: 240px; }
-  .gx-main :deep(.pe-map-frame.expanded) { height: min(440px, 62dvh); }
-  .gx-main :deep(.pe-grid) {
-    flex: none; grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 128px;
-    overflow: auto hidden; scrollbar-gutter: auto; scrollbar-width: thin;
-  }
   .gx-scroll { overflow: visible; gap: 16px; padding: 12px; }
   .gx-record { min-height: 42px; padding-block: 4px; grid-template-columns: 40px auto 1fr; gap: 6px; }
   .gx-record img, .gx-record i { grid-row: 1; }
@@ -600,11 +584,5 @@ div.gx-record i { background: var(--ui-text-muted); }
   .gx-footer :deep(.pe-save-row) { position: static; width: 90px; }
   .gx-footer :deep(.pe-err), .gx-saved, .gx-removed { width: 100%; }
   .gx-result strong { font-size: var(--sd-fs-name); }
-}
-@media (max-width: 760px) and (max-height: 690px) {
-  .gx-main :deep(.pe-map-frame:not(.expanded)) { height: 178px; }
-  .gx-main :deep(.pe-grid) { grid-auto-columns: 110px; }
-  .gx-main :deep(.pe-count-row) { height: 36px; }
-  .gx-scroll { padding-top: 6px; }
 }
 </style>
