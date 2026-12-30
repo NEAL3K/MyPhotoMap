@@ -42,14 +42,14 @@
       </div>
       <div v-if="blocked" class="row">
         <span class="hint">{{ blocked }}</span>
-        <button @click="error = manage()">{{ ui('识别设置') }}</button>
+        <button @click="openRecognition('ocr')">{{ ui('识别设置') }}</button>
       </div>
       <template v-if="!data.lines && !blocked && !loading">
         <div class="row">
           <button :disabled="writing" @click="extract">{{ temporary ? ui('重新提取') : ui('临时提取') }}</button>
           <button v-if="!readOnly" :disabled="writing" @click="savePhoto()">{{ ui('识别并保存') }}</button>
         </div>
-        <p class="hint">{{ data.inScope ? ui('保存后可在所选相册中查找。') : ui('只保存这张，不加入相册搜索。') }}</p>
+        <p class="hint">{{ ui('保存后可以搜索。') }}</p>
       </template>
       <button v-if="(data.lines || data.failure) && !readOnly" :disabled="writing" @click="error = ''; askClear = true">{{ ui('清除这张的文字…') }}</button>
     </template>
@@ -62,8 +62,8 @@
         :error="error" @cancel="stay" @confirm="writeLine()">
         <button class="discard" :disabled="writing" @click="discard">{{ restoring ? ui('放弃并恢复原文') : ui('放弃订正') }}</button>
       </ConfirmDialog>
-      <ConfirmDialog v-if="askClear && data" :title="ui('清除这张照片的文字？')" :message="ui('所有相册都将移除这张的自动识别结果。保留手动订正，原图不受影响。')"
-        :detail="data.inScope && data.eager ? ui('相册识别将暂停，继续后会重新识别这张照片。') : ''" :busy="writing" danger
+      <ConfirmDialog v-if="askClear && data" :title="ui('清除这张照片的文字？')" :message="ui('会清除这张自动识别的文字，保留手动订正。原图不受影响。')"
+        :busy="writing" danger
         :confirm-label="ui('清除')" :error="error" @confirm="savePhoto(true)" @cancel="askClear = false; refresh()" />
     </Teleport>
   </section>
@@ -72,20 +72,20 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
+import { openRecognition } from '../../composables/settingsControl'
 import { ui } from '../../composables/uiText'
 import { copyText } from '../../utils/copyText'
 import { albumPhotoGuard } from '../../utils/albumsApi'
 import { usePhotosStore } from '../../stores/photos'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
-import { changed, manage, ocr, useTextEvents, type Line, type TextPhoto } from './api'
+import { changed, ocr, useTextEvents, type Line, type TextPhoto } from './api'
 
 const props = defineProps<{ photoId: string; query?: string; readOnly?: boolean; autoExtract: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const guard = albumPhotoGuard(usePhotosStore())
 const data = shallowRef<TextPhoto>()
 const blocked = computed(() => {
-  if (!data.value?.enabled) return ui('文字识别已关闭')
-  if (data.value.paused) return ui('文字识别已暂停')
+  if (!data.value?.ready) return ui('还没有下载模型')
   return data.value.switching ? ui('正在切换文字识别模型') : ''
 })
 const temporary = shallowRef<Line[] | null>(null)

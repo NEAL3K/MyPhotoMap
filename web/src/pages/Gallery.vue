@@ -8,7 +8,7 @@
           :select-mode="selectMode" :day-select-state="daySelectState" @jump="goToDay" @fold="foldYear" @select-day="selectDay" />
       </template>
       <template #search>
-        <SearchBox v-model="finder.draft.value" :image="searchedImage" :disabled="readOnly || !!linkError || !photos.length" :locked="!!finder.progress.value"
+        <SearchBox v-model="finder.draft.value" :image="searchedImage" :disabled="readOnly || !!linkError || !photos.length"
           :filter-open="filterOpen" :filter-count="activeDimCount" :filter-disabled="scopeError"
           @submit="submitSearch" @clear="backToGallery()" @kind="changeKind" @image="searchImage" @reject="notify(ui('只能用 JPG、PNG 或 WebP 图片'), true)"
           @filter="filterOpen = true" @escape="leaveSearch" />
@@ -74,7 +74,7 @@
     <main :class="{ dated: !undated }" :style="undated && selectionHeight ? { paddingBottom: `${selectionHeight + 40}px` } : undefined">
       <!-- 不查找时什么都不显示，仍要挂着：它接收「按这段描述找图」 -->
       <div v-show="!reviewing">
-      <FindPhotos :finder="finder" :photos="photos" :filtered="hasActiveFilter" :has-photos-in-scope="!!scopePhotos.length"
+      <FindPhotos :finder="finder" :photos="photos" :has-photos-in-scope="!!scopePhotos.length"
         :disabled="readOnly || !!linkError" :host="row?.statusHost ?? null" />
       </div>
 
@@ -165,10 +165,10 @@
           <button class="pill" @click="finder.showMore">{{ ui('查看更多') }}</button>
         </div>
         <div v-else-if="finding && finder.missing.value && missingPage && missingPage.pages > 1" class="find-pages">
-          <button class="pill" :disabled="missingPage.page <= 1 || finder.busy.value || !!finder.progress.value"
+          <button class="pill" :disabled="missingPage.page <= 1 || finder.busy.value"
             @click="finder.inspect(finder.missing.value, missingPage.page - 1)">{{ ui('上一页') }}</button>
           <span>{{ missingPage.page }} / {{ missingPage.pages }}</span>
-          <button class="pill" :disabled="missingPage.page >= missingPage.pages || finder.busy.value || !!finder.progress.value"
+          <button class="pill" :disabled="missingPage.page >= missingPage.pages || finder.busy.value"
             @click="finder.inspect(finder.missing.value, missingPage.page + 1)">{{ ui('下一页') }}</button>
         </div>
       </div>
@@ -255,7 +255,7 @@ import SideNav from '../components/nav/SideNav.vue'
 import TopBar from '../components/nav/TopBar.vue'
 import SearchBox from '../components/nav/SearchBox.vue'
 import { searchKind, type SearchKind } from '../components/nav/searchBox'
-import { blockedReason } from '../components/nav/useSearchAi'
+import { blockedReason } from '../components/nav/searchBlocked'
 // 全局样式。两个页面都用 <style src> 引它时，插件会误给其中一份加上组件作用域，压过画廊的灰底
 import '../components/gallery/galleryTheme.css'
 import GalleryConditions, { CONDITIONS_HEIGHT } from '../components/gallery/GalleryConditions.vue'
@@ -275,7 +275,7 @@ import type { PhotoSize } from '../components/gallery/galleryRows'
 import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
-import { openSearchSetup, picksWindow } from '../composables/settingsControl'
+import { openRecognition, picksWindow } from '../composables/settingsControl'
 import PickDialog from '../components/gallery/PickDialog.vue'
 import { useReadingPosition } from '../components/gallery/useReadingPosition'
 import { monthOfDay } from '../components/gallery/readingPosition'
@@ -489,8 +489,8 @@ const narrowed = computed(() => filtered.value || !!text.found.value || !!all.fo
 const textEmpty = computed(() => {
   const found = text.found.value
   if (finding.value || !text.active.value || !found || sceneScope.value.length || hasActiveFilter.value && !scopePhotos.value.length) return ''
-  const { searchable, total, outside } = found.coverage
-  return searchable < total - outside ? ui('已识别的文字中没有匹配项，部分照片尚未识别') : ui('没有匹配的照片文字')
+  const { searchable, total, unavailable } = found.coverage
+  return searchable < total - unavailable ? ui('已识别的文字中没有匹配项，部分照片尚未识别') : ui('没有匹配的照片文字')
 })
 
 // 第一次加条件、结果还没回来：这时没有可显示的照片，但不等于 0 张
@@ -1183,7 +1183,7 @@ function onSelectKeydown(e: KeyboardEvent) {
   }
   const tag = (e.target as HTMLElement | null)?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
-  if (!finder.confirm.value) leaveSearch()
+  leaveSearch()
 }
 onMounted(() => {
   window.addEventListener('scroll', cancelOnScroll, { passive: true })
@@ -1383,12 +1383,12 @@ function changeKind(kind: SearchKind) {
 
 /** 综合搜索下面的「以文搜图」 */
 function searchPictures(word: string) {
-  if (blockedReason('clip')) return openSearchSetup('clip')
+  if (blockedReason('clip')) return openRecognition('clip')
   searchKind.value = 'clip'
   void submitSearch(word)
 }
 
-const canFindSimilar = computed(() => !readOnly.value && !finder.progress.value && !linkError.value)
+const canFindSimilar = computed(() => !readOnly.value && !linkError.value)
 /** 只勾选一张时，底部操作条可以拿它找相似。已经在看它的相似结果时不再提供 */
 const similarId = computed(() => {
   const [id] = picked.value

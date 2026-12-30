@@ -8,7 +8,7 @@
         <template v-if="coverage">
           <template v-for="group in groups" :key="group">
             <button v-if="coverage.groups[group]" class="pill" :class="{ active: missing === group }"
-              :aria-pressed="missing === group" :disabled="!!progress" @click="finder.inspect(group)">
+              :aria-pressed="missing === group" @click="finder.inspect(group)">
               {{ ui(groupLabels[group], coverage.groups[group].toLocaleString()) }}
             </button>
           </template>
@@ -17,89 +17,73 @@
       <template v-else-if="reference">
         <img v-if="reference.thumbnailUrl" :src="reference.thumbnailUrl" alt="" class="ref-photo" />
         <span>{{ ui('找相似') }}</span>
-        <span class="subtle">{{ temporary ? ui('仅临时分析这张照片，不保存结果') : ui('已排除参考图') }}</span>
+        <span class="subtle">{{ ui('已排除参考图') }}</span>
       </template>
       <template v-else>
         <span class="kind">{{ ui(layer.source.kind === 'image' ? '以图搜图' : '以文搜图') }}</span>
         <span class="subtle">{{ capped ? ui('最相似的 {0} 张', ranked.length) : ui('按相似程度排列') }}</span>
       </template>
       <div class="find-row status" role="status">
-        <template v-if="progress">
-          <span>{{ ui('已处理 {0} / {1} 张', progress.done, progress.total) }}</span>
-          <button class="pill" @click="finder.stop">{{ ui('停止分析') }}</button>
-        </template>
-        <template v-else-if="busy">{{ missing ? ui('加载中…') : ui('查找中…') }}</template>
+        <template v-if="busy">{{ missing ? ui('加载中…') : ui('查找中…') }}</template>
         <template v-else-if="coverage">
-          <span>{{ ui('已分析 {0} / {1} 张', coverage.analysed.toLocaleString(), coverage.total.toLocaleString()) }}</span>
-          <button v-if="!missing && coverage.unanalysed" class="pill" @click="finder.inspect(coverage.groups.pending ? 'pending' : 'outside')">
-            {{ ui('未分析 {0} 张', coverage.unanalysed.toLocaleString()) }}
+          <span>{{ ui('已识别 {0} / {1} 张', coverage.analysed.toLocaleString(), coverage.total.toLocaleString()) }}</span>
+          <button v-if="!missing && coverage.unanalysed" class="pill" @click="finder.inspect('pending')">
+            {{ ui('未识别 {0} 张', coverage.unanalysed.toLocaleString()) }}
           </button>
-          <button v-if="!missing && coverage.failed" class="pill" @click="finder.inspect(coverage.groups.failedInside ? 'failedInside' : 'failedOutside')">
-            {{ ui('分析失败 {0} 张', coverage.failed.toLocaleString()) }}
+          <button v-if="!missing && coverage.failed" class="pill" @click="finder.inspect('failed')">
+            {{ ui('识别失败 {0} 张', coverage.failed.toLocaleString()) }}
           </button>
-          <button v-if="coverage.fillable && !outside" class="pill" :disabled="blocked"
-            @click="confirm = coverage">{{ ui('继续分析') }}</button>
-          <button class="pill" @click="settings">{{ outside ? ui('调整分析范围') : ui('搜图设置') }}</button>
+          <button class="pill" @click="openRecognition('clip')">{{ ui('搜图设置') }}</button>
         </template>
       </div>
     </div>
     </Teleport>
-    <div v-if="error || noSettings" class="find-row problem" role="alert">
-      <span v-if="error">{{ problemText(error) }}</span>
-      <span v-if="error && ranked.length">{{ ui('仍显示上次结果') }}</span>
-      <button v-if="error && !busy" class="pill" :disabled="blocked" @click="finder.retry">{{ ui('重试') }}</button>
-      <span v-if="noSettings">{{ ui('此版本暂未提供搜图设置') }}</span>
+    <div v-if="error" class="find-row problem" role="alert">
+      <span>{{ problemText(error) }}</span>
+      <span v-if="ranked.length">{{ ui('仍显示上次结果') }}</span>
+      <button v-if="!busy" class="pill" :disabled="disabled" @click="finder.retry">{{ ui('重试') }}</button>
     </div>
     <p v-else-if="missing && !busy && coverage && !coverage.groups[missing] && hasPhotosInScope" class="zero">
       {{ ui('当前范围没有此状态的照片') }}
     </p>
-    <p v-else-if="!missing && !busy && coverage && !ranked.length && !blocked && (coverage.total || hasPhotosInScope)" class="zero">
-      {{ !coverage.total ? ui('当前范围没有可分析的照片') : coverage.analysed ? ui('没有其他已分析的照片') : ui('当前范围尚未分析') }}
+    <p v-else-if="!missing && !busy && coverage && !ranked.length && !disabled && (coverage.total || hasPhotosInScope)" class="zero">
+      {{ !coverage.total ? ui('当前范围没有可识别的照片') : coverage.analysed ? ui('没有其他已识别的照片') : ui('当前范围的照片尚未识别') }}
     </p>
-    <ConfirmDialog v-if="confirm" :title="ui('补齐搜图所需的分析？')" :confirm-label="ui('继续分析')"
-      :message="ui(filtered ? '仅分析当前筛选中计划内剩余的 {0} 张照片，包括失败的照片。' : '仅分析画廊中计划内剩余的 {0} 张照片，包括失败的照片。', confirm.fillable)"
-      @cancel="confirm = null" @confirm="finder.fill" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
+import { openRecognition } from '../../../composables/settingsControl'
 import { ui } from '../../../composables/uiText'
 import type { Photo } from '../../../stores/photos'
-import ConfirmDialog from '../../album/ConfirmDialog.vue'
 import type { useFindPhotos } from './useFindPhotos'
 import { searchKind } from '../../nav/searchBox'
 import { problemText, type MissingGroup } from './api'
 import BackPill from './BackPill.vue'
 
 const props = defineProps<{
-  finder: ReturnType<typeof useFindPhotos>; photos: Photo[]; filtered: boolean; hasPhotosInScope: boolean; disabled: boolean
+  finder: ReturnType<typeof useFindPhotos>; photos: Photo[]; hasPhotosInScope: boolean; disabled: boolean
   /** 状态行放在哪里 */
   host: HTMLElement | null
 }>()
-const { draft, layer, coverage, busy, progress, error, confirm, ranked, missing, capped } = props.finder
+const { draft, layer, coverage, busy, error, ranked, missing, capped } = props.finder
 const groupLabels = {
-  pending: '计划内待分析 {0} 张', outside: '计划外未分析 {0} 张',
-  failedInside: '计划内分析失败 {0} 张', failedOutside: '计划外分析失败 {0} 张',
+  pending: '未识别 {0} 张', failed: '识别失败 {0} 张',
 } as const satisfies Record<MissingGroup, string>
 const groups = Object.keys(groupLabels) as MissingGroup[]
-const outside = computed(() => missing.value === 'outside' || missing.value === 'failedOutside')
-const blocked = computed(() => props.disabled || !!progress.value)
 const reference = computed(() => {
   const source = layer.value?.source
   return source?.kind === 'photo' ? props.photos.find(p => p.id === source.photoId) : null
 })
 /** 从底部操作条找相似时，返回的是画廊或另一次查找的结果，而不是大图 */
 const from = computed(() => layer.value?.source.kind === 'photo' ? layer.value.source.from : undefined)
-const temporary = computed(() => layer.value?.source.kind === 'photo' && layer.value.source.temporary)
-const noSettings = ref(false)
-watch(() => layer.value?.source, () => { noSettings.value = false })
 function submit() {
-  if (draft.value.trim() && !blocked.value) props.finder.start({ kind: 'text', text: draft.value.trim() })
+  if (draft.value.trim() && !props.disabled) props.finder.start({ kind: 'text', text: draft.value.trim() })
 }
 function searchDescription(e: Event) {
   const text = (e as CustomEvent).detail?.text
-  if (!e.cancelable || blocked.value || typeof text !== 'string' || !text.trim() || text.length > 512) return
+  if (!e.cancelable || props.disabled || typeof text !== 'string' || !text.trim() || text.length > 512) return
   e.preventDefault()
   searchKind.value = 'clip'
   draft.value = text
@@ -113,9 +97,6 @@ onUnmounted(() => {
   window.removeEventListener('mpm-search-description', searchDescription)
   delete document.documentElement.dataset.mpmSearchDescription
 })
-function settings() {
-  noSettings.value = window.dispatchEvent(new CustomEvent('mpm-open-ai-settings', { cancelable: true, detail: { task: 'clip' } }))
-}
 </script>
 
 <style scoped src="../galleryPills.css"></style>

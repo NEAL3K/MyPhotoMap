@@ -96,7 +96,7 @@ export const translations = {
   '相册': 'Albums',
   '足迹': 'Map',
   '垃圾桶': 'Trash',
-  '设置、图库、地点、人物、选片夹与 AI 分析': 'Settings, libraries, places, people, picks folder and AI analysis',
+  '设置、图库、地点、人物与选片夹': 'Settings, libraries, places, people and picks folder',
   '设置与图库': 'Settings and libraries',
   '设置': 'Settings',
   '图库': 'Libraries',

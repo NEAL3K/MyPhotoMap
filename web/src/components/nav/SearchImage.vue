@@ -5,11 +5,11 @@
       <span class="chip">
         <img :src="url" alt="" />
         <span class="name" v-tooltip.bottom.overflow="image.name">{{ image.name }}</span>
-        <button type="button" class="x" :aria-label="ui('去掉这张图片')" :disabled="locked" @click="emit('clear')">
+        <button type="button" class="x" :aria-label="ui('去掉这张图片')" @click="emit('clear')">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12m0-12L6 18" /></svg>
         </button>
       </span>
-      <button type="button" class="again" :disabled="disabled || locked" @click="open">{{ ui('换一张') }}</button>
+      <button type="button" class="again" :disabled="disabled" @click="open">{{ ui('换一张') }}</button>
     </template>
     <button v-else ref="first" type="button" class="again first" :disabled="disabled" @click="open">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><circle cx="8.7" cy="9.7" r="1.6" /><path d="m4 17 5-4.5 3.5 3 3.5-4 4.5 4.5" /></svg>
@@ -23,7 +23,7 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { ui } from '../../composables/uiText'
 
-const props = defineProps<{ image: File | null; disabled?: boolean; locked?: boolean }>()
+const props = defineProps<{ image: File | null; disabled?: boolean }>()
 const emit = defineEmits<{ pick: [file: File]; clear: []; reject: [] }>()
 const TYPES = ['image/jpeg', 'image/png', 'image/webp']
 
@@ -36,7 +36,7 @@ watch(() => props.image, (file, _, cleanup) => {
 const upload = ref<HTMLInputElement>()
 const first = ref<HTMLButtonElement>()
 function take(file: File | undefined) {
-  if (!file || props.disabled || props.locked) return
+  if (!file || props.disabled) return
   if (TYPES.includes(file.type)) emit('pick', file)
   else emit('reject')
 }
@@ -53,7 +53,7 @@ const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
 function onDrag(e: DragEvent) {
   if (!hasFiles(e)) return
   e.preventDefault()
-  over.value = !props.disabled && !props.locked
+  over.value = !props.disabled
 }
 function onLeave(e: DragEvent) {
   if (!e.relatedTarget) over.value = false

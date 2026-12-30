@@ -3,13 +3,13 @@
     <button type="submit" class="icon" :aria-label="ui('搜索')" :disabled="disabled">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7" /><path d="m16 16 4.5 4.5" /></svg>
     </button>
-    <SearchKindMenu :model-value="searchKind" :disabled="locked" @pick="pick" />
-    <SearchImage v-if="searchKind === 'image'" ref="picture" :image="image" :disabled="disabled" :locked="locked"
+    <SearchKindMenu :model-value="searchKind" @pick="pick" />
+    <SearchImage v-if="searchKind === 'image'" ref="picture" :image="image" :disabled="disabled"
       @pick="emit('image', $event)" @clear="clear" @reject="emit('reject')" />
     <template v-else>
       <input ref="input" v-model="text" type="text" enterkeyhint="search" autocomplete="off" spellcheck="false" :maxlength="current.max"
-        :aria-label="ui(current.name)" :placeholder="current.hint && ui(current.hint)" :disabled="locked" @keydown.esc.stop="onEscape" />
-      <button v-if="text" type="button" class="icon small" :aria-label="ui('清空')" :disabled="locked" @click="clear">
+        :aria-label="ui(current.name)" :placeholder="current.hint && ui(current.hint)" @keydown.esc.stop="onEscape" />
+      <button v-if="text" type="button" class="icon small" :aria-label="ui('清空')" @click="clear">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12m0-12L6 18" /></svg>
       </button>
     </template>
@@ -33,8 +33,6 @@ withDefaults(defineProps<{
   image: File | null
   /** 暂时不能提交，仍可输入 */
   disabled?: boolean
-  /** 正在补齐分析，不能改 */
-  locked?: boolean
   filterOpen?: boolean
   filterCount?: number
   filterDisabled?: boolean

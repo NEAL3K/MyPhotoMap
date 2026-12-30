@@ -1,0 +1,32 @@
+/* 设置 →「智能识别」的一行：名称、内容、右边的状态或按钮。出错的说明另起一行 */
+.ai-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  min-height: 48px;
+}
+
+.ai-row > .row-label {
+  flex: none;
+  min-width: 150px;
+}
+
+.ai-row > .end {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.ai-row > .desc {
+  flex-basis: 100%;
+  margin: 0 0 8px;
+  text-align: right;
+}
+
+.muted {
+  color: var(--ui-text-muted);
+  font-size: var(--sd-fs-body);
+  font-variant-numeric: tabular-nums;
+}

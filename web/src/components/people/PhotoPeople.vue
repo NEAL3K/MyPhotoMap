@@ -42,9 +42,6 @@
       </ul>
       <p v-if="data.error" class="muted" role="alert">{{ ui('识别失败：{0}', displayError(data.error)) }}</p>
       <p v-else-if="!data.faces.length && !data.loose.length" class="muted">{{ data.analysed ? ui('没有找到人脸') : ui('还没识别这张照片') }}</p>
-      <button v-if="p.canRecognize.value" type="button" class="act add" :aria-label="ui('识别这张照片')" :disabled="p.recognizing.value" @click="p.recognize">
-        {{ p.recognizing.value ? ui('识别中…') : ui('识别这张照片') }}
-      </button>
       <button type="button" class="act add" :disabled="busy" @click="p.openPick(null)">{{ ui('添加人物') }}</button>
     </template>
   </div>

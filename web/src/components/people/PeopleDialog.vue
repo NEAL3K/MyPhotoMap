@@ -13,9 +13,9 @@
             <span v-if="running" class="state" role="status">{{ progress }}</span>
             <template v-else-if="failure">
               <span class="state" role="status" v-tooltip.overflow="failure">{{ failure }}</span>
-              <button type="button" class="act-btn" :disabled="busy" @click="resume">{{ ui('重试') }}</button>
+              <button type="button" class="act-btn" :disabled="busy" @click="retry">{{ ui('重试') }}</button>
             </template>
-            <template v-else-if="!status.enabled && status.ai?.mode !== 'off'">
+            <template v-else-if="status.status === 'paused'">
               <span class="state">{{ ui('识别已暂停') }}</span>
               <button type="button" class="act-btn" :disabled="busy" @click="resume">{{ ui('继续识别') }}</button>
             </template>
@@ -30,11 +30,10 @@
 
       <p v-if="error && !status" class="landing" role="alert">{{ error }}</p>
 
-      <!-- 第一次用：到「AI 分析」准备模型和范围；已连上 MT Photos AI 的直接选范围 -->
+      <!-- 第一次用：到图库里开启人物识别 -->
       <div v-else-if="fresh" class="landing">
         <p class="landing-title">{{ ui('按人物查看照片') }}</p>
-        <button v-if="status!.connected" type="button" class="act-btn primary" @click="scoping = true">{{ ui('选择识别范围') }}</button>
-        <button v-else type="button" class="act-btn primary" @click="manage">{{ ui('开始识别') }}</button>
+        <button type="button" class="act-btn primary" @click="manage">{{ ui('开启人物识别') }}</button>
       </div>
 
       <main v-else-if="status" class="main">
@@ -53,7 +52,6 @@
 
     <PeopleHistory v-if="historyOpen" :notify="notify" @close="historyOpen = false" />
     <MergeDialog v-if="merging" :people="merging.people" :shared="merging.shared" :initial="merging.into" :busy="busy" :error="mergeError" @merge="merge(merging.people, $event)" @view="viewShared" @close="merging = null" />
-    <PeopleScope v-if="scoping" :selected="status?.folders ?? []" @close="scoping = false" />
     <ConfirmDialog v-if="asking" :title="ask.title" :message="ask.message" :confirm-label="ask.confirm" :danger="asking === 'names'" :busy="busy" :error="askError"
       @confirm="runAsk" @cancel="asking = null" />
   </div>
@@ -63,14 +61,15 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { dialogKeys } from '../../composables/dialogKeys'
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
-import { manageFacePlan, refreshStatus, usePeople, usePeopleActions, usePeopleList } from '../../composables/people'
-import { openSettings, peopleTarget } from '../../composables/settingsControl'
-import { isActive, useTasks } from '../../composables/tasks'
+import { refreshStatus, usePeople, usePeopleActions, usePeopleList } from '../../composables/people'
+import { openRecognition, openSettings, peopleTarget } from '../../composables/settingsControl'
 import { ui } from '../../composables/uiText'
+import { changeAi } from '../../composables/ai'
 import { useNotice } from '../../composables/useNotice'
 import { displayError } from '../../locales/errors'
 import { usePhotosStore } from '../../stores/photos'
-import { analyseAgain, clearPeople, fetchPeople, fetchShared, mergePeople, pausePeople, startPeople, type FaceItem, type PersonSummary } from '../../utils/peopleApi'
+import { aiApi } from '../../utils/aiApi'
+import { analyseAgain, clearPeople, fetchPeople, fetchShared, mergePeople, type FaceItem, type PersonSummary } from '../../utils/peopleApi'
 import AlbumToast from '../album/AlbumToast.vue'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import PhotoViewer from '../gallery/PhotoViewer.vue'
@@ -79,7 +78,6 @@ import { lockPageScroll } from '../settings/useScrollLock'
 import LoosePane from './LoosePane.vue'
 import MergeDialog from './MergeDialog.vue'
 import PeopleGrid from './PeopleGrid.vue'
-import PeopleScope from './PeopleScope.vue'
 import PeopleHistory from './PeopleHistory.vue'
 import PersonPane from './PersonPane.vue'
 import '../settings/settings.css'
@@ -98,8 +96,8 @@ const hidden = computed(() => known.value.filter((p) => p.hidden))
 
 const historyOpen = ref(false)
 
-// 还没识别过，也没有人物
-const fresh = computed(() => !!status.value && !status.value.ai && !status.value.enabled && !status.value.hasFaces && !status.value.counts.people)
+// 没有开启过，也没有人物
+const fresh = computed(() => !!status.value && !status.value.enabled && !status.value.hasFaces && !status.value.counts.people)
 
 // ---- 正在看哪里：总览、一个人，或从菜单打开的零散人脸和已隐藏的人物 ----
 type Place = 'all' | 'loose' | 'hidden'
@@ -206,23 +204,12 @@ function openIn(photoId: string, ids: string[], ref: string | null = null) {
 const openPhoto = (face: FaceItem, faces: FaceItem[]) => openIn(face.photoId, faces.map((f) => f.photoId), face.ref)
 
 // ---- 识别的进度 ----
-const { tasks } = useTasks()
-const running = computed(() => {
-  const s = status.value
-  if (!s?.ai) return tasks.value.find(t => t.kind === 'faces' && isActive(t))
-  return s.ai.status === 'running' || s.ai.status === 'queued'
-    ? { status: s.ai.status, processed: s.analysed + s.failed, total: s.total } : undefined
-})
+const running = computed(() => status.value?.status === 'running' || status.value?.status === 'queued')
 const progress = computed(() => {
-  const t = running.value
-  return !t || t.status === 'queued' ? ui('排队中') : t.total ? ui('正在识别 {0} / {1}', t.processed, t.total) : ui('准备中…')
+  const s = status.value!
+  return s.status === 'queued' ? ui('排队中') : s.total ? ui('正在识别 {0} / {1}', s.analysed + s.failed, s.total) : ui('准备中…')
 })
-const failure = computed(() => {
-  const ai = status.value?.ai
-  if (ai) return ai.status === 'failed' ? displayError(ai.error || ui('未知错误')) : ''
-  const last = tasks.value.find((t) => t.kind === 'faces')
-  return status.value?.enabled && last?.status === 'failed' ? displayError(last.error || ui('未知错误')) : ''
-})
+const failure = computed(() => status.value?.status === 'waiting' && status.value.error ? displayError(status.value.error) : '')
 
 async function act(work: () => Promise<unknown>): Promise<string> {
   if (busy.value) return ''
@@ -237,40 +224,30 @@ async function act(work: () => Promise<unknown>): Promise<string> {
     busy.value = false
   }
 }
-const manage = () => manageFacePlan(text => notify(text, true))
-async function resume() {
-  if (status.value?.ai && !status.value.connected) return manage()
-  if (!status.value?.connected) return openSettings('people', 'address')
-  const failed = await act(() => startPeople())
+const manage = () => openRecognition('facial-recognition')
+async function retry() {
+  const failed = await act(() => changeAi(aiApi.retry('facial-recognition')))
   if (failed) notify(failed, true)
 }
-async function pause() {
-  const failed = await act(pausePeople)
+async function resume() {
+  const failed = await act(() => changeAi(aiApi.setPaused(false)))
   if (failed) notify(failed, true)
 }
 
 // ---- 更多 ----
-const scoping = ref(false)
 const menuItems = computed<RowMenuItem[]>(() => {
   const s = status.value!
   const items: RowMenuItem[] = []
   if (s.counts.loose && place.value !== 'loose') items.push({ label: ui('零散人脸'), action: () => open('loose') })
   if (s.counts.hidden && place.value !== 'hidden') items.push({ label: ui('已隐藏的人物'), action: () => open('hidden') })
   if (items.length) items.push({ divider: true })
-  if (s.ai) items.push({ label: 'MyPhotoMap AI', action: manage })
-  else if (s.connected) items.push({ label: ui('识别范围'), action: () => { scoping.value = true } })
-  if (running.value) items.push({ label: ui('暂停识别'), action: pause })
-  if (s.connected && s.hasFaces && !running.value && (!s.ai || (s.ai.mode === 'eager' && !s.switching))) items.push({ label: ui('重新识别'), action: () => openAsk('again') })
-  items.push({ label: ui('识别服务'), action: () => openSettings('people') })
-  const names = !!s.head || known.value.some((p) => p.name)
-  const canClear = !s.ai && !!(s.analysed || s.failed)
-  if (canClear || names) items.push({ divider: true })
-  if (canClear) items.push({ label: ui('清除识别结果'), action: () => openAsk('faces') })
-  if (names) items.push({ label: ui('清除人物'), danger: true, action: () => openAsk('names') })
+  if (s.ready && s.enabled && s.hasFaces && !running.value) items.push({ label: ui('重新识别'), action: () => openAsk('again') })
+  items.push({ label: ui('识别设置'), action: () => openSettings('ai') })
+  if (s.head || known.value.some((p) => p.name)) items.push({ divider: true }, { label: ui('清除人物'), danger: true, action: () => openAsk('names') })
   return items
 })
 
-type Ask = 'again' | 'faces' | 'names'
+type Ask = 'again' | 'names'
 const asking = ref<Ask | null>(null)
 const askError = ref('')
 function openAsk(what: Ask) {
@@ -279,10 +256,8 @@ function openAsk(what: Ask) {
 }
 const ask = computed(() =>
   asking.value === 'again'
-    ? { title: ui('重新识别所选范围？'), message: status.value?.ai ? ui('将重新识别所选范围内的 {0} 张照片。名字和整理过的人物会保留。', status.value.total) : ui('名字和整理过的人物会保留。'), confirm: ui('重新识别'), run: analyseAgain }
-    : asking.value === 'faces'
-      ? { title: ui('清除识别结果？'), message: ui('将暂停 MT Photos AI，清除所选文件夹内 {0} 张照片的识别结果。名字和整理会保留。', status.value!.analysed + status.value!.failed), confirm: ui('清除'), run: () => clearPeople('faces') }
-      : { title: ui('清除所有人物？'), message: ui('名字、所有整理和操作历史都会删除，人物重新自动分组，无法恢复。照片不受影响。'), confirm: ui('清除'), run: () => clearPeople('names') })
+    ? { title: ui('重新识别人物？'), message: ui('将重新识别已开启的图库里的 {0} 张照片。名字和手动整理过的内容都保留。', status.value!.total.toLocaleString()), confirm: ui('重新识别'), run: analyseAgain }
+    : { title: ui('清除所有人物？'), message: ui('名字、所有整理和操作历史都会删除，人物重新自动分组，无法恢复。照片不受影响。'), confirm: ui('清除'), run: clearPeople })
 async function runAsk() {
   askError.value = await act(ask.value.run)
   if (!askError.value) asking.value = null
