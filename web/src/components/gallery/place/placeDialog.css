@@ -89,7 +89,7 @@ html.dark .pe-root.tool-page {
   display: grid;
   flex: 1 1 auto;
   /* 各页签的左栏同宽 */
-  grid-template-columns: clamp(224px, 20%, 310px) minmax(0, 1fr) clamp(272px, 22%, 348px);
+  grid-template-columns: clamp(250px, 20%, 310px) minmax(0, 1fr) clamp(272px, 22%, 348px);
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
 }
@@ -954,9 +954,13 @@ html.dark .pe-root.tool-page {
   color: var(--ui-bg);
 }
 
-.pe-root.pe-root .act-btn.primary:hover:not(:disabled, [aria-disabled='true']) {
+.pe-root.pe-root.pe-root .act-btn.primary:hover {
   background: var(--ui-text-highlighted);
   color: var(--ui-bg);
+  filter: none;
+}
+
+.pe-root.pe-root .act-btn.primary:hover:not(:disabled, [aria-disabled='true']) {
   opacity: 0.88;
 }
 

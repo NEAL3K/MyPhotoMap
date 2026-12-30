@@ -270,7 +270,11 @@ watch(() => route.path, () => {
   box-sizing: border-box;
   width: var(--nav-w);
   padding: 0 8px;
-  /* 高于页面内容（时间轴 100），低于模态框（1000） */
+  /* 高于左侧导航（20），低于各种弹窗的遮罩（最低 60）；展开任务列表时盖过页面内容（时间轴 100） */
+  z-index: 40;
+}
+
+.settings:has(.menu) {
   z-index: 500;
 }
 

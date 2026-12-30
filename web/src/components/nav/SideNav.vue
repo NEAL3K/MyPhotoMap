@@ -4,7 +4,8 @@
       <hr v-if="it.line" />
       <RouterLink :to="it.to" class="item" :aria-current="isCurrent(it.to) ? 'page' : undefined">
         <svg :viewBox="it.box ?? '0 0 24 24'" aria-hidden="true"><path :d="it.icon" /></svg>
-        <span>{{ ui(it.label) }}</span>
+        <!-- 导航只有 84px 宽，放不下 Picks folder -->
+        <span>{{ isEnglish && it.label === '选片夹' ? 'Picks' : ui(it.label) }}</span>
       </RouterLink>
     </template>
   </nav>
@@ -12,7 +13,7 @@
 
 <script setup lang="ts">
 /** 所有页面共用的左侧导航，由 App.vue 放在路由视图外面。宽度是 styles.css 的 --nav-w，各页自己按它让出左边。最下面的进度和「设置」在 SettingsCenter.vue */
-import { ui } from '../../composables/uiText'
+import { isEnglish, ui } from '../../composables/uiText'
 import { RouterLink, useRoute } from 'vue-router'
 
 const items: { to: string; label: '画廊' | '相册' | '足迹' | '年度画册' | '人物' | '选片夹' | '地点' | '图库'; icon: string; box?: string; line?: boolean }[] = [

@@ -277,6 +277,12 @@ html.dark .lmp-grp {
   line-height: 1.5;
 }
 
+/* 勾跟在文字后面，不单独掉到下一行 */
+.lmp-desc:has(> .lmp-ok-ico) {
+  flex-wrap: nowrap;
+  column-gap: 6px;
+}
+
 .lmp-ok-ico {
   width: 1.05em;
   height: 1.05em;
