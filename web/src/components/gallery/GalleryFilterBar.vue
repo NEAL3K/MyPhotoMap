@@ -17,32 +17,35 @@
         @request-facets="emit('request-facets')"
       />
 
-      <div ref="searchBoxRef" class="gf-sbox">
-        <input
-          ref="inputRef"
-          v-model="query"
-          type="text"
-          class="gf-input"
-          :placeholder="ui('搜文件名、地点、器材、日期…')"
-          :aria-label="ui('搜文件名、地点、器材、日期')"
-          maxlength="255"
-          role="combobox"
-          aria-autocomplete="list"
-          :aria-expanded="popupVisible"
-          :aria-controls="listboxId"
-          :aria-activedescendant="activeOptionId"
-          autocomplete="off"
-          spellcheck="false"
-          @focus="onFocus"
-          @input="onInput"
-          @keydown="onKeydown"
-        />
+      <div class="gf-search-row">
+        <div ref="searchBoxRef" class="gf-sbox">
+          <input
+            ref="inputRef"
+            v-model="query"
+            type="text"
+            class="gf-input"
+            :placeholder="ui('搜文件名、地点、器材、日期…')"
+            :aria-label="ui('搜文件名、地点、器材、日期')"
+            maxlength="255"
+            role="combobox"
+            aria-autocomplete="list"
+            :aria-expanded="popupVisible"
+            :aria-controls="listboxId"
+            :aria-activedescendant="activeOptionId"
+            autocomplete="off"
+            spellcheck="false"
+            @focus="onFocus"
+            @input="onInput"
+            @keydown="onKeydown"
+          />
+        </div>
+        <slot name="scenes" />
       </div>
     </div>
 
     <div class="gf-side">
       <template v-if="hasCondition">
-        <button type="button" class="gf-btn primary" :disabled="saveDisabled" @click="emit('save-album')">{{ ui('存成相册') }}</button>
+        <button v-if="!hideSave && !sceneActive" type="button" class="gf-btn primary" :disabled="saveDisabled" @click="emit('save-album')">{{ ui('存成相册') }}</button>
         <button type="button" class="gf-btn ghost" @click="onClear">{{ ui('清空') }}</button>
       </template>
       <button v-else type="button" class="gf-btn ghost" @click="onClose">{{ ui('收起筛选') }}</button>
@@ -107,7 +110,9 @@ import { matchFileName, type AlbumFacetsResult, type PhotoFilter } from '../../u
 import FilterSentence from '../album/filter/FilterSentence.vue'
 
 const props = defineProps<{
+  sceneActive?: boolean
   saveDisabled?: boolean
+  hideSave?: boolean
   filter: PhotoFilter
   facets: AlbumFacetsResult | null
   facetsLoading: boolean
@@ -134,7 +139,7 @@ const activeIdx = ref(0)
 const suggStyle = ref<{ left: string; top: string }>({ left: '-9999px', top: '-9999px' })
 let lockedPlacement: Placement | null = null
 
-const hasCondition = computed(() => !isFilterEmpty(props.filter))
+const hasCondition = computed(() => props.sceneActive || !isFilterEmpty(props.filter))
 
 const candidates = computed(() => (props.facets ? buildSearchCandidates(props.facets) : []))
 
@@ -407,6 +412,13 @@ defineExpose({ focusSearch, handleGlobalEsc, closePopovers: () => { closeSugg();
   min-width: 0;
   display: flex;
   flex-direction: column;
+  gap: 10px;
+}
+
+.gf-search-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 

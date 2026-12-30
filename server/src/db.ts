@@ -1,6 +1,7 @@
 import { upgradeMoveItems } from './services/albumMoves'
 import { prepareMoveHistory, watchRuleMatches } from './services/albumMoveSchema'
 import { fingerprint, prepareAi } from './services/ai/schema'
+import { prepareScenes } from './services/scenes/schema'
 import Database from 'better-sqlite3'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -497,6 +498,15 @@ export function prepareDB() {
     deletedAt TEXT NOT NULL
   );
 
+  -- 文字订正独立于可清理、可重算的识别结果。位置与原文都能对上时才重新采用。
+  CREATE TABLE IF NOT EXISTS ocr_corrections (
+    photoId TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    anchor TEXT NOT NULL,
+    replacement TEXT NOT NULL,
+    PRIMARY KEY (photoId, fingerprint, anchor)
+  );
+
   -- 人物识别（services/people.ts）。people、face_marks、face_exclusions 是主人确认的，重新分析和清掉自动分组都不改；
   -- face_scans、faces 由分析得出，可以整个重算。
   -- 自动聚好的每一组脸就是一个人物，name 为 NULL 是还没起名。hidden 1 = 不在人物清单里显示。
@@ -688,6 +698,7 @@ export function prepareDB() {
 
   prepareMoveHistory(d, upgradeMoveItems)
   prepareAi(d)
+  prepareScenes(d)
   if (!(d.prepare('PRAGMA table_info(face_scans)').all() as { name: string }[]).some(c => c.name === 'needsGrouping')) {
     d.exec('ALTER TABLE face_scans ADD COLUMN needsGrouping INTEGER NOT NULL DEFAULT 0')
   }

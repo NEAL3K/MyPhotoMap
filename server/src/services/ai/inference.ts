@@ -43,7 +43,7 @@ export function serial<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T
 
 async function verify(service: AiConnection, model: AiModel, signal: AbortSignal) {
   check(signal)
-  const info = await capabilities(service, signal)
+  const info = await capabilities(service, signal, model.task)
   if (!info.models.some(m => m.ready && modelKey(m) === modelKey(model))) throw new AiError('model')
   check(signal)
 }
