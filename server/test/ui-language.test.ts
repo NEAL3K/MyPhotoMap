@@ -141,6 +141,7 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(formatLastScan('2001-11-25T13:00:00'), 'Last scan Nov 25, 2001')
     assert.equal(uiLabel('文件正被其他程序占用'), 'File in use by another app')
     assert.equal(displayError('和图库「照片{1}」重叠，请选别的文件夹'), 'Overlaps with library “照片{1}”. Choose another folder.')
+    assert.equal(displayError('数据库已更换或正在重置，请重新选择图库'), 'The database has changed or is being reset. Select the library again.')
     assert.equal(displayError('找不到指定的文件夾：样片/相册'), 'Folder not found: 样片/相册')
     assert.equal(date.value, 'Dec 31, 2025–Jan 1, 2026')
     assert.equal(slot.value, 'Early morning')
