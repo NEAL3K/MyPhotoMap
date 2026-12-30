@@ -2,17 +2,11 @@
   <div class="gallery-page gallery-theme" :class="`nav-${navStyle}`">
     <PageTopBar :title="ui('时光画廊')" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page" />
 
-    <!-- 银河模式下沿光带的密集星点与暗尘带（仅夜间 + 银河可见） -->
-    <div class="sky-band-stars" aria-hidden="true"></div>
-
     <!-- 滚下去后垫在顶部导航下面的深底（日间为浅底） -->
     <div class="top-veil" :class="{ on: scrolled }" aria-hidden="true"></div>
 
-    <!-- 固定行出现时盖在导航和固定行背后的一份页面背景（星云、星点、暖光与页面本身对齐），照片在固定行下沿收住。
-         显示与否、下沿位置由 useReadingPosition 直接写在元素上 -->
-    <div ref="coverEl" class="top-cover" aria-hidden="true">
-      <div class="sky-band-stars"></div>
-    </div>
+    <!-- 固定行背后延续画廊底色，照片在固定行下沿收住 -->
+    <div ref="coverEl" class="top-cover" aria-hidden="true"></div>
 
     <!-- 工具栏滚出屏幕后固定在右上角的三个图标 -->
     <GalleryQuickActions :show="toolbarAway && !scopeError" :filter-open="floating" :filter-count="activeDimCount"
@@ -240,7 +234,7 @@
     </main>
 
     <!-- 右侧时间轴定位条 -->
-    <TimelineNav :groups="groupedPhotos" />
+    <TimelineNav :groups="groupedPhotos" :position="position" />
 
     <!-- 选择模式的批量操作条 -->
     <SelectionBar :select-mode="selectMode" :total="displayPhotos.length" :count="selectedPhotoIds.length" :disabled="readOnly"
@@ -1274,6 +1268,7 @@ onMounted(() => {
 <style scoped src="../components/gallery/galleryPills.css"></style>
 <style src="../components/gallery/galleryTheme.css"></style>
 <style scoped src="../components/gallery/galleryVeil.css"></style>
+<style scoped src="../components/gallery/galleryBackground.css"></style>
 <style scoped>
 /* 空结果和照片流共用视口宽度。看大图时仍由滚动锁的内联 overflow 接管。 */
 :global(html:has(.gallery-page)) {

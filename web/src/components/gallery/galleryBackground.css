@@ -1,0 +1,23 @@
+/* 只给画廊和它的固定行换底色，其他使用 gallery-theme 的页面沿用原主题。 */
+.gallery-page {
+  --g-bg: #f4f4f4;
+  --g-bg-image: none;
+  --g-text: #303030;
+  --g-text-muted: #666;
+  --g-surface: rgb(0 0 0 / 6%);
+  --g-border: rgb(0 0 0 / 17%);
+}
+
+html.dark .gallery-page {
+  --g-bg: #1c1c1c;
+  --g-text: #ededed;
+  --g-text-muted: #b0b0b0;
+  --g-month: #ccc;
+  --g-surface: rgb(255 255 255 / 7%);
+  --g-border: rgb(255 255 255 / 18%);
+}
+
+.gallery-page::before, .gallery-page::after,
+.gallery-page .top-cover::before, .gallery-page .top-cover::after {
+  content: none;
+}
