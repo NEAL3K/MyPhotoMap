@@ -5,7 +5,7 @@ import { connectionStatus } from './connection'
 import { AiError, modelKey } from './client'
 import { aiTasks, type AiTask, type AiLibrary, type AiStatus, type AiFailure } from './contracts'
 import { check, encode, hooks, inferPhoto, serial, signalFor, stop } from './inference'
-import { completed, count, invalidate, loadJob, ocrRows, pending, photo, planJob, readableScopes,
+import { analysisScopes, completed, count, invalidate, loadJob, ocrRows, pending, photo, planJob, readableScopes,
   removeResults, saveJob, scopesOf, selection, taskOf, vectors, writeResult, type Job } from './store'
 
 export * from './contracts'
@@ -31,7 +31,7 @@ export function assertAiAvailable() {
   if (suspended) throw new AiError('cancelled')
 }
 function status(j: Job): AiStatus {
-  const { paused, ...plan } = j
+  const { paused, scopeLimited, ...plan } = j
   const coverage = count(j.task, j.model, j.scopes)
   const activeCoverage = switching(j) ? count(j.task, j.activeModel, j.scopes) : coverage
   const state = j.mode === 'off' ? 'idle' : paused ? 'paused' : j.error ? 'failed' : running === j.task ? 'running' : queued.has(j.task) ? 'queued'
@@ -78,24 +78,24 @@ async function batch(task: AiTask, signal: AbortSignal) {
   let after = ''
   for (;;) {
     check(signal)
-    const ids = pending(job, after)
+    const ids = pending(loadJob(task), after)
     if (!ids.length) break
     for (const id of ids) {
       after = id
       await serial(signal, async () => {
         if (completed(model, id)) return
-        const p = photo(id, job.scopes)
+        const scopes = analysisScopes(loadJob(task))
+        const p = photo(id, scopes)
         if (!p) return
         try {
-          await inferPhoto(task, model, p, job.scopes, signal, true)
+          await inferPhoto(task, model, p, scopes, signal, true)
         } catch (e) {
           check(signal)
           const code = failure(e)
           if (code === 'cancelled') return
           // 连接中断不是照片损坏。整批停止，保留该张为待处理，继续时无需把成功项重跑一遍。
-          if ((code === 'image' || code === 'protocol') && photo(id, job.scopes)?.fingerprint === p.fingerprint) {
-            writeResult(model, p, null, code)
-          }
+          if (photo(id, analysisScopes(loadJob(task)))?.fingerprint !== p.fingerprint) return
+          if (code === 'image' || code === 'protocol') writeResult(model, p, null, code)
           if (code !== 'image') throw e
         }
         changed(true)
@@ -195,7 +195,8 @@ function one(task: AiTask, id: string, temporary = false) {
     const job = loadJob(task)
     const model = job.activeModel
     if (!model || job.mode === 'off' || job.paused || switching(job)) throw new AiError('model')
-    const scopes = task !== 'ocr' && job.scopes.length ? job.scopes : undefined
+    // 单张取字或明确保存这张文字独立于相册搜索范围。
+    const scopes = task === 'ocr' ? undefined : analysisScopes(job)
     const p = photo(id, scopes)
     if (!p) throw new ApiError(404, '照片不在识别范围内')
     const plugin = hooks(task)
@@ -208,13 +209,18 @@ function one(task: AiTask, id: string, temporary = false) {
       const result = await inferPhoto(task, model, p, scopes, signal, !temporary)
       check(signal)
       if (!temporary) {
-        if (task === 'facial-recognition') plugin?.activate?.(model, job.scopes, id)
+        if (task === 'facial-recognition') {
+          const current = loadJob(task)
+          if (!photo(id, analysisScopes(current))) throw new AiError('cancelled')
+          plugin?.activate?.(model, current.scopes, id)
+        }
         changed()
       }
       return result
     } catch (e) {
       check(signal)
-      if (!temporary && failure(e) !== 'cancelled' && photo(id, scopes)?.fingerprint === p.fingerprint) {
+      const current = task === 'ocr' ? undefined : analysisScopes(loadJob(task))
+      if (!temporary && failure(e) !== 'cancelled' && photo(id, current)?.fingerprint === p.fingerprint) {
         writeResult(model, p, null, failure(e))
         changed()
       }

@@ -160,7 +160,9 @@ test('显式保存并重读，禁止模型管理、人物和跨模型请求，�
   aiLibrary.configure({ task: 'clip', mode: 'on-demand', model, scopes: [] })
   entries.length = 0
   assert.equal(deviceOf(await aiLibrary.encodeText('blue')), null)
-  assert.equal((await aiLibrary.encodeImage(jpeg)).length, 768)
+  const image = await aiLibrary.encodeImage(jpeg)
+  assert.equal(image.length, 768)
+  assert.equal(deviceOf(image), null)
   assert(entries.every(e => 'clip' in e))
   assert.equal(photos, 1)
   const file = path.join(dir, 'test.jpg')
@@ -184,6 +186,18 @@ test('显式保存并重读，禁止模型管理、人物和跨模型请求，�
   aiLibrary.configure({ task: 'ocr', mode: 'on-demand', model: letters, scopes: [] })
   assert.deepEqual(await aiLibrary.ensureOcr('sample'), empty)
   assert.deepEqual(aiLibrary.ocr('sample'), empty)
+  // 替身即使返回合法的 cuda 响应头，兼容连接也不采信，保存后仍为未知。
+  assert.equal(deviceOf(aiLibrary.vector('sample')!), null)
+  assert.equal(deviceOf(aiLibrary.ocr('sample')!), null)
+  assert.deepEqual(getDB().prepare('SELECT task,device FROM ai_results ORDER BY task').all(), [
+    { task: 'clip', device: null }, { task: 'ocr', device: null },
+  ])
+  override = { ocr: digits }
+  const recognized = await predict(service, 'ocr', letters, picture)
+  assert.deepEqual(recognized, digits)
+  assert.equal(deviceOf(recognized), null)
+  override = { ocr: { ...digits, text: [' '] } }
+  await assert.rejects(predict(service, 'ocr', letters, picture), { code: 'protocol' })
   override = { ocr: empty, detail: 'failure' }
   await assert.rejects(predict(service, 'ocr', letters, picture), { code: 'protocol' })
   assert.equal((await call('/connection', config)).status, 503)
