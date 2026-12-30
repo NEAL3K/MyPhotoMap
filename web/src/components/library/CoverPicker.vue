@@ -31,7 +31,7 @@ import { computed, ref } from 'vue'
 import { ui } from '../../composables/uiText'
 import { usePhotosStore, type Photo } from '../../stores/photos'
 import { useTrashStore } from '../../stores/trash'
-import { localWallTime } from '../../utils/localDay'
+import { photoDayKey } from '../../utils/localDay'
 import PhotoRows from '../gallery/PhotoRows.vue'
 import RowPhoto from '../gallery/RowPhoto.vue'
 import type { Part } from '../gallery/galleryRows'
@@ -79,7 +79,7 @@ const scopes = computed(() => [
 const photos = computed(() => (scope.value === 'final' && finals.value.length ? finals.value : all.value))
 
 const NO_DATE = 'none'
-const monthOf = (p: Photo) => (localWallTime(p.dateTaken) ? p.dateTaken!.slice(0, 7) : NO_DATE)
+const monthOf = (p: Photo) => photoDayKey(p)?.slice(0, 7) ?? NO_DATE
 function monthText(key: string) {
   if (key === NO_DATE) return ui('没有日期')
   const [y, m] = key.split('-').map(Number)

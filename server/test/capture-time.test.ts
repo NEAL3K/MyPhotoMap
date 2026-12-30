@@ -122,7 +122,6 @@ describe('时间的换算与显示只在约定的地方', () => {
     'server/src/services/captureTime.ts': 1, // 认不出写法的日期按本机时间解释
     'server/src/services/captureTimeUpgrade.ts': 1, // 旧数据里的 UTC 时刻
     'server/src/services/days.ts': 8, // 唯一的换算：takenMs、wallFromDate
-    'server/src/services/libraries.ts': 1, // 图库封面挑选按钟点日期区分
     'web/src/components/album/filter/DateHeatmapPopover.vue': 8, // 日历本身和“今天”
     'web/src/components/library/types.ts': 20, // “上次扫描”：操作时间
     'web/src/components/settings/panes/ApiPane.vue': 4, // 额度重置时间：操作时间

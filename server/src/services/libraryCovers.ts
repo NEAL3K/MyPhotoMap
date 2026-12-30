@@ -1,4 +1,5 @@
 import { getDB, getSetting, setSetting } from '../db'
+import { dayKey } from './days'
 import { TAKEN_SQL } from './photoFilter'
 import { getMissingThumbIds } from './libraryStorage'
 import { keyOf } from './librarySettings'
@@ -74,7 +75,7 @@ function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
   return out
 }
 
-const day = (c: Candidate) => c.dateTaken?.slice(0, 10) ?? ''
+const day = (c: Candidate) => dayKey(c.dateTaken) ?? ''
 // 地点组为空视为各不相同
 const sameGroup = (a: Candidate, b: Candidate) => a.placeGroupId !== null && a.placeGroupId === b.placeGroupId
 
