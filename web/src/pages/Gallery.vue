@@ -288,7 +288,7 @@ import AlbumMenu, { type AlbumMenuItem } from '../components/album/AlbumMenu.vue
 import PointAlbumPicker from '../components/gallery/PointAlbumPicker.vue'
 import type { AlbumSummary } from '../utils/albumsApi'
 import { showResult, useNotice } from '../composables/useNotice'
-import { outsideResults, pickAll, pickCard, pickedCards, pickedInLibrary, pickState, setPicked } from '../utils/gallerySelection'
+import { outsideResults, pickAll, pickCard, pickedCards, pickedInLibrary, pickState, setPicked, type CardSpot } from '../utils/gallerySelection'
 import { filterConditions } from '../utils/galleryConditions'
 import type { DayGroup } from '../utils/groupPhotosByDate'
 import { useViewerExit } from '../composables/viewerExit'
@@ -414,7 +414,7 @@ const finder = useFindPhotos({
   save: () => ({
     scene: scenes.capture(),
     filter: activeFilter.value, top: startTop ?? reviewing.value?.top ?? window.scrollY, viewer: viewerPhotoId.value,
-    origin: origin.value, visited: [...visited], part: openedPart.value, card: openedCard, anchor: anchorKey,
+    origin: origin.value, visited: [...visited], part: openedPart.value, card: openedCard, anchor,
   }),
   leave() {
     returnToGrid.cancel()
@@ -436,7 +436,7 @@ const finder = useFindPhotos({
     if (revision !== store.libraryRevision) return
     // 等上一层的分类重新读完，再打开大图。
     if (!await scenes.restore(frame.scene) || revision !== store.libraryRevision) return
-    anchorKey = frame.anchor
+    anchor = frame.anchor
     openedCard = frame.card
     openedPart.value = frame.part
     await nextTick()
@@ -774,6 +774,10 @@ function rememberExit(id: string) {
   exitTop = window.scrollY
   returnToGrid.remember(id)
 }
+// 照片重新排版时，页面为停在原来那张会自己滚一点，不算用户滚走。要写在 useGalleryRows 之后，等它滚完再量
+let topBeforeLayout = 0
+watch(rows.layout, () => { topBeforeLayout = window.scrollY }, { flush: 'pre' })
+watch(rows.layout, () => { exitTop += window.scrollY - topBeforeLayout }, { flush: 'post' })
 function cancelOnScroll() {
   // 等筛选返回时，用户自己滚走就放弃定位。定位时为挂载卡片滚到日期的那一步不算。
   if (filterLoading.value && !viewerPhotoId.value && Math.abs(window.scrollY - exitTop) > 2) returnToGrid.cancel()
@@ -987,7 +991,7 @@ watch(pickButton, (button, _, cleanup) => {
 })
 
 // Shift+点击的起点：上一次点击的卡片
-let anchorKey: string | null = null
+let anchor: CardSpot | null = null
 
 // 卡片键 → 它代表的全部照片 id
 const cardPhotoIds = computed(() => {
@@ -1000,8 +1004,8 @@ const cardPhotoIds = computed(() => {
   return map
 })
 
-// 当前显示出来的卡片键，按显示顺序：折叠的年 / 月 / 日不算。Shift+点击按它取范围
-const visibleCardKeys = computed(() => rows.layout.value.rows.flatMap((row) => row.cells.map((c) => c.card.photo.id)))
+// 当前显示出来的卡片，按显示顺序：折叠的年 / 月 / 日不算。Shift+点击按它取范围
+const visibleCards = computed<CardSpot[]>(() => rows.layout.value.rows.flatMap((row) => row.cells.map((c) => ({ id: c.card.photo.id, part: c.part }))))
 
 const pickedKeys = computed(() => pickedCards(cardPhotoIds.value, picked.value))
 // 全选的范围是当前显示的全部卡片，折叠起来的也算
@@ -1021,7 +1025,7 @@ const pickedInScene = computed(() => selectedPhotoIds.value.filter((id) => scene
 function toggleReview() {
   const back = reviewing.value
   reviewing.value = back ? null : { ids: picked.value, top: window.scrollY }
-  anchorKey = null
+  anchor = null
   scrollAfterRender(back ? back.top : 0)
 }
 function scrollAfterRender(top: number) {
@@ -1041,7 +1045,7 @@ function toggleUnsearched() {
 
 function toggleSelectAll() {
   picked.value = pickAll(picked.value, cardPhotoIds.value)
-  anchorKey = null
+  anchor = null
   picker.value = null
 }
 
@@ -1049,7 +1053,7 @@ function exitSelectMode() {
   if (reviewing.value) toggleReview()
   selectMode.value = false
   picked.value = new Set()
-  anchorKey = null
+  anchor = null
   picker.value = null
 }
 
@@ -1062,11 +1066,11 @@ function togglePicker(kind: 'add' | 'remove') {
   picker.value = picker.value === kind ? null : kind
 }
 
-function onCardSelect(photo: Photo, shift: boolean) {
+function onCardSelect(photo: Photo, shift: boolean, part?: string) {
   selectMode.value = true // 右键菜单的「选择」在选择模式外调用：进入选择模式并选中这张
-  const key = photo.id
-  picked.value = pickCard(picked.value, cardPhotoIds.value, visibleCardKeys.value, key, anchorKey, shift)
-  anchorKey = key
+  const at: CardSpot = { id: photo.id, part }
+  picked.value = pickCard(picked.value, cardPhotoIds.value, visibleCards.value, at, anchor, shift)
+  anchor = at
 }
 
 // 某一天照片的选择情况；全选当天 / 取消当天
@@ -1075,16 +1079,16 @@ const daySelectState = (day: DayGroup) => pickState(dayIds(day), picked.value)
 
 function selectDay(day: DayGroup) {
   picked.value = setPicked(picked.value, dayIds(day), daySelectState(day) !== 'all')
-  anchorKey = null
+  anchor = null
 }
 
 // ---- 卡片右键菜单 ----
-type CardMenu = { id: number; x: number; y: number; photo: Photo; items: AlbumMenuItem[] }
+type CardMenu = { id: number; x: number; y: number; photo: Photo; part?: string; items: AlbumMenuItem[] }
 const cardMenu = shallowRef<CardMenu | null>(null)
 const pointPicker = shallowRef<{ id: number; x: number; y: number; ids: string[] } | null>(null)
 let popupSeq = 0
 
-function openCardMenu(photo: Photo, e: MouseEvent) {
+function openCardMenu(photo: Photo, e: MouseEvent, part?: string) {
   // 键盘菜单键有时不带坐标：放在卡片左上角
   let { clientX: x, clientY: y } = e
   if (!x && !y) {
@@ -1107,16 +1111,16 @@ function openCardMenu(photo: Photo, e: MouseEvent) {
       ]
   picker.value = null
   pointPicker.value = null
-  cardMenu.value = { id: ++popupSeq, x, y, photo, items }
+  cardMenu.value = { id: ++popupSeq, x, y, photo, part, items }
 }
 
 function onCardMenuSelect(key: string) {
   const menu = cardMenu.value
   if (!menu || (readOnly.value && key !== 'open')) return
   cardMenu.value = null
-  const { photo, x, y } = menu
+  const { photo, part, x, y } = menu
   if (key === 'open') openViewer(photo.id)
-  else if (key === 'select') onCardSelect(photo, false)
+  else if (key === 'select') onCardSelect(photo, false, part)
   else if (key === 'clear-selected') exitSelectMode()
   else if (key === 'portfolio') void togglePortfolio(photo)
   else {
@@ -1413,11 +1417,17 @@ async function backToGallery(keepWord = false) {
   finder.reset()
   await dropBoxName()
   keepDay = null
-  if (requery && hasActiveFilter.value) await queryMatches()
   await nextTick()
-  // 输入框的内容会随结果关闭而变，等它变完再放回去
+  // 输入框的内容会随结果关闭而变，等它变完再放回去。要在请求之前放好，等待期间输入的字才不会被清掉
   searchKind.value = kind
   finder.draft.value = word
+  if (requery && hasActiveFilter.value) {
+    const filter = filterSignature(activeFilter.value)
+    await queryMatches()
+    // 等待期间又搜了别的、改了条件、打开了大图或在看已选的照片：不再滚回去
+    if (searching.value || filterSignature(activeFilter.value) !== filter || viewerPhotoId.value || reviewing.value) return
+    await nextTick()
+  }
   window.scrollTo({ top, behavior: 'instant' })
 }
 

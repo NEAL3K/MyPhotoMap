@@ -12,7 +12,8 @@
                 <GalleryCard :data-part="cell.part" :card="cell.card" :box="cell"
                     :select-mode="selectMode" :selected="selectMode && selectedKeys.has(cell.card.photo.id)"
                     :partial="selectMode && partialKeys.has(cell.card.photo.id)"
-                    @open="emit('open', $event, cell.part)" @select="onSelect" @menu="onMenu" />
+                    @open="emit('open', $event, cell.part)" @select="(photo, shift) => emit('select', photo, shift, cell.part)"
+                    @menu="(photo, event) => emit('menu', photo, event, cell.part)" />
             </slot>
         </template>
     </div>
@@ -52,10 +53,10 @@ defineSlots<{
     cell?: (props: { cell: Cell }) => unknown
 }>()
 const emit = defineEmits<{
-    /** part：从哪一段打开的 */
+    /** part：点的是哪一段里的 */
     open: [photo: Photo, part?: string]
-    select: [photo: Photo, shift: boolean]
-    menu: [photo: Photo, event: MouseEvent]
+    select: [photo: Photo, shift: boolean, part?: string]
+    menu: [photo: Photo, event: MouseEvent, part?: string]
     toggle: [id: string]
     'select-day': [day: DayGroup]
 }>()
@@ -70,10 +71,6 @@ const heads = computed(() => {
     const start = firstBelow(layout.value.heads, range[0])
     return blocksWithin(layout.value.heads, range).map((head, k) => ({ head, i: start + k }))
 })
-
-// 固定的函数，滚动时不会让没变的卡片跟着重渲染
-const onSelect = (photo: Photo, shift: boolean) => emit('select', photo, shift)
-const onMenu = (photo: Photo, event: MouseEvent) => emit('menu', photo, event)
 </script>
 
 <style scoped>
