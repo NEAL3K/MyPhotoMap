@@ -51,7 +51,7 @@
 
 ### 按人物查看（可选）
 
-连接自己安装的本机识别服务后，软件会找出照片里的人脸并自动聚成人物，打开就能看，不必逐个起名。两个人混在一起时可以一次拆开，每次整理都留有操作历史，可以撤销和重做。默认关闭，只识别选定的文件夹，见 [docs/people.md](docs/people.md)。
+连接本机的 MyPhotoMap AI 后，软件会找出照片里的人脸并自动聚成人物，打开就能看，不必逐个起名。两个人混在一起时可以一次拆开，每次整理都留有操作历史，可以撤销和重做。每个图库可以单独关闭识别，见 [docs/people.md](docs/people.md)。
 
 ### 高像素也流畅
 
@@ -128,7 +128,7 @@
 | **界面字体** | 字体文件请求（jsDelivr / Google Fonts） | 打开界面时加载中英文字体，断网自动回退为系统字体 |
 | **检查更新** | 最新版本查询（GitHub Releases） | 仅在控制面板手动点击「检查更新」时触发 |
 
-人物识别默认关闭。开启后，缩小的照片画面只发给你在本机安装的识别服务，软件不接受其他电脑或网络上的地址，见 [docs/people.md](docs/people.md#传给识别服务的资料)。
+人物识别、搜图和文本识别都在本机进行。安装 MyPhotoMap AI 并下载模型后默认开启，每个图库可以单独关闭。缩小的照片画面只发给这台电脑上的识别服务，软件不接受其他电脑或网络上的地址，见 [docs/local-ai.md](docs/local-ai.md#13-传给识别服务的资料)。
 
 > 填写的地图密钥保存在本机数据文件夹中，排查问题或分享文件时请勿将整个数据文件夹发给他人。
 
@@ -223,15 +223,15 @@ cd server && pnpm add -g link:.
 - [docs/picks.md](docs/picks.md) — 选片夹：存放位置、格式偏好、批量和单张加入、按存放目录核对、硬链接的影响与适用范围
 - [docs/trash.md](docs/trash.md) — 垃圾桶与删除照片：放进垃圾桶、恢复、删除到 Windows 回收站、删不了的情况与 30 天内找回
 - [docs/albums.md](docs/albums.md) — 相册：成员规则、筛选条件、相册墙、自动建议、常驻地与 `photomap` 命令行
-- [docs/people.md](docs/people.md) — 人物：连接本机识别服务、自动分组、拆分与合并、大图里更正、操作历史与清除
+- [docs/people.md](docs/people.md) — 人物：开启和关闭识别、自动分组、拆分与合并、大图里更正、操作历史与清除
 - [docs/library.md](docs/library.md) — 图库管理：封面、扫描、移动配对、重新指定位置、缓存与高像素预览、放大瓦片、成片判定
 - [docs/place-names.md](docs/place-names.md) — 地点命名：地点组、高德 / Mapbox / Google 数据源、API 限额、地点页、无 GPS 照片补地点、常用地点、地图纠偏与回填命令
 - [docs/photo-sequences.md](docs/photo-sequences.md) — 连拍与包围曝光：各相机品牌判定规则与查看器内切换
 - [docs/raw-photos.md](docs/raw-photos.md) — 相机 RAW：支持的格式、同名 JPG 和 RAW 的配对、预览图的显示与搜索
 - [docs/shooting-info.md](docs/shooting-info.md) — 拍摄参数：EXIF / MakerNote 提取与展示规则
 - [docs/globe-intro.md](docs/globe-intro.md) / [docs/globe-layers.md](docs/globe-layers.md) — 足迹页入场动画、底图（含气泡预览、夜景灯光与光圈选片）与 3D 地形
-- [docs/settings.md](docs/settings.md) — 设置中心：通用（含确认弹窗）、外观、快捷键、图库配置、人物识别服务、API 密钥与额度
-- [docs/local-ai.md](docs/local-ai.md) — 本机照片搜索与识别：识别服务与模型、分析方式和范围、按画面找图、场景与物品、照片文字、人物换用本机服务
+- [docs/settings.md](docs/settings.md) — 设置中心：通用（含确认弹窗）、外观、快捷键、图库配置、智能识别、API 密钥与额度
+- [docs/local-ai.md](docs/local-ai.md) — 本机照片搜索与识别：连接 MyPhotoMap AI、按图库开启和关闭、模型、按画面找图、场景与物品、照片文字、兼容连接
 - [docs/ai-model-benchmarks.md](docs/ai-model-benchmarks.md) — 本机 AI 模型实测记录：搜图、以图搜图、文字识别和人脸模型的准确率、速度与 CUDA / DirectML 对照
 - [docs/install.md](docs/install.md) — Windows 安装版：控制面板、增量更新、升级备份与发布流程
 - [packaging/README.md](packaging/README.md) — 打包脚本参数与控制面板启动参数
