@@ -954,9 +954,13 @@ html.dark .pe-root.tool-page {
   color: var(--ui-bg);
 }
 
-.pe-root.pe-root .act-btn.primary:hover:not(:disabled, [aria-disabled='true']) {
+.pe-root.pe-root.pe-root .act-btn.primary:hover {
   background: var(--ui-text-highlighted);
   color: var(--ui-bg);
+  filter: none;
+}
+
+.pe-root.pe-root .act-btn.primary:hover:not(:disabled, [aria-disabled='true']) {
   opacity: 0.88;
 }
 
