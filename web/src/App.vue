@@ -1,14 +1,21 @@
 <template>
+  <!-- 左侧导航在路由视图之外：切换页面时不重画 -->
+  <SideNav v-if="showNav" />
   <RouterView />
   <!-- 全局设置中心：位于路由视图之外，所有页面可用 -->
   <SettingsCenter />
 </template>
 
 <script setup lang="ts">
-import { RouterView } from 'vue-router'
+import { computed } from 'vue'
+import { RouterView, useRoute } from 'vue-router'
+import SideNav from './components/nav/SideNav.vue'
 import SettingsCenter from './components/SettingsCenter.vue'
 import { usePhotosStore } from './stores/photos'
 import { useTrashStore } from './stores/trash'
+
+const route = useRoute()
+const showNav = computed(() => route.matched.length > 0 && !route.meta.noNav)
 
 // 照片数据的改动通知只在这里订阅一次
 usePhotosStore().startSync()

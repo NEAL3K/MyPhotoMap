@@ -7,12 +7,11 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
         </button>
-        <h3 class="lgv-all-title">{{ ui('全部图库 · {0} 个', libs.length) }}</h3>
+        <h2 class="lgv-all-title">{{ ui('全部图库 · {0} 个', libs.length) }}</h2>
       </div>
       <p class="lgv-all-sub">
         {{ ui('{0} 张 · 原图 {1}', agg.photos.toLocaleString(), formatSize(agg.origBytes)) }}
       </p>
-      <div class="lgv-scope-bar">
         <button ref="scopeBtnRef" type="button" class="lgv-scope-btn" :class="{ open: scopeOpen }"
           aria-haspopup="dialog" :aria-expanded="scopeOpen" :aria-label="scopeLabelText"
           @click.stop="scopeOpen = !scopeOpen">
@@ -22,11 +21,12 @@
             fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
             aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
         </button>
-      </div>
+        <HelpTip :text="hint" />
+        <GraphLegend />
 
       <!-- 范围选择浮层（样式沿用 RowMenu / 弹窗规范） -->
       <Teleport to="body">
-        <div v-if="scopeOpen" ref="scopePopRef" class="settings-dialog lgv-pop lgv-scope-pop"
+        <div v-if="scopeOpen" ref="scopePopRef" class="settings-dialog lgv-pop lgv-scope-pop" :class="pageText"
           role="dialog" :aria-label="ui('选择统计和操作的图库范围')" @click.stop>
           <div class="lgv-scope-top">
             <span class="lgv-scope-count">{{ ui('已选 {0} / {1}', selectedKeys.size, libs.length) }}</span>
@@ -55,20 +55,23 @@
         </div>
       </Teleport>
     </div>
-    <div v-else ref="singleHeadRef" class="lgv-single-head">
-      <h4 class="lgv-single-title">{{ ui('空间与维护') }}</h4>
-    </div>
+    <MaintHead v-else :bytes="totalCacheBytes" :ready="cacheReady">
+      <template #help><HelpTip :text="hint" /></template>
+      <GraphLegend />
+    </MaintHead>
 
     <!-- 空间条：悬停或选中节点时对应色块提亮、其他压暗；点某一段等于点对应节点 -->
-    <div ref="capRef" class="lgv-cap-wrap">
-      <LibraryStorageBar slim :items="barItems" :total-bytes="totalCacheBytes" :cache-ready="cacheReady"
+    <div class="lgv-cap-wrap">
+      <CacheTotal v-if="mode === 'all'" class="lgv-cap-total" :bytes="totalCacheBytes" :ready="cacheReady" />
+      <LibraryStorageBar slim :items="barItems" :cache-ready="cacheReady"
         :wait-text="waitText" :selected-key="barKeyOf(selectedNode)" :lit-key="litKey"
         @select="toggleNode" @hover="hoverBarKey = $event" />
     </div>
 
     <!-- 派生关系树（从「原图」开始，节点固定，拖圆点连线或断开开关功能） -->
-    <div ref="canvasRef" class="lgv-canvas" :class="{ 'has-card': !!selectedNode, 'is-dragging': !!dragState }">
-      <svg ref="svgRef" class="lgv-svg" :viewBox="`0 0 ${VIEW_W} ${VIEW_H}`"
+    <div class="lgv-stage">
+    <div ref="canvasRef" class="lgv-canvas" :class="{ 'is-dragging': !!dragState }">
+      <svg v-if="size.width" ref="svgRef" class="lgv-svg" :width="geo.width" :height="geo.height" :viewBox="`0 0 ${geo.width} ${geo.height}`"
         :aria-label="mode === 'all' ? ui('全部图库派生关系图') : ui('派生关系图')"
         @pointermove="onSvgPointerMove"
         @pointerup="onSvgPointerUp"
@@ -77,10 +80,6 @@
           <!-- 黑白球右半黑（左半白、右半黑） -->
           <clipPath id="lgv-half-right">
             <rect x="0" y="-12" width="12" height="24" />
-          </clipPath>
-          <!-- 图例黑白球右半黑 -->
-          <clipPath id="lgv-leg-half-right">
-            <rect x="6" y="0" width="6" height="12" />
           </clipPath>
         </defs>
 
@@ -112,20 +111,20 @@
           @mouseenter="hoverNodeKey = n.key" @mouseleave="hoverNodeKey = null"
           @click.stop="onNodeClick(n.key)" @keydown.enter.prevent="toggleNode(n.key)" @keydown.space.prevent="toggleNode(n.key)">
           <rect :x="n.x" :y="n.y" :width="n.w" :height="n.h" rx="11" />
-          <rect class="lgv-accent" :x="n.x" :y="n.y + 14" width="4" :height="n.h - 28" rx="2" />
-          <text class="lgv-title" :x="n.x + 18" :y="n.cy - 3">{{ n.title }}</text>
-          <text class="lgv-sub" :x="n.x + 18" :y="n.cy + 17">{{ n.sub }}</text>
-          <g v-if="n.ring.on" :transform="`translate(${n.r - 22}, ${n.cy})`">
+          <rect class="lgv-accent" :x="n.x" :y="n.cy - n.h * 0.29" width="4" :height="n.h * 0.58" rx="2" />
+          <text class="lgv-title" :x="n.x + 19 * geo.mark" :y="n.cy - 4 * geo.mark">{{ n.title }}</text>
+          <text class="lgv-sub" :x="n.x + 19 * geo.mark" :y="n.cy + 17 * geo.mark">{{ n.sub }}</text>
+          <g v-if="n.ring.on" :transform="`translate(${n.r - 22 * geo.mark}, ${n.cy})`">
             <circle class="lgv-ring-bg" :r="n.dotR + 4" />
             <circle class="lgv-ring-fg run" :r="n.dotR + 4" :stroke-dasharray="ringDash(n.ring.progress, n.dotR + 4)" transform="rotate(-90)" />
           </g>
-          <circle v-else-if="n.dot" class="lgv-dot" :class="n.dot" :cx="n.r - 19" :cy="n.cy" :r="n.dotR" />
+          <circle v-else-if="n.dot" class="lgv-dot" :class="n.dot" :cx="n.r - 20 * geo.mark" :cy="n.cy" :r="n.dotR" />
         </g>
 
         <!-- ===== 黑白球（多图库部分开启时，沿同一条曲线中点切开，左白右黑） ===== -->
         <g v-for="e in halfBallEdges" :key="`half-${e.key}`"
           class="lgv-half-ball" :class="{ dimmed: hlState(e.key) === 'dim' }"
-          :transform="`translate(${e.split!.point.x}, ${e.split!.point.y})`"
+          :transform="mark(e.split!.point.x, e.split!.point.y)"
           role="button" tabindex="0"
           :aria-label="ui('{0}已开启 {1} / {2} 个图库，拖到节点可全部开启', nodeTitleOf(e.key), e.wire.onCount, e.wire.total)"
           v-tooltip="ui('部分图库已开启；从这里连线到节点可全部开启')"
@@ -140,7 +139,7 @@
         <!-- ===== 高像素预览分支个数小标签（多图库且分支非空时显示，不用黑白球） ===== -->
         <g v-for="e in branchLabelEdges" :key="`br-${e.key}`"
           class="lgv-branch-pill" :class="{ dimmed: hlState(e.key) === 'dim' }"
-          :transform="`translate(${e.split!.point.x}, ${e.split!.point.y})`">
+          :transform="mark(e.split!.point.x, e.split!.point.y)">
           <rect x="-18" y="-9.5" width="36" height="19" rx="9.5" class="lgv-branch-pill-bg" />
           <text class="lgv-branch-pill-txt" y="3.5" text-anchor="middle">{{ ui('{0} 个', e.wire.onCount) }}</text>
         </g>
@@ -148,7 +147,7 @@
         <!-- ===== 输出圆点（节点右边缘中间） ===== -->
         <g v-for="p in outputPorts" :key="`out-${p.key}`"
           class="lgv-port lgv-port-out" :class="{ disabled: p.disabled, dragging: dragState?.source === p.key }"
-          :transform="`translate(${p.x}, ${p.y})`"
+          :transform="mark(p.x, p.y)"
           @pointerdown.stop.prevent="startOutputDrag($event, p)">
           <circle r="15" fill="transparent" />
           <circle class="lgv-port-dot is-on" r="5" />
@@ -164,7 +163,7 @@
             'is-candidate': dragTargets.has(p.key),
             'is-snapped': dragState?.snapTarget === p.key,
           }"
-          :transform="`translate(${p.x}, ${p.y})`"
+          :transform="mark(p.x, p.y)"
           @pointerdown.stop.prevent="onInputPortPointerDown($event, p)">
           <circle r="15" fill="transparent" />
           <circle v-if="dragTargets.has(p.key)" class="lgv-port-pulse" r="10.5" />
@@ -180,38 +179,16 @@
 
       </svg>
 
-      <!-- 图例 -->
-      <div class="lgv-legend" aria-hidden="true">
-        <span><i class="sw solid"></i>{{ ui('已开启') }}</span>
-        <span>
-          <svg class="lgv-leg-ico" viewBox="0 0 14 14" width="12" height="12" aria-hidden="true">
-            <circle cx="7" cy="7" r="6" class="lgv-lock-bg" />
-            <rect x="4.5" y="6.8" width="5" height="3.8" rx="0.8" class="lgv-lock-ico" />
-            <path d="M5.6 6.8V5.6a1.4 1.4 0 0 1 2.8 0v1.2" class="lgv-lock-ico" />
-          </svg>
-          {{ ui('不可关闭') }}
-        </span>
-        <span>
-          <svg class="lgv-leg-ico" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
-            <circle cx="6" cy="6" r="5" class="lgv-hb-base" />
-            <circle cx="6" cy="6" r="5" class="lgv-hb-dark" clip-path="url(#lgv-leg-half-right)" />
-            <circle cx="6" cy="6" r="5" class="lgv-hb-stroke" />
-          </svg>
-          {{ ui('部分图库已开启') }}
-        </span>
-        <span><i class="sw run"></i>{{ ui('运行中') }}</span>
-        <span class="lgv-legend-hint">{{ ui('点节点看详情 · 拖圆点开启或关闭') }}</span>
-      </div>
     </div>
 
-    <!-- 节点详情卡片（单图库三行卡片 / 全部图库明细与缓存上限）。
-         外面套一层高度动画：展开 / 收起时下面的内容平滑让位，不会瞬间跳动 -->
-    <div ref="cardWrapRef" class="lgv-card-wrap" :class="{ open: !!selectedNode }">
-      <div class="lgv-card-clip">
+    <!-- 节点详情：在图的左下角、「原图」的下面 -->
+    <Transition name="lgv-card">
         <LibraryGraphCard
-          v-if="cardNode"
+          v-if="selectedNode"
           ref="cardRef"
-          :node-key="cardNode"
+          class="lgv-card" :class="{ wide: mode === 'all' && detailOpen }"
+          :style="{ top: `${cardTop}px`, maxHeight: `${canvasHeight - cardTop - 16}px` }"
+          :node-key="selectedNode"
           :mode="mode"
           :all-libs="libs"
           :single-lib="singleLib"
@@ -235,10 +212,10 @@
           @batch-kind-delete="(k, ts, scope) => emit('batch-kind-delete', k, ts, scope)"
           @limit-saved="emit('limit-saved')"
         />
-      </div>
+    </Transition>
     </div>
 
-    <OrphanCacheRow v-if="mode === 'all'" class="lgv-orphan"
+    <OrphanCacheRow v-if="mode === 'all'" ref="orphanRef" class="lgv-orphan"
       :files="otherCacheFiles ?? 0" :bytes="otherCacheBytes ?? 0"
       :has-active-task="hasActiveTask" :busy="batchBusy"
       @clean="emit('clean-other-cache')" />
@@ -252,7 +229,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import LibraryGraphCard, { type CacheKind, type GraphNodeKey } from './LibraryGraphCard.vue'
 import OrphanCacheRow from './OrphanCacheRow.vue'
-import { scrollParentOf, smoothScrollTo } from './graphLayout'
+import CacheTotal from './CacheTotal.vue'
+import GraphLegend from './GraphLegend.vue'
+import MaintHead from './MaintHead.vue'
+import HelpTip from '../settings/HelpTip.vue'
+import { usePageText } from '../page/pageText'
+import { graphGeometry, scrollParentOf } from './graphLayout'
 import {
   canDragOutputPort,
   computeWireStates,
@@ -312,6 +294,9 @@ const emit = defineEmits<{
   (e: 'clean-other-cache'): void
   (e: 'limit-saved'): void
 }>()
+
+const hint = computed(() => ui('点方框看详情，拖线上的圆点开启或关闭'))
+const pageText = usePageText()
 
 // ===== 全部图库模式下的范围选择器（默认全选） =====
 const selectedKeys = ref<Set<string>>(new Set(props.libs.map(keyOf)))
@@ -393,78 +378,46 @@ const hoverNodeKey = ref<GraphNodeKey | null>(null)
 const hoverBarKey = ref<CacheSpaceKey | null>(null)
 const cardRef = ref<{ $el?: HTMLElement } | null>(null)
 
-// 卡片内容比选中状态多留一会儿：收起时先让高度动画走完，再把卡片摘掉，下面的内容不会突然上跳
-const cardNode = ref<GraphNodeKey | null>(null)
 const detailOpen = ref(false)
 const limitOpen = ref(false)
-let cardHideTimer: ReturnType<typeof setTimeout> | null = null
-watch(selectedNode, (v) => {
-  if (cardHideTimer) clearTimeout(cardHideTimer)
-  cardHideTimer = null
-  if (v) {
-    cardNode.value = v
-  } else {
-    cardHideTimer = setTimeout(() => {
-      cardNode.value = null
-    }, 300)
-  }
-})
 
 function toggleNode(k: GraphNodeKey) {
-  selectedNode.value = selectedNode.value === k ? null : k
-  if (selectedNode.value) {
-    void nextTick(() => revealCard())
-  }
+  if (selectedNode.value === k) selectedNode.value = null
+  else selectNode(k)
 }
 
 function selectNode(k: GraphNodeKey) {
   selectedNode.value = k
-  void nextTick(() => revealCard())
+  // 窗口矮时图比屏幕高，详情可能在屏幕外
+  void nextTick(() => cardRef.value?.$el?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'instant' : 'smooth' }))
 }
 
-// ===== 展开卡片时的布局：树和卡片同屏，只有一个滚动容器（外层面板），需要时平滑滚动 =====
+// ===== 图的大小：宽按图框，高按图框下面还剩多少 =====
 const rootRef = ref<HTMLElement>()
-const singleHeadRef = ref<HTMLElement>()
-const capRef = ref<HTMLElement>()
 const canvasRef = ref<HTMLElement>()
-const cardWrapRef = ref<HTMLElement>()
-const EDGE_PAD = 14
+const orphanRef = ref<{ $el?: HTMLElement } | null>(null)
+const size = ref({ width: 0, room: 0, big: false })
+const geo = computed(() => graphGeometry(size.value.width, size.value.room, size.value.big))
+/** 图框上下、左右的留白，和样式里的一致 */
+const PAD_Y = 12
+const PAD_X = 22
+const canvasHeight = computed(() => geo.value.height + PAD_Y * 2)
+const cardTop = computed(() => Math.round(PAD_Y + geo.value.orig.cy + geo.value.orig.h / 2 + 28 * geo.value.mark))
+const mark = (x: number, y: number) => `translate(${x}, ${y}) scale(${geo.value.mark})`
 
-function scrollerEl(): HTMLElement | null {
-  const root = rootRef.value
-  if (!root) return null
-  return props.mode === 'all' ? root : scrollParentOf(root.parentElement)
-}
+const scroller = () => (props.mode === 'all' ? rootRef.value : scrollParentOf(rootRef.value?.parentElement ?? null)) ?? null
 
-/**
- * 展开卡片后把它带进视野：树的大小和位置永远不变（不压缩、不缩放），只在卡片底部落在可视区域外时平滑滚动。
- * 滚动有上限：最多滚到「容量条（全部图库）/ 标题行（单个图库）贴在可视区域顶部」，树不会被滚出去。
- */
-function revealCard(expanded = false) {
-  const sc = scrollerEl()
+function measure() {
+  const sc = scroller()
   const canvas = canvasRef.value
-  const wrap = cardWrapRef.value
-  const keepTop = props.mode === 'all' ? capRef.value : singleHeadRef.value
-  if (!sc || !canvas || !wrap || !keepTop || !selectedNode.value) return
-  const scRect = sc.getBoundingClientRect()
-  const toContent = (r: DOMRect) => r.top - scRect.top + sc.scrollTop
-  // 按卡片实际自然高度计算底边，不人为垫高留白
-  const wr = wrap.getBoundingClientRect()
-  const bottom = toContent(wr) + wr.height
-  const t1 = bottom - sc.clientHeight + EDGE_PAD
-  // 用户主动展开明细 / 上限设置时，允许多滚一点把新内容带进来，但树至少还留 120px 在视野里
-  const t2 = expanded
-    ? toContent(canvas.getBoundingClientRect()) + canvas.offsetHeight - 120
-    : toContent(keepTop.getBoundingClientRect()) - 8
-  const cur = sc.scrollTop
-  if (t1 <= cur) return
-  smoothScrollTo(sc, Math.max(cur, Math.min(t1, t2)))
+  if (!sc || !canvas) return
+  const top = canvas.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop
+  const below = parseFloat(getComputedStyle(sc).paddingBottom) + (orphanRef.value?.$el?.offsetHeight ? orphanRef.value.$el.offsetHeight + 14 : 0)
+  const next = { width: canvas.clientWidth - PAD_X * 2, room: sc.clientHeight - top - below - PAD_Y * 2, big: window.innerWidth >= 1700 }
+  const now = size.value
+  if (next.width !== now.width || Math.abs(next.room - now.room) >= 1 || next.big !== now.big) size.value = next
 }
-
-// 展开 / 收起明细：新长出来的部分平滑带进视野（同样不把树滚出去）
-watch([detailOpen, limitOpen], () => {
-  void nextTick(() => revealCard(true))
-})
+let observer: ResizeObserver | null = null
 
 // 节点对应空间条上的哪一段；原图、位置和地名不在条上
 function barKeyOf(k: GraphNodeKey | null): CacheSpaceKey | null {
@@ -539,37 +492,6 @@ function nodeCls(k: GraphNodeKey) {
     },
   ]
 }
-
-// ===== SVG 布局常量（节点之间横纵间距都留足，整棵树舒展） =====
-const VIEW_W = 806
-const VIEW_H = 422
-const ORIG_X = 8
-const ORIG_W = 158
-const ORIG_H = 68
-const ORIG_CY = 226
-const ORIG_Y = ORIG_CY - ORIG_H / 2
-const ORIG_R = ORIG_X + ORIG_W
-
-const C2_X = 282
-const C2_W = 210
-const C2_H = 60
-const C2_R = C2_X + C2_W
-
-const C3_X = 616
-const C3_W = 188
-const C3_H = 54
-const C3_R = C3_X + C3_W
-
-const rowAt = (cy: number, h: number) => ({ y: cy - h / 2, cy })
-const posMini = rowAt(42, C3_H)
-const posThumb = rowAt(80, C2_H)
-const posHash = rowAt(118, C3_H)
-const posHeic = rowAt(176, C2_H)
-const posPvEager = rowAt(224, C3_H)
-const posPreview = rowAt(262, C2_H)
-const posPvOnDemand = rowAt(300, C3_H)
-const posGps = rowAt(374, C2_H)
-const posGeo = rowAt(374, C3_H)
 
 const curve = (x1: number, y1: number, x2: number, y2: number) => {
   const cx = (x1 + x2) / 2
@@ -809,16 +731,17 @@ const allEdges = computed<EdgeSpec[]>(() => {
       split: needSplit ? splitCubicBezier(x1, y1, x2, y2, 0.5) : null,
     }
   }
+  const { orig, col2, col3, row } = geo.value
   return [
-    mk('thumb', 'sc-thumb', ORIG_R, ORIG_CY, C2_X, posThumb.cy, a.thumb.running),
-    mk('heic', 'sc-heic', ORIG_R, ORIG_CY, C2_X, posHeic.cy, a.heic.running),
-    mk('preview', 'sc-preview', ORIG_R, ORIG_CY, C2_X, posPreview.cy, a.preview.running),
-    mk('preview-eager', 'sc-preview', C2_R, posPreview.cy, C3_X, posPvEager.cy, a.preview.running && !a.pvEager.empty),
-    mk('preview-on-demand', 'sc-preview', C2_R, posPreview.cy, C3_X, posPvOnDemand.cy, false),
-    mk('gps', 'sc-gps', ORIG_R, ORIG_CY, C2_X, posGps.cy, false),
-    mk('mini-thumb', 'sc-mini', C2_R, posThumb.cy, C3_X, posMini.cy, a.mini.running),
-    mk('thumbhash', 'sc-hash', C2_R, posThumb.cy, C3_X, posHash.cy, a.hash.running),
-    mk('geocode', 'sc-info', C2_R, posGps.cy, C3_X, posGeo.cy, a.geo.running),
+    mk('thumb', 'sc-thumb', orig.r, orig.cy, col2.x, row(1), a.thumb.running),
+    mk('heic', 'sc-heic', orig.r, orig.cy, col2.x, row(2), a.heic.running),
+    mk('preview', 'sc-preview', orig.r, orig.cy, col2.x, row(3), a.preview.running),
+    mk('preview-eager', 'sc-preview', col2.r, row(3), col3.x, row(2.5), a.preview.running && !a.pvEager.empty),
+    mk('preview-on-demand', 'sc-preview', col2.r, row(3), col3.x, row(3.5), false),
+    mk('gps', 'sc-gps', orig.r, orig.cy, col2.x, row(4.5), false),
+    mk('mini-thumb', 'sc-mini', col2.r, row(1), col3.x, row(0.5), a.mini.running),
+    mk('thumbhash', 'sc-hash', col2.r, row(1), col3.x, row(1.5), a.hash.running),
+    mk('geocode', 'sc-info', col2.r, row(4.5), col3.x, row(4.5), a.geo.running),
   ]
 })
 
@@ -847,48 +770,48 @@ type NodeSpec = {
 const nodes = computed<NodeSpec[]>(() => {
   const a = agg.value
   const ws = wireStates.value
-  const c2 = { x: C2_X, w: C2_W, h: C2_H, r: C2_R, dotR: 4 }
-  const c3 = { x: C3_X, w: C3_W, h: C3_H, r: C3_R, dotR: 3.8 }
+  const { orig, col2, col3, row, mark: k } = geo.value
+  const at = (col: typeof col2, n: number) => ({ ...col, y: row(n) - col.h / 2, cy: row(n), dotR: 4.2 * k })
   return [
     {
-      key: 'orig', accent: 'sc-orig', x: ORIG_X, y: ORIG_Y, w: ORIG_W, h: ORIG_H, cy: ORIG_CY, r: ORIG_R, dotR: 4.5,
+      key: 'orig', accent: 'sc-orig', ...orig, y: orig.cy - orig.h / 2, dotR: 4.5 * k,
       title: ui('原图'), sub: ui('{0} · {1} 张', formatSize(a.origBytes), a.photos.toLocaleString()),
       aria: ui('原图：点击查看详情与扫描'), off: false, ring: { on: a.scan.running, progress: a.scan.progress }, dot: null,
     },
     {
-      key: 'thumb', accent: 'sc-thumb', ...c2, ...posThumb, title: ui('缩略图'), sub: a.thumb.desc,
+      key: 'thumb', accent: 'sc-thumb', ...at(col2, 1), title: ui('缩略图'), sub: a.thumb.desc,
       aria: ui('缩略图：点击管理文件'), off: false, ring: { on: a.thumb.running, progress: a.thumb.progress }, dot: a.thumb.dotTone,
     },
     {
-      key: 'heic', accent: 'sc-heic', ...c2, ...posHeic, title: ui('HEIC 转换'), sub: a.heic.desc,
+      key: 'heic', accent: 'sc-heic', ...at(col2, 2), title: ui('HEIC 转换'), sub: a.heic.desc,
       aria: ui('HEIC 转换：点击管理文件'), off: isWireDisconnected('heic', ws), ring: { on: a.heic.running, progress: a.heic.progress }, dot: a.heic.dotTone,
     },
     {
-      key: 'preview', accent: 'sc-preview', ...c2, ...posPreview, title: ui('高像素预览'), sub: a.preview.desc,
+      key: 'preview', accent: 'sc-preview', ...at(col2, 3), title: ui('高像素预览'), sub: a.preview.desc,
       aria: ui('高像素预览：点击管理文件'), off: isWireDisconnected('preview', ws), ring: { on: a.preview.running, progress: a.preview.progress }, dot: null,
     },
     {
-      key: 'preview-eager', accent: 'sc-preview', ...c3, ...posPvEager, title: ui('常驻'), sub: a.pvEager.desc,
+      key: 'preview-eager', accent: 'sc-preview', ...at(col3, 2.5), title: ui('常驻'), sub: a.pvEager.desc,
       aria: ui('常驻高像素预览：点击管理常驻图库'), off: isWireDisconnected('preview-eager', ws), ring: { on: a.preview.running && !a.pvEager.empty, progress: a.preview.progress }, dot: a.pvEager.dotTone,
     },
     {
-      key: 'preview-on-demand', accent: 'sc-preview', ...c3, ...posPvOnDemand, title: ui('按需'), sub: a.pvOnDemand.desc,
+      key: 'preview-on-demand', accent: 'sc-preview', ...at(col3, 3.5), title: ui('按需'), sub: a.pvOnDemand.desc,
       aria: ui('按需高像素预览：点击管理按需图库与缓存上限'), off: isWireDisconnected('preview-on-demand', ws), ring: { on: false, progress: 0 }, dot: a.pvOnDemand.dotTone,
     },
     {
-      key: 'gps', accent: 'sc-gps', ...c2, ...posGps, title: ui('位置 GPS'), sub: ui('带 GPS {0}%', a.gpsPct),
+      key: 'gps', accent: 'sc-gps', ...at(col2, 4.5), title: ui('位置 GPS'), sub: ui('带 GPS {0}%', a.gpsPct),
       aria: ui('位置 GPS：点击查看详情'), off: false, ring: { on: false, progress: 0 }, dot: null,
     },
     {
-      key: 'mini-thumb', accent: 'sc-mini', ...c3, ...posMini, title: ui('迷你缩略图'), sub: a.mini.desc,
+      key: 'mini-thumb', accent: 'sc-mini', ...at(col3, 0.5), title: ui('迷你缩略图'), sub: a.mini.desc,
       aria: ui('迷你缩略图：点击管理文件'), off: isWireDisconnected('mini-thumb', ws), ring: { on: a.mini.running, progress: a.mini.progress }, dot: a.mini.dotTone,
     },
     {
-      key: 'thumbhash', accent: 'sc-hash', ...c3, ...posHash, title: ui('占位图'), sub: a.hash.desc,
+      key: 'thumbhash', accent: 'sc-hash', ...at(col3, 1.5), title: ui('占位图'), sub: a.hash.desc,
       aria: ui('占位图：点击管理文件'), off: isWireDisconnected('thumbhash', ws), ring: { on: a.hash.running, progress: a.hash.progress }, dot: a.hash.dotTone,
     },
     {
-      key: 'geocode', accent: 'sc-info', ...c3, ...posGeo, title: ui('地名'), sub: a.geo.desc,
+      key: 'geocode', accent: 'sc-info', ...at(col3, 4.5), title: ui('地名'), sub: a.geo.desc,
       aria: ui('地名：点击管理查询'), off: isWireDisconnected('geocode', ws), ring: { on: a.geo.running, progress: a.geo.progress }, dot: a.geo.dotTone,
     },
   ]
@@ -1065,7 +988,7 @@ function svgPoint(clientX: number, clientY: number): { x: number; y: number } {
 }
 
 const NODE_HIT_PAD = 14
-const PORT_HIT_R = 24
+const PORT_HIT_R = 28
 
 function hitTestTarget(
   vx: number,
@@ -1286,12 +1209,17 @@ function onDocKey(e: KeyboardEvent) {
 }
 
 onMounted(() => {
+  measure()
+  observer = new ResizeObserver(measure)
+  // 滚动区的大小，以及图上面各块的高度
+  const sc = scroller()
+  if (sc) for (const el of [sc, ...sc.children]) observer.observe(el)
   document.addEventListener('pointerdown', onDocPointer)
   document.addEventListener('keydown', onDocKey, true)
 })
 onBeforeUnmount(() => {
   cancelRetract()
-  if (cardHideTimer) clearTimeout(cardHideTimer)
+  observer?.disconnect()
   if (shakeTimer) clearTimeout(shakeTimer)
   if (snapFlashTimer) clearTimeout(snapFlashTimer)
   stopScopeFloat?.()
@@ -1302,55 +1230,33 @@ onBeforeUnmount(() => {
 
 <style scoped src="./spaceTones.css"></style>
 <style scoped>
-.lgv {
-  margin-top: 28px;
-}
-
 .lgv.is-all {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  margin-top: 0;
-  padding: 18px 36px 24px;
+  padding: 26px 36px 20px;
   box-sizing: border-box;
   overflow-y: auto;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
 }
 
-/* 单图库头部 */
-.lgv-single-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-
-.lgv-single-title {
-  margin: 0;
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-body);
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  color: var(--ui-text-muted);
-}
-
-/* 全部图库头部 */
+/* 全部图库头部：标题、合计、范围、图例在同一行 */
 .lgv-all-head {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  margin-bottom: 14px;
   flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  min-height: 34px;
+  margin-bottom: 14px;
 }
 
-/* 返回箭头的尖端、副标题、范围按钮、容量条和树的外框共用同一条左边线（箭头图标在 32px 按钮里居中、自带留白，用负外边距抵消） */
 .lgv-all-top {
   display: flex;
   align-items: center;
-  gap: 0;
+  gap: 14px;
 }
 
 .lgv-back {
@@ -1358,7 +1264,6 @@ onBeforeUnmount(() => {
   place-items: center;
   width: 32px;
   height: 32px;
-  margin-left: -14px;
   padding: 0;
   border: 0;
   border-radius: 8px;
@@ -1393,18 +1298,12 @@ onBeforeUnmount(() => {
 }
 
 /* 范围选择器（低调单行下拉按钮） */
-.lgv-scope-bar {
-  display: flex;
-  align-items: center;
-  margin-top: 12px;
-}
-
 .lgv-scope-btn {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  height: 30px;
-  padding: 0 10px 0 10px;
+  gap: 4px;
+  height: var(--sd-ctl-h);
+  padding: 0 12px;
   border: 1px solid var(--ui-border-accented);
   border-radius: 8px;
   background: transparent;
@@ -1451,20 +1350,55 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-/* 关系树画布 */
+.lgv-cap-total {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.lgv-stage {
+  position: relative;
+  flex-shrink: 0;
+}
+
+/* 关系树画布。宽度不够时三列先靠拢，再窄就在框内横向滚动 */
 .lgv-canvas {
+  min-height: 460px;
   border-radius: 14px;
   background: color-mix(in srgb, var(--ui-bg-accented) 48%, var(--ui-bg));
-  padding: 16px 22px 12px;
+  padding: 12px 22px;
   box-sizing: border-box;
-  flex-shrink: 0;
-  /* 对话框变窄时树等比缩小，窄到不能再小（svg 最小宽度）才在框内横向滚动，不溢出、不压到别的东西 */
   overflow-x: auto;
   scrollbar-width: thin;
 }
 
 html.dark .lgv-canvas {
-  background: #17171a;
+  background: #181818;
+}
+
+/* 详情 */
+.lgv-card {
+  position: absolute;
+  left: 27px;
+  z-index: 5;
+  box-sizing: border-box;
+  width: min(465px, calc(100% - 54px));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.lgv-card.wide {
+  width: min(760px, calc(100% - 54px));
+}
+
+.lgv-card-enter-active,
+.lgv-card-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.lgv-card-enter-from,
+.lgv-card-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
 }
 
 .lgv-canvas.is-dragging {
@@ -1473,9 +1407,6 @@ html.dark .lgv-canvas {
 }
 
 .lgv-svg {
-  width: 100%;
-  min-width: 480px;
-  height: auto;
   display: block;
   overflow: visible;
 }
@@ -1740,11 +1671,6 @@ html.dark .lgv-branch-pill-bg {
   font-variant-numeric: tabular-nums;
 }
 
-.lgv-leg-ico {
-  display: block;
-  flex-shrink: 0;
-}
-
 /* 节点 */
 .lgv-node {
   cursor: pointer;
@@ -1859,7 +1785,7 @@ html.dark .lgv-node.hl-prev rect:first-of-type {
 .lgv-title {
   fill: var(--ui-text-highlighted);
   font-family: var(--sd-font);
-  font-size: 14.5px;
+  font-size: var(--pf-main, 14.5px);
   pointer-events: none;
   transition: fill 0.18s ease;
 }
@@ -1867,7 +1793,7 @@ html.dark .lgv-node.hl-prev rect:first-of-type {
 .lgv-sub {
   fill: var(--ui-text-muted);
   font-family: var(--sd-font);
-  font-size: 12px;
+  font-size: var(--pf-sub, 12px);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
   transition: fill 0.18s ease;
@@ -1900,80 +1826,6 @@ html.dark .lgv-node.hl-prev rect:first-of-type {
   stroke-linecap: round;
 }
 
-/* 图例 */
-.lgv-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  margin-top: 6px;
-  padding: 2px 4px;
-  font-size: 11px;
-  color: var(--ui-text-muted);
-}
-
-.lgv-legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.lgv-legend-hint {
-  margin-left: auto;
-  opacity: 0.8;
-}
-
-.lgv-legend .sw {
-  display: inline-block;
-  width: 14px;
-  height: 0;
-  border-top: 1.8px solid var(--ui-text-muted);
-}
-
-.lgv-legend .sw.dashed { border-top-style: dashed; }
-.lgv-legend .sw.off { border-top-style: dotted; opacity: 0.6; }
-.lgv-legend .sw.run { border-top-color: var(--sd-warn); border-top-style: dashed; }
-.lgv-legend .sw.lock {
-  width: 8px;
-  height: 8px;
-  border: 1.3px solid var(--ui-text-muted);
-  border-radius: 2px;
-}
-
-/* 卡片过渡：按卡片自然高度展开，不加固定高度占位，避免矮卡片下面留白 */
-.lgv-card-wrap {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 0.26s cubic-bezier(0.3, 0.7, 0.2, 1);
-}
-
-/* 展开时直接占好自然高度（树不动，滚动动画才能一步到位）；只有收起时高度才平滑回落 */
-.lgv-card-wrap.open {
-  grid-template-rows: 1fr;
-  transition: none;
-}
-
-/* 动画期间需要裁剪；左右多留出的空间（负 margin 抵消）让卡片阴影不被裁掉；
-   底部留白只在展开态占文档流空间，不用负 margin，避免透明区域盖住下方元素 */
-.lgv-card-clip {
-  min-height: 0;
-  overflow: hidden;
-  padding: 0 8px;
-  margin: 0 -8px;
-}
-
-.lgv-card-wrap:not(.open) .lgv-card-clip {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.16s ease, padding-bottom 0.26s cubic-bezier(0.3, 0.7, 0.2, 1);
-}
-
-.lgv-card-wrap.open .lgv-card-clip {
-  padding-bottom: 24px;
-  opacity: 1;
-  transition: opacity 0.2s ease 0.04s;
-}
-
 html[data-motion='low'] .lgv-edge.run,
 html[data-motion='low'] .lgv-edge.is-selected-route,
 html[data-motion='low'] .lgv-port-pulse,
@@ -2003,8 +1855,8 @@ html[data-motion='low'] .lgv-node.is-shaking {
   .lgv-sub,
   .lgv-scope-btn,
   .lgv-scope-caret,
-  .lgv-card-wrap,
-  .lgv-card-clip {
+  .lgv-card-enter-active,
+  .lgv-card-leave-active {
     transition: none !important;
   }
 }
@@ -2021,8 +1873,8 @@ html[data-motion='low'] .lgv-title,
 html[data-motion='low'] .lgv-sub,
 html[data-motion='low'] .lgv-scope-btn,
 html[data-motion='low'] .lgv-scope-caret,
-html[data-motion='low'] .lgv-card-wrap,
-html[data-motion='low'] .lgv-card-clip {
+html[data-motion='low'] .lgv-card-enter-active,
+html[data-motion='low'] .lgv-card-leave-active {
   transition: none !important;
 }
 </style>
@@ -2064,7 +1916,7 @@ html.dark .lgv-pop {
 }
 
 .lgv-scope-count {
-  font-size: 11px;
+  font-size: var(--pf-sub, 11px);
   color: var(--ui-text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -2082,7 +1934,7 @@ html.dark .lgv-pop {
   background: transparent;
   color: var(--ui-text-highlighted);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--pf-sub, 12px);
   cursor: pointer;
 }
 
@@ -2101,7 +1953,7 @@ html.dark .lgv-pop {
 }
 
 .lgv-scope-dot {
-  font-size: 12px;
+  font-size: var(--pf-sub, 12px);
   color: var(--ui-text-muted);
 }
 
@@ -2129,7 +1981,7 @@ html.dark .lgv-pop {
   background: transparent;
   color: inherit;
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--pf-btn, 13px);
   text-align: left;
   cursor: pointer;
 }
@@ -2176,7 +2028,7 @@ html.dark .lgv-scope-box.on {
 }
 
 .lgv-scope-num {
-  font-size: 11px;
+  font-size: var(--pf-sub, 11px);
   color: var(--ui-text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

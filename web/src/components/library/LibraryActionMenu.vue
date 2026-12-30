@@ -10,7 +10,7 @@
       </svg>
     </button>
     <Teleport to="body">
-      <div v-if="open" ref="popRef" class="settings-dialog lam-pop" role="menu" :aria-label="ariaLabel || label" @click.stop>
+      <div v-if="open" ref="popRef" class="settings-dialog lam-pop" :class="pageText" role="menu" :aria-label="ariaLabel || label" @click.stop>
         <button v-for="it in items" :key="it.key" type="button" role="menuitem" class="lam-item"
           @click="pick(it.key)">
           <span class="lam-name">{{ it.label }}</span>
@@ -31,6 +31,7 @@
 <script setup lang="ts">
 import { ui } from '../../composables/uiText'
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { usePageText } from '../page/pageText'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 
 export type ActionMenuItem = { key: string; label: string; count?: number; sub?: string }
@@ -53,6 +54,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{ (e: 'pick', key: string): void }>()
 
+const pageText = usePageText()
 const btnRef = ref<HTMLButtonElement>()
 const popRef = ref<HTMLElement>()
 const open = ref(false)
@@ -180,7 +182,7 @@ html.dark .lam-pop {
   background: transparent;
   color: inherit;
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--pf-btn, 14px);
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
@@ -200,7 +202,7 @@ html.dark .lam-pop {
 }
 
 .lam-count {
-  font-size: 13px;
+  font-size: var(--pf-sub, 13px);
   font-variant-numeric: tabular-nums;
   color: var(--ui-text-muted);
 }
@@ -234,7 +236,7 @@ html.dark .lam-all.is-danger:hover {
 .lam-note {
   margin: 0;
   padding: 6px 10px 4px;
-  font-size: 12px;
+  font-size: var(--pf-sub, 12px);
   line-height: 1.4;
   color: var(--ui-text-muted);
 }

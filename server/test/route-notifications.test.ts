@@ -368,6 +368,9 @@ const CASES: Record<string, Case> = {
   },
 
   'PUT /api/libraries/preview-mode': { sends: ['libraries-changed', 'photos-changed'], ok: post('/api/libraries/preview-mode', { root, mode: 'off' }), bad: post('/api/libraries/preview-mode', { root, mode: 'x' }) },
+  'PUT /api/libraries/cover': { sends: ['libraries-changed'], ok: post('/api/libraries/cover', { root, slot: 0, photoId: PHOTO }), bad: post('/api/libraries/cover', { root, slot: 0, photoId: 'none' }) },
+  'DELETE /api/libraries/cover': { sends: ['libraries-changed'], ok: post('/api/libraries/cover', { root }), bad: post('/api/libraries/cover', {}) },
+  'PUT /api/libraries/cover-layout': { sends: ['libraries-changed'], ok: post('/api/libraries/cover-layout', { layout: 'four' }), bad: post('/api/libraries/cover-layout', { layout: 'x' }) },
   'PUT /api/libraries/feature-state': {
     sends: ['libraries-changed'],
     ok: post('/api/libraries/feature-state', { root, feature: 'heic', disabled: true }),

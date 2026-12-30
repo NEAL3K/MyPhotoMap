@@ -37,6 +37,8 @@ export function selectCard(selected: ReadonlySet<string>, order: readonly string
 /** 卡片键（封面的照片 id）→ 它代表的照片 id */
 type Cards = ReadonlyMap<string, readonly string[]>
 type Picked = ReadonlySet<string>
+/** 卡片显示在哪里。综合搜索里同一张照片可能在几段里各有一张卡片，part 是所在的段 */
+export interface CardSpot { id: string; part?: string }
 
 /** 一组照片勾了多少 */
 export function pickState(ids: Iterable<string>, picked: Picked): 'none' | 'some' | 'all' {
@@ -71,14 +73,14 @@ export function setPicked(picked: Picked, ids: Iterable<string>, on: boolean): S
   return next
 }
 
-/** 点一张卡片，或 Shift+点击选一段 */
-export function pickCard(picked: Picked, cards: Cards, order: readonly string[], key: string, anchorKey: string | null, shift: boolean): Set<string> {
-  const before = pickedCards(cards, picked).all
-  const after = selectCard(before, order, key, anchorKey, shift)
-  let next = new Set(picked)
-  for (const k of after) if (!before.has(k)) next = setPicked(next, cards.get(k) ?? [], true)
-  for (const k of before) if (!after.has(k)) next = setPicked(next, cards.get(k) ?? [], false)
-  return next
+/** 点一张卡片，或 Shift+点击选一段。order 是显示出来的卡片，起点和终点都按「段 + 照片」找 */
+export function pickCard(picked: Picked, cards: Cards, order: readonly CardSpot[], at: CardSpot, anchor: CardSpot | null, shift: boolean): Set<string> {
+  const find = (spot: CardSpot) => order.findIndex((s) => s.id === spot.id && s.part === spot.part)
+  const from = shift && anchor ? find(anchor) : -1
+  const to = from < 0 ? -1 : find(at)
+  if (to >= 0) return setPicked(picked, order.slice(Math.min(from, to), Math.max(from, to) + 1).flatMap((s) => cards.get(s.id) ?? []), true)
+  const ids = cards.get(at.id) ?? []
+  return setPicked(picked, ids, pickState(ids, picked) !== 'all')
 }
 
 /** 「全选 / 取消全选」：只动当前显示的照片，结果以外已经勾上的不变 */

@@ -1,502 +1,461 @@
 <template>
-  <Teleport to="body">
-    <Transition name="lib-fade">
-      <div v-if="show" class="settings-dialog lib-overlay" v-on="overlay">
-        <div ref="containerRef" class="lib-container" role="dialog" aria-modal="true" :aria-label="ui('图库')" tabindex="-1" @focusin="keys.remember">
-          <header class="lib-top">
-            <h2 class="lib-top-title">{{ ui('图库') }}</h2>
-            <div class="lib-top-right">
-              <!-- 视图切换：列表视图（A+B）/ 关系图视图，记住选择 -->
-              <div class="lib-seg" :class="{ graph: maintView === 'graph' }" role="radiogroup" :aria-label="ui('图库视图')"
-                @keydown="onSegKey">
-                <span class="lib-seg-thumb" aria-hidden="true"></span>
-                <button type="button" role="radio" class="lib-seg-btn" :class="{ on: maintView === 'list' }"
-                  :aria-checked="maintView === 'list'" :tabindex="maintView === 'list' ? 0 : -1" :aria-label="ui('列表视图')"
-                  v-tooltip.bottom="ui('列表视图')" @click="onPickView('list')">
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
-                  </svg>
-                </button>
-                <button type="button" role="radio" class="lib-seg-btn" :class="{ on: maintView === 'graph' }"
-                  :aria-checked="maintView === 'graph'" :tabindex="maintView === 'graph' ? 0 : -1" :aria-label="ui('关系图视图')"
-                  v-tooltip.bottom="ui('关系图视图')" @click="onPickView('graph')">
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M6 3v12" />
-                    <circle cx="18" cy="6" r="3" />
-                    <circle cx="6" cy="18" r="3" />
-                    <path d="M18 9a9 9 0 0 1-9 9" />
-                  </svg>
-                </button>
-              </div>
-              <button type="button" class="lib-close" :aria-label="ui('关闭图库')" @click="close">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
-                  stroke-linecap="round" aria-hidden="true">
-                  <path d="M6 6l12 12M18 6L6 18" />
-                </svg>
+  <ToolPage class="lib-page" :label="ui('图库')">
+    <template #center>
+      <PageTabs :aria-label="ui('图库视图')" :options="VIEWS" :model-value="maintView" @update:model-value="onPickView" />
+    </template>
+
+    <div class="lib-layout">
+      <aside class="lib-side">
+        <!-- 「全部图库」汇总入口 -->
+        <div v-if="libs.length" class="lib-side-head">
+          <button type="button" class="lib-side-sum" :class="{ active: batchOpen }"
+            :aria-pressed="batchOpen" :aria-label="sideLabel"
+            @click="toggleBatchView">
+            <span class="lib-side-line">{{ ui('{0} 个图库 · {1} 张', libs.length, allPhotos) }}</span>
+            <span class="lib-side-line lib-side-line2">
+              <span>{{ formatSize(allOriginals) }} ·
+                <template v-if="allCacheReady">{{ ui('缓存 {0}', formatBytes(allCacheBytes)) }}</template>
+                <template v-else>{{ waitText }}</template>
+              </span>
+              <svg class="lib-side-go" viewBox="0 0 24 24" width="13" height="13" fill="none"
+                stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"
+                aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </span>
+          </button>
+        </div>
+
+        <nav ref="listRef" class="lib-list" :aria-label="ui('图库列表')">
+          <div v-for="l in displayLibs" :key="keyOf(l)" class="lib-slot" :data-key="keyOf(l)"
+            :class="{ fresh: freshKeys.has(keyOf(l)), inserted: insertedKeys.has(keyOf(l)) }">
+            <div class="lib-slot-clip">
+              <button type="button" class="lib-item"
+                :class="{
+                  active: !adding && !batchOpen && sameRoot(l.root, selKey),
+                }"
+                :aria-current="!adding && !batchOpen && sameRoot(l.root, selKey) ? 'true' : undefined"
+                @click="onItemClick(l)">
+                <span class="lib-thumb">
+                  <img v-if="l.covers[0] && coverSrc(l.covers[0].thumbnailUrl)" :src="coverSrc(l.covers[0].thumbnailUrl)!" alt="" loading="lazy"
+                    @error="onCoverError(l.covers[0].thumbnailUrl)" />
+                </span>
+                <span class="lib-item-text">
+                  <span class="lib-item-name">
+                    <span class="lib-item-name-text">{{ nameOf(l) }}</span>
+                  </span>
+                  <span class="lib-item-sub">
+                    <template v-if="itemStatus(l)">{{ itemStatus(l) }}</template>
+                    <template v-else>
+                      {{ ui('{0} 张 · {1}', l.photoCount, formatSize(l.totalSize)) }}
+                      <span v-if="l.root !== null && !l.online" class="lib-warn"> {{ ui('离线') }}</span>
+                    </template>
+                  </span>
+                </span>
               </button>
             </div>
-          </header>
+          </div>
+          <ListAdd v-if="adding || displayLibs.length" :adding="adding" :label="ui('添加图库')" thumb-class="lib-thumb"
+            :class="{ 'lib-item active': adding }" @add="openAdd">
+            <span class="lib-item-text">
+              <span class="lib-item-name">{{ ui('新图库') }}</span>
+              <span v-if="addSubText" class="lib-item-sub">{{ addSubText }}</span>
+            </span>
+          </ListAdd>
+        </nav>
 
-          <div class="lib-layout">
-            <aside class="lib-side">
-              <nav ref="listRef" class="lib-list" :aria-label="ui('图库列表')">
-                <div v-for="l in displayLibs" :key="keyOf(l)" class="lib-slot" :data-key="keyOf(l)"
-                  :class="{ fresh: freshKeys.has(keyOf(l)), inserted: insertedKeys.has(keyOf(l)) }">
-                  <div class="lib-slot-clip">
-                    <button type="button" class="lib-item"
-                      :class="{
-                        active: !adding && !batchOpen && sameRoot(l.root, selKey),
-                      }"
-                      :aria-current="!adding && !batchOpen && sameRoot(l.root, selKey) ? 'true' : undefined"
-                      @click="onItemClick(l)">
-                      <span class="lib-thumb">
-                        <img v-if="l.covers[0] && coverSrc(l.covers[0].thumbnailUrl)" :src="coverSrc(l.covers[0].thumbnailUrl)!" alt="" loading="lazy"
-                          @error="onCoverError(l.covers[0].thumbnailUrl)" />
-                      </span>
-                      <span class="lib-item-text">
-                        <span class="lib-item-name">
-                          <span class="lib-item-name-text">{{ nameOf(l) }}</span>
-                        </span>
-                        <span class="lib-item-sub">
-                          <template v-if="itemStatus(l)">{{ itemStatus(l) }}</template>
-                          <template v-else>
-                            {{ ui('{0} 张 · {1}', l.photoCount, formatSize(l.totalSize)) }}
-                            <span v-if="l.root !== null && !l.online" class="lib-warn"> {{ ui('离线') }}</span>
-                          </template>
-                        </span>
-                      </span>
-                    </button>
-                  </div>
-                </div>
-                <ListAdd v-if="adding || displayLibs.length" :adding="adding" :label="ui('添加图库')" thumb-class="lib-thumb"
-                  :class="{ 'lib-item active': adding }" @add="openAdd">
-                  <span class="lib-item-text">
-                    <span class="lib-item-name">{{ ui('新图库') }}</span>
-                    <span v-if="addSubText" class="lib-item-sub">{{ addSubText }}</span>
-                  </span>
-                </ListAdd>
-              </nav>
+      </aside>
 
-              <!-- 底部：「全部图库」汇总入口 -->
-              <div v-if="libs.length" class="lib-side-foot">
-                <button type="button" class="lib-side-sum" :class="{ active: batchOpen }"
-                  :aria-pressed="batchOpen" :aria-label="sideLabel"
-                  @click="toggleBatchView">
-                  <span class="lib-side-line">{{ ui('{0} 个图库 · {1} 张', libs.length, allPhotos) }}</span>
-                  <span class="lib-side-line lib-side-line2">
-                    <span>{{ formatSize(allOriginals) }} ·
-                      <template v-if="allCacheReady">{{ ui('缓存 {0}', formatBytes(allCacheBytes)) }}</template>
-                      <template v-else>{{ waitText }}</template>
-                    </span>
-                    <svg class="lib-side-go" viewBox="0 0 24 24" width="12" height="12" fill="none"
-                      stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"
-                      aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
-                  </span>
-                </button>
-              </div>
-            </aside>
+      <section class="lib-content">
+        <!-- 添加图库：内嵌两步向导 -->
+        <LibraryAddView
+          v-if="adding"
+          ref="addViewRef"
+          @cancel="cancelAdd"
+          @started="onAddScanStarted"
+          @update:step="addStep = $event"
+          @update:folder="addFolder = $event"
+        />
 
-            <section class="lib-main">
-              <!-- 添加图库：内嵌两步向导 -->
-              <LibraryAddView
-                v-if="adding"
-                ref="addViewRef"
-                @cancel="cancelAdd"
-                @started="onAddScanStarted"
-                @update:step="addStep = $event"
-                @update:folder="addFolder = $event"
-              />
+        <!-- 重新指定图库位置：内嵌两步页，和添加图库同一套样式 -->
+        <LibraryRelocateView
+          v-else-if="relocating && relocateLib"
+          ref="relocateViewRef"
+          :library="relocateLib"
+          @cancel="cancelRelocate"
+          @done="onRelocated"
+        />
 
-              <!-- 重新指定图库位置：内嵌两步页，和添加图库同一套样式 -->
-              <LibraryRelocateView
-                v-else-if="relocating && relocateLib"
-                ref="relocateViewRef"
-                :library="relocateLib"
-                @cancel="cancelRelocate"
-                @done="onRelocated"
-              />
+        <!-- 全部图库视图：按视图切换 批量表 / 全局派生关系图 -->
+        <div v-else-if="batchOpen && libs.length" class="lib-batch-wrap">
+          <LibraryGraphView v-if="maintView === 'graph'"
+            class="lib-batch-body"
+            mode="all"
+            :libs="libs"
+            :single-lib="null"
+            :rows-by-key="{}"
+            :summaries="maintSummaries"
+            :storage-by-key="storageByKey"
+            :active-tasks="activeTasks"
+            :cache-ready="allCacheReady"
+            :wait-text="waitText"
+            :batch-busy="batchBusy"
+            :other-cache-bytes="otherCacheBytes"
+            :other-cache-files="otherCacheFiles"
+            :has-active-task="hasAnyActiveTask"
+            :remembered-preview-modes="rememberedPreviewModes"
+            @close="batchOpen = false"
+            @select-lib="onBatchSelect"
+            @wire-plan="onWirePlan"
+            @set-preview-mode="onGraphSetPreviewMode"
+            @batch-kind-fill="askBatchKindFill"
+            @batch-kind-rebuild="askBatchKindRebuild"
+            @batch-kind-delete="askBatchKindDelete"
+            @clean-other-cache="askCleanOtherCache"
+            @limit-saved="onPreviewLimitSaved" />
+          <LibraryBatchTable v-else
+            class="lib-batch-body"
+            :libs="libs"
+            :summaries="maintSummaries"
+            :storage-by-key="storageByKey"
+            :cache-bytes-by-key="cacheBytesByKey"
+            :cache-ready="allCacheReady"
+            :other-cache-bytes="otherCacheBytes"
+            :other-cache-files="otherCacheFiles"
+            :has-active-task="hasAnyActiveTask"
+            :busy="batchBusy"
+            :scanning-keys="scanningKeys"
+            :blocking-task="blockingTask"
+            :removing="removing"
+            @close="batchOpen = false"
+            @select="onBatchSelect"
+            v-model:picked="batchPicked"
+            @set-mode="onTableSetMode"
+            @batch-scan="startBatchScan"
+            @batch-fill="onBatchFill"
+            @batch-rebuild="askBatchRebuild"
+            @batch-delete-cache="askBatchDeleteCache"
+            @batch-remove="askBatchRemove"
+            @clean-other-cache="askCleanOtherCache" />
+        </div>
 
-              <!-- 全部图库视图：按视图切换 批量表 / 全局派生关系图 -->
-              <div v-else-if="batchOpen && libs.length" class="lib-batch-wrap">
-                <LibraryGraphView v-if="maintView === 'graph'"
-                  class="lib-batch-body"
-                  mode="all"
-                  :libs="libs"
-                  :single-lib="null"
-                  :rows-by-key="{}"
-                  :summaries="maintSummaries"
-                  :storage-by-key="storageByKey"
-                  :active-tasks="activeTasks"
-                  :cache-ready="allCacheReady"
-                  :wait-text="waitText"
-                  :batch-busy="batchBusy"
-                  :other-cache-bytes="otherCacheBytes"
-                  :other-cache-files="otherCacheFiles"
-                  :has-active-task="hasAnyActiveTask"
-                  :remembered-preview-modes="rememberedPreviewModes"
-                  @close="batchOpen = false"
-                  @select-lib="onBatchSelect"
-                  @wire-plan="onWirePlan"
-                  @set-preview-mode="onGraphSetPreviewMode"
-                  @batch-kind-fill="askBatchKindFill"
-                  @batch-kind-rebuild="askBatchKindRebuild"
-                  @batch-kind-delete="askBatchKindDelete"
-                  @clean-other-cache="askCleanOtherCache"
-                  @limit-saved="onPreviewLimitSaved" />
-                <LibraryBatchTable v-else
-                  class="lib-batch-body"
-                  :libs="libs"
-                  :summaries="maintSummaries"
-                  :storage-by-key="storageByKey"
-                  :cache-bytes-by-key="cacheBytesByKey"
-                  :cache-ready="allCacheReady"
-                  :other-cache-bytes="otherCacheBytes"
-                  :other-cache-files="otherCacheFiles"
-                  :has-active-task="hasAnyActiveTask"
-                  :busy="batchBusy"
-                  :scanning-keys="scanningKeys"
-                  :blocking-task="blockingTask"
-                  :removing="removing"
-                  @close="batchOpen = false"
-                  @select="onBatchSelect"
-                  v-model:picked="batchPicked"
-                  @set-mode="onTableSetMode"
-                  @batch-scan="startBatchScan"
-                  @batch-fill="onBatchFill"
-                  @batch-rebuild="askBatchRebuild"
-                  @batch-delete-cache="askBatchDeleteCache"
-                  @batch-remove="askBatchRemove"
-                  @clean-other-cache="askCleanOtherCache" />
-              </div>
-
-              <!-- 单图库详情视图 -->
-              <div v-else ref="detailScrollRef" class="lib-scroll">
-                <p v-if="loading" class="lib-hint">{{ ui('加载中…') }}</p>
-                <div v-else-if="error" class="lib-state">
-                  <p class="lib-hint">{{ error }}</p>
-                  <button type="button" class="act-btn" @click="load">{{ ui('重试') }}</button>
-                </div>
-                <div v-else-if="!displayLibs.length" class="lib-state">
-                  <p class="lib-state-title">{{ ui('还没有图库') }}</p>
-                  <button type="button" class="act-btn" @click="openAdd">{{ ui('添加图库') }}</button>
-                </div>
-
-                <template v-else-if="cur">
-                  <div class="lib-head">
-                    <div class="lib-collage" aria-hidden="true">
-                      <div v-for="i in 4" :key="i" class="lib-cell">
-                        <img v-if="cur.covers[i - 1] && coverSrc(cur.covers[i - 1].thumbnailUrl)" :src="coverSrc(cur.covers[i - 1].thumbnailUrl)!" alt=""
-                          @error="onCoverError(cur.covers[i - 1].thumbnailUrl)" />
-                      </div>
-                    </div>
-                    <div class="lib-info">
-                      <h3 class="lib-name">{{ nameOf(cur) }}</h3>
-                      <p v-if="cur.root !== null" class="lib-path">{{ cur.root }}</p>
-                      <p v-else class="lib-path">{{ ui('来源文件夹未记录') }}<HelpTip
-                          :text="[ui('这些是较早扫描的照片，当时还没有记录来源文件夹'), ui('重新扫描它们所在的文件夹后，会自动归入对应图库')]" /></p>
-                      <p class="lib-span">{{ spanText(cur) }}</p>
-                      <!-- 离线：路径下面给出提示和「重新指定位置」；「未归属」没有入口 -->
-                      <div v-if="cur.root !== null && !cur.online" class="lib-offline" role="status">
-                        <p class="lib-offline-text">{{ ui('找不到这个文件夹。如果是移动硬盘没插，插上就好；如果文件夹搬了家，可以重新指定位置，照片、相册和封面都会保留。') }}</p>
-                        <span class="tip-host" v-tooltip="relocateTitle">
-                          <button type="button" class="act-btn" :disabled="relocateDisabled"
-                            @click="openRelocate(cur)">{{ ui('重新指定位置') }}</button>
-                        </span>
-                      </div>
-                      <div class="lib-btns">
-                        <span class="tip-host" v-tooltip="openTitle(cur)">
-                          <button type="button" class="act-btn lib-update" :disabled="openDisabled(cur)"
-                            @click="openFolder(cur)">{{ ui('打开文件夹') }}</button>
-                        </span>
-                        <span v-if="cur.root !== null && cur.online" class="tip-host lib-relocate-host" v-tooltip="relocateTitle">
-                          <button type="button" class="lib-link" :disabled="relocateDisabled" :aria-label="ui('更改图库位置')"
-                            @click="openRelocate(cur)">{{ ui('更改位置…') }}</button>
-                        </span>
-                      </div>
-                      <p v-if="openError" class="lib-err">{{ openError }}</p>
-                    </div>
-                  </div>
-
-                  <div class="lib-stats">
-                    <div class="lib-stat">
-                      <span class="lib-stat-label">{{ ui('照片') }}</span>
-                      <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : cur.photoCount }}</span>
-                    </div>
-                    <div class="lib-stat">
-                      <span class="lib-stat-label">{{ ui('原图') }}</span>
-                      <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : formatSize(cur.totalSize) }}</span>
-                    </div>
-                    <div class="lib-stat">
-                      <WaterStat tone="water" :ratio="cur.photoCount ? cur.gpsCount / cur.photoCount : 0"
-                        :replay-key="selKey" />
-                      <span class="lib-stat-label">{{ ui('带 GPS') }}</span>
-                      <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : `${gpsPercent(cur)}%` }}</span>
-                    </div>
-                    <div class="lib-stat">
-                      <WaterStat tone="amber" :ratio="cur.photoCount ? cur.editedCount / cur.photoCount : 0"
-                        :replay-key="selKey" />
-                      <span class="lib-stat-label">{{ ui('成片') }}</span>
-                      <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : cur.editedCount }}</span>
-                    </div>
-                  </div>
-
-                  <!-- 空间与维护：按视图切换 A+B 列表视图 / C 派生关系图 -->
-                  <LibraryGraphView v-if="maintView === 'graph'"
-                    mode="single"
-                    :libs="libs"
-                    :single-lib="cur"
-                    :rows-by-key="maintRowsByKey"
-                    :summaries="maintSummaries"
-                    :storage-by-key="storageByKey"
-                    :active-tasks="activeTasks"
-                    :cache-ready="curCacheReady"
-                    :wait-text="waitText"
-                    :open-disabled="openDisabled(cur)"
-                    :open-tip="openTitle(cur)"
-                    :batch-busy="batchBusy"
-                    :reset-key="selKey"
-                    :remembered-preview-modes="rememberedPreviewModes"
-                    @open-folder="openFolder"
-                    @wire-plan="onWirePlan"
-                    @set-preview-mode="onGraphSetPreviewMode"
-                    @batch-kind-delete="askBatchKindDelete"
-                    @limit-saved="onPreviewLimitSaved" />
-                  <LibraryMaintPanel v-else
-                    :library="cur"
-                    :cache-ready="curCacheReady"
-                    :total-cache-bytes="curCacheTotalBytes"
-                    :wait-text="waitText"
-                    :groups="maintGroups"
-                    :reset-key="selKey">
-                    <template #scan-desc="{ row }">
-                      <ScanErrorToggle v-if="!row.task && cur.scanErrorCount" v-model="errorsOpen" :count="cur.scanErrorCount" />
-                    </template>
-                    <template #scan-extra="{ row }">
-                      <div v-if="!row.task" ref="rescanWrapRef" class="lib-rescan" :class="{ open: rescanOpen }" :inert="!rescanOpen">
-                        <div class="lib-rescan-clip">
-                          <div class="lib-rescan-in">
-                            <ScanThreadSlider
-                              v-model="rescanThreads"
-                              :physical-cores="physicalCores"
-                              :logical-cores="logicalCores"
-                              :default-threads="defaultThreads"
-                              :max-threads="maxThreads"
-                              :disabled="rescanStarting"
-                            />
-                            <div class="lib-rescan-btns">
-                              <button type="button" class="act-btn quiet" :disabled="rescanStarting" @click="closeRescan">{{ ui('取消') }}</button>
-                              <button type="button" class="act-btn primary" :disabled="rescanStarting" @click="startInlineRescan(cur)">
-                                {{ rescanStarting ? ui('启动中…') : ui('开始扫描') }}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                      <ScanErrorList v-if="errorsOpen && !row.task && cur.root !== null && cur.scanErrorCount" :library="cur" />
-                    </template>
-                  </LibraryMaintPanel>
-
-                  <div class="lib-group lib-group-last">
-                    <div class="lib-row">
-                      <div class="lib-row-text">
-                        <span class="lib-row-title">{{ ui('移除图库') }}</span>
-                        <span class="lib-row-desc">{{ ui('只删除照片记录、缩略图和预览图，不会动原图文件。') }}</span>
-                      </div>
-                      <div class="lib-row-btns">
-                        <span class="tip-host" v-tooltip="removeTitle">
-                          <button type="button" class="act-btn danger" :disabled="removeDisabled"
-                            @click="askRemove">{{ ui('移除') }}</button>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </template>
-              </div>
-            </section>
+        <!-- 单图库详情视图 -->
+        <div v-else ref="detailScrollRef" class="lib-scroll" :class="{ picking: slotOn !== null }">
+          <p v-if="loading" class="lib-hint">{{ ui('加载中…') }}</p>
+          <div v-else-if="error" class="lib-state">
+            <p class="lib-hint">{{ error }}</p>
+            <button type="button" class="act-btn" @click="load">{{ ui('重试') }}</button>
+          </div>
+          <div v-else-if="!displayLibs.length" class="lib-state">
+            <p class="lib-state-title">{{ ui('还没有图库') }}</p>
+            <button type="button" class="act-btn" @click="openAdd">{{ ui('添加图库') }}</button>
           </div>
 
-          <!-- 地名查询确认 -->
-          <ConfirmDialog v-if="confirmKind === 'geocode'" :skip-id="skipId" :title="geoTitle" :confirm-label="ui('开始查询')"
-            @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <template v-if="estimate">
-              <p>{{ ui('{0} 个地点{1}', estimate.targetGroups, geoBody) }}</p>
-              <div v-if="estimate.calls.length" class="lc-usage">
-                <div v-for="c in estimate.calls" :key="c.provider + c.sku" class="lc-usage-row">
-                  <span>{{ providerName(c.provider) }} · {{ skuName(c.sku) }}</span>
-                  <span class="lc-r">{{ ui(isEnglish ? '{0} 次请求' : '{0} 次', c.calls.toLocaleString()) }}</span>
-                  <span v-if="c.calls > c.remaining" class="lc-r lc-warn">{{ ui('额度不足') }}</span>
-                  <span v-else class="lc-r lc-muted">{{ ui('剩余 {0}', c.remaining.toLocaleString()) }}</span>
+          <template v-else-if="cur">
+            <div class="lib-head">
+              <LibraryCovers class="lib-covers" :covers="cur.covers" :layout="coverLayout" :slot-on="slotOn" :src="coverSrc"
+                @pick="slotOn = $event" @error="onCoverError" @shown="onCoversShown" />
+              <div class="lib-info">
+                <h1 class="lib-name">{{ nameOf(cur) }}</h1>
+                <p v-if="cur.root !== null" class="lib-path">{{ cur.root }}</p>
+                <p v-else class="lib-path">{{ ui('来源文件夹未记录') }}<HelpTip
+                    :text="[ui('这些是较早扫描的照片，当时还没有记录来源文件夹'), ui('重新扫描它们所在的文件夹后，会自动归入对应图库')]" /></p>
+                <p class="lib-span">{{ spanText(cur) }}</p>
+                <!-- 离线：路径下面给出提示和「重新指定位置」；「未归属」没有入口 -->
+                <div v-if="cur.root !== null && !cur.online" class="lib-offline" role="status">
+                  <p class="lib-offline-text">{{ ui('找不到这个文件夹。如果是移动硬盘没插，插上就好；如果文件夹搬了家，可以重新指定位置，照片、相册和封面都会保留。') }}</p>
+                  <span class="tip-host" v-tooltip="relocateTitle">
+                    <button type="button" class="act-btn" :disabled="relocateDisabled"
+                      @click="openRelocate(cur)">{{ ui('重新指定位置') }}</button>
+                  </span>
                 </div>
-                <p v-if="estimate.calls.some((c) => c.calls > c.remaining)" class="lc-warn-note">{{ ui('额度不足的服务用完后会中途停止，已查询的结果会保留。') }}</p>
+                <div class="lib-btns">
+                  <span class="tip-host" v-tooltip="openTitle(cur)">
+                    <button type="button" class="act-btn" :disabled="openDisabled(cur)"
+                      @click="openFolder(cur)">{{ ui('打开文件夹') }}</button>
+                  </span>
+                  <span v-if="cur.root !== null && cur.online" class="tip-host" v-tooltip="relocateTitle">
+                    <button type="button" class="lib-link" :disabled="relocateDisabled" :aria-label="ui('更改图库位置')"
+                      @click="openRelocate(cur)">{{ ui('更改位置…') }}</button>
+                  </span>
+                  <span class="lib-remove">
+                    <span class="tip-host" v-tooltip="removeTitle">
+                      <button type="button" class="act-btn danger" :disabled="removeDisabled"
+                        @click="askRemove">{{ ui('移除图库') }}</button>
+                    </span>
+                    <HelpTip :text="ui('只删除照片记录、缩略图和预览图，不会动原图文件。')" />
+                  </span>
+                </div>
+                <p v-if="openError" class="lib-err">{{ openError }}</p>
+            <div class="lib-stats">
+              <div class="lib-stat">
+                <span class="lib-stat-label">{{ ui('照片') }}</span>
+                <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : cur.photoCount }}</span>
               </div>
-              <ul class="lc-notes">
-                <li>{{ ui('手动填写的地名不受影响') }}</li>
-                <li v-if="estimate.sharedGroups > 0">{{ ui('其中 {0} 个地点与其他图库共用，会一起更新', estimate.sharedGroups) }}</li>
-              </ul>
-            </template>
-          </ConfirmDialog>
-
-          <!-- 单项缓存清理确认 -->
-          <ConfirmDialog v-if="confirmKind === 'delete-cache'" :skip-id="skipId" :title="delCacheCtx?.title ?? ui('清理缓存')"
-            :confirm-label="ui('清理缓存')" danger :busy="delCacheBusy" :error="delCacheError"
-            @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <template v-if="delCacheCtx">
-              <p>{{ delCacheCtx.body }}</p>
-              <p v-if="delCacheCtx.note" class="lc-sub">{{ delCacheCtx.note }}</p>
-            </template>
-            <p v-if="offline" class="lc-sub">{{ ui('原图文件夹离线，重新连接后才能从原图生成缓存。') }}</p>
-          </ConfirmDialog>
-
-          <!-- 单项重新生成确认 -->
-          <ConfirmDialog v-if="confirmKind === 'rebuild-cache'" :skip-id="skipId" :title="rebuildCtx?.title ?? ui('重新生成')"
-            :confirm-label="ui('开始重新生成')" @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <template v-if="rebuildCtx">
-              <p>{{ rebuildCtx.body }}</p>
-              <p v-if="rebuildCtx.note" class="lc-sub">{{ rebuildCtx.note }}</p>
-            </template>
-          </ConfirmDialog>
-
-          <!-- 批量重新生成确认（补齐是不覆盖已有文件的，直接执行不再确认） -->
-          <ConfirmDialog v-if="confirmKind === 'batch-op'" :skip-id="skipId"
-            :title="ui('重新生成 {0} 个图库的缓存', batchOpLibs.length)"
-            :confirm-label="ui('开始重新生成')"
-            :busy="batchBusy" :error="batchOpError"
-            @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <p>{{ ui('将覆盖这些缓存的已有文件并重新生成，依次加入后台队列：') }}</p>
-            <div class="lc-checks">
-              <div v-for="k in batchOpKindRows" :key="k.key" class="lc-check lc-row-static">
-                <span>{{ k.label }}</span>
-                <span class="lc-muted">{{ ui('{0} 张', k.count.toLocaleString()) }}</span>
+              <div class="lib-stat">
+                <span class="lib-stat-label">{{ ui('原图') }}</span>
+                <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : formatSize(cur.totalSize) }}</span>
+              </div>
+              <div class="lib-stat">
+                <WaterStat tone="water" :ratio="cur.photoCount ? cur.gpsCount / cur.photoCount : 0"
+                  :replay-key="selKey" />
+                <span class="lib-stat-label">{{ ui('带 GPS') }}</span>
+                <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : `${gpsPercent(cur)}%` }}</span>
+              </div>
+              <div class="lib-stat">
+                <WaterStat tone="amber" :ratio="cur.photoCount ? cur.editedCount / cur.photoCount : 0"
+                  :replay-key="selKey" />
+                <span class="lib-stat-label">{{ ui('成片') }}</span>
+                <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : cur.editedCount }}</span>
               </div>
             </div>
-            <p v-for="k in batchOpKindRows" :key="`n-${k.key}`" class="lc-sub">{{ k.label }}{{ isEnglish ? ': ' : '：' }}{{ k.note }}</p>
-            <p v-for="n in batchOpNotes" :key="n" class="lc-sub">{{ n }}。</p>
-            <p class="lc-sub">{{ ui('不含地名查询，避免批量误耗 API 额度。') }}</p>
-          </ConfirmDialog>
-
-          <!-- 列表操作栏：批量清理缓存确认（单类或全部可清理缓存） -->
-          <ConfirmDialog v-if="confirmKind === 'batch-del-cache'" :skip-id="skipId"
-            :title="batchDelCacheCtx?.title ?? ui('清理缓存')"
-            :confirm-label="ui('清理缓存')" danger :busy="batchBusy" :error="batchOpError"
-            @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <template v-if="batchDelCacheCtx">
-              <p>{{ batchDelCacheCtx.body }}</p>
-            </template>
-            <p v-if="offline" class="lc-sub">{{ ui('原图文件夹离线，重新连接后才能从原图生成缓存。') }}</p>
-          </ConfirmDialog>
-
-          <!-- 关系图：多图库切换常驻 / 按需确认 -->
-          <ConfirmDialog v-if="confirmKind === 'wire-branch'" :skip-id="skipId"
-            :title="wireBranchCtx?.title ?? ui('切换准备方式')"
-            :confirm-label="wireBranchCtx?.confirmText ?? ui('确定')"
-            :danger="!!wireBranchCtx?.eviction" :busy="graphOpBusy" :error="graphOpError"
-            @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <template v-if="wireBranchCtx">
-              <p v-if="wireBranchCtx.eviction">{{ wireBranchCtx.eviction.title }}。{{ wireBranchCtx.eviction.body }}</p>
-              <p>{{ wireBranchCtx.body }}</p>
-            </template>
-          </ConfirmDialog>
-
-          <!-- 改高像素预览方式前的确认：批量表连带改多个图库，或改成按需会超出缓存上限 -->
-          <ConfirmDialog v-if="confirmKind === 'mode'" :skip-id="skipId"
-            :title="modeConfirmCtx?.title ?? ui('改高像素预览方式')"
-            :confirm-label="modeConfirmCtx?.confirmText ?? ui('确定')"
-            :danger="!!modeConfirmCtx?.danger" :busy="batchBusy || graphOpBusy"
-            @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <p v-for="p in modeConfirmCtx?.paragraphs ?? []" :key="p">{{ p }}</p>
-          </ConfirmDialog>
-
-          <!-- 残留缓存清理确认 -->
-          <ConfirmDialog v-if="confirmKind === 'clean-other-cache'" :skip-id="skipId"
-            :title="ui('清理残留缓存？')" :confirm-label="ui('清理')" danger
-            :busy="cleanOtherBusy" :error="cleanOtherError"
-            @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <p>{{ ui('删除 {0} 个已经没有对应照片的缓存文件，腾出 {1}。不会动任何照片和图库。', otherCacheFiles.toLocaleString(), formatBytes(otherCacheBytes)) }}</p>
-          </ConfirmDialog>
-
-          <!-- 移除图库确认（单个） -->
-          <ConfirmDialog v-if="confirmKind === 'remove'" :title="ui('移除图库')" :confirm-label="ui('移除')" danger :busy="removing"
-            :error="removeError" @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <template v-if="removeTarget">
-              <p>{{ ui('将移除「{0}」的 {1} 张照片记录，以及它们的缩略图和预览图。', nameOf(removeTarget), removeTarget.photoCount) }}</p>
-              <p class="lc-sub">{{ ui('原图文件不会被删除。之后重新添加这个文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。') }}</p>
-            </template>
-          </ConfirmDialog>
-
-          <!-- 批量移除图库确认 -->
-          <ConfirmDialog v-if="confirmKind === 'batch-remove'"
-            :title="ui('移除所选 {0} 个图库', batchRemoveLibs.length)" :confirm-label="ui('移除')" danger
-            :busy="removing" :error="removeError" @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <p>{{ ui('将移除以下图库的照片记录与缓存，') }}<strong>{{ ui('原图不会动') }}</strong>{{ isEnglish ? ':' : '：' }}</p>
-            <div class="lc-rm-list">
-              <div v-for="l in batchRemoveLibs" :key="keyOf(l)" class="lc-rm-row">
-                <span class="lc-rm-name">{{ nameOf(l) }}</span>
-                <span class="lc-rm-meta">{{ ui('{0} 张', l.photoCount.toLocaleString()) }}</span>
-                <span class="lc-rm-size">{{ allCacheReady ? formatBytes(cacheBytesByKey[keyOf(l)] ?? 0) : ui('统计中…') }}</span>
               </div>
             </div>
-            <p class="lc-sub">{{ ui('之后重新添加这些文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。') }}</p>
-          </ConfirmDialog>
 
-          <!-- 全局关系图：单类批量清理缓存确认 -->
-          <ConfirmDialog v-if="confirmKind === 'batch-kind-delete'" :skip-id="skipId"
-            :title="batchKindDelCtx?.title ?? ui('清理缓存')" :confirm-label="ui('清理缓存')" danger
-            :busy="batchBusy" :error="batchOpError" @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <template v-if="batchKindDelCtx">
-              <p>{{ batchKindDelCtx.body }}</p>
-              <p v-if="batchKindDelCtx.note" class="lc-sub">{{ batchKindDelCtx.note }}</p>
-            </template>
-            <p v-if="offline" class="lc-sub">{{ ui('原图文件夹离线，重新连接后才能从原图生成缓存。') }}</p>
-          </ConfirmDialog>
+            <!-- 换封面：占用下面「空间与维护」的位置 -->
+            <CoverPicker v-if="slotOn !== null" :key="keyOf(cur)" class="lib-lower" :library="cur" :layout="coverLayout" :covers="cur.covers.slice(0, coversShown)" :slot-on="slotOn"
+              @pick="pinCover" @layout="pickCoverLayout" @reset="resetCovers" @done="slotOn = null" />
 
-          <!-- 全局关系图：单类批量重新生成确认 -->
-          <ConfirmDialog v-if="confirmKind === 'batch-kind-rebuild'" :skip-id="skipId"
-            :title="batchKindRebuildCtx?.title ?? ui('全部重新生成')" :confirm-label="ui('开始重新生成')"
-            :busy="batchBusy" :error="batchOpError" @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <template v-if="batchKindRebuildCtx">
-              <p>{{ batchKindRebuildCtx.body }}</p>
-              <p v-if="batchKindRebuildCtx.note" class="lc-sub">{{ batchKindRebuildCtx.note }}</p>
-              <p v-for="n in batchKindRebuildCtx.notes" :key="n" class="lc-sub">{{ n }}。</p>
-            </template>
-          </ConfirmDialog>
+            <!-- 空间与维护：按视图切换 A+B 列表视图 / C 派生关系图 -->
+            <LibraryGraphView v-else-if="maintView === 'graph'" class="lib-lower"
+              mode="single"
+              :libs="libs"
+              :single-lib="cur"
+              :rows-by-key="maintRowsByKey"
+              :summaries="maintSummaries"
+              :storage-by-key="storageByKey"
+              :active-tasks="activeTasks"
+              :cache-ready="curCacheReady"
+              :wait-text="waitText"
+              :open-disabled="openDisabled(cur)"
+              :open-tip="openTitle(cur)"
+              :batch-busy="batchBusy"
+              :reset-key="selKey"
+              :remembered-preview-modes="rememberedPreviewModes"
+              @open-folder="openFolder"
+              @wire-plan="onWirePlan"
+              @set-preview-mode="onGraphSetPreviewMode"
+              @batch-kind-delete="askBatchKindDelete"
+              @limit-saved="onPreviewLimitSaved" />
+            <LibraryMaintPanel v-else class="lib-lower"
+              :library="cur"
+              :cache-ready="curCacheReady"
+              :total-cache-bytes="curCacheTotalBytes"
+              :wait-text="waitText"
+              :groups="maintGroups"
+              :reset-key="selKey">
+              <template #scan-desc="{ row }">
+                <ScanErrorToggle v-if="!row.task && cur.scanErrorCount" v-model="errorsOpen" :count="cur.scanErrorCount" />
+              </template>
+              <template #scan-extra="{ row }">
+                <div v-if="!row.task" ref="rescanWrapRef" class="lib-rescan" :class="{ open: rescanOpen }" :inert="!rescanOpen">
+                  <div class="lib-rescan-clip">
+                    <div class="lib-rescan-in">
+                      <ScanThreadSlider
+                        v-model="rescanThreads"
+                        :physical-cores="physicalCores"
+                        :logical-cores="logicalCores"
+                        :default-threads="defaultThreads"
+                        :max-threads="maxThreads"
+                        :disabled="rescanStarting"
+                      />
+                      <div class="lib-rescan-btns">
+                        <button type="button" class="act-btn quiet" :disabled="rescanStarting" @click="closeRescan">{{ ui('取消') }}</button>
+                        <button type="button" class="act-btn primary" :disabled="rescanStarting" @click="startInlineRescan(cur)">
+                          {{ rescanStarting ? ui('启动中…') : ui('开始扫描') }}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <ScanErrorList v-if="errorsOpen && !row.task && cur.root !== null && cur.scanErrorCount" :library="cur" />
+              </template>
+            </LibraryMaintPanel>
 
-          <!-- 关系图拖线底部深色提示（可带 5 秒撤销） -->
-          <Transition name="wire-toast-fade">
-            <div v-if="wireToast" class="wire-toast" role="status" aria-live="polite">
-              <span class="wire-toast-text">{{ wireToast.text }}</span>
-              <button v-if="wireToast.canUndo" type="button" class="wire-toast-undo"
-                :disabled="graphOpBusy" @click="undoWireToast">{{ ui('撤销') }}</button>
-            </div>
-          </Transition>
+          </template>
+        </div>
+      </section>
+    </div>
+
+    <!-- 地名查询确认 -->
+    <ConfirmDialog v-if="confirmKind === 'geocode'" :skip-id="skipId" :title="geoTitle" :confirm-label="ui('开始查询')"
+      @confirm="executeConfirmed" @cancel="confirmKind = null">
+      <template v-if="estimate">
+        <p>{{ ui('{0} 个地点{1}', estimate.targetGroups, geoBody) }}</p>
+        <div v-if="estimate.calls.length" class="lc-usage">
+          <div v-for="c in estimate.calls" :key="c.provider + c.sku" class="lc-usage-row">
+            <span>{{ providerName(c.provider) }} · {{ skuName(c.sku) }}</span>
+            <span class="lc-r">{{ ui(isEnglish ? '{0} 次请求' : '{0} 次', c.calls.toLocaleString()) }}</span>
+            <span v-if="c.calls > c.remaining" class="lc-r lc-warn">{{ ui('额度不足') }}</span>
+            <span v-else class="lc-r lc-muted">{{ ui('剩余 {0}', c.remaining.toLocaleString()) }}</span>
+          </div>
+          <p v-if="estimate.calls.some((c) => c.calls > c.remaining)" class="lc-warn-note">{{ ui('额度不足的服务用完后会中途停止，已查询的结果会保留。') }}</p>
+        </div>
+        <ul class="lc-notes">
+          <li>{{ ui('手动填写的地名不受影响') }}</li>
+          <li v-if="estimate.sharedGroups > 0">{{ ui('其中 {0} 个地点与其他图库共用，会一起更新', estimate.sharedGroups) }}</li>
+        </ul>
+      </template>
+    </ConfirmDialog>
+
+    <!-- 单项缓存清理确认 -->
+    <ConfirmDialog v-if="confirmKind === 'delete-cache'" :skip-id="skipId" :title="delCacheCtx?.title ?? ui('清理缓存')"
+      :confirm-label="ui('清理缓存')" danger :busy="delCacheBusy" :error="delCacheError"
+      @confirm="executeConfirmed" @cancel="confirmKind = null">
+      <template v-if="delCacheCtx">
+        <p>{{ delCacheCtx.body }}</p>
+        <p v-if="delCacheCtx.note" class="lc-sub">{{ delCacheCtx.note }}</p>
+      </template>
+      <p v-if="offline" class="lc-sub">{{ ui('原图文件夹离线，重新连接后才能从原图生成缓存。') }}</p>
+    </ConfirmDialog>
+
+    <!-- 单项重新生成确认 -->
+    <ConfirmDialog v-if="confirmKind === 'rebuild-cache'" :skip-id="skipId" :title="rebuildCtx?.title ?? ui('重新生成')"
+      :confirm-label="ui('开始重新生成')" @confirm="executeConfirmed" @cancel="confirmKind = null">
+      <template v-if="rebuildCtx">
+        <p>{{ rebuildCtx.body }}</p>
+        <p v-if="rebuildCtx.note" class="lc-sub">{{ rebuildCtx.note }}</p>
+      </template>
+    </ConfirmDialog>
+
+    <!-- 批量重新生成确认（补齐是不覆盖已有文件的，直接执行不再确认） -->
+    <ConfirmDialog v-if="confirmKind === 'batch-op'" :skip-id="skipId"
+      :title="ui('重新生成 {0} 个图库的缓存', batchOpLibs.length)"
+      :confirm-label="ui('开始重新生成')"
+      :busy="batchBusy" :error="batchOpError"
+      @confirm="executeConfirmed" @cancel="confirmKind = null">
+      <p>{{ ui('将覆盖这些缓存的已有文件并重新生成，依次加入后台队列：') }}</p>
+      <div class="lc-checks">
+        <div v-for="k in batchOpKindRows" :key="k.key" class="lc-check lc-row-static">
+          <span>{{ k.label }}</span>
+          <span class="lc-muted">{{ ui('{0} 张', k.count.toLocaleString()) }}</span>
         </div>
       </div>
+      <p v-for="k in batchOpKindRows" :key="`n-${k.key}`" class="lc-sub">{{ k.label }}{{ isEnglish ? ': ' : '：' }}{{ k.note }}</p>
+      <p v-for="n in batchOpNotes" :key="n" class="lc-sub">{{ n }}。</p>
+      <p class="lc-sub">{{ ui('不含地名查询，避免批量误耗 API 额度。') }}</p>
+    </ConfirmDialog>
+
+    <!-- 列表操作栏：批量清理缓存确认（单类或全部可清理缓存） -->
+    <ConfirmDialog v-if="confirmKind === 'batch-del-cache'" :skip-id="skipId"
+      :title="batchDelCacheCtx?.title ?? ui('清理缓存')"
+      :confirm-label="ui('清理缓存')" danger :busy="batchBusy" :error="batchOpError"
+      @confirm="executeConfirmed" @cancel="confirmKind = null">
+      <template v-if="batchDelCacheCtx">
+        <p>{{ batchDelCacheCtx.body }}</p>
+      </template>
+      <p v-if="offline" class="lc-sub">{{ ui('原图文件夹离线，重新连接后才能从原图生成缓存。') }}</p>
+    </ConfirmDialog>
+
+    <!-- 关系图：多图库切换常驻 / 按需确认 -->
+    <ConfirmDialog v-if="confirmKind === 'wire-branch'" :skip-id="skipId"
+      :title="wireBranchCtx?.title ?? ui('切换准备方式')"
+      :confirm-label="wireBranchCtx?.confirmText ?? ui('确定')"
+      :danger="!!wireBranchCtx?.eviction" :busy="graphOpBusy" :error="graphOpError"
+      @confirm="executeConfirmed" @cancel="confirmKind = null">
+      <template v-if="wireBranchCtx">
+        <p v-if="wireBranchCtx.eviction">{{ wireBranchCtx.eviction.title }}。{{ wireBranchCtx.eviction.body }}</p>
+        <p>{{ wireBranchCtx.body }}</p>
+      </template>
+    </ConfirmDialog>
+
+    <!-- 改高像素预览方式前的确认：批量表连带改多个图库，或改成按需会超出缓存上限 -->
+    <ConfirmDialog v-if="confirmKind === 'mode'" :skip-id="skipId"
+      :title="modeConfirmCtx?.title ?? ui('改高像素预览方式')"
+      :confirm-label="modeConfirmCtx?.confirmText ?? ui('确定')"
+      :danger="!!modeConfirmCtx?.danger" :busy="batchBusy || graphOpBusy"
+      @confirm="executeConfirmed" @cancel="confirmKind = null">
+      <p v-for="p in modeConfirmCtx?.paragraphs ?? []" :key="p">{{ p }}</p>
+    </ConfirmDialog>
+
+    <!-- 残留缓存清理确认 -->
+    <ConfirmDialog v-if="confirmKind === 'clean-other-cache'" :skip-id="skipId"
+      :title="ui('清理残留缓存？')" :confirm-label="ui('清理')" danger
+      :busy="cleanOtherBusy" :error="cleanOtherError"
+      @confirm="executeConfirmed" @cancel="confirmKind = null">
+      <p>{{ ui('删除 {0} 个已经没有对应照片的缓存文件，腾出 {1}。不会动任何照片和图库。', otherCacheFiles.toLocaleString(), formatBytes(otherCacheBytes)) }}</p>
+    </ConfirmDialog>
+
+    <!-- 移除图库确认（单个） -->
+    <ConfirmDialog v-if="confirmKind === 'remove'" :title="ui('移除图库')" :confirm-label="ui('移除')" danger :busy="removing"
+      :error="removeError" @confirm="executeConfirmed" @cancel="confirmKind = null">
+      <template v-if="removeTarget">
+        <p>{{ ui('将移除「{0}」的 {1} 张照片记录，以及它们的缩略图和预览图。', nameOf(removeTarget), removeTarget.photoCount) }}</p>
+        <p class="lc-sub">{{ ui('原图文件不会被删除。之后重新添加这个文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。') }}</p>
+      </template>
+    </ConfirmDialog>
+
+    <!-- 批量移除图库确认 -->
+    <ConfirmDialog v-if="confirmKind === 'batch-remove'"
+      :title="ui('移除所选 {0} 个图库', batchRemoveLibs.length)" :confirm-label="ui('移除')" danger
+      :busy="removing" :error="removeError" @confirm="executeConfirmed" @cancel="confirmKind = null">
+      <p>{{ ui('将移除以下图库的照片记录与缓存，') }}<strong>{{ ui('原图不会动') }}</strong>{{ isEnglish ? ':' : '：' }}</p>
+      <div class="lc-rm-list">
+        <div v-for="l in batchRemoveLibs" :key="keyOf(l)" class="lc-rm-row">
+          <span class="lc-rm-name">{{ nameOf(l) }}</span>
+          <span class="lc-rm-meta">{{ ui('{0} 张', l.photoCount.toLocaleString()) }}</span>
+          <span class="lc-rm-size">{{ allCacheReady ? formatBytes(cacheBytesByKey[keyOf(l)] ?? 0) : ui('统计中…') }}</span>
+        </div>
+      </div>
+      <p class="lc-sub">{{ ui('之后重新添加这些文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。') }}</p>
+    </ConfirmDialog>
+
+    <!-- 全局关系图：单类批量清理缓存确认 -->
+    <ConfirmDialog v-if="confirmKind === 'batch-kind-delete'" :skip-id="skipId"
+      :title="batchKindDelCtx?.title ?? ui('清理缓存')" :confirm-label="ui('清理缓存')" danger
+      :busy="batchBusy" :error="batchOpError" @confirm="executeConfirmed" @cancel="confirmKind = null">
+      <template v-if="batchKindDelCtx">
+        <p>{{ batchKindDelCtx.body }}</p>
+        <p v-if="batchKindDelCtx.note" class="lc-sub">{{ batchKindDelCtx.note }}</p>
+      </template>
+      <p v-if="offline" class="lc-sub">{{ ui('原图文件夹离线，重新连接后才能从原图生成缓存。') }}</p>
+    </ConfirmDialog>
+
+    <!-- 全局关系图：单类批量重新生成确认 -->
+    <ConfirmDialog v-if="confirmKind === 'batch-kind-rebuild'" :skip-id="skipId"
+      :title="batchKindRebuildCtx?.title ?? ui('全部重新生成')" :confirm-label="ui('开始重新生成')"
+      :busy="batchBusy" :error="batchOpError" @confirm="executeConfirmed" @cancel="confirmKind = null">
+      <template v-if="batchKindRebuildCtx">
+        <p>{{ batchKindRebuildCtx.body }}</p>
+        <p v-if="batchKindRebuildCtx.note" class="lc-sub">{{ batchKindRebuildCtx.note }}</p>
+        <p v-for="n in batchKindRebuildCtx.notes" :key="n" class="lc-sub">{{ n }}。</p>
+      </template>
+    </ConfirmDialog>
+
+    <!-- 关系图拖线底部深色提示（可带 5 秒撤销） -->
+    <Transition name="wire-toast-fade">
+      <div v-if="wireToast" class="wire-toast" role="status" aria-live="polite">
+        <span class="wire-toast-text">{{ wireToast.text }}</span>
+        <button v-if="wireToast.canUndo" type="button" class="wire-toast-undo"
+          :disabled="graphOpBusy" @click="undoWireToast">{{ ui('撤销') }}</button>
+      </div>
     </Transition>
-  </Teleport>
+  </ToolPage>
 </template>
 
 <script setup lang="ts">
-import { ui, isEnglish } from '../../composables/uiText'
-import { displayError } from '../../locales/errors'
-import ListAdd from '../ListAdd.vue'
+import { ui, isEnglish } from '../composables/uiText'
+import { displayError } from '../locales/errors'
+import { useRoute, useRouter } from 'vue-router'
+import ToolPage from '../components/page/ToolPage.vue'
+import PageTabs from '../components/page/PageTabs.vue'
+import LibraryCovers from '../components/library/LibraryCovers.vue'
+import CoverPicker from '../components/library/CoverPicker.vue'
+import type { CoverLayout } from '../components/library/libraryCover'
+import ListAdd from '../components/ListAdd.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, reactive } from 'vue'
-import LibraryAddView, { type AddStep } from './LibraryAddView.vue'
-import LibraryRelocateView, { type RelocateCheck } from './LibraryRelocateView.vue'
-import ScanThreadSlider from './ScanThreadSlider.vue'
-import ConfirmDialog from '../album/ConfirmDialog.vue'
-import { isSkipped, repeatedClick, rememberConfirm, type ConfirmChoice, type ConfirmId } from '../../composables/confirmSkip'
-import { showResult } from '../../composables/useNotice'
-import { canSkipGeocode, libraryConfirmId, recheckLibraries, type ConfirmKind } from './confirmPolicy'
-import { useOverlayDismiss } from '../../composables/overlayDismiss'
-import { dialogKeys } from '../../composables/dialogKeys'
-import HelpTip from '../settings/HelpTip.vue'
-import WaterStat from './WaterStat.vue'
-import LibraryMaintPanel, { type MaintGroupSpec, type MaintRowSpec } from './LibraryMaintPanel.vue'
-import ScanErrorList from './ScanErrorList.vue'
-import ScanErrorToggle from './ScanErrorToggle.vue'
-import LibraryBatchTable from './LibraryBatchTable.vue'
-import LibraryGraphView from './LibraryGraphView.vue'
+import LibraryAddView, { type AddStep } from '../components/library/LibraryAddView.vue'
+import LibraryRelocateView, { type RelocateCheck } from '../components/library/LibraryRelocateView.vue'
+import ScanThreadSlider from '../components/library/ScanThreadSlider.vue'
+import ConfirmDialog from '../components/album/ConfirmDialog.vue'
+import { isSkipped, repeatedClick, rememberConfirm, type ConfirmChoice, type ConfirmId } from '../composables/confirmSkip'
+import { showResult } from '../composables/useNotice'
+import { canSkipGeocode, libraryConfirmId, recheckLibraries, type ConfirmKind } from '../components/library/confirmPolicy'
+import HelpTip from '../components/settings/HelpTip.vue'
+import WaterStat from '../components/library/WaterStat.vue'
+import LibraryMaintPanel, { type MaintGroupSpec, type MaintRowSpec } from '../components/library/LibraryMaintPanel.vue'
+import ScanErrorList from '../components/library/ScanErrorList.vue'
+import ScanErrorToggle from '../components/library/ScanErrorToggle.vue'
+import LibraryBatchTable from '../components/library/LibraryBatchTable.vue'
+import LibraryGraphView from '../components/library/LibraryGraphView.vue'
 import {
   applyLibraryStates,
   type ChangedLibraries,
@@ -508,19 +467,18 @@ import {
   type RememberedPreviewModes,
   type SettingChange,
   type WirePlan,
-} from './graphWires'
-import { evictionCopy, mayEvict, orderForExecution, previewChangesOf, type EvictionCopy, type EvictionEstimate } from './previewEviction'
-import { rowModeConfirm, type ModeConfirm } from './batchSelection'
-import type { RowMenuItem } from './RowMenu.vue'
-import { useLibraryMaintView } from '../../composables/libraryMaintView'
-import { authJson, useCacheMaint, type MaintMode } from '../../composables/cacheMaint'
-import { useLibraryStorage, emptyParts, type StorageParts } from '../../composables/libraryStorage'
-import { useScanThreads } from '../../composables/scanThreads'
-import { isActive, trackConfirmedTasks, adoptTask, onTaskFinished, useTasks, type TaskInfo } from '../../composables/tasks'
-import { lockPageScroll } from '../settings/useScrollLock'
-import { smoothScrollTo } from './graphLayout'
-import { libraryName } from '../../utils/libraryName'
-import { samePath } from '../../utils/folderPath'
+} from '../components/library/graphWires'
+import { evictionCopy, mayEvict, orderForExecution, previewChangesOf, type EvictionCopy, type EvictionEstimate } from '../components/library/previewEviction'
+import { rowModeConfirm, type ModeConfirm } from '../components/library/batchSelection'
+import type { RowMenuItem } from '../components/library/RowMenu.vue'
+import { useLibraryMaintView } from '../composables/libraryMaintView'
+import { authJson, useCacheMaint, type MaintMode } from '../composables/cacheMaint'
+import { useLibraryStorage, emptyParts, type StorageParts } from '../composables/libraryStorage'
+import { useScanThreads } from '../composables/scanThreads'
+import { isActive, trackConfirmedTasks, adoptTask, onTaskFinished, useTasks, type TaskInfo } from '../composables/tasks'
+import { smoothScrollTo } from '../components/library/graphLayout'
+import { libraryName } from '../utils/libraryName'
+import { samePath } from '../utils/folderPath'
 import {
   formatBytes,
   formatLastScan,
@@ -532,15 +490,15 @@ import {
   type LibraryMaintSummary,
   type PreviewMode,
   type SpaceKey,
-} from './types'
-import '../settings/settings.css'
-import './library-buttons.css'
-import { attachTask, beginOps, doneOps, dropOps, followTasks, releaseFresh, withBusy, type PendingOps } from './cachePending'
-import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, generatedCount, isScannable, kindPlanOf, kindState, libKindPlan, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind, type PreviewScope } from './libraryCachePlan'
-import { cleanupNote, previewCleanupTitle } from './cleanupNotes'
-import { finishedScanIds, insertedRows, listOutOfDate, rowScanStatus, unreadScans } from './libraryRows'
-import { reloadGate } from '../../utils/reloadGate'
-import { subscribeLibraryEvents } from '../../composables/appEvents'
+} from '../components/library/types'
+import '../components/settings/settings.css'
+import '../components/library/library-buttons.css'
+import { attachTask, beginOps, doneOps, dropOps, followTasks, releaseFresh, withBusy, type PendingOps } from '../components/library/cachePending'
+import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, generatedCount, isScannable, kindPlanOf, kindState, libKindPlan, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind, type PreviewScope } from '../components/library/libraryCachePlan'
+import { cleanupNote, previewCleanupTitle } from '../components/library/cleanupNotes'
+import { finishedScanIds, insertedRows, listOutOfDate, rowScanStatus, unreadScans } from '../components/library/libraryRows'
+import { reloadGate } from '../utils/reloadGate'
+import { subscribeLibraryEvents } from '../composables/appEvents'
 
 type GeocodeMode = 'fill' | 'refresh'
 type Estimate = {
@@ -551,8 +509,10 @@ type Estimate = {
   calls: { provider: string; sku: string; calls: number; remaining: number; limit: number }[]
 }
 
-const props = defineProps<{ show: boolean; initialRoot?: string; startAdd?: boolean }>()
-const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
+const route = useRoute()
+const router = useRouter()
+/** 离开这一页后，还在路上的请求回来不再改界面 */
+const alive = ref(true)
 
 /** 后端给的图库列表，含扫描中还没有照片的占位行；侧栏按它显示 */
 const displayLibs = ref<LibraryInfo[]>([])
@@ -569,8 +529,35 @@ const selKey = ref<string | null>(null)
 // 「扫描」行的出错文件明细是否展开；换图库时收起
 const errorsOpen = ref(false)
 watch(selKey, () => { errorsOpen.value = false })
+
+// ===== 封面 =====
+const coverLayout = ref<CoverLayout>('mix')
+/** 正在换第几格；null 是没在换。换到别的图库时从那个图库的第一格接着挑 */
+const slotOn = ref<number | null>(null)
+watch(selKey, () => { if (slotOn.value !== null) slotOn.value = 0 })
+const coversShown = ref(0)
+function onCoversShown(n: number) {
+  coversShown.value = n
+  if (slotOn.value !== null && slotOn.value >= n) slotOn.value = 0
+}
+
+/** 改完封面重读列表，左边的小图、上面的封面一起换 */
+async function changeCover(path: string, method: 'PUT' | 'DELETE', body: Record<string, unknown>) {
+  try {
+    await authJson(path, method, body)
+  } catch (e: any) {
+    showResult(ui('设置失败：{0}', e?.message || e), true)
+  }
+  await reloadList()
+}
+const pinCover = (photoId: string) => changeCover('/api/libraries/cover', 'PUT', { root: cur.value!.root, slot: slotOn.value, photoId })
+const resetCovers = () => changeCover('/api/libraries/cover', 'DELETE', { root: cur.value!.root })
+function pickCoverLayout(layout: CoverLayout) {
+  coverLayout.value = layout
+  return changeCover('/api/libraries/cover-layout', 'PUT', { layout })
+}
 const batchOpen = ref(false)
-// 批量表的勾选放在这里：切换列表 / 关系图、刷新数据时保留，重新打开图库窗口时清空
+// 批量表的勾选放在这里：切换列表 / 关系图、刷新数据时保留，重新打开图库页时清空
 const batchPicked = ref<Set<string>>(new Set())
 
 const adding = ref(false)
@@ -615,20 +602,15 @@ const addSubText = computed(() => {
 // 视图切换（list / graph，记住选择）
 const { maintView, setView } = useLibraryMaintView()
 
+const VIEWS = [
+  { value: 'list' as const, get label() { return ui('列表') } },
+  { value: 'graph' as const, get label() { return ui('关系图') } },
+]
 function onPickView(v: 'list' | 'graph') {
   if (maintView.value === v) return
+  slotOn.value = null
   setView(v)
   if (v === 'graph') void loadMaintSummary()
-}
-
-// 分段滑块的键盘操作：← → 切换并把焦点带到新选中的一侧
-function onSegKey(e: KeyboardEvent) {
-  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return
-  e.preventDefault()
-  const seg = e.currentTarget as HTMLElement | null
-  const v = e.key === 'ArrowLeft' || e.key === 'Home' ? 'list' : 'graph'
-  onPickView(v)
-  void nextTick(() => seg?.querySelector<HTMLElement>('.lib-seg-btn.on')?.focus())
 }
 
 // 批量移除确认框当前要移除的图库
@@ -648,7 +630,7 @@ const blockingTask = computed(() => activeTasks.value.some((t) => t.kind === 'sc
 const hasAnyActiveTask = computed(() => activeTasks.value.length > 0)
 
 // 5 类缓存维护 hook
-const curRoot = computed<string | null | undefined>(() => (props.show && cur.value ? cur.value.root : undefined))
+const curRoot = computed<string | null | undefined>(() => (alive.value && cur.value ? cur.value.root : undefined))
 const opHooks = (kind: CacheKind) => ({
   onBegin: (root: string | null, action: 'build' | 'delete') => beginOp([{ root }], kind, action),
   onTask: (root: string | null, task: TaskInfo) => followOpTask(root, kind, task),
@@ -679,7 +661,7 @@ function executeConfirmed(id?: ConfirmChoice) {
 }
 
 function requestConfirm(kind: ConfirmKind, run: (id?: ConfirmChoice) => Promise<unknown>, libs: LibraryInfo[] = [], kinds: CacheKind[] = [], allowed = true) {
-  if (!props.show) return
+  if (!alive.value) return
   offline.value = libs.some((l) => l.root !== null && !l.online)
   const id = allowed && kind !== 'remove' && kind !== 'batch-remove' ? libraryConfirmId(kind, libs, kinds) : undefined
   skipId.value = id
@@ -688,7 +670,7 @@ function requestConfirm(kind: ConfirmKind, run: (id?: ConfirmChoice) => Promise<
   async function execute(remember?: ConfirmChoice, direct = false) {
     if (checking) return
     checking = true
-    const current = () => pendingConfirm === execute && props.show && (direct || confirmKind.value === kind)
+    const current = () => pendingConfirm === execute && alive.value && (direct || confirmKind.value === kind)
     try {
       if (libs.length) {
         if (direct) checkingDirect = execute
@@ -821,14 +803,14 @@ const removing = ref(false)
 const removeError = ref('')
 
 // 缓存占用统计（来自后台扫描目录快照 + thumbhash DB 字节数）
-const storage = useLibraryStorage(computed(() => props.show))
+const storage = useLibraryStorage(computed(() => alive.value))
 const sumDiskBytes = (p: StorageParts) => p.thumbs.bytes + p.miniThumbs.bytes + p.previews.bytes + p.screenPreviews.bytes
 const sumDiskFiles = (p: StorageParts) => p.thumbs.files + p.miniThumbs.files + p.previews.files + p.screenPreviews.files
 const waitText = computed(() => (storage.failed.value ? ui('缓存读取失败') : ui('统计缓存中…')))
 // 服务器每次统计完成，张数和占用空间一起换成新的
 watch(() => storage.snapshot.value?.computedAt, () => {
   // 缩略图补回或丢失会改变封面，图库列表也一起重读（里面会读图库汇总）
-  if (props.show) void reloadList()
+  if (alive.value) void reloadList()
   for (const c of Object.values(coverState)) {
     if (c.failed) Object.assign(c, { failed: false, retry: c.retry + 1 })
   }
@@ -880,7 +862,7 @@ const cur = computed(() => displayLibs.value.find((l) => sameRoot(l.root, selKey
 
 const scanRoots = computed(() => activeTasks.value.flatMap((t) => (t.kind === 'scan' && t.target ? [t.target] : [])))
 
-// 因扫描新插进列表的行：fresh 播一次插入动画，inserted 让之后出现的封面淡入。打开窗口时第一次读到的不算
+// 因扫描新插进列表的行：fresh 播一次插入动画，inserted 让之后出现的封面淡入。打开这一页时第一次读到的不算
 const freshKeys = ref(new Set<string>())
 const insertedKeys = ref(new Set<string>())
 let listLoaded = false
@@ -890,23 +872,24 @@ const settledScans = ref(new Set<string>())
 const listFailures = ref(0)
 const unread = computed(() => unreadScans(tasks.value, settledScans.value))
 
-type ListRead = { libraries: LibraryInfo[]; finished: string[] }
+type ListRead = { libraries: LibraryInfo[]; coverLayout: CoverLayout; finished: string[] }
 async function readLibraries(): Promise<ListRead> {
   const finished = finishedScanIds(tasks.value)
   try {
     // 超时算读取失败，界面不能一直等着
     const res = await fetch('/api/libraries', { signal: AbortSignal.timeout(10000) })
     if (!res.ok) throw new Error(ui('请求失败（{0}）', res.status))
-    const data = (await res.json()) as { libraries: LibraryInfo[] }
+    const data = (await res.json()) as { libraries: LibraryInfo[]; coverLayout: CoverLayout }
     listFailures.value = 0
-    return { libraries: data.libraries ?? [], finished }
+    return { libraries: data.libraries ?? [], coverLayout: data.coverLayout, finished }
   } catch (e) {
     listFailures.value++
     throw e
   }
 }
 
-function setList({ libraries: list, finished }: ListRead) {
+function setList({ libraries: list, coverLayout: layout, finished }: ListRead) {
+  coverLayout.value = layout
   settledScans.value = new Set([...settledScans.value, ...finished])
   if (listLoaded) {
     const added = insertedRows(displayLibs.value, list, scanRoots.value).map(keyOf)
@@ -1061,7 +1044,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     desc: tTask
       ? tTask.status === 'queued' ? ui('排队等待处理') : tTask.total > 0 ? ui('正在处理 {0} / {1}', tTask.processed, tTask.total) : ui('正在统计待处理照片')
       : rowDesc('thumb', tc, ui('没有照片')),
-    sizeText: tBytes > 0 ? formatBytes(tBytes) : '—',
+    sizeText: tBytes > 0 ? formatBytes(tBytes) : '',
     bytes: tBytes,
     task: tTask,
     primary: !tTask && tc && tc.fill > 0
@@ -1108,7 +1091,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
       : mTask
         ? mTask.status === 'queued' ? ui('排队等待生成') : mTask.total > 0 ? ui('正在处理 {0} / {1}', mTask.processed, mTask.total) : ui('正在统计待生成照片')
         : rowDesc('mini-thumb', mc, ui('没有照片')),
-    sizeText: mBytes > 0 ? formatBytes(mBytes) : '—',
+    sizeText: mBytes > 0 ? formatBytes(mBytes) : '',
     bytes: mBytes,
     task: mTask,
     primary: !mTask && !miniOff && mc && mc.fill > 0
@@ -1155,7 +1138,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
       : hTask
         ? hTask.status === 'queued' ? ui('排队等待补算') : hTask.total > 0 ? ui('正在处理 {0} / {1}', hTask.processed, hTask.total) : ui('正在统计待补算照片')
         : rowDesc('thumbhash', hc, ui('没有照片')),
-    sizeText: hBytes > 0 ? formatBytes(hBytes) : '—',
+    sizeText: hBytes > 0 ? formatBytes(hBytes) : '',
     bytes: hBytes,
     task: hTask,
     primary: !hTask && !hashOff && hc && hc.fill > 0
@@ -1202,7 +1185,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
       : eTask
         ? eTask.status === 'queued' ? ui('排队等待转换') : eTask.total > 0 ? ui('正在转换 {0} / {1}', eTask.processed, eTask.total) : ui('正在统计 HEIC 照片')
         : rowDesc('heic', ec, ui('没有 HEIC 照片')),
-    sizeText: eBytes > 0 ? formatBytes(eBytes) : '—',
+    sizeText: eBytes > 0 ? formatBytes(eBytes) : '',
     bytes: eBytes,
     task: eTask,
     primary: !eTask && !heicOff && ec && ec.fill > 0
@@ -1297,7 +1280,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
                 : pc.fill === 0 && pc.blocked === 0
                   ? ui('已完成（{0} / {1} 张）', pc.done.toLocaleString(), pc.total.toLocaleString())
                   : rowDesc('preview', pc, ui('没有高像素照片')),
-    sizeText: pBytes > 0 ? formatBytes(pBytes) : '—',
+    sizeText: pBytes > 0 ? formatBytes(pBytes) : '',
     bytes: pBytes,
     task: pTask,
     primary: !pTask && !onDemand && pc && pc.fill > 0
@@ -1322,7 +1305,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     desc: sTask
       ? sTask.status === 'queued' ? ui('排队等待扫描') : sTask.total > 0 ? ui('正在扫描 {0} / {1}', sTask.processed, sTask.total) : ui('正在统计文件')
       : formatLastScan(l.lastScanAt),
-    sizeText: '—',
+    sizeText: '',
     task: sTask,
     primary: !sTask
       ? {
@@ -1361,7 +1344,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
       : gTask
         ? gTask.status === 'queued' ? ui('排队等待查询') : gTask.total > 0 ? ui('正在查询 {0} / {1}', gTask.processed, gTask.total) : ui('正在统计需要查询的地点')
         : ui('已有 {0} / {1} 个地点', l.namedGroups.toLocaleString(), l.placeGroups.toLocaleString()),
-    sizeText: '—',
+    sizeText: '',
     task: gTask,
     primary: !gTask && l.pendingGroups > 0
       ? {
@@ -1463,15 +1446,7 @@ async function load() {
   error.value = ''
   try {
     setList(await readLibraries())
-    if (selKey.value !== null && !displayLibs.value.some((l) => sameRoot(l.root, selKey.value))) {
-      const want = props.initialRoot
-      const hit = want !== undefined ? displayLibs.value.find((l) => sameRoot(l.root, want)) : undefined
-      selKey.value = hit ? keyOf(hit) : displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
-    } else if (selKey.value === null) {
-      const want = props.initialRoot
-      const hit = want !== undefined ? displayLibs.value.find((l) => sameRoot(l.root, want)) : undefined
-      selKey.value = hit ? keyOf(hit) : displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
-    }
+    if (!cur.value) selKey.value = displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
     void loadMaintSummary()
   } catch (e: any) {
     error.value = e?.message || ui('加载图库失败')
@@ -1480,7 +1455,7 @@ async function load() {
   }
 }
 
-// 别处改了设置、占用统计更新时静默重读；本窗口正在改开关时等改完再读（见 reloadGate）
+// 别处改了设置、占用统计更新时静默重读；这一页正在改开关时等改完再读（见 reloadGate）
 const listReload = reloadGate(
   readLibraries,
   (read) => {
@@ -1494,7 +1469,7 @@ const listReload = reloadGate(
 )
 const reloadList = () => listReload.run()
 onBeforeUnmount(subscribeLibraryEvents(() => {
-  if (props.show) void reloadList()
+  if (alive.value) void reloadList()
 }))
 
 const ym = (iso: string) => iso.slice(0, 7)
@@ -1567,7 +1542,7 @@ async function askGeocode(mode: GeocodeMode) {
       await reloadList()
       return
     }
-    if (!props.show || !cur.value || !sameRoot(cur.value.root, l.root)) return
+    if (!alive.value || !cur.value || !sameRoot(cur.value.root, l.root)) return
     estimate.value = est
     await requestConfirm('geocode', (id) => startGeocode(l, mode, id), [l], [], canSkipGeocode(mode, est.calls))
   } catch (e: any) {
@@ -2611,59 +2586,16 @@ async function startBatchScan(selected: LibraryInfo[]) {
   }
 }
 
-function close() {
-  adding.value = false
-  cancelRelocate()
-  rescanOpen.value = false
-  emit('update:show', false)
-}
-const overlay = useOverlayDismiss(close)
-
+/** Esc 一层层收起，收到最后停在这一页 */
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && props.show && !confirmKind.value) keys.onKey(e)
-}
-function dismissLayer() {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || document.querySelector('[aria-modal="true"]')) return
   if (adding.value) {
-    if (addViewRef.value?.handleEscape()) return
-    cancelAdd()
+    if (!addViewRef.value?.handleEscape()) cancelAdd()
   } else if (relocating.value) {
-    if (relocateViewRef.value?.handleEscape()) return
-    cancelRelocate()
-  } else if (rescanOpen.value) closeRescan()
+    if (!relocateViewRef.value?.handleEscape()) cancelRelocate()
+  } else if (slotOn.value !== null) slotOn.value = null
+  else if (rescanOpen.value) closeRescan()
   else if (batchOpen.value) batchOpen.value = false
-  else close()
-}
-
-// 打开期间锁定背景页面滚动（与 #91 一致，同 SettingsDialog）
-const containerRef = ref<HTMLElement>()
-let unlockScroll: (() => void) | null = null
-const keys = dialogKeys(() => containerRef.value, dismissLayer)
-const SCROLL_KEYS = new Set([' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'])
-
-function guardScrollKeys(e: KeyboardEvent) {
-  if (!SCROLL_KEYS.has(e.key) || e.defaultPrevented) return
-  const t = e.target
-  if (t instanceof HTMLElement) {
-    if (containerRef.value?.contains(t) || t.closest('[role="dialog"]')) return
-    if (t.isContentEditable || t.closest('input, textarea, select, button, a[href]')) return
-  }
-  e.preventDefault()
-}
-
-function lockScroll() {
-  if (unlockScroll) return
-  unlockScroll = lockPageScroll()
-  document.addEventListener('keydown', guardScrollKeys, true)
-  keys.open()
-  nextTick(() => containerRef.value?.focus({ preventScroll: true }))
-}
-
-function unlockScrollNow() {
-  if (!unlockScroll) return
-  unlockScroll()
-  unlockScroll = null
-  document.removeEventListener('keydown', guardScrollKeys, true)
-  keys.close()
 }
 
 let reloadTimer: ReturnType<typeof setTimeout> | null = null
@@ -2671,7 +2603,7 @@ function scheduleReload(ms: number) {
   if (reloadTimer) return
   reloadTimer = setTimeout(async () => {
     reloadTimer = null
-    if (!props.show) return
+    if (!alive.value) return
     await reloadList()
     if (activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running')) scheduleReload(4000)
   }, ms)
@@ -2681,7 +2613,7 @@ let syncTimer: ReturnType<typeof setTimeout> | null = null
 async function syncScanRows() {
   if (syncTimer) clearTimeout(syncTimer)
   syncTimer = null
-  if (!props.show || !needsRead()) return
+  if (!alive.value || !needsRead()) return
   await reloadList()
   if (!syncTimer && needsRead()) syncTimer = setTimeout(syncScanRows, 1500)
 }
@@ -2691,12 +2623,12 @@ watch(() => [...scanRoots.value, ...unread.value.map((t) => t.id)].join('\n'), (
 watch(
   () => activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running'),
   (on) => {
-    if (on && props.show) scheduleReload(1500)
+    if (on && alive.value) scheduleReload(1500)
   },
 )
 
 const offFinished = onTaskFinished(async (t) => {
-  if (!props.show) return
+  if (!alive.value) return
   await reloadList()
   if (t.kind === 'scan' && t.target && sameRoot(selKey.value, t.target) && !displayLibs.value.some((l) => sameRoot(l.root, t.target))) {
     selKey.value = displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
@@ -2707,48 +2639,30 @@ watch(selKey, () => {
   closeRescan()
 })
 
-watch(
-  () => props.show,
-  (v) => {
-    if (!v) {
-      checkingDirect = undefined
-      pendingConfirm = undefined
-      storage.stop()
-      unlockScrollNow()
-      adding.value = false
-      cancelRelocate()
-      rescanOpen.value = false
-      return
-    }
-    lockScroll()
-    storage.start()
-    listLoaded = false
-    dropAddWait()
-    freshKeys.value = new Set()
-    insertedKeys.value = new Set()
-    adding.value = false
-    cancelRelocate()
-    rescanOpen.value = false
+// 从别处来的：?root= 选中某个图库，?add=1 直接开始添加。用过就从地址里去掉，刷新时不会再来一次
+watch(() => route.query, ({ root, add }) => {
+  if (route.path !== '/library' || (!root && !add)) return
+  if (root) {
     batchOpen.value = false
-    batchPicked.value = new Set()
-    selKey.value = null
-    confirmKind.value = null
-    openError.value = ''
-    void loadScanThreads()
-    if (props.startAdd) openAdd()
-    load().then(() => {
-      if (activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running')) scheduleReload(4000)
-    })
-  },
-  { immediate: true },
-)
+    selKey.value = keyOf({ root: String(root) })
+  }
+  if (add) openAdd()
+  void router.replace({ query: {} })
+}, { immediate: true })
 
 onMounted(() => {
   document.addEventListener('keydown', onKeydown)
+  storage.start()
+  void loadScanThreads()
+  void load().then(() => {
+    if (activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running')) scheduleReload(4000)
+  })
 })
 onBeforeUnmount(() => {
+  alive.value = false
+  checkingDirect = pendingConfirm = undefined
+  storage.stop()
   document.removeEventListener('keydown', onKeydown)
-  unlockScrollNow()
   offFinished()
   if (reloadTimer) clearTimeout(reloadTimer)
   if (syncTimer) clearTimeout(syncTimer)
@@ -2759,74 +2673,21 @@ onBeforeUnmount(() => {
 })
 </script>
 
-<style scoped src="./libraryWindow.css"></style>
 <style scoped>
-/* 视图切换分段滑块：两侧图标，选中侧由滑块托住（日间 / 夜间都跟顶栏同一套 chrome 配色） */
-.lib-seg {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-items: center;
-  width: 72px;
-  height: 30px;
-  padding: 2px;
-  box-sizing: border-box;
-  border: 1px solid var(--sd-chrome-line);
-  border-radius: 999px;
-  background: transparent;
+.lib-page {
+  /* 封面的高度，右边的名称到四个数字和它一样高 */
+  --cover-h: 212px;
+  --side-w: 272px;
+  --thumb: 40px;
 }
 
-.lib-seg-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: calc(50% - 2px);
-  height: calc(100% - 4px);
-  border-radius: 999px;
-  background: var(--sd-chrome-hover);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sd-chrome-text) 40%, transparent);
-  transition: transform 0.2s cubic-bezier(0.3, 0.7, 0.2, 1);
-}
-
-.lib-seg.graph .lib-seg-thumb {
-  transform: translateX(100%);
-}
-
-.lib-seg-btn {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--sd-chrome-text);
-  cursor: pointer;
-  transition: color 0.2s ease;
-}
-
-.lib-seg-btn:hover,
-.lib-seg-btn.on {
-  color: var(--sd-chrome-strong);
-}
-
-.lib-seg-btn:focus-visible {
-  outline: 2px solid var(--sd-chrome-text);
-  outline-offset: 1px;
-}
-
-html[data-motion='low'] .lib-link,
-html[data-motion='low'] .lib-seg-thumb,
-html[data-motion='low'] .lib-seg-btn {
-  transition: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .lib-seg-thumb,
-  .lib-seg-btn {
-    transition: none;
+@media (min-width: 1700px) {
+  .lib-page {
+    --cover-h: 272px;
+    --side-w: 340px;
+    --thumb: 50px;
+    --list-add-h: 66px;
+    --stat: 25px;
   }
 }
 
@@ -2837,22 +2698,28 @@ html[data-motion='low'] .lib-seg-btn {
 
 .lib-layout {
   display: flex;
-  flex: 1;
-  min-height: 0;
+  height: 100%;
 }
 
 .lib-side {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 272px;
+  width: var(--side-w);
   flex-shrink: 0;
-  padding: 12px;
-  border-right: 1px solid var(--sd-chrome-line);
+  padding: 14px 8px 12px 15px;
+  border-right: 1px solid var(--page-line);
+  background: var(--page-side);
   box-sizing: border-box;
 }
 
-.lib-main .act-btn:disabled {
+.lib-content {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.lib-content .act-btn:disabled {
   opacity: 0.45;
   cursor: default;
   pointer-events: none;
@@ -2936,10 +2803,11 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
 .lib-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
+  gap: 12px;
+  padding: 8px 9px;
+  min-height: calc(var(--thumb) + 22px);
   border: 0;
-  border-radius: 8px;
+  border-radius: 10px;
   background: transparent;
   color: var(--sd-chrome-text);
   text-align: left;
@@ -2958,8 +2826,8 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
 
 .lib-thumb,
 .lib-item :deep(.lib-thumb) {
-  width: 40px;
-  height: 40px;
+  width: var(--thumb);
+  height: var(--thumb);
   flex-shrink: 0;
   overflow: hidden;
   border-radius: 8px;
@@ -2990,8 +2858,8 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
 }
 
 .lib-rescan-in {
-  margin: 8px 4px 4px 18px;
-  padding: 12px 14px 10px;
+  margin: 8px 8px 4px 0;
+  padding: 14px 16px 12px;
   border: 1px solid var(--ui-border);
   border-radius: var(--sd-r-card);
   background: var(--sd-base);
@@ -3038,12 +2906,11 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   color: var(--sd-warn);
 }
 
-/* 左下角全部图库汇总 */
-.lib-side-foot {
-  display: flex;
+/* 最上面的全部图库汇总 */
+.lib-side-head {
   flex-shrink: 0;
-  flex-direction: column;
-  padding: 6px 0 0;
+  padding: 3px 8px 8px 0;
+  border-bottom: 1px solid var(--page-line);
 }
 
 .lib-side-sum {
@@ -3051,9 +2918,9 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   flex-direction: column;
   gap: 2px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 10px 14px 10px 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 10px;
   background: transparent;
   font: inherit;
   text-align: left;
@@ -3084,6 +2951,11 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   font-variant-numeric: tabular-nums;
 }
 
+.lib-side-line:first-child {
+  font-size: var(--sd-fs-name);
+  color: var(--sd-chrome-strong);
+}
+
 .lib-side-line2 {
   display: flex;
   align-items: center;
@@ -3101,8 +2973,23 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   overflow-y: auto;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
-  padding: 22px 36px 32px;
+  padding: 24px 36px 20px;
   box-sizing: border-box;
+}
+
+/* 换封面时下面的照片占满剩下的高度，自己滚动 */
+.lib-scroll.picking {
+  display: flex;
+  flex-direction: column;
+}
+
+.lib-scroll.picking > .lib-lower {
+  flex: 1 1 0;
+  min-height: 320px;
+}
+
+.lib-lower {
+  margin-top: 28px;
 }
 
 .lib-hint {
@@ -3127,33 +3014,18 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
 }
 
 .lib-head {
-  display: flex;
-  gap: 20px;
-  align-items: flex-start;
-}
-
-.lib-collage {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr;
-  gap: 3px;
-  width: 132px;
-  height: 132px;
   flex-shrink: 0;
-  overflow: hidden;
-  border-radius: 8px;
+  grid-template-columns: minmax(0, 1fr) minmax(440px, 45%);
+  align-items: start;
+  gap: 24px 32px;
 }
 
-.lib-cell {
-  overflow: hidden;
-  background: var(--ui-bg-accented);
-}
-
-.lib-cell img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+@media (min-width: 1700px) {
+  .lib-head {
+    grid-template-columns: minmax(0, 1fr) 740px;
+    column-gap: 40px;
+  }
 }
 
 .lib-info {
@@ -3162,6 +3034,7 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   align-items: flex-start;
   gap: 6px;
   min-width: 0;
+  min-height: var(--cover-h);
 }
 
 .lib-name {
@@ -3186,10 +3059,6 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   color: var(--ui-text-muted);
 }
 
-.lib-update {
-  margin-top: 4px;
-}
-
 /* 离线提示：路径下面一块，说明原因并给出「重新指定位置」 */
 .lib-offline {
   display: flex;
@@ -3210,19 +3079,15 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
 }
 
 /* 「更改位置…」：不显眼的链接样式，只在悬停和键盘聚焦时才强调 */
-.lib-relocate-host {
-  align-self: center;
-  margin-left: 4px;
-}
-
 .lib-link {
-  padding: 4px 6px;
+  min-height: 32px;
+  padding: 4px 8px;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--ui-text-muted);
   font-family: var(--sd-font);
-  font-size: var(--sd-fs-cap);
+  font-size: var(--pf-btn, var(--sd-fs-cap));
   cursor: pointer;
   transition: color 0.15s ease;
 }
@@ -3246,7 +3111,8 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 10px;
-  margin-top: 22px;
+  width: 100%;
+  margin-top: auto;
 }
 
 .lib-stat {
@@ -3255,10 +3121,16 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   isolation: isolate;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
+  gap: 6px;
+  padding: 14px 18px 15px;
   border-radius: var(--sd-r-card);
   background: var(--ui-bg-accented);
+}
+
+@media (max-width: 1699px) {
+  .lib-stat {
+    padding-inline: 12px;
+  }
 }
 
 .lib-stat-label {
@@ -3271,43 +3143,24 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
 .lib-stat-num {
   position: relative;
   z-index: 1;
-  font-size: var(--sd-fs-section);
+  font-size: var(--stat, var(--sd-fs-section));
+  white-space: nowrap;
   color: var(--ui-text-highlighted);
 }
 
-.lib-group {
-  margin-top: 36px;
-}
-
-.lib-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.lib-row-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.lib-row-title {
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-name);
-  color: var(--ui-text-highlighted);
-}
-
-.lib-row-desc {
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text-muted);
-}
-
-.lib-btns,
-.lib-row-btns {
+.lib-btns {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.lib-remove {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
 }
 
 .lib-err {
@@ -3330,7 +3183,7 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
 }
 
 /* 确认框内容 */
-.lib-container :deep(.lc-usage-row) {
+.lib-page :deep(.lc-usage-row) {
   display: grid;
   grid-template-columns: 1fr auto auto;
   gap: 16px;
@@ -3340,31 +3193,31 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   color: var(--ui-text);
 }
 
-.lib-container :deep(.lc-usage-row:last-of-type) {
+.lib-page :deep(.lc-usage-row:last-of-type) {
   border-bottom: 1px solid var(--ui-border);
 }
 
-.lib-container :deep(.lc-r) {
+.lib-page :deep(.lc-r) {
   min-width: 72px;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
-.lib-container :deep(.lc-muted) {
+.lib-page :deep(.lc-muted) {
   color: var(--ui-text-muted);
 }
 
-.lib-container :deep(.lc-warn),
-.lib-container :deep(.lc-warn-note) {
+.lib-page :deep(.lc-warn),
+.lib-page :deep(.lc-warn-note) {
   color: var(--sd-warn);
 }
 
-.lib-container :deep(.lc-warn-note) {
+.lib-page :deep(.lc-warn-note) {
   margin-top: 6px;
   font-size: var(--sd-fs-cap);
 }
 
-.lib-container :deep(.lc-notes) {
+.lib-page :deep(.lc-notes) {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -3376,12 +3229,12 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   color: var(--ui-text-muted);
 }
 
-.lib-container :deep(.lc-notes li) {
+.lib-page :deep(.lc-notes li) {
   position: relative;
   padding-left: 12px;
 }
 
-.lib-container :deep(.lc-notes li)::before {
+.lib-page :deep(.lc-notes li)::before {
   content: '';
   position: absolute;
   left: 0;
@@ -3392,7 +3245,7 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   background: currentColor;
 }
 
-.lib-container :deep(.lc-rm-list) {
+.lib-page :deep(.lc-rm-list) {
   display: flex;
   flex-direction: column;
   max-height: min(200px, 35vh);
@@ -3403,7 +3256,7 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   border-bottom: 1px solid var(--ui-border);
 }
 
-.lib-container :deep(.lc-rm-row) {
+.lib-page :deep(.lc-rm-row) {
   display: grid;
   grid-template-columns: 1fr auto auto;
   align-items: center;
@@ -3413,11 +3266,11 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   font-size: var(--sd-fs-body);
 }
 
-.lib-container :deep(.lc-rm-row:last-child) {
+.lib-page :deep(.lc-rm-row:last-child) {
   border-bottom: 0;
 }
 
-.lib-container :deep(.lc-rm-name) {
+.lib-page :deep(.lc-rm-name) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3425,26 +3278,26 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   color: var(--ui-text-highlighted);
 }
 
-.lib-container :deep(.lc-rm-meta),
-.lib-container :deep(.lc-rm-size) {
+.lib-page :deep(.lc-rm-meta),
+.lib-page :deep(.lc-rm-size) {
   font-size: var(--sd-fs-cap);
   font-variant-numeric: tabular-nums;
   color: var(--ui-text-muted);
   white-space: nowrap;
 }
 
-.lib-container :deep(.lc-sub) {
+.lib-page :deep(.lc-sub) {
   font-size: var(--sd-fs-cap);
 }
 
-.lib-container :deep(.lc-checks) {
+.lib-page :deep(.lc-checks) {
   display: flex;
   flex-direction: column;
   gap: 8px;
   margin: 4px 0;
 }
 
-.lib-container :deep(.lc-check) {
+.lib-page :deep(.lc-check) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3453,15 +3306,11 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   cursor: pointer;
 }
 
-.lib-container :deep(.lc-check-top) {
-  margin-top: 6px;
-}
-
-.lib-container :deep(.lc-row-static) {
+.lib-page :deep(.lc-row-static) {
   cursor: default;
 }
 
-.lib-container :deep(.lc-check .lc-muted) {
+.lib-page :deep(.lc-check .lc-muted) {
   margin-left: auto;
   font-size: var(--sd-fs-cap);
 }
@@ -3469,7 +3318,7 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
 /* 关系图拖线底部深色提示（可带 5 秒撤销） */
 .wire-toast {
   position: absolute;
-  left: 50%;
+  left: calc(50% + var(--side-w) / 2);
   bottom: 22px;
   z-index: 20;
   display: inline-flex;
@@ -3548,23 +3397,52 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   }
 }
 
-/* 英文维护操作较长，窄窗口把同一份图库列表放在详情上方。 */
-@media (max-width: 1000px) {
-  .lib-layout:lang(en) { flex-direction: column; }
-  .lib-side:lang(en) {
+/* 窄窗口：封面和信息上下排，再窄图库列表放到上面 */
+@media (max-width: 1150px) {
+  .lib-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lib-info {
+    min-height: 0;
+  }
+
+  .lib-stats {
+    margin-top: 10px;
+  }
+}
+
+@media (max-width: 800px) {
+  .lib-page {
+    --side-w: 0px;
+  }
+
+  .lib-layout {
+    flex-direction: column;
+  }
+
+  .lib-side {
     width: auto;
     max-height: 32%;
     padding: 6px 12px;
-    gap: 0;
     border-right: 0;
-    border-bottom: 1px solid var(--sd-chrome-line);
+    border-bottom: 1px solid var(--page-line);
   }
-  .lib-list:lang(en) { flex: 1 1 auto; }
-  .lib-scroll:lang(en) { padding: 16px; }
+
+  .lib-content {
+    min-height: 0;
+  }
+
+  .lib-scroll {
+    padding: 16px;
+  }
+
+  .lib-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
-@media (max-width: 600px) {
-  .lib-head:lang(en), .lib-row:lang(en) { flex-wrap: wrap; gap: 8px; }
-  .lib-collage:lang(en) { width: 72px; height: 72px; }
-  .lib-stats:lang(en) { grid-template-columns: repeat(2, 1fr); }
+
+html[data-motion='low'] .lib-link {
+  transition: none;
 }
 </style>

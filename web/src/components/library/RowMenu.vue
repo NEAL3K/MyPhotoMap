@@ -15,7 +15,7 @@
     </button>
     <!-- 选择菜单在表单内保留焦点关系，用顶层浮窗避开滚动区域的裁切。 -->
     <Teleport to="body" :disabled="!!choiceLabel">
-      <div v-if="open" ref="popRef" class="settings-dialog rm-pop" role="menu" :aria-label="choiceLabel"
+      <div v-if="open" ref="popRef" class="settings-dialog rm-pop" :class="pageText" role="menu" :aria-label="choiceLabel"
         :popover="choiceLabel ? 'manual' : undefined" @click.stop>
         <template v-for="(it, idx) in items" :key="it.id ?? idx">
           <div v-if="it.divider" class="rm-sep" role="separator"></div>
@@ -45,6 +45,7 @@
 import { ui, uiLabel, isEnglish } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import HelpTip from '../settings/HelpTip.vue'
+import { usePageText } from '../page/pageText'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 
 export type RowMenuItem = {
@@ -76,6 +77,7 @@ const props = defineProps<{
   disabled?: boolean
 }>()
 
+const pageText = usePageText()
 const btnRef = ref<HTMLButtonElement>()
 const popRef = ref<HTMLElement>()
 const open = ref(false)
@@ -236,7 +238,7 @@ html[data-motion='low'] .rm-btn {
   position: fixed;
   z-index: 1200;
   min-width: 176px;
-  max-width: 260px;
+  max-width: 320px;
   padding: 4px;
   border-radius: 10px;
   border: 1px solid #d6d0c3;
@@ -289,14 +291,14 @@ html.dark .rm-pop {
   justify-content: space-between;
   gap: 10px;
   width: 100%;
-  min-height: 32px;
+  min-height: calc(var(--pf-btn, 13px) + 19px);
   padding: 4px 10px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: inherit;
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--pf-btn, 13px);
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
@@ -344,14 +346,14 @@ html.dark .rm-item.danger:hover:not(:disabled) {
 
 .rm-heading {
   padding: 6px 10px 2px;
-  font-size: 12px;
+  font-size: var(--pf-sub, 12px);
   line-height: 1.4;
   color: var(--ui-text-muted);
 }
 
 .rm-hint {
   padding: 2px 10px 6px;
-  font-size: 12px;
+  font-size: var(--pf-sub, 12px);
   line-height: 1.4;
   color: var(--ui-text-muted);
 }

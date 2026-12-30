@@ -55,14 +55,15 @@ function choose(node: PickNode) {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  font-size: 14px;
+  font-family: var(--font-kaiti);
+  font-size: var(--pf-main, 14px);
 }
 .directory-list { overflow-y: auto; overscroll-behavior: contain; }
 .dir-row { display: flex; align-items: center; border-radius: 7px; margin: 2px 0; }
 .dir-row.all { margin-bottom: 9px; }
 .dir-row:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
 .dir-row.current { background: color-mix(in srgb, currentColor 13%, transparent); color: var(--ui-text-highlighted); }
-button { display: flex; align-items: center; min-height: 36px; border: none; background: none; color: inherit; font: inherit; cursor: pointer; }
+button { display: flex; align-items: center; min-height: max(36px, calc(var(--pf-main, 0px) * 2.25)); border: none; background: none; color: inherit; font: inherit; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--sg-accent); outline-offset: -2px; border-radius: 6px; }
 .folder { padding: 0 8px 0 19px; line-height: 1.35; min-width: 0; flex: 1; gap: 7px; text-align: left; }
 .all .folder { padding-left: 9px; gap: 13px; }
@@ -71,8 +72,9 @@ button:focus-visible { outline: 2px solid var(--sg-accent); outline-offset: -2px
 .caret[aria-expanded=true] svg { transform: rotate(90deg); }
 .caret + .folder { padding-left: 0; }
 .folder span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.folder small { margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ui-text-muted); }
+.folder small { margin-left: auto; font-size: var(--pf-sub, 13px); font-variant-numeric: tabular-nums; color: var(--ui-text-muted); }
 .current small { color: inherit; }
-.empty-search { color: var(--ui-text-muted); text-align: center; }
-@media (min-width: 641px) { .sidebar .empty-search { display: none; } }
+.empty-search { color: var(--ui-text-muted); font-size: var(--pf-sub, 14px); text-align: center; }
+/* 整页时右边已经写了 */
+.sidebar .empty-search { display: none; }
 </style>

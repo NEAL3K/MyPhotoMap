@@ -15,7 +15,7 @@ const NARROW_SCALE = 0.47
 const GAP = 3
 /** 日期标签那一行的高度（px） */
 const HEAD_HEIGHT = 44
-/** 综合搜索里每段的标题、「显示全部」那一行的高度（px） */
+/** 每段的标题、「显示全部」那一行的高度（px） */
 const PART_HEIGHT = 50
 const MORE_HEIGHT = 46
 /** 综合搜索里每段先显示几行 */
@@ -25,11 +25,16 @@ export interface RowMetrics {
     width: number
     /** 这一档的行高，实际行高在它上下浮动 */
     target: number
+    /** 每段标题的高度，不写用综合搜索的 */
+    head?: number
 }
 
 export function rowMetrics(width: number, viewport: number, size: PhotoSize): RowMetrics {
-    return { width, target: ROW_HEIGHT[size] * (viewport < NARROW ? NARROW_SCALE : 1) }
+    return { width, target: rowTarget(ROW_HEIGHT[size], viewport) }
 }
+
+/** 按宽窗口定的行高换成这个窗口的 */
+export const rowTarget = (height: number, viewport: number) => height * (viewport < NARROW ? NARROW_SCALE : 1)
 
 /** 一张卡片的位置：left 从照片区左边算，top 从照片区顶端算 */
 export interface Cell {
@@ -38,7 +43,7 @@ export interface Cell {
     top: number
     width: number
     height: number
-    /** 在综合搜索的哪一段。同一张照片可能两段都有 */
+    /** 在哪一段。同一张照片可能两段都有 */
     part?: string
 }
 
@@ -58,14 +63,14 @@ export interface Head {
     day: DayGroup | null
 }
 
-/** 综合搜索的一段结果 */
+/** 分段排的一段：综合搜索的一种结果，或选片夹里的一个文件夹、一个月的照片 */
 export interface Part {
-    key: 'name' | 'ocr'
+    key: string
     cards: PhotoCard[]
     /** 收起来了，只留标题 */
-    folded: boolean
+    folded?: boolean
     /** 只显示前两行，下面写「显示全部」 */
-    brief: boolean
+    brief?: boolean
 }
 
 /** 一段的标题或「显示全部」 */
@@ -86,7 +91,7 @@ export interface RowsLayout {
     lead: Reading | null
     /** year- / month- / day- 加日期键 → 它的标签那一行的顶端。折叠起来的不在里面 */
     tops: Map<string, number>
-    /** 综合搜索才有 */
+    /** 分段排才有 */
     parts: PartRow[]
 }
 
@@ -161,7 +166,7 @@ export function flatRows(cards: PhotoCard[], m: RowMetrics): RowsLayout {
     return { ...EMPTY_LAYOUT, height: bottomOf(rows), rows }
 }
 
-/** 综合搜索：一段接一段，每段前面是标题 */
+/** 一段接一段，每段前面是标题 */
 export function partRows(list: Part[], m: RowMetrics): RowsLayout {
     const rows: Row[] = []
     const parts: PartRow[] = []
@@ -171,7 +176,8 @@ export function partRows(list: Part[], m: RowMetrics): RowsLayout {
         y += height
     }
     for (const part of list) {
-        add('title', part, PART_HEIGHT)
+        const head = m.head ?? PART_HEIGHT
+        if (head) add('title', part, head)
         if (part.folded || !part.cards.length) continue
         const placed = placeRows(part.cards, m, y)
         const shown = part.brief ? placed.slice(0, BRIEF_ROWS) : placed

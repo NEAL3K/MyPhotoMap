@@ -257,7 +257,7 @@
     <AlbumToast :notice="readOnly && notice?.action ? null : notice" variant="viewer" />
 
     <!-- 修改地点对话框 -->
-    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" :writes-blocked="readOnly" :read-notice="readNotice" />
+    <PlaceView v-model:show="placeDialogOpen" :photo="photo" :writes-blocked="readOnly" :read-notice="readNotice" />
 </template>
 
 <script setup lang="ts">
@@ -266,7 +266,7 @@ import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } fr
 import PhotoView from './PhotoView.vue'
 import type { Photo } from '../../stores/photos'
 import type { GalleryScope } from '../../utils/galleryViewer'
-import PlaceEditDialog from './PlaceEditDialog.vue'
+import PlaceView from './PlaceView.vue'
 import { provideViewerPlaceWrites } from './place/placeWrites'
 import { isFilled, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import { fetchSuggestions, fillPlaces, offsetText, restoreFill, suggestionPlace, UNNAMED_PLACE, type PlaceSuggestion } from '../../utils/placesApi'
@@ -284,7 +284,7 @@ import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
 import { usePhotosStore } from '../../stores/photos'
-import { peopleOpen, settingsOpen } from '../../composables/settingsControl'
+import { personWindow, settingsOpen } from '../../composables/settingsControl'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
 import { formatPhotoFileSize } from '../../utils/fileSize'
 import { instantWallTime, localWallTime, takenMs } from '../../utils/localDay'
@@ -312,8 +312,12 @@ import { usePhotoScenes } from '../scenes/usePhotoScenes'
 import PhotoText from '../ocr/PhotoText.vue'
 import FaceBoxes from '../people/FaceBoxes.vue'
 import PersonPick from '../people/PersonPick.vue'
+import { providePageText } from '../page/pageText'
 import PhotoPeople from '../people/PhotoPeople.vue'
 import { useViewerPeople } from '../people/useViewerPeople'
+
+// 大图有自己的字号，从人物、选片夹、地点页打开时不跟着放大
+providePageText(false)
 
 const props = defineProps<{
     review?: boolean
@@ -647,7 +651,7 @@ function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
     if (props.nested) e.stopPropagation()
     // 人物窗口盖在这张大图上面，按键归它
-    else if (peopleOpen.value) return
+    else if (personWindow.value !== null) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
     if (textPanel.value?.modal || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value) return
     if (ignoreViewerKey(e)) return

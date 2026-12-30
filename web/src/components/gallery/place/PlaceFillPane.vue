@@ -1,7 +1,7 @@
 <template>
-  <PlacePhotos class="pe-fill" ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="entry.id" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)">
+  <PlacePhotos ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="entry.id" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)">
     <div ref="mapHost" class="pe-map"></div>
-    <button v-if="moved && !poi" type="button" class="pe-map-action pe-near" :aria-label="ui('查此处附近地点')" :disabled="querying" @click="lookup">{{ querying ? ui('查找中…') : ui('查此处附近地点') }}</button>
+    <button v-if="moved && !poi" type="button" class="pe-near" :aria-label="ui('查此处附近地点')" :disabled="querying" @click="lookup">{{ querying ? ui('查找中…') : ui('查此处附近地点') }}</button>
   </PlacePhotos>
 
   <section class="pe-right">

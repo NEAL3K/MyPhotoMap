@@ -1,0 +1,37 @@
+/*
+ * 人物、选片夹、地点、图库四页的字号，只在这里定。
+ * 窗口宽 1700px 以上：最大的名字 28、主要的字 20、按钮 17、次要的 16、照片角标 14。
+ * 窄一些的窗口不定义，各处写 var(--pf-sub, 13px) 这样，退回原来的字号。
+ * 盖在页面上的菜单、小窗口挂在 body 上，由 pageText.ts 给它们加上同一个 class。
+ */
+@media (min-width: 1700px) {
+  .page-text {
+    --pf-name: 28px;
+    --pf-main: 20px;
+    --pf-btn: 17px;
+    --pf-sub: 16px;
+    --pf-badge: 14px;
+  }
+
+  .page-text.settings-dialog,
+  .page-text .settings-dialog {
+    --sd-fs-title: var(--pf-name);
+    --sd-fs-section: var(--pf-main);
+    --sd-fs-name: var(--pf-main);
+    --sd-fs-body: var(--pf-sub);
+    --sd-fs-cap: var(--pf-sub);
+    --sd-ctl-h: 38px;
+  }
+
+  .app-tooltip.page-text {
+    max-width: 340px;
+    padding: 8px 13px;
+    font-size: var(--pf-sub);
+  }
+}
+
+/* 菜单跟着页面的中性灰，不用设置窗口的暖色 */
+html:not(.dark) .rm-pop.page-text {
+  border-color: var(--gray-line);
+  background: var(--gray-panel);
+}

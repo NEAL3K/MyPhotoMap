@@ -1,6 +1,5 @@
 <template>
   <div class="gray-page gallery-theme">
-    <SideNav />
     <main ref="page" class="annual" @scroll.passive="onScroll">
       <div v-if="!store.items.length && store.loadFailed" class="failed" role="alert">
         {{ ui('读取照片失败') }}
@@ -30,7 +29,6 @@ import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import HeatLegend from '../components/gallery/HeatLegend.vue'
 import PhotoHeatmap from '../components/gallery/PhotoHeatmap.vue'
 import YearStats from '../components/gallery/YearStats.vue'
-import SideNav from '../components/nav/SideNav.vue'
 import HelpTip from '../components/settings/HelpTip.vue'
 import BookImage from '../components/yearbook/BookImage.vue'
 import { ui } from '../composables/uiText'

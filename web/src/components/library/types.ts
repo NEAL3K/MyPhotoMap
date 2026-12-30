@@ -12,6 +12,16 @@ export type LibrarySettingsState = {
   cacheSkip: Record<'mini-thumb' | 'thumbhash' | 'heic' | 'preview', SkipReason | null>
 }
 
+/** 封面的一格。照片不够 9 张时有几张给几张，第一格是大的那张 */
+export type LibraryCover = {
+  id: string
+  thumbnailUrl: string
+  previewUrl: string | null
+  aspectRatio: number | null
+  /** 主人自己选的 */
+  pinned: boolean
+}
+
 export type LibraryInfo = LibrarySettingsState & {
   root: string | null
   name: string | null
@@ -30,7 +40,7 @@ export type LibraryInfo = LibrarySettingsState & {
   placeBuckets: { key: string; groups: number; pending: number }[]
   lastScanAt: string | null
   scanErrorCount?: number
-  covers: { id: string; thumbnailUrl: string }[]
+  covers: LibraryCover[]
   /** 正在扫描、还没有照片入库的占位行（后端放进列表、排好位置） */
   pending?: boolean
 }

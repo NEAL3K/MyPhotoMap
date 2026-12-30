@@ -27,7 +27,7 @@ import { ui } from '../../composables/uiText'
   height: var(--bar-h);
   box-sizing: border-box;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, clamp(560px, calc(100vw - 1010px), 960px)) minmax(max-content, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, clamp(480px, calc(100vw - 1010px), 960px)) minmax(max-content, 1fr);
   align-items: center;
   gap: 20px;
   padding: 0 var(--edge) 0 var(--inset);

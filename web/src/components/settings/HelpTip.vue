@@ -4,7 +4,7 @@
     @mouseenter="!clickOnly && onEnter()" @mouseleave="!clickOnly && hide()" @focus="!clickOnly && show()" @blur="hide"
     @pointerdown="shownBefore = visible" @click.prevent="toggle">?</button>
   <Teleport to="body" :disabled="inline">
-    <div v-if="visible" :id="id" ref="tipRef" class="help-tip-bubble app-tooltip is-on" :class="{ rich: $slots.default }" role="tooltip" :style="styles">
+    <div v-if="visible" :id="id" ref="tipRef" class="help-tip-bubble app-tooltip is-on" :class="[pageText, { rich: $slots.default }]" role="tooltip" :style="styles">
       <slot><p v-for="(line, i) in lines" :key="i">{{ line }}</p></slot>
     </div>
   </Teleport>
@@ -13,6 +13,7 @@
 <script setup lang="ts">
 import { ui } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, ref, useSlots, watch } from 'vue'
+import { usePageText } from '../page/pageText'
 import { computePosition, flip, shift, offset, autoUpdate } from '@floating-ui/dom'
 
 /**
@@ -21,6 +22,7 @@ import { computePosition, flip, shift, offset, autoUpdate } from '@floating-ui/d
  */
 const props = defineProps<{ text?: string | string[]; label?: string; inline?: boolean; clickOnly?: boolean }>()
 const slots = useSlots()
+const pageText = usePageText()
 const lines = computed(() => [props.text ?? []].flat())
 
 let uid = 0
@@ -124,6 +126,15 @@ onBeforeUnmount(() => {
   border-color: color-mix(in srgb, currentColor 45%, transparent);
   color: inherit;
   font-size: 13px;
+}
+
+@media (min-width: 1700px) {
+  .page-text .help-tip-btn {
+    width: 20px;
+    height: 20px;
+    margin-left: 9px;
+    font-size: 14px;
+  }
 }
 
 .help-tip-bubble.rich {

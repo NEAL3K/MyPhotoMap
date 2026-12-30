@@ -15,7 +15,7 @@
   </div>
   <div class="row">
     <div class="row-text"><span class="row-label">{{ ui('选片夹') }}</span></div>
-    <button type="button" class="act-btn" :aria-label="ui('选片夹设置')" @click="openPicks">{{ ui('去设置') }}</button>
+    <button type="button" class="act-btn" :aria-label="ui('选片夹设置')" @click="openPicks(true)">{{ ui('去设置') }}</button>
   </div>
   <div class="row row-block">
     <span class="row-label">{{ ui('缓存上限') }}</span><HelpTip :text="[ui('只管「按需」的预览；「常驻」的不受影响'), ui('超出后先清掉最久没看的，默认 1 GB（1024 MB）')]" />
@@ -68,17 +68,12 @@ import { ui } from '../../../composables/uiText'
 import { formatLimitMb, formatSize } from '../../../utils/fileSize'
 import { inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import HelpTip from '../HelpTip.vue'
-import { picksWindow, settingsOpen } from '../../../composables/settingsControl'
+import { openPicks } from '../../../composables/settingsControl'
 import ResetModal from '../../ResetModal.vue'
 import ResidenceSetting from './ResidenceSetting.vue'
 import ScanThreadSlider from '../../library/ScanThreadSlider.vue'
 import SliderRow from '../../library/SliderRow.vue'
 import { useScanThreads } from '../../../composables/scanThreads'
-
-function openPicks() {
-  settingsOpen.value = false
-  picksWindow.value = 'settings'
-}
 
 const showResetModal = ref(false)
 

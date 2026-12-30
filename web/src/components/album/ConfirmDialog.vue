@@ -75,7 +75,7 @@ const skip = ref(false)
 .cd-content {
   display: grid;
   gap: 10px;
-  font-size: 15px;
+  font-size: var(--pf-btn, 15px);
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
@@ -90,7 +90,7 @@ const skip = ref(false)
 
 .cd-text {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--pf-btn, 15px);
   line-height: 1.7;
   color: var(--p-text);
 }
@@ -101,7 +101,7 @@ const skip = ref(false)
   gap: 8px;
   min-height: 34px;
   margin-right: auto;
-  font-size: 14px;
+  font-size: var(--pf-sub, 14px);
   color: var(--p-muted);
   cursor: pointer;
   white-space: nowrap;
@@ -117,14 +117,14 @@ const skip = ref(false)
 
 .cd-detail {
   margin: 10px 0 0;
-  font-size: 13px;
+  font-size: var(--pf-sub, 13px);
   line-height: 1.7;
   color: var(--p-muted);
 }
 
 .cd-error {
   margin: 12px 0 0;
-  font-size: 13px;
+  font-size: var(--pf-sub, 13px);
   color: #b4472c;
 }
 
