@@ -1,8 +1,10 @@
 import http from 'node:http'
-import type { ModelDownload, ModelInfo } from './contracts'
 import { ApiError } from '../../utils/apiError'
 import { cleanFaceKey, normalizeFaceAddress } from '../faceClient'
-import { aiTasks, type AiCapabilities, type AiModel, type AiFailure, type AiPicture, type AiResults, type AiTask, type OcrResult } from './contracts'
+import {
+  aiTasks, modelSourceRoles, type AiCapabilities, type AiModel, type AiFailure, type AiPicture, type AiResults,
+  type AiTask, type ModelDownload, type ModelInfo, type ModelSource, type OcrResult,
+} from './contracts'
 
 const messages: Record<AiFailure, string> = {
   offline: '无法连接识别服务', key: '识别服务密钥无效', protocol: '识别服务返回的数据无效',
@@ -14,11 +16,11 @@ export class AiError extends Error {
 }
 export type AiConnection = { address: string; key: string }
 const agent = new http.Agent({ keepAlive: true, maxSockets: 2 })
-const devices = new WeakMap<Float32Array, string>()
-export const deviceOf = (vector: Float32Array) => devices.get(vector) ?? null
-export function withDevice(vector: Float32Array, device: unknown) {
-  if (device === 'cpu' || device === 'cuda' || device === 'directml') devices.set(vector, device)
-  return vector
+const devices = new WeakMap<AiResults[AiTask], string>()
+export const deviceOf = (result: AiResults[AiTask]) => devices.get(result) ?? null
+export function withDevice<T extends AiResults[AiTask]>(result: T, device: unknown) {
+  if (device === 'cpu' || device === 'cuda' || device === 'directml') devices.set(result, device)
+  return result
 }
 
 /** 直接使用本机套接字，不使用系统代理、不跟随重定向，从不转发服务原文。 */
@@ -164,30 +166,63 @@ export async function predict<T extends AiTask>(service: AiConnection, task: T, 
   if (!text) valid(response.imageWidth === input.width && response.imageHeight === input.height)
   const result = response[task]
   if (task === 'clip') return withDevice(vector(result, model.dimension), meta.device) as AiResults[T]
-  if (task === 'ocr') return ocr(result) as AiResults[T]
+  if (task === 'ocr') return withDevice(ocr(result), meta.device) as AiResults[T]
   valid(Array.isArray(result))
-  return result.map(v => {
+  const faces = result.map(v => {
     const face = record(v)
     const { x1, y1, x2, y2 } = record(face.boundingBox)
     valid([x1, y1, x2, y2].every(Number.isFinite) && Number(x2) > Number(x1) && Number(y2) > Number(y1) && score(face.score))
     return { boundingBox: { x1, y1, x2, y2 }, score: face.score, embedding: vector(face.embedding, model.dimension) }
   }) as AiResults[T]
+  return withDevice(faces, meta.device)
 }
 
 function modelIdentity(v: ModelDownload) {
   valid(isAiTask(v?.task))
   return { task: v.task, modelName: label(v.modelName), revision: label(v.revision) }
 }
+
+// 只接受公开仓库主页的写法。先校验原串，避免 URL 解析器吞掉控制字符、空凭据或路径回退段。
+function repository(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 256) return
+  const match = /^https:\/\/([a-z0-9.-]+)(\/[\w-][\w.-]*\/[\w-][\w.-]*)\/?$/i.exec(value)
+  if (!match) return
+  const host = match[1].toLowerCase()
+  if (!/\.[a-z]{2,}$/.test(host) || /\.(localhost|local|internal)$/.test(host)) return
+  if (!host.split('.').every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part))) return
+  return 'https://' + host + match[2]
+}
+
+function displaySources(input: unknown, key: string): ModelSource[] | undefined {
+  if (!Array.isArray(input) || input.length > 16) return
+  const sources: ModelSource[] = []
+  for (const item of input) {
+    const role = modelSourceRoles.find(r => r === item?.role)
+    const source = repository(item?.source)
+    if (!role || !source || source.split('/').includes(key)) continue
+    // 同一仓库可能同时提供不同组件。只合并角色和主页都相同的条目。
+    if (!sources.some(s => s.role === role && s.source === source)) sources.push({ role, source })
+  }
+  if (new Set(sources.map(s => s.source)).size > 1) return sources
+}
+
 export async function listModels(service: AiConnection): Promise<ModelInfo[]> {
   const { models } = record(await request(service, '/v1/models'))
   valid(Array.isArray(models))
   return models.map(item => {
-    const { source, license, requiresAcceptance, ready, downloadable, bytes, downloadedBytes, status, error } = item
+    const { license, requiresAcceptance, ready, downloadable, bytes, downloadedBytes, status, error } = item
+    // v1 的单来源也可能是纯文本标识，保留原值，不接受带认证信息或查询参数的地址。
+    const source = label(item.source)
+    valid(!source.split('/').includes(service.key) && !/[\x00-\x1f\x7f]/.test(source))
+    if (/^\s*(?:[a-z][\w+.-]*:|[/\\]{2})/i.test(source)) {
+      valid(/^https:\/\//i.test(source) && !/[@?#\\\s]/.test(source) && URL.canParse(source))
+    }
     valid([requiresAcceptance, ready, downloadable].every(v => typeof v === 'boolean'))
     valid([bytes, downloadedBytes].every(n => Number.isSafeInteger(n) && n >= 0))
     valid(['missing', 'downloading', 'ready', 'paused', 'failed'].includes(status))
     valid(error === null || (typeof error === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(error)))
-    return { ...modelIdentity(item), source: label(source), license: label(license), requiresAcceptance, ready, downloadable,
+    const sources = displaySources(item.sources, service.key)
+    return { ...modelIdentity(item), source, ...(sources && { sources }), license: label(license), requiresAcceptance, ready, downloadable,
       bytes, downloadedBytes, status, error }
   })
 }
