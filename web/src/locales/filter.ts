@@ -111,6 +111,7 @@ export const filterText = {
   '已选 {0} 张': '{0} selected',
   '已选 {0} 张，其中 {1} 张不在结果中': '{0} selected, {1} not in results',
   '其中 {0} 张不在当前结果中。': '{0} of them {0:is|are} not in the current results.',
+  '有 RAW': 'Has RAW',
   '只看非成片': 'Not edited only',
   '{0}：{1}': '{0}: {1}',
   '已创建相册「{0}」': 'Created album “{0}”',

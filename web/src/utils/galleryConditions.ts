@@ -1,6 +1,6 @@
 import { ui } from '../composables/uiText'
 import {
-  DIM_LABELS, DIM_ORDER, formatDateChip, formatFocalChip, formatFolderChip, formatGearChip, formatNameChip,
+  DIM_ORDER, formatDateChip, formatFocalChip, formatFolderChip, formatGearChip, formatNameChip,
   formatOrientationChip, formatPlaceChip, formatSlotChip, hasDim, type SentenceDim,
 } from './filterSummary'
 import type { AlbumFacetsResult, PhotoFilter } from './suggestionsApi'
@@ -18,7 +18,7 @@ export function conditionText(f: PhotoFilter, dim: SentenceDim, facets: AlbumFac
     case 'focal': return formatFocalChip(f)
     case 'slot': return formatSlotChip(f)
     case 'orientation': return formatOrientationChip(f)
-    case 'raw': return DIM_LABELS.raw
+    case 'raw': return ui('有 RAW')
     case 'name': return f.fileNames!.map(formatNameChip).join('、')
   }
 }

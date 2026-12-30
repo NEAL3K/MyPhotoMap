@@ -2,7 +2,7 @@
   <div ref="sentenceEl" :class="fields ? 'sf-fields' : ['sf-sentence', `is-${variant}`]" role="group" :aria-label="ariaLabel || ui('筛选条件')">
     <!-- 画廊的筛选弹窗：一项一格，平时只写「不限」或已选内容 -->
     <template v-if="fields">
-      <div v-for="field in fields" :key="field.dim" class="sf-field">
+      <div v-for="field in fields" :key="field.dim" class="sf-field" :class="{ 'is-wide': field.dim === 'scene' }">
         <span aria-hidden="true">{{ field.label }}</span>
         <button :ref="(el) => setChipRef(field.dim, el)" type="button" class="sf-value" :class="{ 'is-set': field.text }"
           aria-haspopup="dialog" :aria-expanded="openDim === field.dim" :aria-label="ui('{0}：{1}', field.label, field.text || ui('不限'))"
@@ -46,7 +46,7 @@
         </button>
       </span>
 
-      <!-- RAW 和文件名条件没有固定空位（只能从画廊搜索框加），有几个显示几个，排在句尾「照片」之前 -->
+      <!-- RAW 和文件名条件没有固定空位（只能从画廊加），有几个显示几个，排在句尾「照片」之前 -->
       <template v-if="slot.dim === 'edited'">
         <span v-for="c in extraChips" :key="c.key" class="sf-chip-wrap sf-name">
           <button
@@ -88,7 +88,7 @@
           @focusin="layered && layerKeys.remember($event)"
           :style="popoverStyle"
           role="dialog"
-          :aria-label="ui('编辑{0}', openDim === 'scene' ? ui('场景与物品') : DIM_LABELS[openDim])"
+          :aria-label="ui('编辑{0}', dimLabel(openDim))"
         >
           <slot v-if="openDim === 'scene'" name="scene" />
           <p v-else-if="facetsError" class="fp-err">{{ facetsError }}</p>
@@ -139,7 +139,10 @@
             :options="facets?.orientations ?? []"
             @change="applyNextFilter"
           />
-          <EditedPopover v-else-if="openDim === 'edited'" :filter="filter" :counts="facets?.edited ?? null" @change="applyNextFilter" />
+          <ChoicePopover v-else-if="openDim === 'edited'" :label="dimLabel(openDim)" :value="filter.edited" :options="editedOptions"
+            @choose="applyNextFilter({ ...filter, edited: $event })" />
+          <ChoicePopover v-else-if="openDim === 'raw'" :label="dimLabel(openDim)" :value="filter.hasRaw || undefined" :options="rawOptions"
+            @choose="applyNextFilter({ ...filter, hasRaw: $event || undefined })" />
           <span v-if="facetsLoading && openDim !== 'scene'" class="fp-loading" aria-hidden="true">{{ ui('更新计数…') }}</span>
         </div>
       </Transition>
@@ -181,7 +184,7 @@ import {
 } from '../../../utils/filterSummary'
 import type { AlbumFacetsResult, PhotoFilter } from '../../../utils/suggestionsApi'
 import DateHeatmapPopover from './DateHeatmapPopover.vue'
-import EditedPopover from './EditedPopover.vue'
+import ChoicePopover from './ChoicePopover.vue'
 import FocalPopover from './FocalPopover.vue'
 import FolderTreePopover from './FolderTreePopover.vue'
 import GearPopover from './GearPopover.vue'
@@ -236,14 +239,24 @@ function connectorOf(dim: SentenceDim, fallback: string): string {
 
 const filled = (dim: SentenceDim) => hasDim(props.filter, dim)
 
-const FIELD_DIMS: SentenceDim[] = ['date', 'place', 'folder', 'gear', 'focal', 'slot', 'orientation', 'edited']
+const FIELD_DIMS: SentenceDim[] = ['date', 'place', 'folder', 'gear', 'focal', 'slot', 'orientation', 'edited', 'raw']
+const dimLabel = (dim: Dim) => dim === 'scene' ? ui('场景与物品') : dim === 'raw' ? ui('格式') : DIM_LABELS[dim]
 const fields = computed(() => {
   if (props.variant !== 'fields') return null
   const list: { dim: Dim; label: string; text: string }[] =
-    FIELD_DIMS.map((dim) => ({ dim, label: DIM_LABELS[dim], text: conditionText(props.filter, dim, props.facets) }))
-  if (props.sceneText !== undefined) list.push({ dim: 'scene', label: ui('场景与物品'), text: props.sceneText })
+    FIELD_DIMS.map((dim) => ({ dim, label: dimLabel(dim), text: conditionText(props.filter, dim, props.facets) }))
+  if (props.sceneText !== undefined) list.push({ dim: 'scene', label: dimLabel('scene'), text: props.sceneText })
   return list
 })
+const editedOptions = computed(() => [
+  { value: undefined, label: ui('不限') },
+  { value: true, label: ui('只看成片'), count: props.facets?.edited.yes },
+  { value: false, label: ui('只看非成片'), count: props.facets?.edited.no },
+])
+const rawOptions = computed(() => [
+  { value: undefined, label: ui('不限') },
+  { value: true, label: ui('有 RAW'), count: props.facets?.raw },
+])
 
 function chipAria(dim: SentenceDim): string {
   if (dim === 'edited') return filled(dim) ? ui('只看成片，点击或按退格移除') : ui('添加成片条件')
@@ -500,6 +513,11 @@ html.dark .sf-sentence.is-dialog {
   align-content: start;
   color: var(--p-muted);
   font-size: 15px;
+}
+
+/* 场景与物品单独占最后一行 */
+.sf-field.is-wide {
+  grid-column: 1 / -1;
 }
 
 .sf-value {
