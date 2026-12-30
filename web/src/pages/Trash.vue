@@ -258,6 +258,7 @@ onUnmounted(() => {
 
 <style scoped src="../components/gallery/selectedCard.css"></style>
 <style scoped src="../components/gallery/selectionWidth.css"></style>
+<style scoped src="../components/gallery/reviewPage.css"></style>
 <style scoped>
 .trash-page {
   min-height: 100vh;
@@ -271,51 +272,6 @@ onUnmounted(() => {
 html.dark .trash-page {
   --t-danger: #e48a6c;
   --t-danger-text: #1a100c;
-}
-
-main {
-  position: relative;
-  z-index: 1;
-  box-sizing: border-box;
-  max-width: 1400px;
-  margin: 0 auto;
-  padding: 12px 24px 156px;
-}
-
-.head {
-  position: sticky;
-  z-index: 19;
-  top: var(--bar-h);
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 10px 0;
-}
-
-.head h1 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 600;
-}
-
-.count {
-  color: var(--p-muted);
-  font-size: 15px;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 遮罩跟随工具栏换行，里面固定的画廊背景与视口对齐。 */
-.head-mask {
-  position: absolute;
-  inset: -100px -50vw -22px;
-  z-index: -1;
-  pointer-events: none;
-  mask-image: linear-gradient(black calc(100% - 22px), transparent);
-}
-
-.head-mask .top-cover {
-  visibility: visible;
 }
 
 .actions {
@@ -346,7 +302,6 @@ main {
 }
 .pill.review.danger { background: #ad4029; color: white; }
 @media (max-width: 740px) {
-  main { padding-inline: 14px; }
   .trash-page :deep(.sel-bar) { gap: 6px; padding: 8px; }
   .trash-page :deep(.sel-bar .pill) { padding-inline: 9px; }
   .actions { gap: 5px; }
@@ -354,32 +309,9 @@ main {
   .trash-page .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 }
 @media (max-width: 400px) {
-  main { padding-inline: 8px; }
   .actions { gap: 4px; }
 }
 
-.icon-btn {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  margin-left: -8px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: none;
-  color: inherit;
-  cursor: pointer;
-}
-
-.icon-btn svg {
-  width: 20px;
-  height: 20px;
-}
-
-.icon-btn:hover {
-  background: var(--p-line);
-}
 
 .pill {
   min-height: 34px;
@@ -471,11 +403,4 @@ main {
   overflow: auto;
 }
 
-.empty {
-  margin: 0;
-  padding: 22vh 0;
-  color: var(--p-muted);
-  font-size: 17px;
-  text-align: center;
-}
 </style>

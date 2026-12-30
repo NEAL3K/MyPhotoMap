@@ -60,7 +60,7 @@
     <!-- 就地展开的筛选条挂在这里（main 自成层叠上下文，里面的元素盖不过照片） -->
     <div ref="floatHost"></div>
 
-    <main>
+    <main :style="selectionHeight ? { paddingBottom: `${selectionHeight + 40}px` } : undefined">
       <!-- 布局容器：窄屏下只是一层不影响布局的块；左侧空白足够宽时变成网格，侧栏放在照片列左边的空白里 -->
       <div class="gallery-layout" :class="{ wide: showSidebar }">
         <!-- 头部：查找状态、筛选栏、错误与空状态。窄屏下是不产生盒子的透传容器；宽屏下占网格中列 -->
@@ -250,6 +250,7 @@
     <!-- 选择模式的批量操作条 -->
     <SelectionBar :select-mode="selectMode" :total="displayPhotos.length" :count="selectedPhotoIds.length" :disabled="readOnly"
       :all-selected="allSelected" @all="toggleSelectAll" @exit="exitSelectMode">
+        <button ref="pickButton" class="pill" :disabled="readOnly || !selectedPhotoIds.length" @click="openPicks">{{ ui('加入选片夹') }}</button>
         <div class="sel-anchor">
           <button class="pill" :class="{ active: picker === 'add' }" :disabled="readOnly || !selectedPhotoIds.length"
             @click="togglePicker('add')">{{ ui('加入相册…') }}</button>
@@ -270,7 +271,7 @@
     </SelectionBar>
     <ConfirmDialog v-if="pendingIds" :title="ui('把 {0} 张照片放进垃圾桶？', pendingIds.length)" :confirm-label="ui('放进垃圾桶')"
       danger skip-id="trash.put" @confirm="movePhotos(pendingIds, false, $event)" @cancel="pendingIds = null" />
-    <AlbumToast v-if="!viewer?.placeDialogOpen" :notice="readNotice ?? notice" :variant="viewerPhotoId ? 'viewer' : 'gallery'" />
+    <AlbumToast v-if="!picksWindow && !viewer?.placeDialogOpen" :notice="readNotice ?? notice" :variant="viewerPhotoId ? 'viewer' : 'gallery'" :style="!viewerPhotoId && selectionHeight ? { bottom: selectionHeight + 36 + 'px' } : undefined" />
 
     <!-- 卡片右键菜单，以及从菜单里打开的选相册浮层 -->
     <AlbumMenu v-if="cardMenu" :key="cardMenu.id" :items="cardMenu.items" :x="cardMenu.x" :y="cardMenu.y"
@@ -285,6 +286,9 @@
       :scene-label="viewerPhotoId && scenes.ids.has(viewerPhotoId) ? scenes.label : undefined"
       :scene-busy="!!scenes.asking" @scene="scenes.askChange([$event])"
       :gallery-scope="galleryScope" :read-only="readOnly" :read-notice="readNotice" @gallery-scope="setGalleryScope" @exit="rememberExit" />
+    <Teleport to="body">
+      <PickDialog v-if="pickOpen" :photos="pickPhotos" @close="pickOpen = false" @done="onPicksAdded" />
+    </Teleport>
 
     <!-- 年度画册：盖在画廊上，按整年统计，不受筛选影响 -->
     <YearBook v-if="bookYear" :year="bookYear" @close="bookYear = null" />
@@ -300,7 +304,7 @@
 
 <script setup lang="ts">
 import { ui, uiLabel, isEnglish, dayNumber, monthName, photoCountText, filterLabel, trashLabel } from '../composables/uiText'
-import { onMounted, onUnmounted, computed, defineAsyncComponent, ref, shallowRef, watch, nextTick } from 'vue'
+import { onMounted, onBeforeUnmount, onUnmounted, computed, defineAsyncComponent, ref, shallowRef, watch, nextTick } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
@@ -334,6 +338,8 @@ import {
 import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
+import { picksWindow } from '../composables/settingsControl'
+import PickDialog from '../components/gallery/PickDialog.vue'
 import MonthSidebar from '../components/gallery/MonthSidebar.vue'
 import { useReadingPosition } from '../components/gallery/useReadingPosition'
 import { useDateJump } from '../components/gallery/useDateJump'
@@ -838,7 +844,7 @@ onMounted(() => {
   if (probeRef.value) registerGroupEl(probeRef.value)
   gridReady.value = true
 })
-onUnmounted(() => {
+onBeforeUnmount(() => {
   if (probeRef.value) unregisterGroupEl(probeRef.value)
 })
 
@@ -1076,6 +1082,37 @@ async function movePhotos(ids: string[], restore: boolean, remember?: ConfirmCho
     moving.value = false
   }
 }
+// ---- 加入选片夹 ----
+const pickOpen = ref(false)
+const pickPhotos = computed(() => {
+  const ids = new Set(selectedPhotoIds.value)
+  return gridOrder.value.filter((p) => ids.has(p.id))
+})
+watch(readOnly, blocked => { if (blocked) pickOpen.value = false })
+function openPicks() {
+  if (readOnly.value) return
+  picker.value = null
+  pickOpen.value = true
+}
+function onPicksAdded() {
+  pickOpen.value = false
+  notify(ui('已加入选片夹'), false, { label: ui('查看'), run: () => {
+    pickButton.value?.focus({ preventScroll: true })
+    clearNotice()
+    picksWindow.value = 'photos'
+  } })
+}
+// 操作条随窗口宽度和语言换行，底部留出它的高度，不遮住最后一排照片
+const pickButton = ref<HTMLButtonElement>()
+const selectionHeight = ref(0)
+watch(pickButton, (button, _, cleanup) => {
+  const bar = button?.closest<HTMLElement>('.sel-bar')
+  if (!bar) { selectionHeight.value = 0; return }
+  const observer = new ResizeObserver(() => { selectionHeight.value = bar.offsetHeight })
+  observer.observe(bar)
+  cleanup(() => observer.disconnect())
+})
+
 // Shift+点击的起点：上一次点击的卡片
 let anchorKey: string | null = null
 
@@ -1253,7 +1290,7 @@ function noteViewerOpen(e: KeyboardEvent) {
   if (e.key === 'Escape') viewerWasOpen = !!viewerPhotoId.value
 }
 function onSelectKeydown(e: KeyboardEvent) {
-  if (scenes.asking) return
+  if (picksWindow.value || scenes.asking) return
   if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || viewerWasOpen || createOpen.value || bookYear.value) return
   // 就地展开的筛选条盖在页面上，先收它（里面的浮层由它自己先收）；右键菜单和选相册浮层更早在捕获阶段拦下
   if (floating.value) {
@@ -1645,6 +1682,9 @@ main {
 }
 
 @media (max-width: 640px) {
+  .gallery-page :deep(.sel-bar) { gap: 6px; padding-inline: 8px; }
+  .gallery-page :deep(.sel-bar .pill) { padding-inline: 8px; font-size: 14px; }
+
   .gallery-page {
     --main-left: 8px;
   }
