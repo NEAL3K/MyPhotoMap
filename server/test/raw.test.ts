@@ -21,6 +21,7 @@ const { runThumbBackfill } = await import('../src/services/thumbBackfill')
 const { ensureScreenPreview } = await import('../src/services/screenPreview')
 const { isSmallPreview, orientationFromRotation, pairRawFiles, RAW_MIME, readRawImage } = await import('../src/services/raw')
 const { isRawPath } = await import('../src/utils/rawFile')
+const { pinLibraryCover } = await import('../src/services/libraryCovers')
 const { photosRouter } = await import('../src/routes/photos')
 const { initWebSocketServer } = await import('../src/services/websocket')
 const { localImagesRouter } = await import('../src/routes/local-images')
@@ -230,6 +231,27 @@ describe('文件变化后保留照片', () => {
     assert.deepEqual(getDB().prepare('SELECT category FROM scene_exclusions WHERE photoId=? ORDER BY category').pluck().all(jpg.id), ['boat', 'dog'])
     assert.equal(getDB().prepare('SELECT 1 FROM scene_exclusions WHERE photoId=?').get(raw.id), undefined)
     assert.equal(one().rawKey, key('j', 'a.arw'))
+  })
+
+  it('合成一张时，选过的图库封面并过来；JPG 已经选在另一格的不动', async () => {
+    const db = getDB()
+    const covers = () => db.prepare('SELECT slot, photoId FROM library_covers ORDER BY slot').all()
+    for (const both of [false, true]) {
+      put(at('j', 'a.jpg'), await jpegOf(30))
+      put(at('r', 'a.arw'), rawBytes({ embedded }))
+      await scan()
+      const [jpg, raw] = rows()
+      assert.equal(pinLibraryCover(raw.scanRoot, 3, raw.id), true)
+      if (both) assert.equal(pinLibraryCover(jpg.scanRoot, 1, jpg.id), true)
+      fs.renameSync(at('r', 'a.arw'), at('j', 'a.arw'))
+      await scan()
+      assert.equal(one().id, jpg.id)
+      assert.deepEqual(covers(), [{ slot: both ? 1 : 3, photoId: jpg.id }])
+      fs.rmSync(at('j', 'a.jpg'))
+      fs.rmSync(at('j', 'a.arw'))
+      await scan()
+      assert.deepEqual(covers(), [])
+    }
   })
 
   it('配对后旧缓存删不掉仍保留手填记录并只发一次失效通知，数据库失败则回滚', async t => {
