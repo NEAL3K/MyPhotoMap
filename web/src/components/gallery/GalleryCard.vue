@@ -19,19 +19,22 @@
                 <img v-if="isGif && gifHover" :src="p.originalUrl" alt=""
                     class="lazy-img gif-live" :class="{ ready: gifReady }"
                     @load="gifReady = true" />
-                <span v-if="isGif" class="long-badge gif-badge" :class="{ 'with-long': long }">GIF</span>
-                <span v-if="long" class="long-badge">{{ ui('长图') }}</span>
-                <span v-if="pick" class="long-badge" :class="{ 'raw-with-long': long }">{{ pickFormat(pick) }}</span>
-                <span v-else-if="p.fileKind" class="long-badge" :class="{ 'raw-with-long': long }">{{ p.fileKind === 'raw' ? 'RAW' : 'JPG + RAW' }}</span>
-                <!-- 连拍 / 包围曝光：一组只占一张卡片，角标写明类型与张数 -->
-                <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
+                <!-- 角标：左边是动图和连拍 / 包围曝光（一组只占一张卡片，写明类型与张数），右边是格式和长图。窄照片一行放不下时右边的换到下一行 -->
+                <div class="badges">
+                    <span v-if="isGif" class="badge">GIF</span>
+                    <span v-if="seq" class="badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
+                    <span v-if="format || long" class="badges-end">
+                        <span v-if="format" class="badge">{{ format }}</span>
+                        <span v-if="long" class="badge">{{ ui('长图') }}</span>
+                    </span>
+                </div>
             </div>
             <!-- 在垃圾桶里；一组连拍 / 包围写其中有几张 -->
             <span v-if="trashed" class="trash-tag" role="img" :aria-label="seq ? ui('{0} 张在垃圾桶里', trashed) : ui('在垃圾桶里')">
                 <TrashIcon width="14" height="14" /><template v-if="seq">{{ trashed }}</template>
             </span>
             <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
-            <SelectionMark v-if="selectMode" :selected="!!selected" />
+            <SelectionMark v-if="selectMode" :selected="!!selected" :partial="partial" />
             <!-- 已加入选片夹；一组连拍 / 包围写其中有几张 -->
             <span v-if="!pick && pickedCount" class="trash-tag picked-tag" role="img"
                 v-tooltip="seq ? ui('{0} 张已加入选片夹', pickedCount) : pickedLabel(p.id)"
@@ -98,6 +101,8 @@ const props = defineProps<{
     // 选择模式：点击卡片是勾选而不是打开
     selectMode?: boolean
     selected?: boolean
+    // 一组连拍 / 包围里只选了其中几张
+    partial?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -112,6 +117,7 @@ const p = computed<ViewPhoto>(() => props.card.photo)
 const pick = computed(() => p.value.pick)
 const seq = computed(() => props.card.seq)
 const long = computed(() => isLongPhoto(p.value))
+const format = computed(() => pick.value ? pickFormat(pick.value) : !p.value.fileKind ? '' : p.value.fileKind === 'raw' ? 'RAW' : 'JPG + RAW')
 const members = computed(() => seq.value?.members ?? [p.value])
 
 // 卡片里有几张在垃圾桶里；全部都在时整张卡片变淡
@@ -293,7 +299,7 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
     visibility: hidden;
 }
 
-/* 长图标记：底部渐变暗示下方还有内容，右上角显示“长图”角标 */
+/* 长图标记：底部渐变暗示下方还有内容，右上角写“长图” */
 .img-container.long::after {
     content: '';
     position: absolute;
@@ -305,28 +311,37 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
     pointer-events: none;
 }
 
-.long-badge {
+.badges {
     position: absolute;
     top: 8px;
+    left: 8px;
     right: 8px;
     z-index: 1;
-    padding: 2px 8px;
-    border-radius: 999px;
-    font-size: 11px;
-    line-height: 1.6;
-    color: #fff;
-    background: rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(4px);
-    letter-spacing: 1px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
     pointer-events: none;
 }
 
-/* 连拍 / 包围曝光角标：样式同「长图」，放在左上角避免与右上角的长图角标重叠 */
-/* 全局 body 是系统字体，角标须显式用楷体，与画廊其他文字一致 */
-.seq-badge {
-    right: auto;
-    left: 8px;
+.badges-end {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-left: auto;
+}
+
+.badge {
+    padding: 2px 8px;
+    border-radius: 999px;
     font-family: var(--font-kaiti);
+    font-size: 11px;
+    line-height: 1.6;
+    letter-spacing: 1px;
+    white-space: nowrap;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(4px);
 }
 
 /* 叠放卡片：组里的第 2、3 张压暗后向右下斜向错开，叠在封面后面。整叠都在自己的格子里：封面和后层一样大，
@@ -474,9 +489,8 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
     filter: none;
 }
 
-/* 选择模式下左上角留给勾选圈，连拍 / GIF 角标右移 */
-.selecting .seq-badge,
-.selecting .gif-badge {
+/* 选择模式下左上角留给勾选圈，角标右移 */
+.selecting .badges {
     left: 40px;
 }
 
@@ -502,17 +516,6 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
 
 .gif-live.ready {
     opacity: 1;
-}
-
-/* 与长图角标并排，放在它左边 */
-.raw-with-long {
-    right: 56px;
-}
-
-/* 角标放左上角，避免与右上角的长图角标重叠 */
-.gif-badge {
-    right: auto;
-    left: 8px;
 }
 
 /* 底部渐变遮罩：悬浮时淡入并上滑 */

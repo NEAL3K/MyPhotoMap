@@ -1,35 +1,24 @@
 /**
- * 画廊「现在读到哪」的判断（纯函数，不碰 DOM）。日期行与时间轴都从这里取。
+ * 画廊「现在读到哪」的判断（纯函数，不碰 DOM）。顶部栏的日期与时间轴都从这里取。
  *
- * 标记是照片列表里按显示顺序排列的日期标签：一天、几天共用的一行，或折叠起来的年、月。
+ * 标记是照片列表里按显示顺序排列的日期标签：一天，或折叠起来的年、月。
  * 它们的顶边随顺序递增，所以用二分查找。
  */
 export interface Mark {
-    kind: 'year' | 'month' | 'day' | 'row'
-    /** 年是年份；月和共用的一行是 fullMonth；日是 fullDate */
+    kind: 'year' | 'month' | 'day'
+    /** 年是年份；月是 fullMonth；日是 fullDate */
     key: string
-    /** 共用一行的第一天（fullDate） */
-    day?: string
 }
 
-/** 日期行读到的位置 */
-export interface PinContent {
-    /** 停在年标题上时的年份：年份折叠了，或还没到它的第一个月 */
+/** 顶部栏的日期写什么 */
+export interface Reading {
+    /** 停在折叠起来的年上时的年份 */
     year?: string
-    /** 月份（fullMonth）；null 表示停在年标题上，或还没滚过任何标题 */
+    /** 月份（fullMonth）；null 表示停在折叠起来的年上 */
     month: string | null
-    /** 日期（fullDate）；null 表示只显示年月 */
+    /** 日期（fullDate）；null 表示只写年月 */
     day: string | null
 }
-
-export interface Pinned extends PinContent {
-    /** 下一个标题进入固定行后，换过去的内容；还没进入时为 null */
-    next: PinContent | null
-    /** 换到下一个内容的进度（0..1），按下一个标题进入固定行的距离算 */
-    progress: number
-}
-
-const NONE: PinContent = { month: null, day: null }
 
 /** 亚像素误差：滚到整数位置时标题顶边可能差零点几像素 */
 const SLACK = 0.5
@@ -51,44 +40,9 @@ export function monthOfDay(fullDate: string): string {
     return fullDate.slice(0, fullDate.lastIndexOf('-'))
 }
 
-/** 下一个标题顶边进入固定行多少了（0..1） */
-export function enterProgress(nextTop: number, pinTop: number, barHeight: number): number {
-    const d = pinTop + barHeight - nextTop
-    if (d <= SLACK) return 0
-    return Math.min(1, d / barHeight)
-}
-
-function contentOf(mark: Mark): PinContent {
-    if (mark.kind === 'year') return { year: mark.key, ...NONE }
-    if (mark.kind === 'day') return { month: monthOfDay(mark.key), day: mark.key }
+/** 正在看的标记写成什么。一天的标签还看得见时只写年月，滚过它才写那一天 */
+export function readingAt(mark: Mark, passed: boolean): Reading {
+    if (mark.kind === 'year') return { year: mark.key, month: null, day: null }
+    if (mark.kind === 'day') return { month: monthOfDay(mark.key), day: passed ? mark.key : null }
     return { month: mark.key, day: null }
-}
-
-/** 固定行的内容：取顶边已到固定行顶端（pinTop）的最后一个标记 */
-export function pinnedAt(
-    count: number,
-    markAt: (i: number) => Mark,
-    topOf: (i: number) => number,
-    pinTop: number,
-    barHeight: number,
-): Pinned {
-    const i = lastAtOrAbove(count, topOf, pinTop)
-    const current = i < 0 ? NONE : contentOf(markAt(i))
-    const progress = i + 1 < count ? enterProgress(topOf(i + 1), pinTop, barHeight) : 0
-    if (!progress) return { ...current, next: null, progress: 0 }
-    return { ...current, next: contentOf(markAt(i + 1)), progress }
-}
-
-/*
- * 换内容时旧文字前 45% 淡出，新文字在后 55% 淡入，两者不会同时看得清
- */
-export const leaveFade = (p: number) => Math.max(0, 1 - p / 0.45)
-export const enterFade = (p: number) => Math.max(0, (p - 0.45) / 0.55)
-
-/** 标题上方的内距：被固定行切掉这么多还看不出缺字 */
-const HEADER_INSET = 6
-
-/** 滑进固定行的原标题的不透明度：在收住线及以下完全可见，文字被切到之前已经消失 */
-export function headerOpacity(top: number, line: number): number {
-    return Math.min(1, Math.max(0, (top - line + HEADER_INSET) / HEADER_INSET))
 }

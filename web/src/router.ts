@@ -4,6 +4,7 @@ import Gallery from './pages/Gallery.vue'
 import MapGlobe from './pages/MapGlobe.vue'
 import AlbumPreview from './pages/AlbumPreview.vue'
 import Trash from './pages/Trash.vue'
+import Yearbooks from './pages/Yearbooks.vue'
 import AlbumWall from './pages/AlbumWall.vue'
 import AlbumDetail from './pages/AlbumDetail.vue'
 
@@ -22,6 +23,7 @@ export const router = createRouter({
     // 垃圾桶审核页，从画廊右上角进入
     { path: '/gallery/trash', component: Trash },
     { path: '/map', component: MapGlobe },
+    { path: '/yearbook', component: Yearbooks },
     // 相册内页的临时预览：相册接口完成前按 ?from=&to= 日期取一段照片，不在导航里
     { path: '/album-preview', component: AlbumPreview },
   ],

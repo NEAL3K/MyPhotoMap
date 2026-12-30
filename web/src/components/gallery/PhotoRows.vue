@@ -1,23 +1,27 @@
 <template>
     <!-- 高度按全部照片算，滚动条的长度不变；里面只放屏幕附近的几行，每张按算好的位置绝对定位 -->
     <div :ref="setRoot" class="photo-rows" :style="{ height: `${layout.height}px` }">
-        <RowHead v-for="{ head, i } in heads" :key="layout.marks[i].kind + layout.marks[i].key + (layout.marks[i].day ?? '')" :data-head="i"
+        <RowHead v-for="{ head, i } in heads" :key="layout.marks[i].kind + layout.marks[i].key" :data-head="i"
             :head="head" :is-collapsed="isCollapsed" :select-mode="selectMode" :day-select-state="daySelectState"
             @toggle="emit('toggle', $event)" @select-day="emit('select-day', $event)" />
-        <GalleryCard v-for="cell in cells" :key="cell.card.photo.id" :card="cell.card" :box="cell"
+        <div v-for="row in parts" :key="row.kind + row.part.key" class="part-row" :style="{ top: `${row.top}px`, height: `${row.height}px` }">
+            <slot name="part" :row="row" />
+        </div>
+        <GalleryCard v-for="cell in cells" :key="(cell.part ?? '') + cell.card.photo.id" :data-part="cell.part" :card="cell.card" :box="cell"
             :select-mode="selectMode" :selected="selectMode && selectedKeys.has(cell.card.photo.id)"
-            @open="onOpen" @select="onSelect" @menu="onMenu" />
+            :partial="selectMode && partialKeys.has(cell.card.photo.id)"
+            @open="emit('open', $event, cell.part)" @select="onSelect" @menu="onMenu" />
     </div>
 </template>
 
 <script setup lang="ts">
-/** 画廊的照片区：等高行和日期标签。位置来自 useGalleryRows */
+/** 画廊的照片区：等高行和日期标签，综合搜索时是每段的标题。位置来自 useGalleryRows */
 import { computed } from 'vue'
 import type { Photo } from '../../stores/photos'
 import type { DayGroup } from '../../utils/groupPhotosByDate'
 import GalleryCard from './GalleryCard.vue'
 import RowHead from './RowHead.vue'
-import { blocksWithin, firstBelow } from './galleryRows'
+import { blocksWithin, firstBelow, type PartRow } from './galleryRows'
 import type { GalleryRows } from './useGalleryRows'
 
 const props = defineProps<{
@@ -27,11 +31,15 @@ const props = defineProps<{
     selectMode: boolean
     /** 已选的卡片，以封面照片 id 为键 */
     selectedKeys: ReadonlySet<string>
+    /** 一组连拍 / 包围里只选了其中几张的卡片 */
+    partialKeys: ReadonlySet<string>
     daySelectState: (day: DayGroup) => 'none' | 'some' | 'all'
 }>()
 
+defineSlots<{ part?: (props: { row: PartRow }) => unknown }>()
 const emit = defineEmits<{
-    open: [photo: Photo]
+    /** part：从综合搜索的哪一段打开的 */
+    open: [photo: Photo, part?: string]
     select: [photo: Photo, shift: boolean]
     menu: [photo: Photo, event: MouseEvent]
     toggle: [id: string]
@@ -42,6 +50,7 @@ const setRoot = (el: unknown) => { props.rows.host.value = el as HTMLElement | n
 
 const layout = computed(() => props.rows.layout.value)
 const cells = computed(() => blocksWithin(layout.value.rows, props.rows.range.value).flatMap((row) => row.cells))
+const parts = computed(() => blocksWithin(layout.value.parts, props.rows.range.value))
 const heads = computed(() => {
     const range = props.rows.range.value
     const start = firstBelow(layout.value.heads, range[0])
@@ -49,7 +58,6 @@ const heads = computed(() => {
 })
 
 // 固定的函数，滚动时不会让没变的卡片跟着重渲染
-const onOpen = (photo: Photo) => emit('open', photo)
 const onSelect = (photo: Photo, shift: boolean) => emit('select', photo, shift)
 const onMenu = (photo: Photo, event: MouseEvent) => emit('menu', photo, event)
 </script>
@@ -66,6 +74,14 @@ const onMenu = (photo: Photo, event: MouseEvent) => emit('menu', photo, event)
 
 .photo-rows :deep(.card) {
     position: absolute;
+}
+
+.part-row {
+    position: absolute;
+    left: 0;
+    right: 0;
+    display: flex;
+    align-items: center;
 }
 
 /* 照片挨得近，选中和聚焦的描边画在照片里面 */

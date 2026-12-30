@@ -1,6 +1,6 @@
 import type { Photo } from '../../stores/photos'
 import type { FocalRange } from '../../utils/focalRanges'
-import type { FocalBandKey } from '../../utils/suggestionsApi'
+import type { FocalBandKey, OrientationKey } from '../../utils/suggestionsApi'
 
 // 画布排布方式：按天（默认）/ 按光线时段 / 按地点 / 按镜头 / 按焦段
 export type LayoutMode = 'day' | 'slot' | 'place' | 'lens' | 'focal'
@@ -26,6 +26,8 @@ export interface AlbumFilter {
   places: string[]
   days: string[] // 'YYYY-MM-DD'，或 '未知日期'
   slots: string[] // 光线时段的 key
+  orientations: OrientationKey[]
+  hasRaw: boolean // 有 RAW 文件，同时有 JPG 的也算
   onlyEdited: boolean // 只看成片：和上面的维度一样，只管这次查看
 }
 
@@ -46,4 +48,6 @@ export interface AlbumFacets {
   places: FacetOption[]
   days: FacetOption[]
   slots: FacetOption[]
+  orientations: FacetOption[]
+  raw: number // 有 RAW 文件的张数
 }

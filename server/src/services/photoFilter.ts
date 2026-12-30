@@ -11,7 +11,7 @@ import {
 
 /**
  * 照片筛选条件：照片查询、统计、相册规则共用的唯一定义。
- * 不同维度之间是“并且”，同一维度内的多个值是“或者”（文件名条件例外：几个都要符合）。
+ * 不同维度之间是“并且”，同一维度内的多个值是“或者”（fileNames、pathNames 例外：几个都要符合）。
  * 地点维度（countries / cities / placeNames / placeGroupIds）内部各层级之间也是“或者”；
  * 器材维度：cameraBrands / cameras / cameraLenses 之间是“或者”（品牌下的全部相机、整台相机、相机配某些镜头），
  * 旧条件 lenses 与它们是“并且”（所以旧的 cameras + lenses 仍表示“这些相机配这些镜头”）；
@@ -46,6 +46,8 @@ export type PhotoFilter = {
   folders?: string[] // 文件夹路径前缀（规范化绝对路径，含子文件夹，按目录边界匹配，多个之间为「或者」）
   hasRaw?: true // 有 RAW 文件的照片（同时有 JPG 的也算），不看是哪种后缀；不需要时不写这一项
   fileNames?: string[] // 文件名包含的文字（含扩展名，不分大小写，多个之间为「并且」，先后顺序不影响；JPG 和同名 RAW 的文件名都查；规则在 utils/fileName.ts）
+  // 文件名或所在文件夹（从图库自己的那一层算起）的名字里包含的文字，其余同 fileNames。单独一个字段：已存的 fileNames 条件不会因此多出照片
+  pathNames?: string[]
 }
 
 const KEYS = [
@@ -71,6 +73,7 @@ const KEYS = [
   'folders',
   'hasRaw',
   'fileNames',
+  'pathNames',
 ] as const
 const MAX_VALUES = 500 // 单个字段最多多少个取值，防止误传超大数组
 const MAX_DATE_RANGES = 400
@@ -113,8 +116,8 @@ function textList(field: string, v: unknown, maxLength = MAX_TEXT): string[] | u
 }
 
 /** 匹配不分大小写，只在大小写上不同的两项算同一项 */
-function fileNameList(v: unknown): string[] | undefined {
-  const list = textList('fileNames', v, MAX_FILE_NAME_TEXT)
+function nameList(field: 'fileNames' | 'pathNames', v: unknown): string[] | undefined {
+  const list = textList(field, v, MAX_FILE_NAME_TEXT)
   return list?.filter((x, i) => list.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i)
 }
 
@@ -342,8 +345,10 @@ export function validateFilter(input: unknown): PhotoFilter {
     f.hasRaw = true
   }
 
-  const fileNames = fileNameList(raw.fileNames)
-  if (fileNames) f.fileNames = fileNames
+  for (const field of ['fileNames', 'pathNames'] as const) {
+    const names = nameList(field, raw[field])
+    if (names) f[field] = names
+  }
   return f
 }
 
@@ -372,9 +377,9 @@ export const HAS_RAW_SQL = (a = 'p') => `has_raw(${a}.storageKey, ${a}.rawKey)`
 export const LIGHT_SLOT_SQL = (a = 'p') => `light_slot(${a}.dateTaken)`
 export const ORIENTATION_SQL = (a = 'p') => `photo_orientation(${a}.width, ${a}.height, ${a}.aspectRatio)`
 
-export type FilterDim = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'raw' | 'name'
+export type FilterDim = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'raw' | 'name' | 'path'
 
-/** 一个维度的条件；文件名条件几个都要符合，所以每个单独一项（value 是那一个文字） */
+/** 一个维度的条件；fileNames、pathNames 几个都要符合，所以每个单独一项（value 是那一个文字） */
 export type FilterClause = { dim: FilterDim; where: string; params: unknown[]; value?: string }
 
 /**
@@ -511,6 +516,9 @@ export function filterClauses(filter: PhotoFilter | null | undefined, alias = 'p
 
   for (const x of f.fileNames ?? []) {
     out.push({ dim: 'name', where: `file_name_contains(${alias}.storageKey, ${alias}.rawKey, ?) = 1`, params: [x.toLowerCase()], value: x })
+  }
+  for (const x of f.pathNames ?? []) {
+    out.push({ dim: 'path', where: `name_or_folder_contains(${alias}.storageKey, ${alias}.rawKey, ${alias}.scanRoot, ?) = 1`, params: [x.toLowerCase()], value: x })
   }
   return out
 }

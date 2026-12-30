@@ -10,20 +10,18 @@
       <div class="dots"></div>
     </div>
     <SideNav />
-    <TopBar />
     <slot />
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 相册相关页面（相册墙、相册内页）共用的页面外壳：暖纸 / 炭黑配色 + 左侧导航 + 顶部栏。
+ * 相册相关页面（相册墙、相册内页）共用的页面外壳：暖纸 / 炭黑配色 + 左侧导航。
  * scroll：页面自己纵向滚动（相册墙），背景是缩略图走马灯；
  * 否则一屏放下、由内容自己管理（相册内页的画布），背景是看片台，ambientImage 给封面缩略图时加一层封面微光。
  */
 import { onMounted, ref, watch } from 'vue'
 import SideNav from '../nav/SideNav.vue'
-import TopBar from '../nav/TopBar.vue'
 import AlbumWallBackdrop from './AlbumWallBackdrop.vue'
 
 const props = defineProps<{ scroll?: boolean; ambientImage?: string }>()
@@ -82,11 +80,9 @@ onMounted(measureScrollbar)
   --p-line: rgba(26, 24, 20, 0.16);
 
   position: relative;
-  /* 让出顶部栏 */
-  top: var(--bar-h);
   /* 自成层叠上下文：背景层（z-index -1）画在底色之上、页面内容之下 */
   isolation: isolate;
-  height: calc(100vh - var(--bar-h));
+  height: 100vh;
   padding-left: var(--nav-w);
   overflow: hidden;
   display: flex;

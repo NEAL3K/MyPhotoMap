@@ -58,6 +58,28 @@
           </div>
         </section>
 
+        <section v-if="facets.orientations.length" class="sec">
+          <h3 class="sec-title">{{ ui('构图') }}</h3>
+          <div class="chips">
+            <button v-for="o in facets.orientations" :key="o.key" type="button" class="chip"
+              :aria-pressed="modelValue.orientations.some((k) => k === o.key)" @click="toggleKey('orientations', o.key)">
+              <span class="chip-label">{{ o.label }}</span>
+              <span class="chip-n">{{ o.count }}</span>
+            </button>
+          </div>
+        </section>
+
+        <section v-if="facets.raw" class="sec">
+          <h3 class="sec-title">{{ ui('格式') }}</h3>
+          <div class="chips">
+            <button type="button" class="chip" :aria-pressed="modelValue.hasRaw"
+              @click="emit('update:modelValue', { ...modelValue, hasRaw: !modelValue.hasRaw })">
+              <span class="chip-label">{{ ui('有 RAW') }}</span>
+              <span class="chip-n">{{ facets.raw }}</span>
+            </button>
+          </div>
+        </section>
+
         <p v-if="!hasAnyOption" class="none">{{ ui('这本相册的照片里没有可筛选的信息') }}</p>
       </div>
     </div>
@@ -106,7 +128,7 @@ async function toggle() {
   }
 }
 
-type KeyDim = 'cameras' | 'lenses' | 'places' | 'days' | 'slots'
+type KeyDim = 'cameras' | 'lenses' | 'places' | 'days' | 'slots' | 'orientations'
 
 const chipSections = computed(() => {
   const f = props.modelValue
@@ -120,11 +142,11 @@ const chipSections = computed(() => {
 
 const hasAnyOption = computed(() => {
   const x = props.facets
-  return !!(x.cameras.length || x.lenses.length || x.focalBands.length || x.focalRange || x.places.length || x.days.length > 1 || x.slots.length)
+  return !!(x.cameras.length || x.lenses.length || x.focalBands.length || x.focalRange || x.places.length || x.days.length > 1 || x.slots.length || x.orientations.length || x.raw)
 })
 
 function toggleKey(dim: KeyDim, key: string) {
-  const cur = props.modelValue[dim]
+  const cur: string[] = props.modelValue[dim]
   const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]
   emit('update:modelValue', { ...props.modelValue, [dim]: next })
 }
@@ -213,7 +235,7 @@ html.dark .filter {
   right: 0;
   width: 400px;
   max-width: calc(100vw - 32px);
-  max-height: min(600px, calc(100vh - var(--bar-h) - 210px));
+  max-height: min(600px, calc(100vh - 210px));
   display: flex;
   flex-direction: column;
   border: 1px solid var(--p-line);

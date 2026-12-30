@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { coalesce, mergePhotos, patchPhotos } from '../../web/src/utils/photoSync'
-import { reselect } from '../../web/src/utils/gallerySelection'
+import { pickedCards } from '../../web/src/utils/gallerySelection'
 
 describe('前端收到改动后更新照片', () => {
   it('重新读取时同一张照片沿用原对象，增删按新结果', () => {
@@ -39,9 +39,9 @@ describe('前端收到改动后更新照片', () => {
     assert.equal(runs, 2)
   })
 
-  it('不再符合筛选的照片从选中里去掉，组的封面换了仍保持选中', () => {
+  it('组的封面换了仍保持选中，新加进来的成员没勾过则标为部分选中', () => {
     const cards = new Map([['b', ['b', 'c']], ['d', ['d']]])
-    assert.deepEqual([...reselect(cards, ['a', 'b'])], ['b'])
-    assert.deepEqual([...reselect(cards, ['c'])], ['b'])
+    assert.deepEqual([...pickedCards(cards, new Set(['b', 'c'])).all], ['b'])
+    assert.deepEqual([...pickedCards(cards, new Set(['c'])).some], ['b'])
   })
 })
