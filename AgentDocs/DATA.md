@@ -91,7 +91,7 @@
 | `albums.coverPhotoId` | 手动设定的封面 | 无；写入时 `checkCover` 校验照片存在 | 留着；读取时只有它仍是成员才用，否则退回自动封面（最早拍的成片，没有成片时取最早拍的成员），不报错 | id 相同则自动恢复；由软件删除满 30 天时 `purgeDeletedPhotos` 置 NULL |
 | `trash.photoId` | 软件垃圾桶里的照片 | 无 | `removePhotoRecord`、`removeLibrary` 同时删；`mergeRawRecord` 删 RAW 那行的 | 不恢复，还原的照片不在垃圾桶里 |
 | `deleted_photos.photoId`、`deleted_files.photoId` | 由软件删除的照片保留的手动数据和文件特征 | 无 | 软件删除时写入（`keepDeletedPhoto`、`keepDeletedFile`）；其他删除不写 | 认回原 id 后由 `finishRestores` 删；到期由 `purgeDeletedPhotos` 删 |
-| `ocr_corrections.photoId` | 文字订正 | 无 | 删除照片后保留，由软件删除的满 30 天随 `purgeDeletedPhotos` 清掉。合并 RAW 与 JPEG 时 `mergeRawRecord` 迁到 JPEG，同一画面同一行有冲突时 JPEG 优先 | 同 id 且画面版本、行标记都相同才生效；对不上的订正可查阅、不参与搜索 |
+| `ocr_corrections.photoId` | 文字订正 | 无 | 移除图库文件夹或撤销相册的文字搜索授权都保留订正。通过软件删除照片后，满 30 天仍不在库里才由 `purgeDeletedPhotos` 清掉订正。合并 RAW 与 JPEG 时 `mergeRawRecord` 迁到 JPEG，同一画面同一行有冲突时 JPEG 优先 | 换路径重扫后，若照片 id 改变，旧订正不会自动关联。id 相同时，画面版本和行标记都匹配才生效，未匹配的订正可查阅、不参与搜索 |
 | `face_marks.photoId` | 主人整理过的脸 | 无 | 记录留着，人物窗口和张数都 `JOIN photos`，所以不计入；由软件删除的满 30 天随 `purgeDeletedPhotos` 清掉 | id 相同则继续生效；id 不同则成孤儿。RAW 和 JPG 两行合并时由 `mergePhotoMarks` 改到保留的那行（保留的那行已有记录时用它自己的） |
 | `people_op_crops.photoId`、`people_undone_marks.photoId`，`people_steps` 的 `before`、`after`、`photos` 里的照片 id | 操作历史的头像、撤销和重做用的数据 | 无 | 记录留着，展开时不列不在图库里的照片。由软件删除的满 30 天，头像和待重做的脸随 `purgeDeletedPhotos` 清掉，文字和数量留着。RAW 与 JPG 合成一条时由 `mergePhotoMarks` 改成留下的 id | 同上 |
 | `faces.photoId`、`face_scans.photoId` | 分析结果 | 无 | 移除图库、扫描清理、删除照片都经 `dropPhotoFaces` 删掉 | 派生，开着人物识别且在识别范围内时重新分析 |
