@@ -282,8 +282,6 @@ function onYearKey(e: KeyboardEvent) {
     align-items: center;
     gap: 4px;
     height: var(--pin-h);
-    max-width: 1400px;
-    margin: 0 auto;
 }
 
 /* 换月、换日的两层叠在这一段里，不伸出这一行 */

@@ -37,6 +37,7 @@
         <span class="tool-text">{{ ui('垃圾桶') }}</span>
         <span v-if="trash.count" class="tool-n" aria-hidden="true">{{ trash.count }}</span>
       </RouterLink>
+      <SegmentedControl v-model="rows.size.value" class="sizes" :options="SIZES" :aria-label="ui('照片大小')" />
     </TopBar>
 
     <GalleryPinnedHeader ref="dateRow" :position="position" :groups="groupedPhotos" :lead="lead" :is-collapsed="isCollapsed"
@@ -61,185 +62,125 @@
     <div ref="floatHost"></div>
 
     <main :style="selectionHeight ? { paddingBottom: `${selectionHeight + 40}px` } : undefined">
-      <!-- 布局容器：窄屏下只是一层不影响布局的块；左侧空白足够宽时变成网格，侧栏放在照片列左边的空白里 -->
-      <div class="gallery-layout" :class="{ wide: showSidebar }">
-        <!-- 头部：查找状态、筛选栏、错误与空状态。窄屏下是不产生盒子的透传容器；宽屏下占网格中列 -->
-        <div class="gallery-head">
-          <!-- 不查找时什么都不显示，仍要挂着：它接收「按这段描述找图」 -->
-          <FindPhotos :finder="finder" :photos="photos" :filtered="hasActiveFilter" :has-photos-in-scope="!!scopePhotos.length"
-            :disabled="readOnly || !!linkError" :host="dateRow?.statusHost ?? null" :back-label="from ? backLabel : undefined" @leave="goBack" />
+      <!-- 不查找时什么都不显示，仍要挂着：它接收「按这段描述找图」 -->
+      <FindPhotos :finder="finder" :photos="photos" :filtered="hasActiveFilter" :has-photos-in-scope="!!scopePhotos.length"
+        :disabled="readOnly || !!linkError" :host="dateRow?.statusHost ?? null" :back-label="from ? backLabel : undefined" @leave="goBack" />
 
-          <div v-if="!finding && (from || text.active.value)" class="search-status">
-            <button v-if="from" type="button" class="pill" @click="goBack">
-              <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M7 2 1 8l6 6M1 8h14" />
-              </svg>
-              {{ backLabel }}
+      <div v-if="!finding && (from || text.active.value)" class="search-status">
+        <button v-if="from" type="button" class="pill" @click="goBack">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M7 2 1 8l6 6M1 8h14" />
+          </svg>
+          {{ backLabel }}
+        </button>
+        <GalleryTextStatus v-if="text.active.value" :text="text" />
+      </div>
+
+      <!-- 筛选栏（复用一句话条件组件 + 搜索建议）。滚下去后再打开时，同一个实例浮到日期行下面，
+           原位置按原高度占着，照片不移动 -->
+      <div v-if="!scopeError" ref="filterSlot" class="filter-slot" :style="floating && reservedHeight ? { height: `${reservedHeight}px`, marginBottom: '14px' } : undefined">
+        <Teleport :to="floatHost ?? 'body'" :disabled="!floating">
+          <div v-if="barOpen || floating" ref="filterWrapRef" :class="{ 'filter-float': floating }">
+            <GalleryFilterBar
+              ref="filterBarRef"
+              :scene-active="!!scenes.selected"
+              :filter="activeFilter"
+              :facets="facets"
+              :facets-loading="facetsLoading"
+              :facets-error="facetsError" :save-disabled="readOnly" :hide-save="finding"
+              @change="onFilterChange"
+              @clear="clearFilter"
+              @close="closeFilterBar"
+              @save-album="createOpen = true"
+              @request-facets="ensureFacets(0)"
+            >
+              <template #scenes><SceneFilter v-if="!finder.missing.value" :s="scenes" :total="sceneScope.length" /></template>
+            </GalleryFilterBar>
+          </div>
+        </Teleport>
+      </div>
+
+      <div v-if="linkError" class="zero">
+        <p class="zero-line" role="alert">{{ linkError }}</p>
+        <div class="zero-row">
+          <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
+        </div>
+      </div>
+      <div v-else-if="!readNotice && (error || filterError)" class="error">{{ error || filterError }}</div>
+
+      <!-- 空状态：图库空 vs 筛选后 0 张（含放宽建议） -->
+      <GalleryEmptyState v-else-if="!loading && photos.length === 0" />
+      <div v-else-if="textEmpty" class="zero">
+        <p class="zero-line">{{ textEmpty }}</p>
+      </div>
+      <div v-else-if="scenes.selected && !displayPhotos.length && sceneScope.length && !scenes.loading" class="zero">
+        <p class="zero-line">{{ ui('没有匹配的照片') }}</p>
+      </div>
+      <div v-else-if="showZeroResult" class="zero">
+        <template v-if="zeroAdvice.kind === 'stale'">
+          <p class="zero-line">{{ ui('没有符合条件的照片。') }}</p>
+          <p class="zero-line">{{ ui('{0} 在图库里已经没有照片，可能已删除或移出图库。', zeroAdvice.namesText) }}</p>
+          <div class="zero-row">
+            <button type="button" class="pill" @click="onDropStale">{{ ui('去掉{0}', zeroAdvice.namesText) }}</button>
+            <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
+          </div>
+        </template>
+        <template v-else-if="zeroAdvice.kind === 'one'">
+          <p class="zero-line">{{ ui('没有符合条件的照片。去掉下面任意一项就有：') }}</p>
+          <div class="zero-row">
+            <button
+              v-for="item in zeroAdvice.items"
+              :key="item.dim + (item.value ?? '')"
+              type="button"
+              class="pill"
+              @click="onDropDim(item.dim, item.value)"
+            >
+              {{ ui('去掉「{0}」', item.label) }}<span class="zero-n">{{ ui('{0} 张', item.count) }}</span>
             </button>
-            <GalleryTextStatus v-if="text.active.value" :text="text" />
           </div>
+          <div class="zero-row">
+            <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
+          </div>
+        </template>
+        <template v-else-if="zeroAdvice.kind === 'two'">
+          <p class="zero-line">{{ ui('没有符合条件的照片，去掉任何一项也还是 0 张。') }}</p>
+          <p class="zero-line">{{ ui('同时去掉两项才有：') }}</p>
+          <div class="zero-row">
+            <button
+              v-for="item in zeroAdvice.items"
+              :key="item.labels.join('+')"
+              type="button"
+              class="pill"
+              @click="onDropDims(item.dims, item.values)"
+            >
+              {{ ui('去掉「{0}」和「{1}」', item.labels[0], item.labels[1]) }}<span class="zero-n">{{ ui('{0} 张', item.count) }}</span>
+            </button>
+          </div>
+          <div class="zero-row">
+            <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
+          </div>
+        </template>
+        <template v-else>
+          <p class="zero-line">{{ ui('没有符合条件的照片，去掉其中两项也还是没有。') }}</p>
+          <div class="zero-row">
+            <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
+          </div>
+        </template>
+      </div>
 
-          <!-- 筛选栏（复用一句话条件组件 + 搜索建议）。滚下去后再打开时，同一个实例浮到日期行下面，
-               原位置按原高度占着，照片不移动 -->
-          <div v-if="!scopeError" ref="filterSlot" class="filter-slot" :style="floating && reservedHeight ? { height: `${reservedHeight}px`, marginBottom: '14px' } : undefined">
-            <Teleport :to="floatHost ?? 'body'" :disabled="!floating">
-              <div v-if="barOpen || floating" ref="filterWrapRef" :class="{ 'filter-float': floating }">
-                <GalleryFilterBar
-                  ref="filterBarRef"
-                  :scene-active="!!scenes.selected"
-                  :filter="activeFilter"
-                  :facets="facets"
-                  :facets-loading="facetsLoading"
-                  :facets-error="facetsError" :save-disabled="readOnly" :hide-save="finding"
-                  @change="onFilterChange"
-                  @clear="clearFilter"
-                  @close="closeFilterBar"
-                  @save-album="createOpen = true"
-                  @request-facets="ensureFacets(0)"
-                >
-                  <template #scenes><SceneFilter v-if="!finder.missing.value" :s="scenes" :total="sceneScope.length" /></template>
-                </GalleryFilterBar>
-              </div>
-            </Teleport>
-          </div>
-
-          <div v-if="linkError" class="zero">
-            <p class="zero-line" role="alert">{{ linkError }}</p>
-            <div class="zero-row">
-              <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
-            </div>
-          </div>
-          <div v-else-if="!readNotice && (error || filterError)" class="error">{{ error || filterError }}</div>
-
-          <!-- 空状态：图库空 vs 筛选后 0 张（含放宽建议） -->
-          <GalleryEmptyState v-else-if="!loading && photos.length === 0" />
-          <div v-else-if="textEmpty" class="zero">
-            <p class="zero-line">{{ textEmpty }}</p>
-          </div>
-          <div v-else-if="scenes.selected && !displayPhotos.length && sceneScope.length && !scenes.loading" class="zero">
-            <p class="zero-line">{{ ui('没有匹配的照片') }}</p>
-          </div>
-          <div v-else-if="showZeroResult" class="zero">
-            <template v-if="zeroAdvice.kind === 'stale'">
-              <p class="zero-line">{{ ui('没有符合条件的照片。') }}</p>
-              <p class="zero-line">{{ ui('{0} 在图库里已经没有照片，可能已删除或移出图库。', zeroAdvice.namesText) }}</p>
-              <div class="zero-row">
-                <button type="button" class="pill" @click="onDropStale">{{ ui('去掉{0}', zeroAdvice.namesText) }}</button>
-                <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
-              </div>
-            </template>
-            <template v-else-if="zeroAdvice.kind === 'one'">
-              <p class="zero-line">{{ ui('没有符合条件的照片。去掉下面任意一项就有：') }}</p>
-              <div class="zero-row">
-                <button
-                  v-for="item in zeroAdvice.items"
-                  :key="item.dim + (item.value ?? '')"
-                  type="button"
-                  class="pill"
-                  @click="onDropDim(item.dim, item.value)"
-                >
-                  {{ ui('去掉「{0}」', item.label) }}<span class="zero-n">{{ ui('{0} 张', item.count) }}</span>
-                </button>
-              </div>
-              <div class="zero-row">
-                <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
-              </div>
-            </template>
-            <template v-else-if="zeroAdvice.kind === 'two'">
-              <p class="zero-line">{{ ui('没有符合条件的照片，去掉任何一项也还是 0 张。') }}</p>
-              <p class="zero-line">{{ ui('同时去掉两项才有：') }}</p>
-              <div class="zero-row">
-                <button
-                  v-for="item in zeroAdvice.items"
-                  :key="item.labels.join('+')"
-                  type="button"
-                  class="pill"
-                  @click="onDropDims(item.dims, item.values)"
-                >
-                  {{ ui('去掉「{0}」和「{1}」', item.labels[0], item.labels[1]) }}<span class="zero-n">{{ ui('{0} 张', item.count) }}</span>
-                </button>
-              </div>
-              <div class="zero-row">
-                <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
-              </div>
-            </template>
-            <template v-else>
-              <p class="zero-line">{{ ui('没有符合条件的照片，去掉其中两项也还是没有。') }}</p>
-              <div class="zero-row">
-                <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
-              </div>
-            </template>
-          </div>
+      <!-- 照片区：等高行，前面带日期标签。按相关性排序的结果没有日期 -->
+      <div class="gallery-content">
+        <PhotoRows :rows="rows" :is-collapsed="isCollapsed" :select-mode="selectMode" :selected-keys="selected" :day-select-state="daySelectState"
+          @open="openViewer($event.id)" @select="onCardSelect" @menu="openCardMenu" @toggle="toggleInPlace" @select-day="selectDay" />
+        <div v-if="finder.more.value" class="find-pages">
+          <button class="pill" @click="finder.showMore">{{ ui('查看更多') }}</button>
         </div>
-
-        <!-- 宽屏侧栏：当前浏览月份的概览；左侧空白放不下时不挂载，也就不会创建地图。
-             与照片流同处网格的第二行，顶部与第一张照片对齐，向下滚动时吸附在日期行下方 -->
-        <div v-if="showSidebar" class="sidebar-slot">
-          <MonthSidebar :month="browsingMonthGroup" :position="position" :layouts="monthLayouts"
-            :pending="awaitingFirstMatch" />
-        </div>
-
-        <!-- 按日期分组展示 -->
-        <div class="gallery-content">
-          <!-- 宽度探针：在任何分组渲染之前测出内容宽度（与分组的 padding-left 一致），
-               这样首次渲染就能按列数做小日期并排，不必先按未并排渲染一遍再重排 -->
-          <div ref="probeRef" class="grid-probe" aria-hidden="true"></div>
-
-          <template v-if="gridReady">
-            <PhotoGroup v-if="finding && displayPhotos.length" :cards="rankedCards" :collapsed="false"
-              :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS"
-              @open="openViewer($event.id)" @select="onCardSelect" @menu="openCardMenu" />
-            <div v-if="finder.more.value" class="find-pages">
-              <button class="pill" @click="finder.showMore">{{ ui('查看更多') }}</button>
-            </div>
-            <div v-else-if="finder.missing.value && missingPage && missingPage.pages > 1" class="find-pages">
-              <button class="pill" :disabled="missingPage.page <= 1 || finder.busy.value || !!finder.progress.value"
-                @click="finder.inspect(finder.missing.value, missingPage.page - 1)">{{ ui('上一页') }}</button>
-              <span>{{ missingPage.page }} / {{ missingPage.pages }}</span>
-              <button class="pill" :disabled="missingPage.page >= missingPage.pages || finder.busy.value || !!finder.progress.value"
-                @click="finder.inspect(finder.missing.value, missingPage.page + 1)">{{ ui('下一页') }}</button>
-            </div>
-            <template v-for="yearGroup in groupedPhotos" :key="yearGroup.year">
-              <!-- 年份标题。最前面的年、月、日标题由日期行代替，原处只留跳转用的位置 -->
-              <div v-if="lead?.month && yearGroup.year === lead.year" :id="`year-${yearGroup.year}`" class="lead-anchor"></div>
-              <DateGroupHeader v-else :id="`year-${yearGroup.year}`" :label="isEnglish ? yearGroup.year === '未知日期' ? ui('未知日期') : yearGroup.year : yearGroup.label" :count="yearGroup.photoCount"
-                level="year" :collapsed="isCollapsed(`year-${yearGroup.year}`)"
-                @toggle="toggleCollapse(`year-${yearGroup.year}`)" />
-
-              <template v-if="!isCollapsed(`year-${yearGroup.year}`)">
-                <template v-for="monthGroup in yearGroup.months" :key="monthGroup.fullMonth">
-                  <!-- 月份标题 -->
-                  <div v-if="monthGroup.fullMonth === lead?.month" :id="`month-${monthGroup.fullMonth}`" class="lead-anchor"></div>
-                  <DateGroupHeader v-else :id="`month-${monthGroup.fullMonth}`" :label="isEnglish ? yearGroup.year === '未知日期' ? ui('未知') : monthName(monthGroup.month) : monthGroup.label"
-                    :count="monthGroup.photoCount" level="month" :collapsed="isCollapsed(`month-${monthGroup.fullMonth}`)"
-                    @toggle="toggleCollapse(`month-${monthGroup.fullMonth}`)" />
-
-                  <template v-if="!isCollapsed(`month-${monthGroup.fullMonth}`)">
-                    <template v-for="item in monthLayouts.get(monthGroup.fullMonth) ?? []" :key="itemKey(item)">
-                      <!-- 单独成组的一天：日期标题 + 瀑布流 -->
-                      <template v-if="item.kind === 'day'">
-                        <div v-if="item.day.fullDate === lead?.day" :id="`day-${item.day.fullDate}`" class="lead-anchor"></div>
-                        <DateGroupHeader v-else :id="`day-${item.day.fullDate}`" :label="dayNumber(item.day.date)"
-                          :photos="item.day.photos" :count="item.day.photos.length" level="day" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
-                          :select-mode="selectMode" :select-state="daySelectState(item.day)"
-                          @toggle="toggleCollapse(`day-${item.day.fullDate}`)" @select-day="selectDay(item.day)" />
-
-                        <PhotoGroup :cards="item.day.cards" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
-                          :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS"
-                          @open="openViewer($event.id)" @select="onCardSelect" @menu="openCardMenu" />
-                      </template>
-
-                      <!-- 并排行：若干小日期共用一行，不可单独折叠（忽略这些日期的折叠状态） -->
-                      <PhotoGroup v-else :packed-days="item.days" :collapsed="false"
-                        :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS"
-                        @open="openViewer($event.id)" @select="onCardSelect" @select-day="selectDay"
-                        @menu="openCardMenu" />
-                    </template>
-                  </template>
-                </template>
-              </template>
-            </template>
-          </template>
+        <div v-else-if="finder.missing.value && missingPage && missingPage.pages > 1" class="find-pages">
+          <button class="pill" :disabled="missingPage.page <= 1 || finder.busy.value || !!finder.progress.value"
+            @click="finder.inspect(finder.missing.value, missingPage.page - 1)">{{ ui('上一页') }}</button>
+          <span>{{ missingPage.page }} / {{ missingPage.pages }}</span>
+          <button class="pill" :disabled="missingPage.page >= missingPage.pages || finder.busy.value || !!finder.progress.value"
+            @click="finder.inspect(finder.missing.value, missingPage.page + 1)">{{ ui('下一页') }}</button>
         </div>
       </div>
     </main>
@@ -304,7 +245,7 @@
 
 <script setup lang="ts">
 import { ui, uiLabel, isEnglish, dayNumber, monthName, photoCountText, filterLabel, trashLabel } from '../composables/uiText'
-import { onMounted, onBeforeUnmount, onUnmounted, computed, defineAsyncComponent, ref, shallowRef, watch, nextTick } from 'vue'
+import { onMounted, onUnmounted, computed, defineAsyncComponent, ref, shallowRef, watch, nextTick } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
@@ -314,7 +255,7 @@ import { useGalleryText } from '../components/ocr/useGalleryText'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
 import { isSkipped, rememberConfirm, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
 import TrashIcon from '../components/trash/TrashIcon.vue'
-import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
+import { groupPhotosByDate } from '../utils/groupPhotosByDate'
 import { transientReadError } from '../utils/photoSync'
 import { galleryReturn, galleryViewerOrder, resultPhotoId, type GalleryScope } from '../utils/galleryViewer'
 import SideNav from '../components/nav/SideNav.vue'
@@ -323,26 +264,23 @@ import SearchBox from '../components/nav/SearchBox.vue'
 import { searchKind, takeSearch } from '../components/nav/searchBox'
 // 全局样式。两个页面都用 <style src> 引它时，插件会误给其中一份加上组件作用域，压过画廊的灰底
 import '../components/gallery/galleryTheme.css'
-import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
 import GalleryFilterBar from '../components/gallery/GalleryFilterBar.vue'
 import SceneDialog from '../components/scenes/SceneDialog.vue'
 import SceneFilter from '../components/scenes/SceneFilter.vue'
 import { useScenes } from '../components/scenes/useScenes'
 import FindPhotos from '../components/gallery/find/FindPhotos.vue'
 import { useFindPhotos } from '../components/gallery/find/useFindPhotos'
-import PhotoGroup from '../components/gallery/PhotoGroup.vue'
-import {
-  gridWidth, columnCount, packSmallDays, registerGroupEl, unregisterGroupEl,
-  type MonthItem,
-} from '../components/gallery/groupMetrics'
+import PhotoRows from '../components/gallery/PhotoRows.vue'
+import SegmentedControl from '../components/settings/SegmentedControl.vue'
+import { useGalleryRows, type ScreenBox } from '../components/gallery/useGalleryRows'
+import type { PhotoSize } from '../components/gallery/galleryRows'
 import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import { picksWindow } from '../composables/settingsControl'
 import PickDialog from '../components/gallery/PickDialog.vue'
-import MonthSidebar from '../components/gallery/MonthSidebar.vue'
 import { useReadingPosition } from '../components/gallery/useReadingPosition'
-import { useDateJump } from '../components/gallery/useDateJump'
+import { provideDateJump } from '../components/gallery/useDateJump'
 import GalleryPinnedHeader from '../components/gallery/GalleryPinnedHeader.vue'
 import ApertureIntro from '../components/gallery/ApertureIntro.vue'
 import { hasIrisPlayed, markIrisPlayed } from '../composables/irisTransition'
@@ -518,7 +456,7 @@ const text = useGalleryText()
 const missingPage = finder.page
 const sceneScope = computed(() => finding.value ? finder.ranked.value
   : text.active.value ? scopePhotos.value.filter(p => text.ids.value.has(p.id)) : scopePhotos.value)
-const rankedCards = computed(() => displayPhotos.value.map(photo => ({ photo, seq: null })))
+const rankedCards = computed(() => finding.value ? displayPhotos.value.map(photo => ({ photo, seq: null })) : null)
 
 const { notice, notify, clear: clearNotice } = useNotice()
 const scenes = useScenes(sceneScope, readOnly, notify)
@@ -711,7 +649,7 @@ const reservedHeight = ref(0)
 
 // 在不让照片移动的前提下改动它们上方的内容
 async function keepViewport(change: () => void) {
-  const anchor = probeRef.value
+  const anchor = rows.host.value
   if (!anchor) return change()
   const root = document.documentElement
   const before = anchor.getBoundingClientRect().top
@@ -822,31 +760,18 @@ function toggleSortOrder() {
 // 将当前展示的照片（无筛选时为全量）按日期分组
 const groupedPhotos = computed(() => finding.value ? [] : groupPhotosByDate(displayPhotos.value, sortAscending.value))
 
-// 小日期并排：每个月按当前列数把连续的小日期装进共用的行；列数为 0（宽度未测量）时不并排。
-// 依赖列数而不是宽度，所以宽度变化但列数不变时不会重算
-const monthLayouts = computed(() => {
-  const n = columnCount.value
-  const map = new Map<string, MonthItem[]>()
-  for (const y of groupedPhotos.value) {
-    for (const m of y.months) map.set(m.fullMonth, packSmallDays(m.days, n))
-  }
-  return map
-})
-
-function itemKey(item: MonthItem): string {
-  return item.kind === 'day' ? `day-${item.day.fullDate}` : `row-${item.days[0].fullDate}`
-}
-
-// 宽度探针：宽度已测过（再次进入画廊）则直接渲染分组；否则等 onMounted 里测出宽度后再渲染
-const probeRef = ref<HTMLElement | null>(null)
-const gridReady = ref(gridWidth.value > 0)
-onMounted(() => {
-  if (probeRef.value) registerGroupEl(probeRef.value)
-  gridReady.value = true
-})
-onBeforeUnmount(() => {
-  if (probeRef.value) unregisterGroupEl(probeRef.value)
-})
+// ---- 照片区：等高行 ----
+const SIZES: { value: PhotoSize; label: string }[] = [
+  { value: 's', get label() { return ui('小') } },
+  { value: 'm', get label() { return ui('中') } },
+  { value: 'l', get label() { return ui('大') } },
+]
+const collapsedIds = ref(new Set<string>())
+const isCollapsed = (id: string) => collapsedIds.value.has(id)
+const rows = useGalleryRows({ groups: groupedPhotos, cards: rankedCards, isCollapsed, line: () => position.pinBottom() })
+// 当前读到的位置（日期行的月 / 日、时间轴上的点）：由滚动位置判定，排版变化后重新判定
+const position = useReadingPosition(groupedPhotos, rows.layout, rows.host)
+const pinBlock = computed(() => `${position.height.value}px`)
 
 // 只有查看器切换范围。网格、选择、批量操作始终用 groupedPhotos。
 const viewer = ref<InstanceType<typeof PhotoViewer> | null>(null)
@@ -978,16 +903,15 @@ watch([viewerPhotoId, () => store.version, () => store.loadFailed], ([id, versio
 const { galleryExitBehavior } = useViewerExit()
 const { isLow } = useMotion()
 
-// 照片 id → 它所在的卡片（以封面 id 为键）与年 / 月 / 日锚点
+// 照片 id → 它所在的卡片（以封面 id 为键）与日期
 const photoPlace = computed(() => {
-  const map = new Map<string, { card: string; anchors: string[] }>()
-  if (finding.value) for (const p of displayPhotos.value) map.set(p.id, { card: p.id, anchors: [] })
+  const map = new Map<string, { card: string; date?: string }>()
+  if (finding.value) for (const p of displayPhotos.value) map.set(p.id, { card: p.id })
   for (const y of groupedPhotos.value)
     for (const m of y.months)
       for (const d of m.days)
         for (const c of d.cards) {
-          const anchors = [`day-${d.fullDate}`, `month-${m.fullMonth}`, `year-${y.year}`]
-          for (const p of c.seq ? c.seq.members : [c.photo]) map.set(p.id, { card: c.photo.id, anchors })
+          for (const p of c.seq ? c.seq.members : [c.photo]) map.set(p.id, { card: c.photo.id, date: d.fullDate })
         }
   return map
 })
@@ -996,13 +920,12 @@ const findCard = (id: string) =>
   document.querySelector<HTMLElement>(`.gallery-content .card[data-pid="${CSS.escape(id)}"]`)
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
 
-function centerOn(el: HTMLElement) {
-  const r = el.getBoundingClientRect()
+function centerOn(r: ScreenBox, instant: boolean) {
   const vh = window.innerHeight
   // 已经完整落在视口中间一段就不动
-  if (r.top >= Math.max(vh * 0.12, position.pinBottom()) && r.bottom <= vh * 0.88) return
+  if (r.top >= Math.max(vh * 0.12, position.pinBottom()) && r.top + r.height <= vh * 0.88) return
   const top = window.scrollY + r.top + r.height / 2 - vh / 2
-  window.scrollTo({ top: Math.max(0, top), behavior: isLow.value ? ('instant' as ScrollBehavior) : 'smooth' })
+  window.scrollTo({ top: Math.max(0, top), behavior: instant || isLow.value ? ('instant' as ScrollBehavior) : 'smooth' })
 }
 
 async function onViewerExit(lastId: string, cancelled: () => boolean) {
@@ -1015,30 +938,23 @@ async function onViewerExit(lastId: string, cancelled: () => boolean) {
     return
   }
   if (photoPlace.value.get(lastId) !== place) return
-  let card = findCard(place.card)
-  if (!card) {
-    // 卡片所在的分组离视口太远还没挂载：先跳到那一天（查看器正在淡出，盖住这一跳），等分组挂载
-    const anchor = place.anchors.map((id) => document.getElementById(id)).find((el): el is HTMLElement => !!el)
-    if (!anchor) return
-    const top = window.scrollY + anchor.getBoundingClientRect().top - window.innerHeight / 3
-    window.scrollTo({ top: Math.max(0, top), behavior: 'instant' as ScrollBehavior })
-    for (let i = 0; i < 12 && !card; i++) {
-      await nextFrame()
-      if (cancelled() || photoPlace.value.get(lastId) !== place) return
-      card = findCard(place.card)
-    }
-    // 那一天被折叠了：停在日期标题处
-    if (!card) return
+  const box = rows.cardBox(place.card)
+  if (!box) {
+    // 那一天被折叠了：停在它的日期标签处
+    const top = place.date ? rows.dateTop(place.date) : null
+    if (top !== null) rows.scrollBy(top - window.innerHeight / 3)
+    return
   }
-  centerOn(card)
-  card.focus({ preventScroll: true })
+  // 卡片离屏幕太远、不在网页里时直接跳过去（查看器正在淡出，盖住这一跳）
+  centerOn(box, !findCard(place.card))
+  await nextFrame()
+  if (!cancelled()) findCard(place.card)?.focus({ preventScroll: true })
 }
 
 // ---- 选择模式：批量加入 / 移出相册 ----
 // 选择以「卡片」为单位，键是卡片封面照片的 id：一组连拍 / 包围曝光是一张卡片，选中它就选中全部成员
 const selectMode = ref(false)
 const selected = ref<ReadonlySet<string>>(new Set())
-const EMPTY_KEYS: ReadonlySet<string> = new Set()
 const picker = ref<'add' | 'remove' | null>(null)
 const pendingIds = ref<string[] | null>(null)
 const moving = ref(false)
@@ -1127,23 +1043,8 @@ const cardPhotoIds = computed(() => {
   return map
 })
 
-// 当前显示出来的卡片键，按显示顺序：折叠的年 / 月 / 日不算（并排行里的日期不能折叠，始终显示）。Shift+点击按它取范围
-const visibleCardKeys = computed(() => {
-  if (finding.value) return displayPhotos.value.map(p => p.id)
-  const keys: string[] = []
-  const take = (d: DayGroup) => { for (const c of d.cards) keys.push(c.photo.id) }
-  for (const y of groupedPhotos.value) {
-    if (isCollapsed(`year-${y.year}`)) continue
-    for (const m of y.months) {
-      if (isCollapsed(`month-${m.fullMonth}`)) continue
-      for (const item of monthLayouts.value.get(m.fullMonth) ?? []) {
-        if (item.kind === 'row') item.days.forEach(take)
-        else if (!isCollapsed(`day-${item.day.fullDate}`)) take(item.day)
-      }
-    }
-  }
-  return keys
-})
+// 当前显示出来的卡片键，按显示顺序：折叠的年 / 月 / 日不算。Shift+点击按它取范围
+const visibleCardKeys = computed(() => rows.layout.value.rows.flatMap((row) => row.cells.map((c) => c.card.photo.id)))
 
 // 已选照片 id（一组连拍按全部成员计），张数 = 真实照片数
 const selectedPhotoIds = computed(() => {
@@ -1325,13 +1226,6 @@ onUnmounted(() => {
   facetsCtrl?.abort()
 })
 
-// 折叠状态管理
-const collapsedIds = ref(new Set<string>())
-
-function isCollapsed(id: string): boolean {
-  return collapsedIds.value.has(id)
-}
-
 function toggleCollapse(id: string) {
   const newSet = new Set(collapsedIds.value)
   if (newSet.has(id)) {
@@ -1345,38 +1239,43 @@ function toggleCollapse(id: string) {
 // ---- 日期行 ----
 const dateRow = ref<InstanceType<typeof GalleryPinnedHeader> | null>(null)
 
-// 最前面的年、月、日：没滚动时日期行就显示它们，照片紧接在日期行下面。整年折叠时只有年份，标题照常显示
-const lead = computed(() => {
-  const year = groupedPhotos.value[0]
-  if (!year) return null
-  const month = isCollapsed(`year-${year.year}`) ? undefined : year.months[0]
-  const first = month && !isCollapsed(`month-${month.fullMonth}`) ? monthLayouts.value.get(month.fullMonth)?.[0] : undefined
-  return { year: year.year, month: month?.fullMonth ?? null, day: first?.kind === 'day' ? first.day.fullDate : null }
-})
+// 最前面的年、月、日：没滚动时日期行就显示它们，照片紧接在日期行下面
+const lead = computed(() => rows.layout.value.lead)
 
-// 在日期行里折叠 / 展开：停在原标题处。年、月标题停在日期行的位置（由日期行代表它），日标题停在日期行下面
-async function togglePinned(level: 'year' | 'month' | 'day', key: string, byKeyboard: boolean) {
+// 在日期行里折叠 / 展开：停在原标签处。年、月停在日期行的位置（由日期行代表它），日停在日期行下面
+function togglePinned(level: 'year' | 'month' | 'day', key: string, byKeyboard: boolean) {
   const id = `${level}-${key}`
-  const root = document.documentElement
-  root.style.overflowAnchor = 'none' // 落点由下面决定，不让浏览器的滚动锚定插手
-  toggleCollapse(id)
-  await nextTick()
-  const header = document.getElementById(id)
-  if (header) {
-    const anchor = header.classList.contains('lead-anchor')
-    const target = level === 'day' || anchor ? position.pinBottom() : position.pinTop()
-    const delta = header.getBoundingClientRect().top - target
+  rows.settleWith(() => {
+    const top = rows.idTop(id)
+    if (top === null) return
     // 最前面的那一组本来就在日期行下面，还没滚过就不动
-    const leading = anchor || id === `year-${lead.value?.year}`
-    if (!leading || delta < 0) window.scrollBy({ top: delta, behavior: 'instant' as ScrollBehavior })
-    // 折叠这一天后日期行换成前一天，键盘焦点跟到原标题上，才能原地再展开
-    if (byKeyboard && level === 'day') header.focus({ preventScroll: true })
-  }
-  await nextFrame()
-  root.style.overflowAnchor = ''
+    const leading = rows.layout.value.tops.get(id) === 0
+    const delta = top - (level === 'day' || leading ? position.pinBottom() : position.pinTop())
+    if (!leading || delta < 0) rows.scrollBy(delta)
+    // 折叠这一天后日期行换成前一天，键盘焦点跟到原标签上，才能原地再展开
+    if (byKeyboard && level === 'day') void nextTick(() => document.getElementById(id)?.focus({ preventScroll: true }))
+  })
+  toggleCollapse(id)
 }
 
-const jumpToDate = useDateJump()
+// 点照片区里的标签折叠 / 展开：标签留在原处。共用一行的几天折叠其中一天后会重新分行，焦点跟着它
+function toggleInPlace(id: string) {
+  const before = document.getElementById(id)?.getBoundingClientRect().top
+  rows.settleWith(() => {
+    const el = document.getElementById(id)
+    if (before === undefined || !el) return
+    rows.scrollBy(el.getBoundingClientRect().top - before)
+    el.focus({ preventScroll: true })
+  })
+  toggleCollapse(id)
+}
+
+function jumpToDate(date: string) {
+  const top = rows.dateTop(date)
+  // 标签紧接在日期行下面，不露出上一行照片的底边
+  if (top !== null) rows.scrollBy(top - position.pinBottom())
+}
+provideDateJump(jumpToDate)
 async function pickYear(year: string) {
   if (isCollapsed(`year-${year}`)) {
     toggleCollapse(`year-${year}`)
@@ -1385,55 +1284,6 @@ async function pickYear(year: string) {
   const day = groupedPhotos.value.find((y) => y.year === year)?.months[0]?.days[0]
   if (day) jumpToDate(day.fullDate)
 }
-
-// ---- 宽屏月份侧栏 ----
-// 侧栏只放在照片列左边的空白里，照片列的位置与宽度完全不变。
-// 空白宽度 G = (视口宽 − 左侧导航 − main 左右留白 − 照片列宽) / 2；侧栏贴着照片列，中间隔一个间距，
-// 所以可用宽度是 G − 间距。可用宽度不足最小宽度时不挂载（也就不会创建地图）。
-// 这几个常量要与下方 CSS 里的 1400px / 24px 和宽窗口的 --nav-w 保持一致
-const COLUMN_MAX = 1400
-const NAV_W = 84
-const MAIN_PAD_X = 24 + 72
-const SIDEBAR_GAP = 24
-const SIDEBAR_MIN = 240
-const SIDEBAR_THRESHOLD = NAV_W + MAIN_PAD_X + COLUMN_MAX + 2 * (SIDEBAR_GAP + SIDEBAR_MIN)
-
-// 用不含滚动条的视口宽度判断（与 main 实际可用宽度一致）
-const isWide = ref(document.documentElement.clientWidth >= SIDEBAR_THRESHOLD)
-function syncWide() {
-  isWide.value = document.documentElement.clientWidth >= SIDEBAR_THRESHOLD
-}
-window.addEventListener('resize', syncWide, { passive: true })
-// 窗口缩放事件之外再观察根元素尺寸，保证宽度变化一定被察觉
-let wideObserver: ResizeObserver | null = null
-if (typeof ResizeObserver !== 'undefined') {
-  wideObserver = new ResizeObserver(syncWide)
-  wideObserver.observe(document.documentElement)
-}
-onUnmounted(() => {
-  window.removeEventListener('resize', syncWide)
-  wideObserver?.disconnect()
-})
-
-// 等第一次筛选结果时保持原样：本来显示着就留着，地图不用重建
-const showSidebar = computed<boolean>((shown) =>
-  !finding.value && isWide.value && (displayPhotos.value.length > 0 || (awaitingFirstMatch.value && !!shown)))
-
-// 当前读到的位置（日期行的月 / 日、侧栏的当前月份与日期）：由滚动位置判定；数据、折叠、并排布局变化后重新判定
-const position = useReadingPosition(groupedPhotos, [collapsedIds, monthLayouts, gridReady])
-const browsingMonthKey = position.browsingMonth
-const pinBlock = computed(() => `${position.height.value}px`)
-
-// fullMonth → 月分组；只随分组数据重建
-const monthIndex = computed(() => {
-  const map = new Map<string, MonthGroup>()
-  for (const y of groupedPhotos.value) for (const m of y.months) map.set(m.fullMonth, m)
-  return map
-})
-const browsingMonthGroup = computed<MonthGroup | null>(() =>
-  (browsingMonthKey.value ? monthIndex.value.get(browsingMonthKey.value) : undefined)
-  ?? groupedPhotos.value[0]?.months[0] ?? null
-)
 
 // ---- 顶部搜索框 ----
 // 输入框和按画面找图共用 finder.draft：返回上一层时跟着恢复。文件名是筛选条件，记下哪个是从这里输入的，改搜别的时只换掉它。
@@ -1579,10 +1429,10 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   padding-left: var(--nav-w);
-  --main-left: 24px; /* 内容与导航的距离，日期行和就地筛选条跟着它对齐 */
+  --main-left: 8px; /* 内容与导航的距离，日期行和就地筛选条跟着它对齐 */
 
   /* 日期行在顶部栏下面，--pin-block 是它连同展开的热力图的实际高度。
-     标题跳转落点（--pin-scroll-margin）跟着它，让目标停在日期行下面 */
+     热力图和时间轴的起点（--pin-scroll-margin）跟着它 */
   --pin-h: 36px;
   --pin-bottom: calc(var(--bar-h) + var(--pin-block, var(--pin-h)));
   --pin-scroll-margin: calc(var(--pin-bottom) + 4px);
@@ -1596,71 +1446,15 @@ main {
   padding: var(--pin-bottom) 72px 48px var(--main-left);
 }
 
-/* 布局容器：窄屏是普通块，头部透传，筛选栏 / 照片流的 max-width + margin: auto 与此前完全一致 */
-.gallery-head {
-  display: contents;
-}
-
-.gallery-layout.wide {
-  /* 宽屏：三列网格 1fr | 1400px | 1fr，与原来的 max-width + margin: auto 居中结果完全一致；
-     左列（空白）放侧栏，右列留空（时间轴在 main 的右侧留白里，不受影响） */
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1400px) minmax(0, 1fr);
-  align-items: start;
-}
-
-.gallery-layout.wide .gallery-head {
-  display: block;
-  grid-column: 2;
-  grid-row: 1;
-  min-width: 0;
-}
-
-/* 网格项内的外边距不会与下一行折叠：这里去掉头部末尾的下边距，使照片流的竖直位置与普通布局一致 */
-.gallery-layout.wide .gallery-head > :last-child {
-  margin-bottom: 0;
-}
-
-.gallery-layout.wide .gallery-content {
-  grid-column: 2;
-  grid-row: 2;
-  min-width: 0;
-  /* 去掉通用规则的 margin: 0 auto：grid 项有 auto 外边距时不再拉伸，宽度会缩成内容宽度（只有一天时约 235px，照片被压成一列）。
-     居中与 1400px 上限已由上面的中列 minmax(0, 1400px) 负责 */
-  margin: 0;
-}
-
-.sidebar-slot {
-  grid-column: 1;
-  grid-row: 2;
-  justify-self: end;
-  /* 紧贴照片列，留 24px 间距；最宽 300px（侧栏与地图的宽度上限，改这里即可）。左列宽度由挂载条件保证至少能容下最小宽度 */
-  width: min(300px, calc(100% - 24px));
-  margin-right: 24px;
-  /* 吸附在日期行下方；吸附范围是第二行（整条照片流），滚动全程都在 */
-  position: sticky;
-  --sidebar-top: calc(var(--pin-bottom) + 12px);
-  top: var(--sidebar-top);
-  margin-top: 2px;
-}
-
 .search-status {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  max-width: 1400px;
-  margin: 0 auto;
   padding: 6px 0 10px;
   color: var(--g-text-muted);
   font-size: 15px;
   font-variant-numeric: tabular-nums;
-}
-
-/* 最前面的标题由日期行代替，这里只是跳转的落点 */
-.lead-anchor {
-  height: 0;
-  scroll-margin-top: var(--pin-scroll-margin);
 }
 
 .summary-n {
@@ -1684,9 +1478,11 @@ main {
 @media (max-width: 640px) {
   .gallery-page :deep(.sel-bar) { gap: 6px; padding-inline: 8px; }
   .gallery-page :deep(.sel-bar .pill) { padding-inline: 8px; font-size: 14px; }
+}
 
+@media (max-width: 849px) {
   .gallery-page {
-    --main-left: 8px;
+    --main-left: 5px;
   }
 }
 
@@ -1714,6 +1510,60 @@ main {
   margin: 0;
 }
 
+/* 照片大小：同搜索类型一样的分段按钮，选中的用强调色 */
+.sizes {
+  position: relative;
+  display: inline-flex;
+  gap: 1px;
+  margin: 0 4px;
+  padding: 2px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--gray-text) 7%, transparent);
+}
+
+.sizes :deep(.seg-thumb) {
+  position: absolute;
+  left: 0;
+  border-radius: 7px;
+  background: var(--sg-accent-soft);
+  opacity: 0;
+}
+
+.sizes :deep(.seg-thumb.is-on) {
+  opacity: 1;
+}
+
+.sizes :deep(.seg-thumb.is-anim) {
+  transition: transform 0.2s ease, width 0.2s ease;
+}
+
+.sizes :deep(.seg-btn) {
+  position: relative;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--gray-text);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.sizes :deep(.seg-btn.active) {
+  color: var(--sg-accent);
+}
+
+.sizes :deep(.seg-btn:focus-visible) {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: -2px;
+}
+
+html[data-motion='low'] .sizes :deep(.seg-thumb.is-anim) {
+  transition: none;
+}
+
 .refresh-icon.spinning {
   animation: spin 1s linear infinite;
 }
@@ -1731,17 +1581,6 @@ main {
   gap: 12px;
   margin: 20px 0;
   font-variant-numeric: tabular-nums;
-}
-
-.gallery-content {
-  max-width: 1400px;
-  margin: 0 auto;
-}
-
-/* 仅用于测量内容宽度：padding-left 与 PhotoGroup 一致（measure 会减去它），不占高度 */
-.grid-probe {
-  height: 0;
-  padding-left: 32px;
 }
 
 .error {
