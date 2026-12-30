@@ -58,9 +58,11 @@
 | 数据 / 判断 | 唯一来源 | 谁在用 | 自动检查 |
 |---|---|---|---|
 | 场景标签、匹配依据、已分类张数、可补齐的范围 | `services/scenes/rules.ts` 的 `rules`、`compatible`、`verifiedDevice`、`unit` 和 `score`；`services/scenes/index.ts` 的 `inspect` 复用 `ai/store.ts` 的 `selection`，按实际推理设备、当前类别版本、未舍入平均分与人工排除判断 | `/api/scenes`、画廊筛选和大图。更新分类与排除后发 `ai-changed`。`web/src/components/scenes/useScenes.ts` 的 `capture` 和 `restore` 只在同一图库恢复选择，按当前范围重读结果 | 行为：`server/test/scenes.test.ts`、`route-notifications.test.ts`、`scene-restore.test.ts` |
-| 本机识别任务状态、模型切换、已保存结果 | `server/src/services/ai/index.ts` 的 `aiLibrary`；单次执行设备从 `client.ts` 的 `deviceOf` 读取，缺失返回 null | `/api/ai`、各识别模块；进度与结果变化发 `ai-changed` | 行为：`server/test/ai-library.test.ts` |
+| 本机识别任务状态、模型切换、已保存结果 | `server/src/services/ai/index.ts` 的 `aiLibrary`。向量、文字和人物的单次执行设备由 `client.ts` 的 `deviceOf` 读取，仅信任本次响应头 `X-PhotoMap-AI-Device`，缺失或无效返回 null | `/api/ai`、各识别模块，进度与结果变化发 `ai-changed` | 行为：`server/test/ai-library.test.ts` |
+| 新分析允许的范围 | `server/src/services/ai/store.ts` 的 `analysisScopes(loadJob(task))`，仅不限范围的非文字按需返回 `undefined`。空数组不允许新分析。单张取字和明确保存该张文字独立于相册搜索范围 | 补齐、单张分析、队列处理和结果提交前复查，另查开关、暂停及模型切换 | 行为：`server/test/ai-library.test.ts` |
 | 识别范围、照片版本与已识别张数 | `server/src/services/ai/store.ts` 的 `scopeSql`、`selection` 和 `count`，相册沿用 `membershipSql`，画面版本见 `schema.ts` 的 `fingerprint` | 队列、预览、进度、向量与文字查询 | 行为：`server/test/ai-library.test.ts` |
 | 本机识别服务的连接来源、地址与认证 | `server/src/services/ai/connection.ts` 的 `connectionStatus` 和 `connection` | 连接、模型管理、推理 | 行为：`server/test/ai-connection.test.ts` |
+| 识别模型各组件的下载来源 | `server/src/services/ai/client.ts` 的 `listModels` 和 `displaySources`，角色来自 `contracts.ts` 的 `modelSourceRoles`。多来源仅供展示，缺省沿用 `source` | 模型清单 | 行为：`server/test/ai-connection.test.ts` |
 | 本机识别服务的能力、模型兼容性和推理格式 | `server/src/services/ai/client.ts` 的 `capabilities`、`modelKey`、`predict`，地址和密钥沿用 `faceClient.ts` 的校验 | 搜图、文字和人脸模块 | 行为：`server/test/ai-client.test.ts` |
 | 是不是成片 | `photos.isFinal` 计算列；定义只在 `server/src/db.ts` 的 `FINAL_EXPR` | 相册、筛选、分面、建议、照片查询与统计、图库成片数、命令行、前端 | 防绕过：`server/test/final-rule.test.ts` |
 | 路径规范化与比较 | `server/src/utils/folderPath.ts`、`web/src/utils/folderPath.ts`（镜像）的 `normalizeFolderPath`、`pathCompareKey`、`samePath`；细则见 [DATA.md](DATA.md) 3.4 | 扫描、维护、图库设置、任务、文件夹筛选、图库窗口 | 两端比对：`path-compare.test.ts` |
