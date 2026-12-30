@@ -1,7 +1,7 @@
 <template>
     <!-- 高度按全部照片算，滚动条的长度不变；里面只放屏幕附近的几行，每张按算好的位置绝对定位 -->
     <div :ref="setRoot" class="photo-rows" :style="{ height: `${layout.height}px` }">
-        <RowHead v-for="{ head, i } in heads" :key="layout.marks[i].kind + layout.marks[i].key + (layout.marks[i].day ?? '')" :data-head="i"
+        <RowHead v-for="{ head, i } in heads" :key="layout.marks[i].kind + layout.marks[i].key" :data-head="i"
             :head="head" :is-collapsed="isCollapsed" :select-mode="selectMode" :day-select-state="daySelectState"
             @toggle="emit('toggle', $event)" @select-day="emit('select-day', $event)" />
         <GalleryCard v-for="cell in cells" :key="cell.card.photo.id" :card="cell.card" :box="cell"

@@ -1152,7 +1152,7 @@ function toggleCollapse(id: string) {
 }
 
 // ---- 折叠和跳转 ----
-// 点照片区里的标签折叠 / 展开：标签留在原处。共用一行的几天折叠其中一天后会重新分行，焦点跟着它
+// 点照片区里的标签折叠 / 展开：标签留在原处
 function toggleInPlace(id: string) {
   const before = document.getElementById(id)?.getBoundingClientRect().top
   rows.settleWith(() => {
@@ -1164,7 +1164,7 @@ function toggleInPlace(id: string) {
   toggleCollapse(id)
 }
 
-/** named：顶部栏写这一天，哪怕它的标签还看得见，或和别的几天共用一行 */
+/** named：顶部栏写这一天，哪怕它的标签还看得见 */
 function jumpToDate(date: string, named = true) {
   const top = rows.dateTop(date)
   if (top === null) return

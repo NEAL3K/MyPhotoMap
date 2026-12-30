@@ -1,8 +1,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 import type { PhotoCard, YearGroup } from '../../utils/groupPhotosByDate'
 import { nextRange, type CardRange } from './cardWindow'
-import { isEnglish } from '../../composables/uiText'
-import { dateRows, dayLabelWidth, EMPTY_LAYOUT, firstBelow, flatRows, rowMetrics, type Cell, type PhotoSize, type RowsLayout } from './galleryRows'
+import { dateRows, EMPTY_LAYOUT, firstBelow, flatRows, rowMetrics, type Cell, type PhotoSize, type RowsLayout } from './galleryRows'
 import { monthOfDay } from './readingPosition'
 
 const SIZE_KEY = 'gallery.photo-size'
@@ -46,7 +45,7 @@ export function useGalleryRows(source: {
 
     const layout = computed<RowsLayout>(() => {
         if (!width.value) return EMPTY_LAYOUT
-        const m = rowMetrics(width.value, viewport.value, size.value, (day) => dayLabelWidth(day, isEnglish.value))
+        const m = rowMetrics(width.value, viewport.value, size.value)
         return source.cards.value ? flatRows(source.cards.value, m) : dateRows(source.groups.value, m, source.isCollapsed)
     })
     const cells = computed(() => {

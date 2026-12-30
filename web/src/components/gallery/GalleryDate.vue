@@ -7,7 +7,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
     </button>
     <span class="n">{{ countText(now.count) }}</span>
-    <!-- 这一天单独起行、写在顶部栏时，列表里没有它的标签，在这里全选 -->
+    <!-- 写在顶部栏的这一天可能没有标签，或已经滚过去了，在这里全选 -->
     <button v-if="selectMode && now.day" type="button" class="pick-day" :aria-pressed="picked === 'some' ? 'mixed' : picked === 'all'"
       :aria-label="pickLabel" v-tooltip.bottom="ui(picked === 'all' ? '取消全选' : '全选')" @click="emit('select-day', now.day)">
       <SelectionMark class="mark" :selected="picked === 'all'" :partial="picked === 'some'" />

@@ -9,9 +9,8 @@ test('一天的标签还看得见时只写年月，滚过它才写那一天', ()
   assert.deepEqual(readingAt(mark, true), { month: '2026-11', day: '2026-11-03' })
 })
 
-test('几天共用一行、停在折叠的月上时只写年月，停在折叠的年上时只写年份', () => {
+test('停在折叠的月上时只写年月，停在折叠的年上时只写年份', () => {
   for (const passed of [false, true]) {
-    assert.deepEqual(readingAt({ kind: 'row', key: '2026-11', day: '2026-11-03' }, passed), { month: '2026-11', day: null })
     assert.deepEqual(readingAt({ kind: 'month', key: '2026-10' }, passed), { month: '2026-10', day: null })
     assert.deepEqual(readingAt({ kind: 'year', key: '2025' }, passed), { year: '2025', month: null, day: null })
   }

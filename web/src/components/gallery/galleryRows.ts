@@ -4,7 +4,6 @@
  */
 import { UNKNOWN_YEAR, type DayGroup, type MonthGroup, type PhotoCard, type YearGroup } from '../../utils/groupPhotosByDate'
 import { photoRatio } from './groupMetrics'
-import { dayPlaceLabel } from '../../utils/dayPlaceLabel'
 import type { Mark, Reading } from './readingPosition'
 
 export type PhotoSize = 's' | 'm' | 'l'
@@ -14,42 +13,17 @@ const NARROW = 850
 const NARROW_SCALE = 0.47
 /** 照片间距（px） */
 const GAP = 3
-/** 共用的一行和下一行标签的间距（px） */
-const ROW_GAP = 2
 /** 日期标签那一行的高度（px） */
 const HEAD_HEIGHT = 44
-/** 日期标签前面多出月份按钮时要加的宽度（px） */
-const MONTH_PREFIX = 88
-/** 一天最多占到一行的几成，才和相邻的几天共用一行 */
-const SHARED_WIDTH = 0.66
-/** 共用的一行可以比页面宽出多少、比所选行高高出多少，来让左右撑满 */
-const OVERFULL = 1.04
-const STRETCH = 1.2
-
 export interface RowMetrics {
     /** 照片区的宽度 */
     width: number
     /** 这一档的行高，实际行高在它上下浮动 */
     target: number
-    /** 一天的「日期 · 地点 张数」要多宽 */
-    labelWidth: (day: DayGroup) => number
 }
 
-/** 中文按整字、其他按半字估算 */
-const textWidth = (text: string, size: number) =>
-    [...text].reduce((w, c) => w + (c > '\u2e7f' ? size : size * 0.55), 0)
-
-/** 日期标签的宽度。english 时日期写成「Nov 24」，张数写成「3 photos」 */
-export function dayLabelWidth(day: DayGroup, english = false) {
-    const [, month, date] = day.fullDate.split('-').map(Number)
-    const place = dayPlaceLabel(day.photos)
-    const digits = String(day.photos.length).length
-    return 42 + 14 * (english ? `Nov ${date}` : `${month}月${date}日`).length + (place ? 12 + textWidth(place, 16) : 0)
-        + (english ? 80 : 38) + 9 * digits
-}
-
-export function rowMetrics(width: number, viewport: number, size: PhotoSize, labelWidth: RowMetrics['labelWidth'] = dayLabelWidth): RowMetrics {
-    return { width, target: ROW_HEIGHT[size] * (viewport < NARROW ? NARROW_SCALE : 1), labelWidth }
+export function rowMetrics(width: number, viewport: number, size: PhotoSize): RowMetrics {
+    return { width, target: ROW_HEIGHT[size] * (viewport < NARROW ? NARROW_SCALE : 1) }
 }
 
 /** 一张卡片的位置：left 从照片区左边算，top 从照片区顶端算 */
@@ -67,18 +41,14 @@ export interface Row {
     cells: Cell[]
 }
 
-export interface PlacedDay {
-    day: DayGroup
-    left: number
-}
-
 /** 日期标签那一行。月只在换月时出现。年只在折叠后出现，平时写在顶部栏；没有拍摄时间的照片写在年的位置 */
 export interface Head {
     top: number
     height: number
     year: YearGroup | null
     month: MonthGroup | null
-    days: PlacedDay[]
+    /** 折叠起来的年、月没有 */
+    day: DayGroup | null
 }
 
 export interface RowsLayout {
@@ -87,7 +57,7 @@ export interface RowsLayout {
     heads: Head[]
     /** 与 heads 一一对应 */
     marks: Mark[]
-    /** 最前面的年、月、日。单独起行的一天由顶部栏的日期代替，列表里不写 */
+    /** 最前面的年、月、日。最前面这一天由顶部栏的日期代替，列表里不写 */
     lead: Reading | null
     /** year- / month- / day- 加日期键 → 它的标签那一行的顶端。折叠起来的不在里面 */
     tops: Map<string, number>
@@ -164,33 +134,7 @@ export function flatRows(cards: PhotoCard[], m: RowMetrics): RowsLayout {
     return { ...EMPTY_LAYOUT, height: bottomOf(rows), rows }
 }
 
-/** 共用一行的几天：每天从 left 开始，照片接着排，标签比照片宽时按标签的宽度让开 */
-function placeShared(batch: { day: DayGroup; label: number; folded: boolean }[], m: RowMetrics, top: number) {
-    const open = batch.filter((b) => !b.folded)
-    const ratios = open.map((b) => sum(ratiosOf(b.day.cards)))
-    const fit = fitHeight(sum(ratios), open.reduce((n, b) => n + b.day.cards.length, 0), m.width)
-    // 每天的照片都比标签宽时才左右撑满，否则按所选的行高
-    const full = open.length === batch.length && batch.every((b, i) => ratios[i] * m.target >= b.label)
-    const height = full && fit < m.target * STRETCH ? fit : m.target
-    let left = 0
-    const days: PlacedDay[] = []
-    const cells: Cell[] = []
-    for (const { day, label, folded } of batch) {
-        days.push({ day, left })
-        let at = left
-        if (!folded) {
-            for (const card of day.cards) {
-                const width = photoRatio(card.photo) * height
-                cells.push({ card, left: at, top, width, height })
-                at += width + GAP
-            }
-        }
-        left = Math.max(left + label, at)
-    }
-    return { days, row: cells.length ? { top, height, cells } : null }
-}
-
-/** 按日期排：每天前面有日期标签，照片少的相邻几天共用一行，一天超过一行时单独起行 */
+/** 按日期排：每天从新的一行开始，前面有日期标签 */
 export function dateRows(groups: YearGroup[], m: RowMetrics, folded: (id: string) => boolean): RowsLayout {
     if (!groups.length) return EMPTY_LAYOUT
     const rows: Row[] = []
@@ -200,7 +144,7 @@ export function dateRows(groups: YearGroup[], m: RowMetrics, folded: (id: string
     const lead: Reading = { year: groups[0].year, month: null, day: null }
     let y = 0
 
-    function addHead(mark: Mark, head: Pick<Head, 'year' | 'month' | 'days'>) {
+    function addHead(mark: Mark, head: Pick<Head, 'year' | 'month' | 'day'>) {
         heads.push({ top: y, height: HEAD_HEIGHT, ...head })
         marks.push(mark)
         y += HEAD_HEIGHT
@@ -209,7 +153,7 @@ export function dateRows(groups: YearGroup[], m: RowMetrics, folded: (id: string
     for (const year of groups) {
         tops.set(`year-${year.year}`, y)
         if (folded(`year-${year.year}`)) {
-            addHead({ kind: 'year', key: year.year }, { year, month: null, days: [] })
+            addHead({ kind: 'year', key: year.year }, { year, month: null, day: null })
             continue
         }
         for (const month of year.months) {
@@ -219,61 +163,21 @@ export function dateRows(groups: YearGroup[], m: RowMetrics, folded: (id: string
             const label = year.year === UNKNOWN_YEAR ? { year, month: null } : { year: null, month }
             tops.set(`month-${month.fullMonth}`, y)
             if (folded(`month-${month.fullMonth}`)) {
-                addHead({ kind: 'month', key: month.fullMonth }, { ...label, days: [] })
+                addHead({ kind: 'month', key: month.fullMonth }, { ...label, day: null })
                 continue
             }
-            let first = true
-            let batch: Parameters<typeof placeShared>[0] = []
-            let used = 0
-            const headLabel = () => {
-                const own = first ? label : { year: null, month: null }
-                first = false
-                return own
-            }
-            const flush = () => {
-                if (!batch.length) return
-                const { day, folded: closed } = batch[0]
-                const alone = batch.length === 1
-                for (const b of batch) tops.set(`day-${b.day.fullDate}`, y)
-                if (leading && first && alone && !closed) {
-                    lead.day = day.fullDate
-                    first = false
-                    const placed = placeShared(batch, m, y)
-                    if (placed.row) rows.push(placed.row)
-                } else {
-                    const { days, row } = placeShared(batch, m, y + HEAD_HEIGHT)
-                    addHead(alone ? { kind: 'day', key: day.fullDate } : { kind: 'row', key: month.fullMonth, day: day.fullDate },
-                        { ...headLabel(), days })
-                    if (row) rows.push(row)
-                }
-                const last = rows[rows.length - 1]
-                if (last?.top === y) y += last.height + ROW_GAP
-                batch = []
-                used = 0
-            }
             for (const day of month.days) {
-                const closed = folded(`day-${day.fullDate}`)
+                const first = day === month.days[0]
                 // 一组连拍跨了零点时，后一天可能没有卡片，只写标签
-                const tight = closed || !day.cards.length
-                const own = m.labelWidth(day) + (first && !batch.length ? MONTH_PREFIX : 0)
-                const wide = tight ? own : Math.max(own, sum(ratiosOf(day.cards)) * m.target + GAP * (day.cards.length - 1))
-                if (tight || wide <= m.width * SHARED_WIDTH) {
-                    if (used && used + GAP + wide > m.width * OVERFULL) flush()
-                    batch.push({ day, label: own, folded: tight })
-                    used += (used ? GAP : 0) + wide
-                    continue
-                }
-                flush()
+                const empty = folded(`day-${day.fullDate}`) || !day.cards.length
                 tops.set(`day-${day.fullDate}`, y)
-                if (leading && first) {
-                    lead.day = day.fullDate
-                    first = false
-                } else addHead({ kind: 'day', key: day.fullDate }, { ...headLabel(), days: [{ day, left: 0 }] })
+                if (leading && first && !empty) lead.day = day.fullDate
+                else addHead({ kind: 'day', key: day.fullDate }, { ...(first ? label : { year: null, month: null }), day })
+                if (empty) continue
                 const placed = placeRows(day.cards, m, y)
                 rows.push(...placed)
                 y = bottomOf(placed) + GAP
             }
-            flush()
         }
     }
     return { height: y, rows, heads, marks, lead, tops }
