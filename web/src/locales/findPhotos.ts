@@ -16,6 +16,8 @@ export const findPhotosText = {
   '显示全部 {0}': 'Show all {0}',
   '没有找到“{0}”': 'No results for “{0}”',
   '搜索类型': 'Search type',
+  '搜索历史': 'Recent searches',
+  '删除“{0}”': 'Delete “{0}”',
   '搜索类型：{0}': 'Search type: {0}',
   '如茶馆': 'Such as teahouse',
   '如 IMG_2041': 'Such as IMG_2041',

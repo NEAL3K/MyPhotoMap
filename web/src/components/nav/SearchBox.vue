@@ -7,8 +7,13 @@
     <SearchImage v-if="searchKind === 'image'" ref="picture" :image="image" :disabled="disabled" :locked="locked"
       @pick="emit('image', $event)" @clear="clear" @reject="emit('reject')" />
     <template v-else>
-      <input ref="input" v-model="text" type="text" enterkeyhint="search" autocomplete="off" spellcheck="false" :maxlength="current.max"
-        :aria-label="ui(current.name)" :placeholder="current.hint && ui(current.hint)" :disabled="locked" @keydown.esc.stop="onEscape" />
+      <div ref="field" class="field" @focusout="onFocusOut">
+        <input ref="input" v-model="text" type="text" enterkeyhint="search" autocomplete="off" spellcheck="false" :maxlength="current.max"
+          :aria-label="ui(current.name)" :placeholder="current.hint && ui(current.hint)" :disabled="locked"
+          @click="showHistory" @input="onInput" @keydown.esc.stop="onEscape" @keydown.down="onDown" />
+        <SearchHistory v-if="historyOpen" ref="history" :words="words" :disabled="disabled" @pick="search" @remove="forget(searchKind, $event)"
+          @clear="clearHistory(searchKind)" @leave="input?.focus()" />
+      </div>
       <button v-if="text" type="button" class="icon small" :aria-label="ui('清空')" :disabled="locked" @click="clear">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12m0-12L6 18" /></svg>
       </button>
@@ -22,9 +27,12 @@
 
 <script setup lang="ts">
 /** 顶部栏的搜索框：左边选搜索类型，右边是筛选入口。只收集输入，怎么查由外面决定 */
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { usePopoverDismiss } from '../../composables/popoverDismiss'
 import { filterLabel, ui } from '../../composables/uiText'
 import { SEARCH_KINDS, searchKind, type SearchKind } from './searchBox'
+import { clearHistory, forget, historyOf, reloadHistory, remember } from './searchHistory'
+import SearchHistory from './SearchHistory.vue'
 import SearchImage from './SearchImage.vue'
 import SearchKindMenu from './SearchKindMenu.vue'
 
@@ -57,15 +65,56 @@ async function focus() {
 }
 function submit() {
   if (picture.value) picture.value.open()
-  else emit('submit', text.value.trim())
+  else search(text.value.trim())
 }
-function pick(kind: SearchKind) {
-  if (kind !== searchKind.value) emit('kind', kind)
-  void focus()
+function search(word: string) {
+  historyOpen.value = false
+  input.value?.focus({ preventScroll: true })
+  remember(searchKind.value, word)
+  emit('submit', word)
 }
-function clear() {
+async function pick(kind: SearchKind) {
+  const changed = kind !== searchKind.value
+  if (changed) emit('kind', kind)
+  await focus()
+  if (changed && !text.value) showHistory()
+}
+async function clear() {
   emit('clear')
-  void focus()
+  await focus()
+  showHistory()
+}
+
+// 搜索历史：点输入框、把字删空、没有字时换了类型就打开；开始打字、搜索、点别处、按 Esc 收起。没有历史时不打开
+const words = computed(() => historyOf(searchKind.value))
+const historyOpen = ref(false)
+const field = ref<HTMLElement | null>(null)
+const history = ref<InstanceType<typeof SearchHistory>>()
+usePopoverDismiss(historyOpen, field, computed(() => input.value ?? null))
+function showHistory() {
+  reloadHistory()
+  historyOpen.value = !!input.value && !!words.value.length
+}
+// 删光了：键盘删的话焦点跟着没了，放回输入框
+watch(() => words.value.length, (n) => {
+  if (n || !historyOpen.value) return
+  historyOpen.value = false
+  input.value?.focus({ preventScroll: true })
+})
+function onInput(e: Event) {
+  if ((e.target as HTMLInputElement).value) historyOpen.value = false
+  else showHistory()
+}
+async function onDown(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return
+  if (!historyOpen.value) showHistory()
+  if (!historyOpen.value) return
+  e.preventDefault()
+  await nextTick()
+  history.value?.focus()
+}
+function onFocusOut(e: FocusEvent) {
+  if (e.relatedTarget && !field.value?.contains(e.relatedTarget as Node)) historyOpen.value = false
 }
 function onEscape(e: KeyboardEvent) {
   if (e.isComposing || e.repeat) return
@@ -76,6 +125,7 @@ function onEscape(e: KeyboardEvent) {
 
 <style scoped>
 .search {
+  position: relative;
   min-width: 0;
   box-sizing: border-box;
   height: 42px;
@@ -91,6 +141,11 @@ function onEscape(e: KeyboardEvent) {
 
 .search:focus-within {
   border-color: color-mix(in srgb, var(--gray-text) 40%, transparent);
+}
+
+/* 历史按整个搜索框对齐，这一层只用来判断点的是不是外面 */
+.field {
+  display: contents;
 }
 
 input {
