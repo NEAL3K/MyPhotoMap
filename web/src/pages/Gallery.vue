@@ -1417,11 +1417,17 @@ async function backToGallery(keepWord = false) {
   finder.reset()
   await dropBoxName()
   keepDay = null
-  if (requery && hasActiveFilter.value) await queryMatches()
   await nextTick()
-  // 输入框的内容会随结果关闭而变，等它变完再放回去
+  // 输入框的内容会随结果关闭而变，等它变完再放回去。要在请求之前放好，等待期间输入的字才不会被清掉
   searchKind.value = kind
   finder.draft.value = word
+  if (requery && hasActiveFilter.value) {
+    const filter = filterSignature(activeFilter.value)
+    await queryMatches()
+    // 等待期间又搜了别的、改了条件、打开了大图或在看已选的照片：不再滚回去
+    if (searching.value || filterSignature(activeFilter.value) !== filter || viewerPhotoId.value || reviewing.value) return
+    await nextTick()
+  }
   window.scrollTo({ top, behavior: 'instant' })
 }
 
