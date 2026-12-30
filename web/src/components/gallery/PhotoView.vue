@@ -1,5 +1,5 @@
 <template>
-    <div class="photo-view" :class="{ 'has-source': !!photo?.fileKind, 'has-scope': !!galleryScope, 'custom-strip': !!$slots.filmstrip }">
+    <div class="photo-view" :class="{ 'has-source': !!photo?.fileKind || !!pick, 'has-scope': !!galleryScope, 'custom-strip': !!$slots.filmstrip }">
         <!-- 背景：打开查看器时固定为当前照片放大的 thumbhash（回退平均色 / 深色底），直到关闭都不再变动；去掉全屏 blur(48px) -->
         <div class="viewer-bg-wrap" aria-hidden="true">
             <div class="viewer-bg" :style="lockedBgStyle"></div>
@@ -15,8 +15,8 @@
                          原图只在放大到比预览更清晰时才加载，同样等画出来再淡入 -->
                     <div ref="frameRef" class="frame" @pointerdown="emit('frame-pointer-down', $event)" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
                         <div class="zoom-layer" :style="[transformStyle, { '--photo-scale': scale }]" @dblclick="onImageDblclick">
-                            <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" decoding="async" draggable="false" />
-                            <img v-if="baseSrc && !baseFailed" :key="photo.id" class="img base-img"
+                            <img v-if="photo.thumbnailUrl && !rawOnly(photo)" class="img thumb-img" :src="photo.thumbnailUrl" alt="" decoding="async" draggable="false" />
+                            <img v-if="baseSrc && !baseFailed" :key="photoId" class="img base-img"
                                 :class="{ loaded: baseLoaded, instant: baseInstant }" :src="baseSrc" :alt="photo.title || ''" decoding="async" draggable="false"
                                 @load="onBaseLoad" @error="onBaseError" />
                             <!-- 放大时的瓦片：位置用占画框的百分比，随 zoom-layer 一起缩放，拖动和缩放时不需要逐帧更新 -->
@@ -45,7 +45,7 @@
                 </template>
 
                 <div v-if="!baseLoaded && !baseFailed" class="status">{{ ui('图片加载中…') }}</div>
-                <div v-else-if="baseFailed" class="status">{{ ui('原图无法显示，当前为缩略图') }}</div>
+                <div v-else-if="baseFailed" class="status">{{ rawOnly(photo) ? ui('RAW 读取失败') : ui('原图无法显示，当前为缩略图') }}</div>
                 <button v-if="isZoomed" class="status zoom-indicator" @click="resetZoom()">
                     {{ scalePercent }}% · {{ ui('还原') }}
                 </button>
@@ -63,20 +63,20 @@
             </button>
 
             <slot name="stage-actions" />
-            <div v-if="photo.fileKind || galleryScope" class="source-bar">
+            <div v-if="photo.fileKind || pick || galleryScope" class="source-bar">
                 <div v-if="galleryScope" class="source-seg scope" role="group" :aria-label="ui('翻看范围')">
                     <button :class="{ active: galleryScope === 'results' }" :aria-pressed="galleryScope === 'results'"
                         @click="emit('gallery-scope', 'results')">{{ ui('筛选结果') }}</button>
                     <button :class="{ active: galleryScope === 'all' }" :aria-pressed="galleryScope === 'all'"
                         @click="emit('gallery-scope', 'all')">{{ ui('整个画廊') }}</button>
                 </div>
-                <!-- 显示哪个文件：两个都有的可切换；只有 RAW 的只标明，不能切换 -->
-                <div v-if="photo.fileKind === 'jpg+raw'" class="source-seg" role="group" :aria-label="ui('显示的文件')">
+            <!-- 显示哪个文件：两个都有的可切换；只有 RAW 的只标明，不能切换 -->
+                <div v-if="canSwitch" class="source-seg" role="group" :aria-label="ui('显示的文件')">
                     <button :class="{ active: !rawOn }" :aria-pressed="!rawOn" @click="setRaw(false)">JPG</button>
                     <button :class="{ active: rawOn }" :aria-pressed="rawOn" @click="setRaw(true)">RAW</button>
                 </div>
-                <div v-else-if="photo.fileKind" class="source-seg"><span class="active">RAW</span></div>
-                <span v-if="photo.fileKind" class="source-note" aria-live="polite">{{ rawNote }}</span>
+                <div v-else-if="photo.fileKind || pick" class="source-seg"><span class="active">{{ pick?.jpg ? 'JPG' : 'RAW' }}</span></div>
+                <span v-if="photo.fileKind || pick" class="source-note" aria-live="polite">{{ rawNote }}</span>
             </div>
 
             <div class="top-actions">
@@ -119,11 +119,11 @@
             <slot name="filmstrip" :photo="photo" :index="index" :select="selectIndex">
                 <div ref="filmstripRef" class="filmstrip" @wheel="filmSmooth.onWheel" @scroll.passive="filmSmooth.onScroll"
                     @pointerdown.passive="filmSmooth.cancel" @touchstart.passive="filmSmooth.cancel">
-                    <template v-for="it in filmItems" :key="it.p.id">
+                    <template v-for="it in filmItems" :key="viewKey(it.p)">
                         <button class="film-thumb"
                             :class="{ active: it.active, stacked: !!it.run }"
                             :data-active="it.active || undefined" v-tooltip.top.dark="thumbTip ? thumbTip(it.p) : it.p.title"
-                            :tabindex="$slots.thumb && !it.active ? -1 : undefined" @click="select(it.p.id)">
+                            :tabindex="$slots.thumb && !it.active ? -1 : undefined" @click="select(viewKey(it.p))">
                             <img :src="it.p.thumbnailUrl" alt="" loading="lazy" />
                             <span v-if="it.run" class="film-count">{{ it.run.end - it.run.start + 1 }}</span>
                         </button>
@@ -150,6 +150,7 @@ import { usePanZoom } from './usePanZoom'
 import { useImagePreload } from './useImagePreload'
 import { useTileLayer } from './useTileLayer'
 import { afterPaint } from './afterPaint'
+import { viewKey, type ViewPhoto } from '../../utils/pickFolders'
 import type { Photo, SequenceKind } from '../../stores/photos'
 import type { GalleryScope } from '../../utils/galleryViewer'
 import { placeholderStyle } from '../../utils/thumbhash'
@@ -179,13 +180,13 @@ const emit = defineEmits<{
 
 const { isLow } = useMotion()
 
-const index = computed(() => props.photos.findIndex((p) => p.id === props.photoId))
-const photo = computed<Photo | null>(() => props.photos[index.value] ?? null)
+const index = computed(() => props.photos.findIndex((p) => viewKey(p) === props.photoId))
+const photo = computed<ViewPhoto | null>(() => props.photos[index.value] ?? null)
 // 背景从打开到关闭都固定用打开时那张照片的 thumbhash（回退平均色 / 深色底）；那张的数据还没读到时等它读到
 const lockedBgStyle = ref<CSSProperties | undefined>(undefined)
 const openedId = props.photoId
 watch(photo, (p) => {
-    if (!lockedBgStyle.value && p?.id === openedId) lockedBgStyle.value = placeholderStyle(p)
+    if (!lockedBgStyle.value && p && viewKey(p) === openedId) lockedBgStyle.value = placeholderStyle(p)
 }, { immediate: true })
 const hasPrev = computed(() => index.value > 0)
 const hasNext = computed(() => index.value >= 0 && index.value < props.photos.length - 1)
@@ -270,7 +271,7 @@ function select(id: string) {
 // 按 photos 里的下标切换（供 #filmstrip 插槽使用）
 function selectIndex(i: number) {
     const target = props.photos[i]
-    if (target) select(target.id)
+    if (target) select(viewKey(target))
 }
 
 function go(delta: number) {
@@ -330,6 +331,13 @@ watch(() => [photo.value?.id, photo.value?.fileKind] as const, async ([id, kind]
         console.error('读取文件信息失败', e)
     }
 }, { immediate: true })
+// 只选了配对中的 RAW 时，预读、放大和切图都沿用 RAW 预览链路，不回退到 JPG。
+const pick = computed(() => photo.value?.pick)
+const canSwitch = computed(() => photo.value?.fileKind === 'jpg+raw' && (!pick.value || !!(pick.value.jpg && pick.value.raw)))
+function rawOnly(p?: ViewPhoto | null) {
+    const item = p?.pick
+    return p?.fileKind === 'jpg+raw' && !!item?.raw && !item.jpg
+}
 const rawUrlOf = (id: string) => `/api/photos/${encodeURIComponent(id)}/raw`
 const viewingRaw = computed(() => rawOn.value || photo.value?.fileKind === 'raw')
 const rawNote = computed(() => {
@@ -348,7 +356,7 @@ const rawSize = computed(() => {
 
 async function setRaw(on: boolean) {
     const p = photo.value
-    if (!p || p.fileKind !== 'jpg+raw' || rawOn.value === on) return
+    if (!p || !canSwitch.value || rawOn.value === on) return
     rawOn.value = on
     const url = on ? `${rawUrlOf(p.id)}?screen=1` : baseUrlOf(p)
     const src = await preload.load(url)
@@ -372,7 +380,8 @@ const hasPreview = computed(() => {
     if (rawShown.value) return !!rawSize.value && !!previewWidth.value && rawSize.value.width > previewWidth.value
     return !!photo.value?.previewUrl && brokenPreviewId.value !== photo.value.id
 })
-const baseUrlOf = (p: Photo | undefined) => (p?.previewUrl && brokenPreviewId.value !== p.id ? p.previewUrl : p?.originalUrl) || null
+const baseUrlOf = (p: Photo | undefined) => p && rawOnly(p) ? `${rawUrlOf(p.id)}?screen=1`
+    : (p?.previewUrl && brokenPreviewId.value !== p.id ? p.previewUrl : p?.originalUrl) || null
 
 // ---- 预读 ----
 // 当前与前后各一张的「平时显示那一层」读进内存（预览很小，只预读预览，不预读原图），切到相邻照片时直接用内存里的解码结果；
@@ -383,10 +392,10 @@ const baseSrc = ref<string | null>(null)
 // 没命中（第一张、跳转、快翻）才保留从缩略图淡入到预览的过渡
 const baseInstant = ref(false)
 
-watch(() => [photo.value?.id, props.photos, brokenPreviewId.value, photo.value?.fileKind] as const, ([curId], old) => {
+watch(() => [props.photoId, props.photos, brokenPreviewId.value, photo.value?.fileKind] as const, ([curId], old) => {
     const p = photo.value
-    // 换张回到 JPG；同一张照片的数据刷新时不打断正在看的 RAW
-    if (curId !== old?.[0] || p?.fileKind !== 'jpg+raw') rawOn.value = rawShown.value = false
+    // 换张默认看 JPG，选片夹仅加入 RAW 时直接看 RAW。
+    if (curId !== old?.[0] || !canSwitch.value) rawOn.value = rawShown.value = rawOnly(p)
     else if (rawOn.value) return
     if (!p) {
         preload.clear()
@@ -413,7 +422,7 @@ watch(() => [photo.value?.id, props.photos, brokenPreviewId.value, photo.value?.
     const id = p.id
     const list = props.photos
     preload.load(cur).then((src) => {
-        if (photo.value?.id !== id || props.photos !== list) return
+        if (photo.value?.id !== id || props.photos !== list || baseUrlOf(photo.value) !== cur || (rawShown.value && !rawOnly(photo.value))) return
         baseSrc.value = src
         preload.load(next)
         preload.load(prev)
@@ -486,7 +495,9 @@ function onOriginalLoad(e: Event) {
     })
 }
 
-watch(() => photo.value?.id, () => {
+watch([() => props.photoId, () => rawOnly(photo.value)], ([id], [previous]) => {
+    // 同一张由仅 RAW 补齐为两种格式时，仍保留当前 RAW 画面。
+    if (id === previous && canSwitch.value && rawShown.value) return
     baseLoaded.value = false
     baseFailed.value = false
     previewWidth.value = 0
@@ -731,7 +742,7 @@ function handleKey(e: KeyboardEvent): boolean {
         if (!focusPoint.value) return false
         toggleFocusZoom()
     } else if (matches(e, 'viewer.source')) {
-        if (e.repeat || photo.value?.fileKind !== 'jpg+raw') return false
+        if (e.repeat || !canSwitch.value) return false
         void setRaw(!rawOn.value)
     } else if (matches(e, 'viewer.prev')) go(-1)
     else if (matches(e, 'viewer.next')) go(1)

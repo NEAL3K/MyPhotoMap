@@ -311,6 +311,8 @@ export async function imageSource(file: string): Promise<string | Buffer> {
 const DNG = /\.dng$/i
 const JPEG = /\.jpe?g$/i
 
+export const isJpegPath = (p: string) => JPEG.test(p)
+
 /** 同一文件夹、去掉扩展名后同名（不分大小写）的比较键。路径为正斜杠 */
 export const stemKey = (p: string): string => p.replace(/\.[^./]+$/, '').toLowerCase()
 

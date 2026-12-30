@@ -2759,7 +2759,7 @@ onBeforeUnmount(() => {
 })
 </script>
 
-<style scoped src="./library-window.css"></style>
+<style scoped src="./libraryWindow.css"></style>
 <style scoped>
 /* 视图切换分段滑块：两侧图标，选中侧由滑块托住（日间 / 夜间都跟顶栏同一套 chrome 配色） */
 .lib-seg {

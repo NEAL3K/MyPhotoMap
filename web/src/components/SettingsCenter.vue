@@ -52,6 +52,7 @@
         <button type="button" class="menu-item" role="menuitem" @click="pick('library')">{{ ui('图库') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('places')">{{ ui('地点') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('people')">{{ ui('人物') }}</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('picks')">{{ ui('选片夹') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('ai')">{{ ui('AI 分析') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('compare')">{{ ui('重复与相似') }}</button>
       </div>
@@ -60,6 +61,7 @@
     <SettingsDialog v-model:show="settingsOpen" />
     <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" :start-add="libraryStartAdd" />
     <PlaceEditDialog v-model:show="placesOpen" />
+    <PicksWindow v-if="picksWindow" :start-settings="picksWindow === 'settings'" @close="picksWindow = null" />
     <Teleport to="body">
       <Transition name="compare-fade">
         <CompareDialog v-if="compareTarget" :initial="compareTarget" @close="compareTarget = null" />
@@ -91,6 +93,7 @@ import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
 import CompareDialog from './compare/CompareDialog.vue'
 import { compareFromLink } from './compare/compareNavigation'
+import PicksWindow from './gallery/PicksWindow.vue'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
 import AiDialog from './ai/AiDialog.vue'
 import PeopleDialog from './people/PeopleDialog.vue'
@@ -98,7 +101,7 @@ import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { compareTarget, openCompare, openCompareTask, aiSettingsTask, openAiSettings, libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, settingsOpen } from '../composables/settingsControl'
+import { compareTarget, openCompare, openCompareTask, aiSettingsTask, openAiSettings, libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, picksWindow, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -120,7 +123,7 @@ const ringState = computed<'none' | 'progress' | 'wait' | 'check'>(() => {
   return showCheck.value ? 'check' : 'none'
 })
 const ringDash = computed(() => `${RING_C * (overall.value ?? 0)} ${RING_C}`)
-const menuLabel = computed(() => ui('设置、图库、地点、人物、AI 分析、重复与相似'))
+const menuLabel = computed(() => ui('设置、图库、地点、人物、选片夹、AI 分析、重复与相似'))
 const gearLabel = computed(() => {
   const n = activeTasks.value.length
   if (!n) return menuLabel.value
@@ -148,13 +151,14 @@ watch(menuOpen, (v) => {
   markFailedSeen()
 })
 
-function pick(which: 'settings' | 'library' | 'places' | 'people' | 'ai' | 'compare') {
+function pick(which: 'settings' | 'library' | 'places' | 'people' | 'picks' | 'ai' | 'compare') {
   menuOpen.value = false
   if (which === 'settings') openSettings()
   else if (which === 'places') placesOpen.value = true
   else if (which === 'compare') openCompareTask(compareTask.value?.id)
   else if (which === 'ai') openAiSettings()
   else if (which === 'people') openPeople()
+  else if (which === 'picks') picksWindow.value = 'photos'
   else openLibrary()
 }
 
@@ -223,6 +227,12 @@ watch(() => route.path, () => {
   aiSettingsTask.value = null
   compareTarget.value = null
   if (route.redirectedFrom?.name === 'compare') openCompare(compareFromLink(route.redirectedFrom.query))
+// 保留旧书签；从菜单打开时不改地址，切换页面则关闭覆盖在上面的窗口。
+watch(() => route.path, () => {
+  placesOpen.value = peopleOpen.value = false
+  aiSettingsTask.value = null
+  const from = route.redirectedFrom
+  picksWindow.value = from?.path === '/gallery/picks' ? (from.query.settings === '1' ? 'settings' : 'photos') : null
 }, { immediate: true })
 
 // 地图页左下角被 Mapbox 标志占用，设置按钮需要上移
@@ -337,6 +347,8 @@ const onMap = computed(() => route.path === '/map')
   left: 0;
   bottom: 46px;
   min-width: 112px;
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
   padding: 4px;
   border-radius: 10px;
   border: 1px solid var(--ui-border-accented);
@@ -347,8 +359,8 @@ const onMap = computed(() => route.path === '/map')
 }
 
 .menu-item {
-  display: block;
   white-space: nowrap;
+  display: block;
   width: 100%;
   padding: 7px 12px;
   border: 0;

@@ -17,6 +17,8 @@ export const router = createRouter({
     { path: '/albums', component: AlbumWall },
     { path: '/albums/:id', component: AlbumDetail },
     { path: '/gallery', component: Gallery },
+    // 兼容旧地址，由设置中心在画廊上方打开同一个选片夹窗口。
+    { path: '/gallery/picks', redirect: { path: '/gallery', query: {} } },
     // 垃圾桶审核页，从画廊右上角进入
     { path: '/gallery/trash', component: Trash },
     // 旧链接由 SettingsCenter 从 redirectedFrom 读取参数，和齿轮共用一个窗口

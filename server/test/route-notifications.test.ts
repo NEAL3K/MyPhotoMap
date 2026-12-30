@@ -8,6 +8,7 @@ import { after, before, describe, it } from 'node:test'
 import express, { type Router } from 'express'
 import WebSocket from 'ws'
 import { useTempHome } from './helpers'
+import { twoTone } from './rawFixture'
 
 /**
  * 改了数据就要通知已打开的界面。src/routes/ 里每个 POST / PUT / PATCH / DELETE 接口都必须在下面的 CASES 里登记：
@@ -31,6 +32,8 @@ const { fillPlaces } = await import('../src/services/placeFill')
 const { ignorePair } = await import('../src/services/compare')
 const { createFavorite } = await import('../src/services/favoritePlaces')
 const { getToken } = await import('../src/services/runtime')
+const { pickColumns, pickVersion } = await import('../src/services/picks')
+const { pickStamp } = await import('../src/services/pickWindows')
 const { peopleModule, faceTask, faceModelKey } = await import('../src/services/peopleAi')
 const { registerAiModule } = await import('../src/services/ai')
 const { photo, saveJob, writeResult } = await import('../src/services/ai/store')
@@ -99,6 +102,7 @@ const SILENT: Record<string, string> = {
   'POST /api/libraries/preview-mode/eviction-estimate': '只读：预估清理量',
   'POST /api/libraries/geocode/estimate': '只读：预估额度',
   'POST /api/libraries/scan-errors/reveal': '只在系统文件管理器里选中文件',
+  'POST /api/picks/reveal': '只在系统文件管理器里选中已核实的选片文件',
   'POST /api/libraries/open': '只打开文件夹',
   'DELETE /api/libraries/orphan-cache': '只删没有照片对应的缓存文件，照片和设置不变；占用统计重算后自己通知（storage-changed）',
   'POST /api/trash/delete': '后台任务：任务事件推进度，删完由任务通知照片、相册、建议和垃圾桶（trash.test.ts）',
@@ -191,6 +195,23 @@ async function savedText() {
   return { photoId: PHOTO, version: readText(aiLibrary, p).version }
 }
 const CASES: Record<string, Case> = {
+  'POST /api/picks': {
+    sends: ['picks-changed'],
+    ok: async () => {
+      // Windows 核实真实的临时文件，其他系统也要收到这一轮的核对结果（路径不支持）。
+      const id = 'a'.repeat(40)
+      const file = `${root}/sample.jpg`
+      fs.mkdirSync(root, { recursive: true })
+      fs.writeFileSync(file, await twoTone(24, 16), { flag: 'wx' })
+      const db = getDB()
+      db.prepare('INSERT INTO photos (id, storageKey, scanRoot) VALUES (?, ?, ?)').run(id, file, root)
+      db.prepare('INSERT INTO pick_sources (photoId, mainStamp) VALUES (?, ?)').run(id, pickStamp(fs.statSync(file, { bigint: true })))
+      const row = db.prepare(`SELECT ${pickColumns} WHERE p.id=?`).get(id) as Parameters<typeof pickVersion>[0]
+      return { url: '/api/picks', body: { mode: 'raw', photos: [{ id, version: pickVersion(row) }] } }
+    },
+    bad: post('/api/picks', { mode: 'raw', photos: [] }),
+  },
+  'PUT /api/picks/folder': { sends: ['picks-changed'], ok: post('/api/picks/folder', { folder: null }), bad: post('/api/picks/folder', { folder: root }) },
   'POST /api/scenes/update': {
     sends: ['ai-changed'],
     ok: async () => {
@@ -668,6 +689,9 @@ describe('改数据的接口都登记了通知', () => {
       const ok = await send(method, c.ok)
       assert.ok(ok.status < 400 || ok.status === c.okStatus, `成功请求返回 ${ok.status} ${ok.text}`)
       assert.deepEqual(ok.types, [...c.sends].sort(), '成功后收到的通知不对')
+      if (route === 'POST /api/picks' && process.platform === 'win32') {
+        assert.deepEqual(JSON.parse(ok.text), { added: 1, existing: 0, problems: [] })
+      }
       if (route.includes('/:id/split')) assert.deepEqual(events, [{ type: 'albums-changed' }])
       const bad = await send(method, c.bad)
       assert.ok(bad.status >= 400, `失败请求返回 ${bad.status} ${bad.text}`)

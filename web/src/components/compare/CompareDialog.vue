@@ -539,7 +539,7 @@ onBeforeUnmount(() => {
 })
 </script>
 
-<style scoped src="../library/library-window.css"></style>
+<style scoped src="../library/libraryWindow.css"></style>
 <style scoped>
 /* 在原来的大图上方，低于对照查看、设置、地点和确认框。 */
 .compare-overlay {

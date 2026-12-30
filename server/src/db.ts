@@ -374,6 +374,16 @@ export function prepareDB() {
     value TEXT
   );
 
+  -- 选片只接受扫描时见过的文件身份。登记写明原片和当时的去向，改了选片夹位置后旧登记照样有效。
+  CREATE TABLE IF NOT EXISTS pick_sources (
+    photoId TEXT PRIMARY KEY REFERENCES photos(id) ON UPDATE CASCADE ON DELETE CASCADE,
+    mainStamp TEXT NOT NULL, rawStamp TEXT
+  );
+  CREATE TABLE IF NOT EXISTS pick_links (
+    source TEXT NOT NULL, target TEXT NOT NULL, identity TEXT NOT NULL, managed INTEGER NOT NULL,
+    PRIMARY KEY (source, target)
+  );
+
   CREATE TABLE IF NOT EXISTS place_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     lat REAL NOT NULL, lng REAL NOT NULL, -- 组内照片坐标均值（WGS-84）
@@ -694,6 +704,15 @@ export function prepareDB() {
     }
   })()
   upgradeCaptureTimes(d)
+  upgradePickLinks(d)
+  // 只留扫描已唯一配对的旧路径，等待用户重选图库外的指定根。
+  const sourceCols = new Set((d.prepare("PRAGMA table_info(pick_sources)").all() as { name: string }[]).map(c => c.name))
+  for (const col of ['pendingMain', 'pendingRaw'])
+    if (!sourceCols.has(col)) d.exec(`ALTER TABLE pick_sources ADD COLUMN ` + col + ' TEXT')
+  // 旧登记下次核实后再补目录身份，不从同名目录推断归属。
+  const pickCols = new Set((d.prepare("PRAGMA table_info(pick_links)").all() as { name: string }[]).map(c => c.name))
+  for (const col of ['sourceDir', 'targetDir', 'folder', 'folderId'])
+    if (!pickCols.has(col)) d.exec(`ALTER TABLE pick_links ADD COLUMN ` + col + ' TEXT')
   // 列可能在上次中断前就已建好。补标与完成标记一起提交，保留扫描明确写入的 0 / 1。
   if (!existingCols.has('timeFromFile') || !d.prepare("SELECT 1 FROM settings WHERE key = 'fileTimesMarked'").get()) {
     d.transaction(() => {
@@ -756,6 +775,21 @@ export function prepareDB() {
   migrateLibrarySettingKeys(d)
   // 迁移：高像素预览默认值改为按需后，原有图库保持常驻（须在键规整之后）
   pinExistingLibrariesToEager(d)
+}
+
+/** 早期的选片登记只有原片路径，去向固定是同一文件夹下的 picked。补上去向，已加入的照片和扫描去重不受影响 */
+function upgradePickLinks(d: Database.Database): void {
+  if (d.prepare("SELECT 1 FROM pragma_table_info('pick_links') WHERE name = 'target'").get()) return
+  d.transaction(() => {
+    const rows = d.prepare('SELECT source, identity, managed FROM pick_links').all() as { source: string; identity: string; managed: number }[]
+    d.exec(`DROP TABLE pick_links;
+      CREATE TABLE pick_links (
+        source TEXT NOT NULL, target TEXT NOT NULL, identity TEXT NOT NULL, managed INTEGER NOT NULL,
+        PRIMARY KEY (source, target)
+      )`)
+    const add = d.prepare('INSERT INTO pick_links (source, target, identity, managed) VALUES (?, ?, ?, ?)')
+    for (const r of rows) add.run(r.source, r.source.replace(/[^/]+$/, 'picked/$&'), r.identity, r.managed)
+  })()
 }
 
 /**

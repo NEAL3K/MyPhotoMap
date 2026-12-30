@@ -1,4 +1,4 @@
-/* 图库和对照照片共用的窗口、顶栏和内容区。 */
+/* 图库与选片夹共用的窗口、标题栏和关闭按钮。 */
 .lib-overlay {
   position: fixed;
   inset: 0;
@@ -37,7 +37,7 @@
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
 }
 
-html.dark .lib-container {
+:global(html.dark .lib-container) {
   --sd-base: #18181a;
   --sd-chrome-tint: transparent;
   --sd-chrome-line: rgba(255, 255, 255, 0.08);
@@ -60,7 +60,7 @@ html.dark .lib-container {
   background: var(--sd-content);
 }
 
-html.dark .lib-main {
+:global(html.dark .lib-main) {
   --ui-bg: #1f1f22;
   --ui-bg-accented: #2c2c30;
   --ui-border: #333337;
