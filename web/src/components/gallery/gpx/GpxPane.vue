@@ -106,7 +106,7 @@ import { ui } from '../../../composables/uiText'
 import { usePhotosStore, type Photo } from '../../../stores/photos'
 import { trackNeighbors, GpxError, type GpxErrorCode, type GpxTrack } from '../../../utils/gpx'
 import { readGpx } from '../../../utils/gpxFile'
-import { cameraKey, hasReliableTime, keepReady, trackPhotos, matchPhoto, photoInstant, reviewPhotos, zoneOf, type CameraClock, type PhotoMatch, type SkipReason } from '../../../utils/gpxPhotos'
+import { zoneKey, hasReliableTime, keepReady, trackPhotos, matchPhoto, photoInstant, reviewPhotos, zoneOf, type PhotoMatch, type SkipReason } from '../../../utils/gpxPhotos'
 import { instantWallTime, localWallTime, parseOffsetMinutes, photoDayKey } from '../../../utils/localDay'
 import { isUnplaced, photoPoint } from '../../../utils/photoPoint'
 import { fillPlaces, restoreFill, type FillExpect, type FillItem } from '../../../utils/placesApi'
@@ -184,11 +184,7 @@ async function onFile(e: Event) {
 const ZONES = [-12, -11, -10, -9.5, -9, -8, -7, -6, -5, -4, -3.5, -3, -2, -1, 0, 1, 2, 3, 3.5, 4, 4.5, 5, 5.5, 5.75, 6, 6.5, 7, 8, 8.75, 9, 9.5, 10, 10.5, 11, 12, 12.75, 13, 13.75, 14]
   .map((h) => `${h < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(h)))}:${pad((Math.abs(h) % 1) * 60)}`)
 const zones = reactive(new Map<string, string>())
-const zoneKey = (p: Photo) => p.bodySerial ? cameraKey(p) : p.id
-function clockOf(p: Photo): CameraClock | undefined {
-  const zone = zones.get(zoneKey(p))
-  return zone ? { zone, seconds: 0, fast: true } : undefined
-}
+const fallbackZone = (p: Photo) => zones.get(zoneKey(p))
 const zoneChoice = computed(() => {
   const p = viewed.value
   if (!p || !hasReliableTime(p) || zoneOf(p) || !isUnplaced(p)) return null
@@ -211,7 +207,7 @@ const REASONS = {
   conflict: '同一时间有多处位置', meridian: '轨迹跨 180° 经线', speed: '轨迹速度异常',
 } as const satisfies Record<SkipReason, string>
 const limitMs = computed(() => limit.value * 60_000)
-const results = computed(() => new Map(photos.value.map((p) => [p.id, matchPhoto(p, track.value, clockOf(p), limitMs.value)])))
+const results = computed(() => new Map(photos.value.map((p) => [p.id, matchPhoto(p, track.value, fallbackZone(p), limitMs.value)])))
 const review = computed(() => reviewPhotos(photos.value, results.value))
 const ready = computed(() => review.value.ready)
 const readyIds = computed(() => new Set(ready.value.map(({ p }) => p.id)))
@@ -251,7 +247,7 @@ function resultText(p: Photo, m: PhotoMatch | null | undefined) {
   if (m?.ok === false && m.why === 'placed' && savedIds.value.has(p.id)) return ui('已填')
   if (m?.ok === false && m.why === 'gap' && track.value) {
     const tr = track.value
-    const { before, after } = trackNeighbors(tr, photoInstant(p, clockOf(p))!)
+    const { before, after } = trackNeighbors(tr, photoInstant(p, fallbackZone(p))!)
     if (before !== null && after !== null) return ui('记录间隔 {0} 秒，超出限制', Math.ceil((tr.t[after] - tr.t[before]) / 1000))
   }
   if (!m) return ''
@@ -283,10 +279,10 @@ const tiles = computed<PlacePhoto[]>(() => review.value.ordered.map((p) => {
 // 只用于显示轨迹时间和滚动菜单，不把展示用的时区套给其他照片。
 const shownZone = computed(() => {
   const current = viewed.value
-  const zone = current && zoneOf(current, clockOf(current))
+  const zone = current && zoneOf(current, fallbackZone(current))
   if (zone) return zone
-  const p = photos.value.find(x => hasReliableTime(x) && zoneOf(x, clockOf(x)))
-  return (p && zoneOf(p, clockOf(p))) || '+00:00'
+  const p = photos.value.find(x => hasReliableTime(x) && zoneOf(x, fallbackZone(x)))
+  return (p && zoneOf(p, fallbackZone(p))) || '+00:00'
 })
 const zoneStart = computed(() => {
   const offset = parseOffsetMinutes(shownZone.value)!
@@ -321,9 +317,8 @@ const recordTime = (i: number) => displayTime(track.value!.t[i])
 const timeline = computed(() => {
   const photo = viewed.value, tr = track.value
   if (!photo || !tr) return null
-  const clock = clockOf(photo)
   const match = results.value.get(photo.id)
-  const at = match?.ok ? match.at : photoInstant(photo, clock)
+  const at = match?.ok ? match.at : photoInstant(photo, fallbackZone(photo))
   const pair = at === null ? null : trackNeighbors(tr, at)
   const side = (kind: 'before' | 'after'): TimelineRow => {
     const index = pair?.[kind] ?? null

@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { GpxError, MAX_GPX_POINTS, matchTrack, parseGpx, trackNeighbors } from '../../web/src/utils/gpx'
 import { trackGeometry } from '../../web/src/components/gallery/gpx/trackLayers'
-import { alignClock, cameraKey, hasReliableTime, keepReady, matchPhoto, reviewPhotos, trackPhotos, type CameraClock } from '../../web/src/utils/gpxPhotos'
+import { zoneKey, hasReliableTime, keepReady, matchPhoto, reviewPhotos, trackPhotos } from '../../web/src/utils/gpxPhotos'
 import { timeMayBeFromName } from '../src/services/captureTime'
 import type { Photo } from '../../web/src/stores/photos'
 
-/** GPX 读取、按时间匹配、照片对时。轨迹和坐标都是编的 */
+/** GPX 读取、按时间匹配、按照片拍摄时刻估算位置。轨迹和坐标都是编的 */
 const MIN = 60_000
 const T0 = Date.UTC(2032, 2, 15, 1, 0, 0)
 const iso = (s: number) => new Date(T0 + s * 1000).toISOString()
@@ -168,11 +168,10 @@ describe('按时间匹配', () => {
   })
 })
 
-describe('照片对时', () => {
+describe('按照片拍摄时刻估算位置', () => {
   const photo = (p: Partial<Photo> = {}): Photo => ({ id: 'a', dateTaken: '2032-03-15T09:01:00.000', tzOffset: '+08:00', cameraName: 'X M', ...p }) as Photo
-  const clock = (c: Partial<CameraClock> = {}): CameraClock => ({ zone: '', fast: true, seconds: 0, ...c })
   const track = parseGpx(gpx(seg(pt(0), pt(60), pt(120))))
-  const reason = (p: Photo, c = clock()) => { const m = matchPhoto(p, track, c, 2 * MIN); return m === null || m.ok ? 'ok' : m.why }
+  const reason = (p: Photo, zone?: string) => { const m = matchPhoto(p, track, zone, 2 * MIN); return m === null || m.ok ? 'ok' : m.why }
 
   it('按轨迹首尾日期各留一天，文件日期可列出但不能填；更远的日期不进列表', () => {
     const rows = [13, 14, 15, 16, 17, 18].map(day => photo({ id: String(day), dateTaken: `2032-03-${day}T09:00:00.000` }))
@@ -184,49 +183,59 @@ describe('照片对时', () => {
     assert.equal(reason(file), 'time')
     assert.equal(reason(rows[1]), 'outside')
   })
-  it('可填的按校时后的时刻排列，其余缺位置的在已有地点之前，同一时刻保持原顺序', () => {
+  it('可填的按拍摄时刻排列，其余缺位置的在已有地点之前，同一时刻保持原顺序', () => {
     const rows = [photo({ id: 'placed', locationName: '湖边' }), photo({ id: 'zone', tzOffset: null }), photo({ id: 'b' }), photo({ id: 'a' }),
       photo({ id: 'early', dateTaken: '2032-03-15T09:00:30.000' })]
-    const review = (c: CameraClock) => reviewPhotos(rows, new Map(rows.map(p => [p.id, matchPhoto(p, track, p.id === 'zone' ? c : clock(), 2 * MIN)])))
-    assert.deepEqual(review(clock()).ordered.map(p => p.id), ['early', 'b', 'a', 'zone', 'placed'])
-    const adjusted = review(clock({ zone: '+08:00', seconds: 50 }))
-    assert.deepEqual(adjusted.ready.map(row => row.p.id), ['zone', 'early', 'b', 'a'])
-    assert.deepEqual(adjusted.ordered.map(p => p.id), ['zone', 'early', 'b', 'a', 'placed'])
+    const review = (zone?: string) => reviewPhotos(rows, new Map(rows.map(p => [p.id, matchPhoto(p, track, p.id === 'zone' ? zone : undefined, 2 * MIN)])))
+    assert.deepEqual(review().ordered.map(p => p.id), ['early', 'b', 'a', 'zone', 'placed'])
+    const withZone = review('+08:00')
+    assert.deepEqual(withZone.ready.map(row => row.p.id), ['early', 'zone', 'b', 'a'])
+    assert.deepEqual(withZone.ordered.map(p => p.id), ['early', 'zone', 'b', 'a', 'placed'])
   })
-  it('校时不扩大勾选，失效后再恢复也要重新选', () => {
+  it('补时区不扩大勾选，失效后再恢复也要重新选', () => {
     const photos = [...'abcd'].map(id => photo({ id })).concat(photo({ id: 'e', tzOffset: null }), photo({ id: 'f', locationName: '湖边' }))
-    const ready = (c: CameraClock) => new Set(photos.filter(p => reason(p, c) === 'ok').map(p => p.id))
-    const first = ready(clock()), more = ready(clock({ zone: '+08:00' }))
+    const ready = (zone?: string) => new Set(photos.filter(p => reason(p, zone) === 'ok').map(p => p.id))
+    const first = ready(), more = ready('+08:00')
     assert.equal(first.size, 4)
     assert.equal(more.size, 5)
     assert.equal(keepReady(new Set(), first).size, 0)
     const three = new Set(['a', 'b', 'c'])
     assert.deepEqual(keepReady(three, more), three)
     assert.deepEqual(keepReady(keepReady(more, first), more), first)
-    assert.equal(keepReady(three, ready(clock({ seconds: 61 }))).size, 0)
+  })
+  it('放宽记录间隔不追加勾选，收紧后恢复也不勾回', () => {
+    const tr = parseGpx(gpx(seg(pt(0), pt(60), pt(420))))
+    const rows = [photo(), photo({ id: 'gap', dateTaken: '2032-03-15T09:04:00.000' })]
+    const ready = (limit: number) => new Set(rows.filter(p => matchPhoto(p, tr, undefined, limit * MIN)?.ok).map(p => p.id))
+    const short = ready(2), long = ready(10)
+    assert.deepEqual(short, new Set(['a']))
+    assert.deepEqual(long, new Set(['a', 'gap']))
+    assert.deepEqual(keepReady(short, long), short)
+    assert.deepEqual(keepReady(keepReady(long, short), long), short)
   })
   it('照片自己的时区优先，没有才用给相机选的，没选不猜', () => {
-    const m = matchPhoto(photo(), track, clock({ zone: '+01:00' }), 2 * MIN)
+    const m = matchPhoto(photo(), track, '+01:00', 2 * MIN)
     assert.ok(m?.ok && m.at === T0 + 60_000)
     assert.equal(reason(photo({ tzOffset: null })), 'zone')
-    assert.equal(reason(photo({ tzOffset: null }), clock({ zone: '+08:00' })), 'ok')
+    assert.equal(reason(photo({ tzOffset: null }), '+08:00'), 'ok')
   })
   it('已有坐标、只写了地名、时间不可靠的照片都不匹配', () => {
     assert.equal(reason(photo({ geoLat: 1, geoLng: 2 })), 'placed')
     assert.equal(reason(photo({ locationName: '湖边' })), 'placed')
-    for (const p of [{ dateTaken: undefined }, { timeFromFile: 1 }, { timePending: 1 }, { tzOffset: null, cameraName: null }, { tzOffset: null, timeMayBeFromName: true }]) assert.equal(reason(photo(p), clock({ zone: '+08:00' })), 'time')
+    for (const p of [{ dateTaken: undefined }, { timeFromFile: 1 }, { timePending: 1 }, { tzOffset: null, cameraName: null }, { tzOffset: null, timeMayBeFromName: true }]) assert.equal(reason(photo(p), '+08:00'), 'time')
     assert.equal(hasReliableTime(photo({ tzOffset: null })), true)
   })
-  it('相机快了往前减，慢了往后加；对准能算出同样的结果，相差一天以上不对', () => {
-    const p = photo({ dateTaken: '2032-03-15T09:03:00.000' }) // 比轨迹终点晚 1 分钟
-    assert.equal(reason(p), 'outside')
-    const aligned = alignClock(p, clock(), T0 + 60_000)
-    assert.deepEqual(aligned, clock({ fast: true, seconds: 120 }))
-    const m = matchPhoto(p, track, aligned!, 2 * MIN)
-    assert.ok(m?.ok && m.at === T0 + 60_000)
-    assert.deepEqual(alignClock(photo(), clock(), T0 + 90_000), clock({ fast: false, seconds: 30 }))
-    assert.equal(alignClock(p, clock(), T0 + 2 * 86400_000), null)
-    assert.equal(p.dateTaken, '2032-03-15T09:03:00.000')
+  it('只按原拍摄时刻在相邻记录间插值，超出范围不向最近的记录靠拢', () => {
+    const p = photo({ dateTaken: '2032-03-15T09:00:15.000' })
+    const result = matchPhoto(p, track, undefined, 2 * MIN)
+    assert.ok(result?.ok)
+    assert.equal(result.at, T0 + 15_000)
+    assert.equal(result.before, 15_000)
+    assert.equal(result.after, 45_000)
+    assert.ok(Math.abs(result.lat - 10.00015) < 1e-9)
+    assert.ok(Math.abs(result.lng - 20.00015) < 1e-9)
+    assert.equal(p.dateTaken, '2032-03-15T09:00:15.000')
+    assert.equal(reason(photo({ dateTaken: '2032-03-15T09:02:01.000' })), 'outside')
   })
   it('没有时区、时间又和文件名相同的，标为可能来自文件名', () => {
     const name = { dateTaken: '2024-03-15T09:01:00.000', tzOffset: null, storageKey: '/lib/IMG_20240315_090100.jpg' }
@@ -234,10 +243,10 @@ describe('照片对时', () => {
     assert.equal(timeMayBeFromName({ ...name, dateTaken: '2024-03-15T00:00:00.000', storageKey: '/lib/2024-03-15.jpg' }), true)
     for (const p of [{ tzOffset: '+08:00' }, { dateTaken: '2024-03-15T09:01:00.120' }, { storageKey: '/20240315_090100/DSC1.jpg' }, { dateTaken: null }]) assert.equal(timeMayBeFromName({ ...name, ...p }), false)
   })
-  it('同一台相机一起校时；不同机身、认不出相机的分开', () => {
-    const key = (id: string, p: Partial<Photo>) => cameraKey(photo({ id, ...p }))
+  it('补充时区只在同一机身共用，只有型号时分开', () => {
+    const key = (id: string, p: Partial<Photo>) => zoneKey(photo({ id, ...p }))
     assert.equal(key('a', { bodySerial: '1' }), key('b', { bodySerial: '1' }))
-    assert.equal(key('a', {}), key('b', {}))
+    assert.notEqual(key('a', {}), key('b', {}))
     assert.notEqual(key('a', { bodySerial: '1' }), key('b', { bodySerial: '2' }))
     assert.notEqual(key('a', { cameraName: null }), key('b', { cameraName: null }))
   })
