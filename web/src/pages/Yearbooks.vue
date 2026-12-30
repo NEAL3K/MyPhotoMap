@@ -8,11 +8,11 @@
       </div>
       <GalleryEmptyState v-else-if="!store.loading && !store.items.length" />
       <div v-else class="lines">
-        <article v-for="y in years" :key="y.year" class="line">
+        <article v-for="(y, i) in years" :key="y.year" class="line">
           <button type="button" class="vol" :aria-label="ui('打开 {0} 年度画册', y.year)" @click="bookYear = y.year">
             <BookImage v-if="coverOf(y.year)" :photo="coverOf(y.year)!" />
           </button>
-          <div class="facts"><strong>{{ y.year }}</strong><YearStats :year="y" /></div>
+          <div class="facts"><strong>{{ y.year }}</strong><YearStats :year="y"><HelpTip v-if="!i" :label="ui('颜色说明')"><HeatLegend /></HelpTip></YearStats></div>
           <PhotoHeatmap class="heat" :year="y" :covered="!!bookYear" @pick="openDay" />
         </article>
       </div>
@@ -27,9 +27,11 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { useRouter } from 'vue-router'
 import '../components/gallery/galleryTheme.css'
 import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
+import HeatLegend from '../components/gallery/HeatLegend.vue'
 import PhotoHeatmap from '../components/gallery/PhotoHeatmap.vue'
 import YearStats from '../components/gallery/YearStats.vue'
 import SideNav from '../components/nav/SideNav.vue'
+import HelpTip from '../components/settings/HelpTip.vue'
 import BookImage from '../components/yearbook/BookImage.vue'
 import { ui } from '../composables/uiText'
 import { usePhotosStore } from '../stores/photos'

@@ -7,6 +7,7 @@ export const findPhotosText = {
   '如茶馆': 'Such as teahouse',
   '如 IMG_2041': 'Such as IMG_2041',
   '工具': 'Tools',
+  '颜色说明': 'Color key',
   '折叠 {0}': 'Collapse {0}',
   '展开 {0}': 'Expand {0}',
   '查看更多': 'Show more',

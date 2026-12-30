@@ -22,8 +22,7 @@
       <template v-if="shown.year !== UNKNOWN_YEAR">
         <PhotoHeatmap :key="shown.year" :year="shown" :now="position.day.value" @pick="pick" />
         <div class="stats">
-          <YearStats :year="shown" dated />
-          <HeatLegend class="legend" />
+          <YearStats :year="shown" dated><HelpTip :label="ui('颜色说明')"><HeatLegend /></HelpTip></YearStats>
         </div>
       </template>
     </div>
@@ -42,6 +41,7 @@ import { usePopoverDismiss } from '../../composables/popoverDismiss'
 import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
 import { UNKNOWN_YEAR, type DayGroup, type YearGroup } from '../../utils/groupPhotosByDate'
 import HeatLegend from './HeatLegend.vue'
+import HelpTip from '../settings/HelpTip.vue'
 import PhotoHeatmap from './PhotoHeatmap.vue'
 import SelectionMark from './SelectionMark.vue'
 import YearStats from './YearStats.vue'
@@ -297,14 +297,10 @@ html.dark .panel {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 26px;
+  gap: 6px 12px;
   margin-top: 8px;
   color: var(--gray-muted);
   font-size: 15px;
-}
-
-.legend {
-  margin-left: auto;
 }
 
 html[data-motion='low'] .when-btn svg {

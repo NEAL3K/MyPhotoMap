@@ -1,4 +1,5 @@
-/* 热力图的格子，热力图和图例共用。分档见 heatLevels.ts，外层写 .heat-cells */
+/* 热力图的格子，画廊和「年度画册」的热力图、筛选的日期日历和图例共用。分档见 heatLevels.ts，外层写 .heat-cells。
+   颜色直接写在这里，不借用页面的变量：图例的气泡挂在 body 上，日历也会在相册里打开 */
 .heat-cells {
   --heat-1: #ecc663;
   --heat-2: #daa63a;
@@ -11,11 +12,13 @@
 }
 
 html.dark .heat-cells {
-  --heat-1: color-mix(in srgb, var(--g-accent) 47%, transparent);
-  --heat-2: color-mix(in srgb, var(--g-accent) 59%, transparent);
-  --heat-3: color-mix(in srgb, var(--g-accent) 71%, transparent);
-  --heat-4: color-mix(in srgb, var(--g-accent) 85%, transparent);
-  --heat-5: var(--g-accent);
+  /* 与画廊夜间的 --g-accent 同色 */
+  --heat-base: #f0e68c;
+  --heat-1: color-mix(in srgb, var(--heat-base) 47%, transparent);
+  --heat-2: color-mix(in srgb, var(--heat-base) 59%, transparent);
+  --heat-3: color-mix(in srgb, var(--heat-base) 71%, transparent);
+  --heat-4: color-mix(in srgb, var(--heat-base) 85%, transparent);
+  --heat-5: var(--heat-base);
   --heat-glow: #fff2a8;
   --heat-halo-near: #f7e98ad0;
   --heat-halo-far: #f7e98a70;
@@ -47,6 +50,11 @@ html.dark .heat-cells {
 html[data-motion='low'] .heat-glow {
   animation: none;
   opacity: 0.75;
+}
+
+.heat-glow.still {
+  animation: none;
+  filter: none;
 }
 
 @keyframes heat-breathe {

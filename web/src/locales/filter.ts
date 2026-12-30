@@ -26,8 +26,6 @@ export const filterText = {
   '{0} 张': '{0} {0:photo|photos}',
   '{0} 月': '{0:month}',
   '单击选日 · Shift+单击选区间 · 拖动连选 · 点月份或年份整选': 'Click a day, Shift-click for a range, or drag across days. Click a month or year to select it.',
-  '少': 'Less',
-  '多': 'More',
   '筛选条件': 'Filters',
   '只看成片，点击或按退格移除': 'Edited photos only. Click or press Backspace to remove.',
   '添加成片条件': 'Add edited filter',
