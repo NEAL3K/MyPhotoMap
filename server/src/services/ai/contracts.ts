@@ -23,7 +23,11 @@ export type AiFailure = 'offline' | 'key' | 'protocol' | 'model' | 'timeout' | '
 export type AiScope = { kind: 'library'; root: string | null } | { kind: 'album'; albumId: number }
 export type AiMode = 'off' | 'on-demand' | 'eager'
 export type AiCoverage = { total: number; analysed: number; failed: number; pending: number }
-export type AiPlan = { task: AiTask; mode: AiMode; scopes: AiScope[]; model: AiModel | null }
+export type AiPlan = {
+  task: AiTask; mode: AiMode; scopes: AiScope[]; model: AiModel | null
+  /** 曾指定范围后，改为不限范围的按需须明确传 true。仅用于提交计划，不从状态回填。 */
+  unrestricted?: true
+}
 export type AiStatus = AiPlan & {
   activeModel: AiModel | null
   status: 'idle' | 'running' | 'queued' | 'paused' | 'failed'
@@ -34,8 +38,12 @@ export type AiStatus = AiPlan & {
 export type AiAction = 'pause' | 'resume' | 'retry' | 'cancel'
 export type AiState = { address: string; configured: boolean; source: 'auto' | 'env' | 'manual' | 'none'; tasks: AiStatus[] }
 export type ModelDownload = Pick<AiModel, 'task' | 'modelName' | 'revision'> & { accepted?: boolean }
+export const modelSourceRoles = ['detection', 'recognition', 'orientation', 'model'] as const
+export type ModelSource = { role: typeof modelSourceRoles[number]; source: string }
 export type ModelInfo = Omit<ModelDownload, 'accepted'> & {
   source: string; license: string; requiresAcceptance: boolean; ready: boolean; downloadable: boolean
+  /** 多个来源的仓库主页，仅供展示。缺省时使用 source，不参与下载参数、缓存键或模型身份。 */
+  sources?: ModelSource[]
   bytes: number; downloadedBytes: number; status: 'missing' | 'downloading' | 'ready' | 'paused' | 'failed'; error: string | null
 }
 /**
