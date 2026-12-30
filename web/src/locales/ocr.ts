@@ -36,7 +36,6 @@ export const ocrText = {
   '清除这张照片的文字？': 'Clear text for this photo?',
   '所有相册都将移除这张的自动识别结果。保留手动订正，原图不受影响。': 'Removes automatic results for this photo from all albums. Keeps corrections and the original photo.',
   '相册识别将暂停，继续后会重新识别这张照片。': 'Album recognition will pause. Resuming will process this photo again.',
-  '按字找图': 'Find text',
   '返回画廊': 'Back to gallery',
   '尚未选择文字搜索范围': 'No albums selected for text search',
   '选择相册': 'Choose albums',

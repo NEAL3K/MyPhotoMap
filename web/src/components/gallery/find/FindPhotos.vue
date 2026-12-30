@@ -1,14 +1,9 @@
 <template>
   <div v-if="layer" class="find-photos">
-    <!-- 状态放进条件行：按相关性排序时那里没有日期 -->
+    <!-- 状态放进条件行：按相似程度排列时那里没有日期 -->
     <Teleport v-if="host" :to="host">
     <div class="find-row">
-      <button type="button" class="pill" @click="finder.back()">
-        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M7 2 1 8l6 6M1 8h14" />
-        </svg>
-        {{ missing || from === 'results' ? ui('返回搜索') : reference && !from ? ui('返回大图') : ui('返回画廊') }}
-      </button>
+      <BackPill @click="finder.back()">{{ missing || from === 'results' ? ui('返回搜索') : reference && !from ? ui('返回大图') : ui('返回画廊') }}</BackPill>
       <template v-if="missing">
         <template v-if="coverage">
           <template v-for="group in groups" :key="group">
@@ -24,7 +19,10 @@
         <span>{{ ui('找相似') }}</span>
         <span class="subtle">{{ temporary ? ui('仅临时分析这张照片，不保存结果') : ui('已排除参考图') }}</span>
       </template>
-      <img v-else-if="imageUrl" class="ref-photo" :src="imageUrl" alt="" />
+      <template v-else>
+        <span class="kind">{{ ui(layer.source.kind === 'image' ? '以图搜图' : '以文搜图') }}</span>
+        <span class="subtle">{{ capped ? ui('最相似的 {0} 张', ranked.length) : ui('按相似程度排列') }}</span>
+      </template>
       <div class="find-row status" role="status">
         <template v-if="progress">
           <span>{{ ui('已处理 {0} / {1} 张', progress.done, progress.total) }}</span>
@@ -72,13 +70,14 @@ import ConfirmDialog from '../../album/ConfirmDialog.vue'
 import type { useFindPhotos } from './useFindPhotos'
 import { searchKind } from '../../nav/searchBox'
 import { problemText, type MissingGroup } from './api'
+import BackPill from './BackPill.vue'
 
 const props = defineProps<{
   finder: ReturnType<typeof useFindPhotos>; photos: Photo[]; filtered: boolean; hasPhotosInScope: boolean; disabled: boolean
   /** 状态行放在哪里 */
   host: HTMLElement | null
 }>()
-const { draft, layer, coverage, busy, progress, error, confirm, ranked, missing } = props.finder
+const { draft, layer, coverage, busy, progress, error, confirm, ranked, missing, capped } = props.finder
 const groupLabels = {
   pending: '计划内待分析 {0} 张', outside: '计划外未分析 {0} 张',
   failedInside: '计划内分析失败 {0} 张', failedOutside: '计划外分析失败 {0} 张',
@@ -93,13 +92,8 @@ const reference = computed(() => {
 /** 从底部操作条找相似时，返回的是画廊或另一次查找的结果，而不是大图 */
 const from = computed(() => layer.value?.source.kind === 'photo' ? layer.value.source.from : undefined)
 const temporary = computed(() => layer.value?.source.kind === 'photo' && layer.value.source.temporary)
-const imageUrl = ref('')
 const noSettings = ref(false)
-watch(() => layer.value?.source, (source, _, cleanup) => {
-  noSettings.value = false
-  const url = imageUrl.value = source?.kind === 'image' ? URL.createObjectURL(source.file) : ''
-  if (url) cleanup(() => URL.revokeObjectURL(url))
-}, { immediate: true })
+watch(() => layer.value?.source, () => { noSettings.value = false })
 function submit() {
   if (draft.value.trim() && !blocked.value) props.finder.start({ kind: 'text', text: draft.value.trim() })
 }
@@ -129,6 +123,7 @@ function settings() {
 .find-photos { max-width: 1400px; margin: 0 auto; padding: 0 4px; }
 .find-row { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .pill { flex: none; padding-block: 3px; }
+.kind { font-size: 17px; }
 .ref-photo { width: 36px; height: 28px; border-radius: 4px; object-fit: contain; }
 .status, .subtle { color: var(--g-text-muted); font-size: 15px; font-variant-numeric: tabular-nums; }
 .problem { flex-wrap: wrap; white-space: normal; padding: 10px 0; }

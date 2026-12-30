@@ -81,6 +81,7 @@ const BASES: PhotoFilter[] = [
   { edited: false },
   { folders: ['/lib/a1', '/lib/c1', '/lib/e1'] },
   { fileNames: ['dsc', '1'] },
+  { pathNames: ['dsc', '1'] },
   { hasRaw: true },
 ]
 

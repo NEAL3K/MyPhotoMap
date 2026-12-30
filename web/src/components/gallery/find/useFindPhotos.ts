@@ -185,6 +185,9 @@ export function useFindPhotos<T>(gallery: Context<T>) {
     if (layer.value && (!error.value || layer.value.result)) changed()
   }
 
+  /** 最早开始查找时的画廊，没有在查找则为空 */
+  const origin = () => stack[0]?.state
+
   function changed() {
     if (!layer.value || restoring || progress.value || confirm.value) return
     dirty = true
@@ -243,7 +246,7 @@ export function useFindPhotos<T>(gallery: Context<T>) {
     }
   }
   return { active, layer, ranked, coverage, busy, error, draft, progress, confirm, start, back, reset, fill,
-    missing, page, capped, results, visible, more, showMore, reveal,
+    missing, page, capped, results, visible, more, showMore, reveal, origin,
     inspect: (group: MissingGroup, page = 1) => start({ kind: 'missing', group, page }),
     stop: () => filling?.abort(), retry: () => layer.value && run(failedSource ?? layer.value.source) }
 }

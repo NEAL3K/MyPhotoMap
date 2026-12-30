@@ -1,7 +1,7 @@
 import { ui } from '../composables/uiText'
 import {
-  DIM_ORDER, formatDateChip, formatFocalChip, formatFolderChip, formatGearChip, formatNameChip,
-  formatOrientationChip, formatPlaceChip, formatSlotChip, hasDim, type SentenceDim,
+  DIM_ORDER, formatDateChip, formatFocalChip, formatFolderChip, formatGearChip,
+  formatOrientationChip, formatPlaceChip, formatSlotChip, hasDim, nameConditions, type SentenceDim,
 } from './filterSummary'
 import type { AlbumFacetsResult, PhotoFilter } from './suggestionsApi'
 
@@ -19,17 +19,18 @@ export function conditionText(f: PhotoFilter, dim: SentenceDim, facets: AlbumFac
     case 'slot': return formatSlotChip(f)
     case 'orientation': return formatOrientationChip(f)
     case 'raw': return ui('有 RAW')
-    case 'name': return f.fileNames!.map(formatNameChip).join('、')
+    case 'name':
+    case 'path': return nameConditions(f).filter(c => c.dim === dim).map(c => c.label).join('、')
   }
 }
 
-/** value 仅文件名：几个文件名条件各是一个标签 */
+/** value 仅 name、path：几个文字各是一个标签 */
 export type Condition = { key: string; dim: SentenceDim; label: string; value?: string }
 
 /** 画廊当前的筛选条件，一项一个标签。筛选图标上的数字也按它算 */
 export function filterConditions(f: PhotoFilter, facets: AlbumFacetsResult | null): Condition[] {
   return DIM_ORDER.flatMap((dim): Condition[] => {
-    if (dim === 'name') return (f.fileNames ?? []).map(value => ({ key: `name:${value}`, dim, label: formatNameChip(value), value }))
+    if (dim === 'name' || dim === 'path') return nameConditions(f).filter(c => c.dim === dim)
     const label = conditionText(f, dim, facets)
     return label ? [{ key: dim, dim, label }] : []
   })

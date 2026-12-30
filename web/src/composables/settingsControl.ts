@@ -21,6 +21,11 @@ export function openAiSettings(task: AiTask = 'clip') {
   aiSettingsTask.value = task
 }
 
+/** 某种搜索用不了时，打开能处理的地方。所有入口都走这里，以后换地方只改这一处 */
+export function openSearchSetup(task: AiTask) {
+  openAiSettings(task)
+}
+
 export const peopleOpen = ref(false)
 /** 要看的人物；每次都是新对象，窗口已经开着时再指定同一个人也会切过去 */
 export const peopleTarget = ref<{ id: number } | null>(null)

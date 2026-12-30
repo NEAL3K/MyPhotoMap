@@ -15,6 +15,11 @@ const NARROW_SCALE = 0.47
 const GAP = 3
 /** 日期标签那一行的高度（px） */
 const HEAD_HEIGHT = 44
+/** 综合搜索里每段的标题、「显示全部」那一行的高度（px） */
+const PART_HEIGHT = 50
+const MORE_HEIGHT = 46
+/** 综合搜索里每段先显示几行 */
+const BRIEF_ROWS = 2
 export interface RowMetrics {
     /** 照片区的宽度 */
     width: number
@@ -33,6 +38,8 @@ export interface Cell {
     top: number
     width: number
     height: number
+    /** 在综合搜索的哪一段。同一张照片可能两段都有 */
+    part?: string
 }
 
 export interface Row {
@@ -51,6 +58,24 @@ export interface Head {
     day: DayGroup | null
 }
 
+/** 综合搜索的一段结果 */
+export interface Part {
+    key: 'name' | 'ocr'
+    cards: PhotoCard[]
+    /** 收起来了，只留标题 */
+    folded: boolean
+    /** 只显示前两行，下面写「显示全部」 */
+    brief: boolean
+}
+
+/** 一段的标题或「显示全部」 */
+export interface PartRow {
+    kind: 'title' | 'more'
+    part: Part
+    top: number
+    height: number
+}
+
 export interface RowsLayout {
     height: number
     rows: Row[]
@@ -61,9 +86,11 @@ export interface RowsLayout {
     lead: Reading | null
     /** year- / month- / day- 加日期键 → 它的标签那一行的顶端。折叠起来的不在里面 */
     tops: Map<string, number>
+    /** 综合搜索才有 */
+    parts: PartRow[]
 }
 
-export const EMPTY_LAYOUT: RowsLayout = { height: 0, rows: [], heads: [], marks: [], lead: null, tops: new Map() }
+export const EMPTY_LAYOUT: RowsLayout = { height: 0, rows: [], heads: [], marks: [], lead: null, tops: new Map(), parts: [] }
 
 const ratiosOf = (cards: PhotoCard[]) => cards.map((c) => photoRatio(c.photo))
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
@@ -134,6 +161,28 @@ export function flatRows(cards: PhotoCard[], m: RowMetrics): RowsLayout {
     return { ...EMPTY_LAYOUT, height: bottomOf(rows), rows }
 }
 
+/** 综合搜索：一段接一段，每段前面是标题 */
+export function partRows(list: Part[], m: RowMetrics): RowsLayout {
+    const rows: Row[] = []
+    const parts: PartRow[] = []
+    let y = 0
+    function add(kind: PartRow['kind'], part: Part, height: number) {
+        parts.push({ kind, part, top: y, height })
+        y += height
+    }
+    for (const part of list) {
+        add('title', part, PART_HEIGHT)
+        if (part.folded || !part.cards.length) continue
+        const placed = placeRows(part.cards, m, y)
+        const shown = part.brief ? placed.slice(0, BRIEF_ROWS) : placed
+        for (const row of shown) for (const cell of row.cells) cell.part = part.key
+        rows.push(...shown)
+        y = bottomOf(shown) + GAP
+        if (shown.length < placed.length) add('more', part, MORE_HEIGHT)
+    }
+    return { ...EMPTY_LAYOUT, height: y, rows, parts }
+}
+
 /** 按日期排：每天从新的一行开始，前面有日期标签 */
 export function dateRows(groups: YearGroup[], m: RowMetrics, folded: (id: string) => boolean): RowsLayout {
     if (!groups.length) return EMPTY_LAYOUT
@@ -180,7 +229,7 @@ export function dateRows(groups: YearGroup[], m: RowMetrics, folded: (id: string
             }
         }
     }
-    return { height: y, rows, heads, marks, lead, tops }
+    return { height: y, rows, heads, marks, lead, tops, parts: [] }
 }
 
 /** 按位置从上到下排列的块里，第一个底边低于 y 的下标 */

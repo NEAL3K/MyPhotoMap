@@ -1,7 +1,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 import type { PhotoCard, YearGroup } from '../../utils/groupPhotosByDate'
 import { nextRange, type CardRange } from './cardWindow'
-import { dateRows, EMPTY_LAYOUT, firstBelow, flatRows, rowMetrics, type Cell, type PhotoSize, type RowsLayout } from './galleryRows'
+import { dateRows, EMPTY_LAYOUT, firstBelow, flatRows, partRows, rowMetrics, type Cell, type Part, type PhotoSize, type RowsLayout } from './galleryRows'
 import { monthOfDay } from './readingPosition'
 
 const SIZE_KEY = 'gallery.photo-size'
@@ -32,9 +32,10 @@ export interface ScreenBox {
  * 位置全部来自算好的排版，不在网页里的照片和日期也能定位。
  */
 export function useGalleryRows(source: {
-    /** 按日期分组。按相关性排序时用 cards */
+    /** 按日期分组。按相似程度排列时用 cards，综合搜索用 parts */
     groups: Ref<YearGroup[]>
     cards: Ref<PhotoCard[] | null>
+    parts: Ref<Part[] | null>
     isCollapsed: (id: string) => boolean
     /** 照片从屏幕上的哪条线开始露出来（顶部栏或条件行的下沿） */
     line: () => number
@@ -46,11 +47,16 @@ export function useGalleryRows(source: {
     const layout = computed<RowsLayout>(() => {
         if (!width.value) return EMPTY_LAYOUT
         const m = rowMetrics(width.value, viewport.value, size.value)
+        if (source.parts.value) return partRows(source.parts.value, m)
         return source.cards.value ? flatRows(source.cards.value, m) : dateRows(source.groups.value, m, source.isCollapsed)
     })
     const cells = computed(() => {
-        const map = new Map<string, Cell>()
-        for (const row of layout.value.rows) for (const cell of row.cells) map.set(cell.card.photo.id, cell)
+        const map = new Map<string, Cell[]>()
+        for (const row of layout.value.rows) for (const cell of row.cells) {
+            const same = map.get(cell.card.photo.id)
+            if (same) same.push(cell)
+            else map.set(cell.card.photo.id, [cell])
+        }
         return map
     })
 
@@ -71,17 +77,17 @@ export function useGalleryRows(source: {
         settle = fn
     }
     /** 屏幕上第一行照片：露出来的那条线落在它的哪个位置 */
-    let held: { id: string; offset: number } | null = null
+    let held: { id: string; part?: string; offset: number } | null = null
     watch(layout, (_, prev) => {
         held = null
         if (settle || window.scrollY <= 1) return
         const y = source.line() - hostTop()
         const row = prev.rows[firstBelow(prev.rows, y)]
         // 线在这一行里时按比例算，行高变了也还停在照片的同一处
-        if (row) held = { id: row.cells[0].card.photo.id, offset: y > row.top ? (y - row.top) / row.height : y - row.top }
+        if (row) held = { id: row.cells[0].card.photo.id, part: row.cells[0].part, offset: y > row.top ? (y - row.top) / row.height : y - row.top }
     }, { flush: 'pre' })
     watch(layout, () => {
-        const cell = held && cells.value.get(held.id)
+        const cell = held && cells.value.get(held.id)?.find((c) => c.part === held!.part)
         if (settle) settle()
         else if (held && cell) {
             const y = cell.top + (held.offset > 0 ? held.offset * cell.height : held.offset)
@@ -103,8 +109,9 @@ export function useGalleryRows(source: {
         return top === undefined ? null : hostTop() + top
     }
     /** 照片在屏幕上的位置，不在网页里也能算。折叠了则为 null */
-    function cardBox(id: string): ScreenBox | null {
-        const cell = cells.value.get(id)
+    function cardBox(id: string, part?: string): ScreenBox | null {
+        const same = cells.value.get(id)
+        const cell = same?.find((c) => c.part === part) ?? same?.[0]
         return cell ? { top: hostTop() + cell.top, height: cell.height } : null
     }
 

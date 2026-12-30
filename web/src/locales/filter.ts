@@ -173,6 +173,8 @@ export const filterText = {
   '选择时段': 'Select time of day',
   '选择构图': 'Select orientation',
   '文件名含 {0}': 'File name contains {0}',
+  '文件名或文件夹含 {0}': 'File or folder name contains {0}',
+  '文件名和文件夹': 'File & folder names',
   '选择文件夹': 'Select folders',
   '{0} 等 {1} 个': '{0} and more · {1} folders',
   '格式': 'Format',

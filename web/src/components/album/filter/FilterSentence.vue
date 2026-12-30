@@ -177,11 +177,11 @@ import {
   formatFocalChip,
   formatFolderChip,
   formatGearChip,
-  formatNameChip,
   formatOrientationChip,
   formatPlaceChip,
   formatSlotChip,
   hasDim,
+  nameConditions,
   removeCondition,
   removeDim,
   type SentenceDim,
@@ -272,7 +272,8 @@ function chipText(dim: SentenceDim): string {
     case 'orientation': return formatOrientationChip(f)
     case 'edited': return ui('成片')
     case 'raw': return DIM_LABELS.raw
-    case 'name': return (f.fileNames ?? []).map(formatNameChip).join('、')
+    case 'name':
+    case 'path': return nameConditions(f).filter((c) => c.dim === dim).map((c) => c.label).join('、')
   }
 }
 
@@ -292,11 +293,11 @@ function onRemoveDim(dim: SentenceDim) {
   applyNextFilter(removeDim(props.filter, dim))
 }
 
-/** 没有固定空位的条件块：只能移除，不能点开编辑。value 仅文件名，是那一个文字 */
-type ExtraChip = { key: string; dim: 'raw' | 'name'; label: string; value?: string }
+/** 没有固定空位的条件块：只能移除，不能点开编辑。value 仅 name、path，是那一个文字 */
+type ExtraChip = { key: string; dim: 'raw' | 'name' | 'path'; label: string; value?: string }
 const extraChips = computed<ExtraChip[]>(() => [
   ...(filled('raw') ? [{ key: 'raw', dim: 'raw' as const, label: DIM_LABELS.raw }] : []),
-  ...(props.filter.fileNames ?? []).map((x) => ({ key: `name:${x}`, dim: 'name' as const, label: formatNameChip(x), value: x })),
+  ...nameConditions(props.filter),
 ])
 
 function removeExtra(c: ExtraChip) {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dateRows, rowBreaks, rowMetrics, type RowMetrics } from '../../web/src/components/gallery/galleryRows'
+import { dateRows, partRows, rowBreaks, rowMetrics, type RowMetrics } from '../../web/src/components/gallery/galleryRows'
 import type { DayGroup, YearGroup } from '../../web/src/utils/groupPhotosByDate'
 
 const GAP = 3
@@ -81,4 +81,24 @@ test('折叠一天只留标签，折叠一个月只留月份；折叠起来的�
   // 折叠一年只留年份
   const [year] = rowsOf(days, m, (id) => id === 'year-2026').heads
   assert.deepEqual([year.year?.year, year.month, year.day], ['2026', null, null])
+})
+
+test('综合搜索分两段：各先显示两行，收起只留标题，展开全部后没有「显示全部」', () => {
+  const [a, b] = [day('2026-05-03', 60).cards, day('2026-05-04', 2).cards]
+  const layout = (more: object) => partRows([
+    { key: 'name', cards: a, folded: false, brief: true, ...more }, { key: 'ocr', cards: b, folded: false, brief: true },
+  ], m)
+  const kinds = (l: ReturnType<typeof partRows>) => l.parts.map((p) => `${p.part.key}:${p.kind}`)
+  const cells = (l: ReturnType<typeof partRows>, key: string) => l.rows.flatMap((r) => r.cells).filter((c) => c.part === key).length
+
+  const brief = layout({})
+  assert.deepEqual(kinds(brief), ['name:title', 'name:more', 'ocr:title'])
+  assert.equal(brief.rows.length, 3)
+  assert.equal(cells(brief, 'ocr'), 2)
+  const all = layout({ brief: false })
+  assert.deepEqual(kinds(all), ['name:title', 'ocr:title'])
+  assert.equal(cells(all, 'name'), 60)
+  const folded = layout({ folded: true })
+  assert.deepEqual(kinds(folded), ['name:title', 'ocr:title'])
+  assert.equal(cells(folded, 'name'), 0)
 })
