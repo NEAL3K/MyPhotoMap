@@ -1,8 +1,8 @@
 <template>
   <section class="pe-mid" :aria-label="ui('照片')">
     <div class="pe-map-frame" :class="{ expanded }">
-      <slot />
-      <button type="button" class="pe-map-action pe-expand" :aria-expanded="expanded" :aria-label="expandLabel" @click="expanded = !expanded">{{ expandLabel }}</button>
+      <slot :expanded="expanded" :expandLabel="expandLabel" :toggleExpand="toggleExpand" />
+      <button v-if="!trackView" type="button" class="pe-map-action pe-expand" :aria-expanded="expanded" :aria-label="expandLabel" @click="toggleExpand">{{ expandLabel }}</button>
     </div>
     <div v-show="!expanded" ref="countRow" class="pe-count-row">
       <slot name="selection">
@@ -15,7 +15,7 @@
         <button type="button" class="pe-select-photo" :aria-label="trackView ? ui('查看第 {0} 张照片', i + 1) : item.disabled ? item.tip : selectLabel(i)"
           :aria-description="trackView ? item.tip : item.note" :aria-disabled="(!trackView && item.disabled) || undefined" :aria-pressed="trackView || item.disabled ? undefined : picked.has(item.id)"
           :class="{ located: trackView && located === item.id, picked: trackView && picked.has(item.id), skipped: trackView && item.disabled }"
-          :aria-current="trackView && located === item.id ? 'true' : undefined" v-tooltip.bottom="item.tip"
+          :aria-current="trackView && located === item.id ? 'true' : undefined" v-tooltip.bottom="trackView ? undefined : item.tip"
           @click="activateTile(item.id)" @dblclick="open(item.id)">
           <img v-if="item.thumbnailUrl" :src="item.thumbnailUrl" alt="" loading="lazy" draggable="false" />
           <slot name="caption" :item="item"><span v-if="item.different" class="pe-thumb-name">{{ item.name || ui(UNNAMED_PLACE) }}</span></slot>
@@ -100,7 +100,10 @@ const picked = defineModel<Set<string>>('picked', { required: true })
 const emit = defineEmits<{ (e: 'notice', text: string, error: boolean): void; (e: 'locate', id: string): void }>()
 
 const expanded = ref(false)
-const expandLabel = computed(() => (props.trackView ? (expanded.value ? ui('收起轨迹') : ui('展开轨迹')) : expanded.value ? ui('收起地图') : ui('展开地图')))
+const expandLabel = computed(() => expanded.value ? ui('收起地图') : ui('展开地图'))
+function toggleExpand() {
+  expanded.value = !expanded.value
+}
 const viewing = ref(false)
 const dialog = ref<HTMLDialogElement>()
 const grid = ref<HTMLElement>()
