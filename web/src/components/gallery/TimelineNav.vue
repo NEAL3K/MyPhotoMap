@@ -10,7 +10,7 @@
             <div ref="track" class="tl-track" aria-hidden="true">
                 <span v-for="tick in ticks" :key="tick.fraction" class="tl-tick"
                     :class="{ major: tick.major }" :style="{ top: percent(tick.fraction) }">
-                    <span v-if="tick.label" class="tl-year">{{ tick.year }}</span>
+                    <span v-if="tick.label && !underPreview(tick.fraction)" class="tl-year">{{ tick.year }}</span>
                 </span>
                 <span v-if="!atUnknown" class="tl-dot" :style="{ top: percent(scale.positions[current]) }"></span>
                 <span v-if="preview" class="tl-preview" :style="{ top: percent(preview.fraction) }">
@@ -77,6 +77,11 @@ const preview = computed(() => {
     if (keyboard.value === null) return null
     return { fraction: s.positions[selected.value], date: s.dates[selected.value], index: selected.value }
 })
+
+/** 读数高 40px，年份行高 18px。靠近时整行让位，避免露出半个年份。 */
+function underPreview(fraction: number) {
+    return preview.value && Math.abs(preview.value.fraction - fraction) * height.value < 30
+}
 
 function reset() {
     hover.value = keyboard.value = drag.value = null
@@ -199,7 +204,7 @@ function onKey(e: KeyboardEvent) {
     transform: translateY(-50%);
     text-align: center;
 }
-.tl-year { right: 15px; }
+.tl-year { right: 15px; line-height: 18px; }
 .tl-dot {
     position: absolute;
     width: 9px;
