@@ -8,10 +8,12 @@ import { ApiError, route } from '../utils/apiError'
 export const picksRouter = Router()
 let writing = false
 let changing = 0
+let changingFolder = false
 
 // 重扫、换库、垃圾桶和重置不能在校验后、建立链接前改变照片归属。
 export const guardPickWrite: RequestHandler = (req, res, next) => {
   if (['GET','HEAD','OPTIONS'].includes(req.method)) return next()
+  if (changingFolder) return res.status(409).json({ error: '图库正在更新，请稍后重试' })
   if (writing) return res.status(409).json({ error: '正在加入选片夹，请稍后重试' })
   next()
 }
@@ -32,12 +34,15 @@ picksRouter.post('/reveal', route(async (req, res) => {
 }))
 picksRouter.get('/folder', route((_req, res) => res.json(pickFolderInfo())))
 picksRouter.put('/folder', route(async (req, res) => {
-  await setPickFolder(req.body?.folder)
+  if (changing || writing || changingFolder) throw new ApiError(409, '图库正在更新，请稍后重试')
+  changingFolder = true
+  try { await setPickFolder(req.body?.folder) }
+  finally { changingFolder = false }
   res.json(pickFolderInfo())
   broadcastEvent({ type: 'picks-changed' })
 }))
 picksRouter.post('/', route(async (req, res) => {
-  if (changing || writing) throw new ApiError(409, '图库正在更新，请稍后重试')
+  if (changing || writing || changingFolder) throw new ApiError(409, '图库正在更新，请稍后重试')
   if (res.destroyed) return
   const controller = new AbortController()
   res.once('close', () => controller.abort())

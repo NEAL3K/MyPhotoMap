@@ -38,6 +38,8 @@ function checkPickFolder(folder: string) {
 
 /** 换存放位置不搬文件。重选已移动的同一目录时，核实后接回原登记。 */
 export async function setPickFolder(value: unknown) {
+  // 重选也会改写登记，不能抢在扫描提交已核实的去向之前。
+  if (hasActiveTask('scan')) throw new ApiError(409, '图库正在更新，请稍后重试')
   if (value === null) {
     setSetting(FOLDER_KEY, '')
     return null
@@ -279,7 +281,7 @@ export async function pickScanFilter(paths: string[]) {
 
 type SourceMove = { old: Registered; photoId: string; raw: boolean; source: string; current: string }
 type Move = Registered & SourceMove
-type PickMoves = { links: Move[]; waiting: SourceMove[]; sources: Map<string, string | null> }
+type PickMoves = { links: Move[]; waiting: SourceMove[]; sources: Map<string, string | null>; needPeer: Set<string> }
 
 function missing(file: string) {
   try { statSync(file); return false } catch (e: any) { return e.code === 'ENOENT' }
@@ -288,7 +290,7 @@ function missing(file: string) {
 // 只在第一遍列出的文件里找移动的目录。重选指定根时只检查登记的相对路径。
 // 目录身份区分同一份内容的两个文件名，文件身份再和加入时及上次扫描的记录交叉核对。
 export async function planPickMoves(files: string[], root?: string, chosen?: string): Promise<PickMoves> {
-  const plan: PickMoves = { links: [], waiting: [], sources: new Map() }
+  const plan: PickMoves = { links: [], waiting: [], sources: new Map(), needPeer: new Set() }
   if (process.platform !== 'win32') return plan
   const db = getDB()
   const selected = chosen ?? pickFolder()
@@ -339,12 +341,29 @@ export async function planPickMoves(files: string[], root?: string, chosen?: str
     const target = reselected ? selected + old.target.slice(folder.length) : locate(old.target, old.targetDir)
     if (source === old.source && target === old.target && old.sourceDir && old.targetDir) continue
     const sourceGone = !!root && isPhotoInFolder(current, root) && missing(current)
-    // 仅剩目标文件时也不能把选片认作原图。已经核实过原目录的记录只接受这个目录。
+    // 先认原目录，不能让跟着选片目录移动的链接冒充原图。
     if (sourceGone && old.sourceDir) {
       const next = source && fileInfo(source)
-      const main = source && next && pickStamp(next) === stamp
+      let main = source && next && pickStamp(next) === stamp
         ? path.posix.dirname(source) + '/' + path.posix.basename(old.storageKey) : null
       const prior = plan.sources.get(old.storageKey)
+      // 把原片移入别处再删掉旧目录和旁边的选片夹：只剩一个文件名。
+      // 还须有另一张原片独立证明同一批移动。仅供普通配对，不接回或隐藏选片。
+      if (prior === undefined && !source && !target && !folder && old.targetDir &&
+          current === old.source && !old.rawKey && stamp && identity(stamp) === old.identity &&
+          missing(path.posix.dirname(current)) && missing(path.posix.dirname(old.target))) {
+        const candidates = listing.get(path.posix.basename(current)) ?? []
+        const matches = candidates.filter(file => {
+          const dir = dirId(path.posix.dirname(file))
+          if (!dir || dir === old.targetDir || !safePickPath(file)) return false
+          const stat = fileInfo(file)
+          return stat?.nlink === 1n && pickStamp(stat) === stamp
+        })
+        if (matches.length === 1) {
+          main = matches[0]
+          plan.needPeer.add(old.storageKey)
+        }
+      }
       plan.sources.set(old.storageKey, prior === undefined || prior === main ? main : null)
     }
     if (!source || !safePickPath(source) || source === target || (source !== current && !sourceGone)) continue

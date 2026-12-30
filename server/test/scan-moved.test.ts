@@ -10,7 +10,7 @@ const home = useTempHome()
 // 动态加载：等工作目录切到临时目录后，数据库和缓存路径才会指向临时目录
 const { getDB, prepareDB } = await import('../src/db')
 const { scanOnce, normalizeKey } = await import('../src/services/scan')
-const { pickColumns, pickVersion, putPicks, pickDetails } = await import('../src/services/picks')
+const { pickColumns, pickVersion, putPicks, pickDetails, setPickFolder } = await import('../src/services/picks')
 const { addPhotos, listAlbumPhotos } = await import('../src/services/albums')
 const { listMoveBatches, splitPhotos, undoSplit } = await import('../src/services/albumMoves')
 const { startScanTask } = await import('../src/services/scanTask')
@@ -343,6 +343,71 @@ describe('扫描移动检测', () => {
     assert.equal(rowById(oldId), undefined)
     assert.ok(rowByKey(newPath))
     assert.notEqual(rowByKey(newPath).id, oldId)
+  })
+
+  for (const scenario of ['未选片', '已选片', '只剩选片目录', '单独移出链接']) {
+    it('移入其他文件夹再删除旧目录：' + scenario, { skip: process.platform !== 'win32' }, async () => {
+      const lib = path.join(home.dir, 'move-files-' + scenario)
+      const a = path.join(lib, 'A'), b = path.join(lib, 'B')
+      const x = path.join(a, 'x.jpg'), stay = path.join(a, 'stay.jpg')
+      const picked = path.join(a, 'MyPhotoMap_picked')
+      await makeJpeg(x)
+      await makeJpeg(stay, 60)
+      if (scenario !== '只剩选片目录') fs.mkdirSync(b)
+      await scanOnce(lib, undefined, 1)
+      const row = db.prepare('SELECT ' + pickColumns + ' WHERE p.storageKey=?').get(normalizeKey(x)) as Parameters<typeof pickVersion>[0]
+      const album = makeAlbum('旅行', { coverPhotoId: row.id })
+      addPhotos(album, { ids: [row.id] })
+      db.prepare('UPDATE photos SET portfolioPick=1, placeOverride=? WHERE id=?').run('湖畔', row.id)
+      if (scenario !== '未选片') {
+        const result = await putPicks({ mode: 'jpeg', photos: [{ id: row.id, version: pickVersion(row) }] })
+        assert.equal(result.added, 1)
+      }
+      const links = () => db.prepare('SELECT * FROM pick_links').all()
+      const before = links()
+      const dest = path.join(b, 'x.jpg')
+      if (scenario === '只剩选片目录') fs.renameSync(picked, b)
+      else fs.renameSync(scenario === '单独移出链接' ? path.join(picked, 'x.jpg') : x, dest)
+      fs.renameSync(stay, path.join(scenario === '单独移出链接' ? lib : b, 'stay.jpg'))
+      fs.rmSync(a, { recursive: true })
+      const { moved, added, removed, errors } = await scanOnce(lib, undefined, 1)
+      const photo = rowByKey(dest)
+      if (scenario === '未选片' || scenario === '已选片') {
+        assert.deepEqual([moved, added, removed, errors], [2, 0, 0, 0])
+        assert.deepEqual([photo.id, photo.portfolioPick, photo.placeOverride], [row.id, 1, '湖畔'])
+        assert.equal(db.prepare('SELECT coverPhotoId FROM albums WHERE id=?').pluck().get(album), row.id)
+        assert.equal(db.prepare('SELECT photoId FROM album_photos WHERE albumId=? AND mode=1').pluck().get(album), row.id)
+      } else {
+        assert.deepEqual([moved, added, removed, errors], [1, 1, 1, 0])
+        assert.notEqual(photo.id, row.id)
+      }
+      assert.deepEqual(links(), before)
+      assert.deepEqual((await pickDetails()).groups, [])
+    })
+  }
+
+  it('扫描期间重选同一目录须等待，扫描后重选不重复入库', { skip: process.platform !== 'win32' }, async () => {
+    const lib = path.join(home.dir, 'pick-reselect')
+    const folder = path.join(lib, 'saved'), next = path.join(lib, 'moved')
+    await makeJpeg(path.join(lib, 'a.jpg'))
+    fs.mkdirSync(folder)
+    await scanOnce(lib, undefined, 1)
+    await setPickFolder(folder)
+    try {
+      const row = db.prepare('SELECT ' + pickColumns).get() as Parameters<typeof pickVersion>[0]
+      assert.equal((await putPicks({ mode: 'jpeg', photos: [{ id: row.id, version: pickVersion(row) }] })).added, 1)
+      fs.renameSync(folder, next)
+      await makeJpeg(path.join(lib, 'other.jpg'), 50)
+      const { task } = startScanTask(lib, 1)
+      await assert.rejects(setPickFolder(next), { status: 409 })
+      for (let i = 0; i < 200 && getTask(task.id)!.status !== 'done'; i++) await wait(25)
+      const result = getTask(task.id)!
+      assert.deepEqual([result.status, result.result?.added, allRows().length], ['done', 1, 2])
+      await setPickFolder(next)
+      assert.equal((await pickDetails()).groups[0].items[0].id, row.id)
+    } finally {
+      await setPickFolder(null)
+    }
   })
 
   it('原图旁的选片随文件夹移动：原片保留编号与手动数据，登记同步移动且不重复入库', { skip: process.platform !== 'win32' }, async () => {

@@ -288,13 +288,28 @@ async function detectAndApplyMoves(
   }
 
   const pairs: { row: CleanupRow; file: string; storageKey: string }[] = []
+  const needsPeer: typeof pairs = []
   for (const [key, goneList] of goneByKey) {
     if (goneList.length !== 1) continue
     const addedList = addedByKey.get(key)
     if (!addedList || addedList.length !== 1) continue
     const source = pickMoves.sources.get(goneList[0].storageKey)
     if (source !== undefined && source !== addedList[0].storageKey) continue
-    pairs.push({ row: goneList[0], file: addedList[0].file, storageKey: addedList[0].storageKey })
+    const list = pickMoves.needPeer.has(goneList[0].storageKey) ? needsPeer : pairs
+    list.push({ row: goneList[0], ...addedList[0] })
+  }
+  if (needsPeer.length) {
+    // 两端都须是一对一的普通移动。不能由两个失去目录依据的文件互相作证。
+    const route = (p: typeof pairs[number]) => path.dirname(p.row.storageKey) + '\0' + path.dirname(p.storageKey)
+    const wanted = new Set(needsPeer.map(route)), confirmed = new Set<string>()
+    const stamp = getDB().prepare('SELECT mainStamp FROM pick_sources WHERE photoId=?').pluck()
+    for (const p of pairs) {
+      const key = route(p)
+      if (!wanted.has(key) || confirmed.has(key) || pickMoves.sources.has(p.row.storageKey)) continue
+      const stat = await fsp.stat(p.file, { bigint: true }).catch(() => null)
+      if (stat?.nlink === 1n && pickStamp(stat) === stamp.get(p.row.id)) confirmed.add(key)
+    }
+    for (const p of needsPeer) if (confirmed.has(route(p))) pairs.push(p)
   }
   if (pairs.length === 0) return noPairs()
 
