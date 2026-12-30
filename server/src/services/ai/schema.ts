@@ -31,6 +31,10 @@ export function prepareAi(db: Database.Database) {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('ai_results') WHERE name='device'").get()) {
     db.exec('ALTER TABLE ai_results ADD COLUMN device TEXT')
   }
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('ai_jobs') WHERE name='scopeLimited'").get()) {
+    // 旧库不能区分从未限范围和最后一项已被移除。保留结果，待重新选择后再分析。
+    db.exec('ALTER TABLE ai_jobs ADD COLUMN scopeLimited INTEGER NOT NULL DEFAULT 1')
+  }
 }
 
 export function changeAiRoot(db: Database.Database, root: string | null, next?: string) {
