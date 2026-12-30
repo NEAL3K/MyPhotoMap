@@ -69,6 +69,7 @@
 </template>
 
 <script setup lang="ts">
+import { picksWindow } from '../../composables/settingsControl'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { albumMoveTitle, ui, photoCountText } from '../../composables/uiText'
 import { displayError } from '../../locales/errors'
@@ -329,6 +330,7 @@ function focusables(): HTMLElement[] {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (picksWindow.value) return
   if (e.defaultPrevented || e.isComposing) return
   if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return }
   if (e.key === 'Escape') {
