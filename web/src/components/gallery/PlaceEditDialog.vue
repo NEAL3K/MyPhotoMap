@@ -331,7 +331,7 @@ function start() {
 function close() {
   const last = gpx.value?.lastSave
   if (last && !notice.value) {
-    notify(ui('已给 {0} 张照片填上位置', last.ids.length), false, {
+    notify(ui('已给 {0} 张照片填上位置', last.updated.length), false, {
       label: ui('撤销'),
       run: () => void undo(() => restoreFill(last.previous, last.signal), onTrackChanged),
     })

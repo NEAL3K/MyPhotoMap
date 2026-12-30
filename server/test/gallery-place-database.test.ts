@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
+import { visibleGpxSaves } from '../../web/src/utils/gpxPhotos'
 import { usePhotosStore } from '../../web/src/stores/photos'
 import { createFavorite, deleteFavorite, fillPlaces, restoreFill, restoreName, updateFavorite } from '../../web/src/utils/placesApi'
 import { useTempHome } from './helpers'
@@ -110,6 +111,34 @@ test('GPX 在查看器和独立窗口都核对照片与原库，确认前换库�
   await assert.rejects(fillPlaces(items, pending, expected), { name: 'AbortError' })
   await assert.rejects(restoreFill([], standalone), { name: 'AbortError' })
   assert.deepEqual(headers, ['current', 'current'])
+})
+
+test('GPX 保存回执仅在原库核实整批位置后展示，同库移走无关照片仍可撤销', async t => {
+  setActivePinia(createPinia())
+  const store = usePhotosStore()
+  const databaseId = store.databaseId = 'original'
+  const updated = [{ id: 'a', geoLat: 1, geoLng: 2, manualLat: 1, manualName: null, placeOverride: null,
+    city: null, country: null, locationName: null, placeGroupId: 1, placeOriginalName: null }]
+  const controller = new AbortController()
+  const saves = [{ databaseId, signal: store.bindPlaceWrite(controller.signal), updated, trackId: 1, previous: [] }]
+  const visible = () => visibleGpxSaves(store, saves).length
+  store.items = [...updated, { id: 'other' }]
+  assert.equal(visible(), 1)
+  store.invalidateLibrary()
+  assert.equal(visible(), 0)
+  let id = databaseId
+  t.mock.method(globalThis, 'fetch', async () => Response.json(updated, { headers: { 'X-PhotoMap-Database': id } }))
+  await store.fetchAll()
+  assert.equal(visible(), 1)
+  store.items[0].geoLng = 3
+  assert.equal(visible(), 0)
+  id = 'replacement'
+  await store.fetchAll()
+  assert.equal(visible(), 0) // 新库里即使照片和位置完全相同也不显示
+  id = databaseId
+  controller.abort()
+  await store.fetchAll()
+  assert.equal(visible(), 0)
 })
 
 test('地点写入早于重置通知返回 412，只核实一次图库，旧操作不能用新库身份再发', async t => {

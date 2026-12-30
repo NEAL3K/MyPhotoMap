@@ -72,7 +72,7 @@
         <div ref="footer" class="gx-footer">
           <div class="gx-result" aria-live="polite">
             <div v-if="lastSave" class="gx-row gx-saved">
-              <span>{{ ui('已给 {0} 张照片填上位置', lastSave.ids.length) }}</span>
+              <span>{{ ui('已给 {0} 张照片填上位置', lastSave.updated.length) }}</span>
               <button type="button" class="pe-link" :aria-label="ui('撤销')" :disabled="busy" @click="undo">{{ ui('撤销') }}</button>
             </div>
             <span v-if="removed" class="gx-removed">{{ ui('已取消勾选 {0} 张，请重新核对', removed) }}</span>
@@ -106,7 +106,7 @@ import { ui } from '../../../composables/uiText'
 import { usePhotosStore, type Photo } from '../../../stores/photos'
 import { trackNeighbors, GpxError, type GpxErrorCode, type GpxTrack } from '../../../utils/gpx'
 import { readGpx } from '../../../utils/gpxFile'
-import { zoneKey, fillExpectation, hasReliableTime, keepReady, trackPhotos, matchPhoto, photoInstant, reviewPhotos, zoneOf, type PhotoMatch, type SkipReason } from '../../../utils/gpxPhotos'
+import { zoneKey, fillExpectation, hasReliableTime, keepReady, trackPhotos, matchPhoto, photoInstant, reviewPhotos, visibleGpxSaves, zoneOf, type GpxSave, type PhotoMatch, type SkipReason } from '../../../utils/gpxPhotos'
 import { instantWallTime, localWallTime, parseOffsetMinutes, photoDayKey } from '../../../utils/localDay'
 import { isUnplaced, photoPoint } from '../../../utils/photoPoint'
 import { fillPlaces, restoreFill, type FillExpect, type FillItem } from '../../../utils/placesApi'
@@ -181,7 +181,7 @@ async function onFile(e: Event) {
 }
 
 // 只补本次匹配缺失的时区。没有机身序列号时，不能凭同型号就共用设置。
-const ZONES = [-12, -11, -10, -9.5, -9, -8, -7, -6, -5, -4, -3.5, -3, -2.5, -2, -1, 0, 1, 2, 3, 3.5, 4, 4.5, 5, 5.5, 5.75, 6, 6.5, 7, 8, 8.75, 9, 9.5, 10, 10.5, 11, 12, 12.75, 13, 13.75, 14]
+const ZONES = [-12, -11, -10, -9.5, -9, -8, -7, -6, -5, -4.5, -4, -3.5, -3, -2.5, -2, -1, 0, 1, 2, 3, 3.5, 4, 4.5, 5, 5.5, 5.75, 6, 6.5, 7, 8, 8.5, 8.75, 9, 9.5, 10, 10.5, 11, 11.5, 12, 12.75, 13, 13.75, 14]
   .map((h) => `${h < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(h)))}:${pad((Math.abs(h) % 1) * 60)}`)
 const zones = reactive(new Map<string, string>())
 const fallbackZone = (p: Photo) => zones.get(zoneKey(p))
@@ -224,7 +224,7 @@ watch(readyIds, ids => {
 })
 const chosen = computed(() => ready.value.filter(({ p }) => picked.value.has(p.id)))
 
-const savedIds = computed(() => new Set(saves.value.flatMap((s) => s.ids)))
+const savedIds = computed(() => new Set(visibleSaves.value.flatMap(s => s.updated.map(p => p.id))))
 const spots = computed<Spot[]>(() => photos.value.flatMap((p): Spot[] => {
   const m = results.value.get(p.id)
   const at = m?.ok ? m : photoPoint(p)
@@ -385,8 +385,9 @@ watch(plan, value => {
 const busy = ref(false)
 const message = ref('')
 const error = computed(() => fileError.value ? ui(FILE_ERRORS[fileError.value]) : message.value)
-const saves = shallowRef<{ ids: string[]; previous: unknown[]; signal: AbortSignal; trackId: number }[]>([])
-const lastSave = computed(() => saves.value[saves.value.length - 1])
+const saves = shallowRef<GpxSave[]>([])
+const visibleSaves = computed(() => visibleGpxSaves(store, saves.value))
+const lastSave = computed(() => visibleSaves.value[visibleSaves.value.length - 1])
 const blocked = computed(() => !store.databaseId || store.writesInvalid || store.refreshing ? ui('读取中…')
   : !ready.value.length ? ui('没有可填的照片')
   : !chosen.value.length ? ui('请先选择可填的照片') : chosen.value.length > MAX_SAVE ? ui('一次最多填 {0} 张', MAX_SAVE) : '')
@@ -398,13 +399,15 @@ watch(() => props.writesBlocked || store.writesInvalid || store.refreshing, bloc
   stage.value?.unzoom()
   plan.value = null
 })
-watch(receipt, () => {
+let receiptVersion = 0
+watch([receipt, () => store.databaseId], () => {
+  receiptVersion++
   plan.value = null
   saves.value = []
 }, { flush: 'sync' })
+// 移走无关照片也会使候选快照失效，已保存的回执则等同库重读后再显示。
 watch([() => store.databaseId, () => store.libraryRevision], () => {
   plan.value = null
-  saves.value = []
   select(new Set())
   zones.clear()
   message.value = ''
@@ -447,14 +450,16 @@ async function save() {
   const now = plan.value
   if (!now || busy.value || signature(chosen.value) !== planned) return
   const { signal } = now
-  const revision = store.libraryRevision
-  if (signal.aborted || writeSignal()?.aborted || blocked.value) return
+  const version = receiptVersion
+  const { databaseId, libraryRevision } = store
+  if (!databaseId || signal.aborted || writeSignal()?.aborted || blocked.value) return
   busy.value = true
   try {
     const r = await fillPlaces(now.rows.map(row => row.item), signal, now.rows.map(row => row.expected))
-    if (signal.aborted || store.libraryRevision !== revision) return
-    const ids = now.rows.map(row => row.expected.id)
-    saves.value = [...saves.value, { ids, previous: r.previous, signal, trackId: readToken }]
+    if (signal.aborted || version !== receiptVersion) return
+    // 跨快照的响应不会直接更新 store，重读核实提交后的手动位置。
+    if (store.libraryRevision !== libraryRevision) void store.fetchAll()
+    saves.value = [...saves.value, { databaseId, updated: r.updated, previous: r.previous, signal, trackId: readToken }]
     select(new Set())
     emit('changed')
   } catch (e) {
@@ -471,14 +476,16 @@ async function undo() {
   const last = lastSave.value
   if (!last || busy.value) return
   const { signal } = last
+  const revision = store.libraryRevision
   if (signal.aborted || writeSignal()?.aborted) return
   busy.value = true
   message.value = ''
   try {
     await restoreFill(last.previous, signal)
-    if (signal.aborted || last !== lastSave.value) return
-    saves.value = saves.value.slice(0, -1)
-    if (last.trackId === readToken) select(keepReady(new Set([...picked.value, ...last.ids]), readyIds.value))
+    if (signal.aborted || !saves.value.includes(last)) return
+    saves.value = saves.value.filter(s => s !== last)
+    if (store.libraryRevision !== revision) void store.fetchAll()
+    else if (last.trackId === readToken) select(keepReady(new Set([...picked.value, ...last.updated.map(p => p.id)]), readyIds.value))
     emit('changed')
   } catch (e) {
     if (signal?.aborted) return
@@ -491,6 +498,7 @@ async function undo() {
 
 defineExpose({ stage, busy, lastSave, confirming: computed(() => !!plan.value), dirty: computed(() => !!chosen.value.length) })
 onBeforeUnmount(() => {
+  receiptVersion++
   readToken++
   cancelRead()
 })

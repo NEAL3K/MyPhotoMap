@@ -1,4 +1,5 @@
-import type { Photo } from '../stores/photos'
+import type { Photo, usePhotosStore } from '../stores/photos'
+import type { PhotoPlacePatch } from '../composables/appEvents'
 import { matchTrack, type GpxTrack, type LinkProblem } from './gpx'
 import { parseOffsetMinutes, photoDayKey, takenMs } from './localDay'
 import { isUnplaced } from './photoPoint'
@@ -36,6 +37,22 @@ export function trackPhotos(items: Photo[], track: GpxTrack): Photo[] {
 /** 补时区、调间隔和图库变化只能缩小勾选；重新可填时也要用户重新选。 */
 export function keepReady(picked: Set<string>, ready: Set<string>) {
   return new Set([...picked].filter(id => ready.has(id)))
+}
+
+export type GpxSave = {
+  signal: AbortSignal; databaseId: string; trackId: number
+  updated: PhotoPlacePatch[]; previous: unknown[]
+}
+
+// 同库重读时暂存回执，读完核对整批手动位置。是否还能撤销最终由服务端校验。
+export function visibleGpxSaves(store: ReturnType<typeof usePhotosStore>, saves: GpxSave[]) {
+  if (!saves.length || !store.databaseId || store.writesInvalid || store.refreshing) return []
+  const byId = new Map(store.items.map(p => [p.id, p]))
+  return saves.filter(s => !s.signal.aborted && s.databaseId === store.databaseId && s.updated.length && s.updated.every(saved => {
+    const p = byId.get(saved.id)
+    return p?.manualLat != null && p.manualLat === saved.manualLat && p.geoLng === saved.geoLng
+      && p.placeOverride === saved.placeOverride && p.manualName === saved.manualName
+  }))
 }
 
 // 推断时区也要用户选择，不根据附近的轨迹点调整照片时间。
