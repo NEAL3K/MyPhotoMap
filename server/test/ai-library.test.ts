@@ -321,6 +321,19 @@ test('先选还没下载的模型，下载好以后自动换上；改回原来�
   assert.throws(() => ai.chooseModel('clip', { modelName: 'none', revision: '1' }), { code: 'model' })
 })
 
+test('服务里的同名模型换了版本时自动换上，不当成没有下载', async () => {
+  await connect(clip)
+  await settled()
+  ai.chooseModel('clip', clip)
+  await connect({ ...clip, revision: '2' })
+  assert.equal(library().enabled, true)
+  await until(() => ai.activeModel('clip')?.revision === '2')
+  await settled()
+  assert.equal(calls.length, 4)
+  await connect({ ...next, revision: '3' })
+  assert.equal(library().state, 'missing', '名称不同的不自动换')
+})
+
 test('换模型时有旧结果的照片识别失败就不换，重试成功后才换', async () => {
   await connect(clip)
   await settled()

@@ -93,9 +93,12 @@ function adopt(task: AiTask) {
   // 换到兼容连接或换回来时，两边的模型不通用，只能换成这边有的。回来时原来的还在就接着用
   const immich = !!connectionStatus().immich.installedModels
   const foreign = !!f.model && f.model.revision.startsWith(immichProtocol + ':') !== immich
-  if (foreign && models.length) f.chosen = null
-  const target = f.chosen ? models.find(m => sameModel(m, f.chosen!)) : f.model && !foreign ? undefined
-    : models.find(m => f.active && modelKey(m) === modelKey(f.active)) ?? models[0]
+  // 名称相同、只是版本不同，例如 Immich ML 换了端口：原来那一版已经没有了，自动换上现在的
+  const renewed = !foreign && f.model && !models.some(m => modelKey(m) === modelKey(f.model!))
+    ? models.find(m => m.modelName === (f.chosen ?? f.model!).modelName) : undefined
+  if ((foreign && models.length) || renewed) f.chosen = null
+  const target = renewed ?? (f.chosen ? models.find(m => sameModel(m, f.chosen!)) : f.model && !foreign ? undefined
+    : models.find(m => f.active && modelKey(m) === modelKey(f.active)) ?? models[0])
   if (!target || (f.model && modelKey(f.model) === modelKey(target))) return false
   useModel(f, target)
   getDB().transaction(() => { saveFeature(f); dropUnselected(f) })()
