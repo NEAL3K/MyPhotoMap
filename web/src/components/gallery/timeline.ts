@@ -12,7 +12,7 @@ export interface TimelineTick {
     label: boolean
 }
 
-/** 输入按画廊显示顺序排列的已知日期。正倒序都从画廊第一天开始，空档不压缩。 */
+/** 输入按画廊显示顺序排列的已知日期。两头都补满整年，每天一样长，中间没有照片的年份不压缩。 */
 export function timelineScale(input: string[]) {
     const dates: string[] = []
     const days: number[] = []
@@ -23,15 +23,21 @@ export function timelineScale(input: string[]) {
         days.push(day)
     }
     if (!days.length) return null
-    const start = days[0]
-    const span = days[days.length - 1] - start
-    const fraction = (day: number) => day === start ? 0 : (day - start) / span
+    const last = days[days.length - 1]
+    const direction = days[0] < last ? 1 : -1
+    const yearEdge = (day: number, end: boolean) => {
+        const year = new Date(day * DAY).getUTCFullYear()
+        return (end ? Date.UTC(year, 11, 31) : Date.UTC(year, 0, 1)) / DAY
+    }
+    const start = yearEdge(days[0], direction < 0)
+    const span = yearEdge(last, direction > 0) - start
+    const fraction = (day: number) => (day - start) / span
     const positions = days.map(fraction)
 
     function at(f: number) {
         const point = Math.min(1, Math.max(0, f))
         const day = Math.round(start + point * span)
-        // 悬停读出指针下的真实月份；没有照片的日子跳到最近的拍摄日，等距时选较新的。
+        // 没有照片的日子算到最近的拍摄日，等距时选较新的。
         let lo = 0
         let hi = days.length - 1
         while (lo < hi) {
@@ -43,12 +49,11 @@ export function timelineScale(input: string[]) {
             const diff = Math.abs(day - days[lo - 1]) - Math.abs(day - days[lo])
             if (diff < 0 || (diff === 0 && span < 0)) lo--
         }
-        return { date: new Date(day * DAY).toISOString().slice(0, 10), index: lo }
+        return { date: dates[lo], index: lo }
     }
 
     function ticks(height: number): TimelineTick[] {
         const result: TimelineTick[] = []
-        const direction = span < 0 ? -1 : 1
         const cursor = new Date(start * DAY)
         let lastTick = -Infinity
         let lastLabel = -Infinity
@@ -67,7 +72,6 @@ export function timelineScale(input: string[]) {
                 if (label) lastLabel = y
                 lastTick = y
             }
-            if (!span) break
             if (yearStep > 1) cursor.setUTCFullYear(year + direction * yearStep, direction > 0 ? 0 : 11, direction > 0 ? 1 : 31)
             else if (direction > 0) cursor.setUTCMonth(month, 1)
             else cursor.setUTCDate(0)

@@ -253,12 +253,12 @@ function daysInMonth(y: number, m: number): number {
   return new Date(Date.UTC(y, m, 0)).getUTCDate()
 }
 
-/** 整月 / 整年（含跨月、跨年的完整整月）说成「2026 年全年」「2026 年 7 月」，不到整月的返回 null */
+/** 整月 / 整年（含跨月、跨年的完整整月）说成「2026 年」「2026 年 7 月」，不到整月的返回 null */
 function fmtWholePeriod(r: DateRange): string | null {
   const [y1, m1, d1] = r.from.split('-').map(Number)
   const [y2, m2, d2] = r.to.split('-').map(Number)
   if (d1 !== 1 || d2 !== daysInMonth(y2, m2)) return null
-  if (m1 === 1 && m2 === 12) return y1 === y2 ? ui('{0} 年全年', y1) : ui('{0}–{1} 年', y1, y2)
+  if (m1 === 1 && m2 === 12) return y1 === y2 ? ui('{0} 年', y1) : ui('{0}–{1} 年', y1, y2)
   if (y1 === y2) return m1 === m2 ? ui('{0} 年 {1} 月', y1, m1) : ui('{0} 年 {1}–{2} 月', y1, m1, m2)
   return ui('{0} 年 {1} 月–{2} 年 {3} 月', y1, m1, y2, m2)
 }

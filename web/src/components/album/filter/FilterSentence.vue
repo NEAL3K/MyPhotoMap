@@ -2,14 +2,19 @@
   <div ref="sentenceEl" :class="fields ? 'sf-fields' : ['sf-sentence', `is-${variant}`]" role="group" :aria-label="ariaLabel || ui('筛选条件')">
     <!-- 画廊的筛选弹窗：一项一格，平时只写「不限」或已选内容 -->
     <template v-if="fields">
-      <div v-for="field in fields" :key="field.dim" class="sf-field" :class="{ 'is-wide': field.dim === 'scene' }">
+      <div v-for="field in fields" :key="field.dim" class="sf-field">
         <span aria-hidden="true">{{ field.label }}</span>
         <button :ref="(el) => setChipRef(field.dim, el)" type="button" class="sf-value" :class="{ 'is-set': field.text }"
           aria-haspopup="dialog" :aria-expanded="openDim === field.dim" :aria-label="ui('{0}：{1}', field.label, field.text || ui('不限'))"
           @click="onChipClick(field.dim)">
           <span class="sf-value-txt" v-tooltip.overflow="field.text">{{ field.text || ui('不限') }}</span>
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l5 5 5-5" /></svg>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
         </button>
+      </div>
+      <!-- 场景与物品不用展开，直接选 -->
+      <div v-if="$slots.scene" class="sf-field is-wide">
+        <span aria-hidden="true">{{ ui('场景与物品') }}</span>
+        <slot name="scene" />
       </div>
     </template>
     <template v-else>
@@ -90,8 +95,7 @@
           role="dialog"
           :aria-label="ui('编辑{0}', dimLabel(openDim))"
         >
-          <slot v-if="openDim === 'scene'" name="scene" />
-          <p v-else-if="facetsError" class="fp-err">{{ facetsError }}</p>
+          <p v-if="facetsError" class="fp-err">{{ facetsError }}</p>
           <FolderTreePopover
             v-else-if="openDim === 'folder'"
             :filter="filter"
@@ -143,7 +147,7 @@
             @choose="applyNextFilter({ ...filter, edited: $event })" />
           <ChoicePopover v-else-if="openDim === 'raw'" :label="dimLabel(openDim)" :value="filter.hasRaw || undefined" :options="rawOptions"
             @choose="applyNextFilter({ ...filter, hasRaw: $event || undefined })" />
-          <span v-if="facetsLoading && openDim !== 'scene'" class="fp-loading" aria-hidden="true">{{ ui('更新计数…') }}</span>
+          <span v-if="facetsLoading" class="fp-loading" aria-hidden="true">{{ ui('更新计数…') }}</span>
         </div>
       </Transition>
     </Teleport>
@@ -157,7 +161,7 @@ import { ui, isEnglish } from '../../../composables/uiText'
  * - 所有空位固定显示、留在原位，加条件不换版式。
  * - 点条件块弹出 Teleport 到 body 的维度浮层（文件夹树、日期热力图、地点两列浏览、器材两列浏览、焦段直方图、时段直方图、构图）；
  *   浮层候选项使用服务端分面计数（排除自身维度），0 张变灰不可选。
- * - 「场景与物品」不属于相册条件，只有筛选弹窗有这一格，浮层内容由 #scene 插槽提供。
+ * - 「场景与物品」不属于相册条件，只有筛选弹窗有这一格，内容由 #scene 插槽提供。
  */
 import { computePosition, offset, shift, size, type Placement } from '@floating-ui/dom'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -192,7 +196,6 @@ import OrientationPopover from './OrientationPopover.vue'
 import PlaceTreePopover from './PlaceTreePopover.vue'
 import TimeSlotPopover from './TimeSlotPopover.vue'
 
-type Dim = SentenceDim | 'scene'
 const props = withDefaults(defineProps<{
   filter: PhotoFilter
   facets: AlbumFacetsResult | null
@@ -208,8 +211,6 @@ const props = withDefaults(defineProps<{
   flip?: boolean
   /** 样式形态：dialog（AlbumFields 里的一句话）或 fields（画廊的筛选弹窗） */
   variant?: 'dialog' | 'fields'
-  /** 仅 fields：「场景与物品」选了什么，没选为空串。不传则没有这一格 */
-  sceneText?: string
   ariaLabel?: string
 }>(), {
   facetsLoading: false,
@@ -221,13 +222,12 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   (e: 'change', next: PhotoFilter): void
-  (e: 'open-dim', dim: Dim | null): void
   (e: 'request-facets'): void
 }>()
 
 const sentenceEl = ref<HTMLElement | null>(null)
-const chipRefs = new Map<Dim, HTMLElement>()
-const setChipRef = (dim: Dim, el: unknown) => {
+const chipRefs = new Map<SentenceDim, HTMLElement>()
+const setChipRef = (dim: SentenceDim, el: unknown) => {
   if (el instanceof HTMLElement) chipRefs.set(dim, el)
   else chipRefs.delete(dim)
 }
@@ -240,14 +240,9 @@ function connectorOf(dim: SentenceDim, fallback: string): string {
 const filled = (dim: SentenceDim) => hasDim(props.filter, dim)
 
 const FIELD_DIMS: SentenceDim[] = ['date', 'place', 'folder', 'gear', 'focal', 'slot', 'orientation', 'edited', 'raw']
-const dimLabel = (dim: Dim) => dim === 'scene' ? ui('场景与物品') : dim === 'raw' ? ui('格式') : DIM_LABELS[dim]
-const fields = computed(() => {
-  if (props.variant !== 'fields') return null
-  const list: { dim: Dim; label: string; text: string }[] =
-    FIELD_DIMS.map((dim) => ({ dim, label: dimLabel(dim), text: conditionText(props.filter, dim, props.facets) }))
-  if (props.sceneText !== undefined) list.push({ dim: 'scene', label: dimLabel('scene'), text: props.sceneText })
-  return list
-})
+const dimLabel = (dim: SentenceDim) => dim === 'raw' ? ui('格式') : DIM_LABELS[dim]
+const fields = computed(() => props.variant !== 'fields' ? null
+  : FIELD_DIMS.map((dim) => ({ dim, label: dimLabel(dim), text: conditionText(props.filter, dim, props.facets) })))
 const editedOptions = computed(() => [
   { value: undefined, label: ui('不限') },
   { value: true, label: ui('只看成片'), count: props.facets?.edited.yes },
@@ -316,15 +311,13 @@ function onExtraKey(e: KeyboardEvent, c: ExtraChip) {
 }
 
 // ---- 浮层打开 / 定位 / Esc / 点击外部 ----
-const openDim = ref<Dim | null>(null)
+const openDim = ref<SentenceDim | null>(null)
 const popoverEl = ref<HTMLElement | null>(null)
 const popoverStyle = ref<{ left: string; top: string }>({ left: '-9999px', top: '-9999px' })
 let anchorEl: HTMLElement | null = null
 let anchorRect: { x: number; y: number; width: number; height: number } | null = null
 let lockedPlacement: Placement | null = null
 let popoverRo: ResizeObserver | null = null
-
-watch(openDim, (v) => emit('open-dim', v))
 
 // 浮层通过 Teleport 挂在对话框外，需作为上层接收 Tab 和 Esc。相册对话框里只有焦段有输入框要这样处理。
 const layered = computed(() => !!openDim.value && (props.variant === 'fields' || openDim.value === 'focal'))
@@ -377,7 +370,7 @@ async function placePopover() {
   popoverStyle.value = { left: `${Math.round(pos.x)}px`, top: `${Math.round(pos.y)}px` }
 }
 
-async function openPopover(dim: Dim, el: HTMLElement | undefined) {
+async function openPopover(dim: SentenceDim, el: HTMLElement | undefined) {
   if (openDim.value === dim) {
     closePopover(true)
     return
@@ -408,7 +401,7 @@ function closePopover(restoreFocus = false) {
   }
 }
 
-function onChipClick(dim: Dim) {
+function onChipClick(dim: SentenceDim) {
   if (dim === 'edited' && !fields.value) {
     if (filled('edited')) onRemoveDim('edited')
     else applyNextFilter({ ...props.filter, edited: true })
@@ -530,7 +523,7 @@ html.dark .sf-sentence.is-dialog {
   padding: 0 12px;
   border: 1px solid var(--p-line);
   border-radius: 9px;
-  background: color-mix(in srgb, var(--p-text) 6%, transparent);
+  background: var(--sf-field, color-mix(in srgb, var(--p-text) 6%, transparent));
   color: var(--p-text);
   font: inherit;
   font-size: 16px;
@@ -545,12 +538,12 @@ html.dark .sf-sentence.is-dialog {
 }
 
 .sf-value.is-set {
-  border-color: color-mix(in srgb, var(--sg-accent) 55%, transparent);
-  color: var(--sg-accent);
+  border-color: color-mix(in srgb, var(--gold) 55%, transparent);
+  color: var(--gold);
 }
 
 .sf-value:focus-visible {
-  outline: 2px solid var(--sg-accent);
+  outline: 2px solid var(--gold);
   outline-offset: 2px;
 }
 

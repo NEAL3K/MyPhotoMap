@@ -59,7 +59,7 @@
             class="dh-year-pick"
             :class="{ all: isAllSelected(y.selectableDays) }"
             :disabled="!y.selectableDays.length"
-            @click="toggleBatch(y.selectableDays)"
+            @click="toggleYear(y)"
           >
             {{ isAllSelected(y.selectableDays) ? ui('取消全年') : ui('选整年') }}
           </button>
@@ -124,7 +124,7 @@ import { ui, isEnglish } from '../../../composables/uiText'
  */
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { DateRange, DayFacet, PhotoFilter } from '../../../utils/suggestionsApi'
-import { getFilterDateRanges, isDaySelected, mergeDateRanges, setDaysInRanges, toggleDayInRanges } from '../../../utils/filterSummary'
+import { getFilterDateRanges, isDaySelected, mergeDateRanges, nextIsoDay, setDaysInRanges, toggleDayInRanges } from '../../../utils/filterSummary'
 
 const props = defineProps<{
   filter: PhotoFilter
@@ -289,6 +289,13 @@ function clearDate() {
 function toggleBatch(days: string[]) {
   if (!days.length) return
   commitRanges(setDaysInRanges(activeRanges.value, days, !isAllSelected(days)))
+}
+
+/** 选整年记成 1 月 1 日到 12 月 31 日，和「今年」一样，条件里只写年份 */
+function toggleYear(y: { year: number; selectableDays: string[] }) {
+  const days: string[] = []
+  for (let day = `${y.year}-01-01`; day <= `${y.year}-12-31`; day = nextIsoDay(day)) days.push(day)
+  commitRanges(setDaysInRanges(activeRanges.value, days, !isAllSelected(y.selectableDays)))
 }
 
 // ---- 单击 / Shift+点击 / 拖动刷选 ----

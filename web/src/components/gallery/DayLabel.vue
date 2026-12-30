@@ -17,7 +17,7 @@
             <span class="date">{{ date }}</span>
             <span v-if="place" class="place" v-tooltip.overflow="withPlace(date, place)"> · {{ place }}</span>
         </button>
-        <span v-if="showCount" class="count">{{ count }}</span>
+        <span class="count">{{ count }}</span>
     </div>
 </template>
 
@@ -31,7 +31,6 @@ import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
 const props = defineProps<{
     day: DayGroup
     withMonth: boolean
-    showCount: boolean
     folded: boolean
     selectMode: boolean
     selectState: 'none' | 'some' | 'all'
@@ -65,7 +64,7 @@ const label = computed(() => {
 .day-label {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 2px;
     min-width: 0;
 }
 
@@ -73,20 +72,20 @@ const label = computed(() => {
     display: flex;
     align-items: center;
     min-width: 0;
-    height: 32px;
-    padding: 0 3px;
+    height: 30px;
+    padding: 0 7px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 7px;
     background: none;
     color: var(--g-text);
     font: inherit;
-    font-size: 17px;
+    font-size: 16px;
     cursor: pointer;
     transition: background-color 0.2s;
 }
 
 .day-btn:hover {
-    background: color-mix(in oklab, var(--g-accent), transparent 88%);
+    background: color-mix(in srgb, var(--g-text) 7%, transparent);
 }
 
 .day-btn:focus-visible {
@@ -124,6 +123,7 @@ const label = computed(() => {
 
 .count {
     flex-shrink: 0;
+    margin-left: 2px;
     color: var(--g-text-muted);
     font-size: 14px;
     font-variant-numeric: tabular-nums;
@@ -166,23 +166,5 @@ html.dark .day-mark.all {
 html[data-motion='low'] .day-btn,
 html[data-motion='low'] .chevron {
     transition: none;
-}
-
-@media (max-width: 800px) {
-    .day-label {
-        gap: 1px;
-    }
-
-    .day-btn {
-        font-size: 15px;
-    }
-
-    .chevron {
-        margin-right: 2px;
-    }
-
-    .place {
-        font-size: 13.5px;
-    }
 }
 </style>

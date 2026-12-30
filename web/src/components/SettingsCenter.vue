@@ -274,16 +274,16 @@ watch(() => route.path, () => {
 
 .settings {
   position: fixed;
-  /* 顶部栏右端，见 nav/TopBar.vue；看大图锁定滚动时让出滚动条的宽度 */
-  top: calc((var(--bar-row) - 38px) / 2);
-  right: calc(14px + var(--scroll-lock-w, 0px));
+  /* 顶部栏右端，见 nav/TopBar.vue。同它一样按整个窗口的宽度排，有没有滚动条都在同一处 */
+  top: calc((var(--bar-row) - 36px) / 2);
+  right: calc(100% - 100vw + 14px);
   /* 高于页面内容（时间轴 100），低于模态框（1000） */
   z-index: 500;
 }
 
 @media (max-width: 800px) {
   .settings {
-    right: calc(8px + var(--scroll-lock-w, 0px));
+    right: calc(100% - 100vw + 8px);
   }
 }
 
@@ -301,17 +301,17 @@ watch(() => route.path, () => {
 
 .gear-wrap {
   position: relative;
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
 }
 
 .gear {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   padding: 0;
-  border-radius: 50%;
+  border-radius: 9px;
   border: 0;
   /* 和顶部栏同色，在栏里看不出底；没有顶部栏的首页靠它衬出图标 */
   background: color-mix(in srgb, var(--gray-bg) 97%, var(--gray-text));
@@ -418,8 +418,8 @@ watch(() => route.path, () => {
 /* 进度环：绕在齿轮外面，从 12 点方向开始 */
 .gr {
   position: absolute;
-  left: -4px;
-  top: -4px;
+  left: -5px;
+  top: -5px;
   width: 46px;
   height: 46px;
   overflow: visible;

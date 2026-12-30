@@ -10,7 +10,7 @@
     </button>
     <template v-if="searchKind === 'clip'">
       <input ref="upload" hidden type="file" accept="image/jpeg,image/png,image/webp" @change="choose" />
-      <button type="button" class="icon small" v-tooltip.bottom="ui('以图搜图')" :aria-label="ui('以图搜图')" :disabled="disabled" @click="upload?.click()">
+      <button type="button" class="icon small image" v-tooltip.bottom="ui('以图搜图')" :aria-label="ui('以图搜图')" :disabled="disabled" @click="upload?.click()">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11V7a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h5M3 16l5-4 3 2.5M9.5 9a1.3 1.3 0 1 1-2.6 0 1.3 1.3 0 0 1 2.6 0z" /><circle cx="16.5" cy="16.5" r="3" /><path d="m19 19 2.5 2.5" /></svg>
       </button>
     </template>
@@ -18,7 +18,6 @@
     <button type="button" class="icon filter" v-tooltip.bottom="ui('筛选')" :aria-label="filterLabel(filterCount)" :aria-expanded="filterOpen"
       :class="{ active: filterCount }" :disabled="filterDisabled" @click="emit('filter')">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h11m4 0h3M3 18h6m4 0h8" /><circle cx="9" cy="6" r="2" /><circle cx="16" cy="12" r="2" /><circle cx="11" cy="18" r="2" /></svg>
-      <span v-if="filterCount" class="n" aria-hidden="true">{{ filterCount }}</span>
     </button>
   </form>
 </template>
@@ -73,9 +72,7 @@ function onEscape(e: KeyboardEvent) {
 
 <style scoped>
 .search {
-  flex: 1;
   min-width: 0;
-  max-width: 1010px;
   box-sizing: border-box;
   height: 42px;
   display: flex;
@@ -89,7 +86,7 @@ function onEscape(e: KeyboardEvent) {
 }
 
 .search:focus-within {
-  border-color: var(--gray-muted);
+  border-color: color-mix(in srgb, var(--gray-text) 40%, transparent);
 }
 
 input {
@@ -109,7 +106,7 @@ input {
 
 input::placeholder {
   color: var(--gray-muted);
-  opacity: 0.85;
+  opacity: 1;
 }
 
 .icon {
@@ -123,14 +120,9 @@ input::placeholder {
   border: 0;
   border-radius: 9px;
   background: none;
-  color: var(--gray-text);
+  color: color-mix(in srgb, var(--gray-text) 93%, var(--gray-bg));
   cursor: pointer;
   transition: background-color 0.2s, color 0.2s;
-}
-
-.icon.small {
-  width: 32px;
-  color: var(--gray-muted);
 }
 
 .icon svg {
@@ -162,24 +154,9 @@ input::placeholder {
   outline-offset: -2px;
 }
 
-.filter[aria-expanded='true'],
 .filter.active {
-  color: var(--sg-accent);
-}
-
-.n {
-  position: absolute;
-  top: 0;
-  right: 0;
-  min-width: 15px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background: var(--sg-accent);
-  color: var(--gray-bg);
-  font-size: 11px;
-  line-height: 15px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
+  background: var(--gold-soft);
+  color: var(--gold);
 }
 
 /* 分段按钮的滑块由组件自己量，这里只给顶部栏的配色和尺寸 */
@@ -202,7 +179,8 @@ input::placeholder {
 }
 
 html.dark .kinds :deep(.seg-thumb) {
-  background: var(--gray-hover);
+  background: #474747;
+  box-shadow: none;
 }
 
 .kinds :deep(.seg-thumb.is-on) {
@@ -237,32 +215,22 @@ html.dark .kinds :deep(.seg-thumb) {
   outline-offset: -2px;
 }
 
-@media (max-width: 930px) {
+@media (max-width: 800px) {
+  .icon {
+    width: 30px;
+  }
+
+  .image {
+    display: none;
+  }
+
   .kinds :deep(.seg-btn) {
     padding: 0 6px;
     font-size: 14px;
   }
 }
 
-@media (max-width: 800px) {
-  .search {
-    flex: none;
-    width: 100%;
-    max-width: none;
-    gap: 1px;
-  }
-}
-
-@media (max-width: 560px) {
-  input {
-    font-size: 14px;
-  }
-
-  .icon,
-  .icon.small {
-    width: 32px;
-  }
-
+@media (max-width: 480px) {
   .kinds :deep(.seg-btn) {
     padding: 0 3px;
     font-size: 13px;

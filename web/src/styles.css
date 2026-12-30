@@ -90,6 +90,9 @@
   --nav-w: 84px;
   --bar-row: 62px;
   --bar-h: var(--bar-row);
+  /* 画廊照片区左边到导航、右边到窗口边缘的距离，右边放时间轴。顶部栏按同样的距离居中，搜索框就在照片区正中间 */
+  --inset: 8px;
+  --edge: 72px;
 
   /*
     页面内容容器：相册墙的内容区和相册内页的抬头共用，左右边缘对齐。
@@ -103,17 +106,13 @@
   --page-inset: max(var(--page-pad), calc((100vw - var(--nav-w) - var(--scrollbar-w) - var(--page-max)) / 2 + var(--page-pad)));
 }
 
-@media (max-width: 930px) {
-  :root {
-    --nav-w: 70px;
-  }
-}
-
 @media (max-width: 800px) {
   :root {
-    --nav-w: 48px;
-    --bar-row: 46px;
+    --nav-w: 52px;
+    --bar-row: 50px;
     --bar-h: 96px;
+    --inset: 5px;
+    --edge: 38px;
   }
 }
 
@@ -131,6 +130,8 @@
   --gray-line: rgb(0 0 0 / 17%);
   --gray-text: #303030;
   --gray-muted: #666;
+  /* 日期面板、筛选弹窗的底色 */
+  --panel-bg: #fff;
 }
 
 .dark {
@@ -140,6 +141,15 @@
   --gray-line: rgb(255 255 255 / 18%);
   --gray-text: #ededed;
   --gray-muted: #b0b0b0;
+  --panel-bg: #262626;
+}
+
+/* 顶部栏、导航、条件和筛选里选中的文字：强调色掺一点正文色，小字看得清 */
+:root {
+  --gold: color-mix(in srgb, var(--sg-accent) 70%, var(--gray-text));
+  --gold-soft: color-mix(in srgb, var(--sg-accent) 22%, transparent);
+  /* 日期、月份和选中的导航项用描粗表示强调：霞鹜文楷自带的粗体笔画太细，和常规字几乎分不出来 */
+  --heavy: 0.036em;
 }
 
 /* 相册里弹出面板（建议抽屉、相册设置对话框）共用的色彩 */

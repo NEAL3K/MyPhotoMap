@@ -1,6 +1,6 @@
 <template>
   <div v-if="layer" class="find-photos">
-    <!-- 状态放进日期行：按相关性排序时那里没有日期 -->
+    <!-- 状态放进条件行：按相关性排序时那里没有日期 -->
     <Teleport v-if="host" :to="host">
     <div class="find-row">
       <button type="button" class="pill" @click="leaving ? emit('leave') : finder.back()">

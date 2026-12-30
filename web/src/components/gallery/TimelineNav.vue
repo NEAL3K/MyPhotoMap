@@ -1,6 +1,6 @@
 <template>
     <div v-if="scale || unknown" class="tl-nav">
-        <div v-if="scale" class="tl-slider" :class="{ single: scale.dates.length === 1, pointing }"
+        <div v-if="scale" class="tl-slider" :class="{ pointing }"
             tabindex="0" role="slider" aria-orientation="vertical" :aria-label="ui('时间轴')"
             :aria-valuemin="1" :aria-valuemax="scale.dates.length" :aria-valuenow="selected + 1"
             :aria-valuetext="scale.dates[selected]"
@@ -10,11 +10,11 @@
             <div ref="track" class="tl-track" aria-hidden="true">
                 <span v-for="tick in ticks" :key="tick.fraction" class="tl-tick"
                     :class="{ major: tick.major }" :style="{ top: percent(tick.fraction) }">
-                    <span v-if="tick.label && !underPreview(tick.fraction)" class="tl-year">{{ tick.year }}</span>
+                    <span v-if="tick.label" class="tl-year">{{ tick.year }}</span>
                 </span>
                 <span v-if="!atUnknown" class="tl-dot" :style="{ top: percent(scale.positions[current]) }"></span>
                 <span v-if="preview" class="tl-preview" :style="{ top: percent(preview.fraction) }">
-                    {{ preview.date.slice(0, 4) }}<br>{{ monthLabel(preview.date) }}
+                    {{ monthLabel(preview.date) }}
                 </span>
             </div>
         </div>
@@ -38,14 +38,8 @@ const scale = computed(() => timelineScale(props.groups
     .filter(y => y.year !== '未知日期')
     .flatMap(y => y.months.flatMap(m => m.days.map(d => d.fullDate)))))
 
-// 与日期行共用阅读位置。几天共用一行时取第一天，停在折叠起来的年、月上时取该组第一天。
-const reading = computed(() => {
-    const { browsingDay, browsingMonth } = props.position
-    if (browsingDay.value) return browsingDay.value
-    const month = browsingMonth.value
-    return props.groups.find(y => y.year === month?.split('-')[0])
-        ?.months.find(m => m.fullMonth === month)?.days[0]?.fullDate
-})
+// 与顶部栏的日期共用阅读位置
+const reading = props.position.day
 const atUnknown = computed(() => !!unknown.value && reading.value === unknown.value)
 const current = computed(() => Math.max(0, scale.value?.dates.indexOf(reading.value ?? '') ?? 0))
 
@@ -60,8 +54,8 @@ watch(track, (el, _, cleanup) => {
 const ticks = computed(() => scale.value?.ticks(height.value))
 const percent = (f: number) => f * 100 + '%'
 function monthLabel(date: string) {
-    const month = date.slice(5, 7)
-    return isEnglish.value ? monthName(month) : Number(month) + '月'
+    const [year, month] = date.split('-')
+    return isEnglish.value ? `${monthName(month)} ${year}` : `${year}年${Number(month)}月`
 }
 
 const drag = ref<number | null>(null)
@@ -77,11 +71,6 @@ const preview = computed(() => {
     if (keyboard.value === null) return null
     return { fraction: s.positions[selected.value], date: s.dates[selected.value], index: selected.value }
 })
-
-/** 读数高 40px，年份行高 18px。靠近时整行让位，避免露出半个年份。 */
-function underPreview(fraction: number) {
-    return preview.value && Math.abs(preview.value.fraction - fraction) * height.value < 30
-}
 
 function reset() {
     hover.value = keyboard.value = drag.value = null
@@ -147,14 +136,14 @@ function onKey(e: KeyboardEvent) {
 </script>
 
 <style scoped>
-/* 完全放在 main 原有的 72px 右留白内，读数也不跨到照片上。 */
+/* 在照片右边的留白里，读数伸到照片上 */
 .tl-nav {
     position: fixed;
-    top: calc(var(--pin-scroll-margin) + 4px);
-    bottom: 24px;
-    right: calc(4px + var(--scroll-lock-w, 0px));
+    top: var(--pin-bottom);
+    bottom: 0;
+    right: var(--scroll-lock-w, 0px);
     z-index: 21;
-    width: 62px;
+    width: var(--edge);
     display: flex;
     flex-direction: column;
     align-items: flex-end;
@@ -163,11 +152,11 @@ function onKey(e: KeyboardEvent) {
     color: var(--g-text-muted);
     user-select: none;
     pointer-events: none;
+    --axis: 13px;
 }
 
 .tl-slider, .tl-unknown {
     pointer-events: auto;
-    cursor: pointer;
     border-radius: 6px;
 }
 
@@ -175,68 +164,82 @@ function onKey(e: KeyboardEvent) {
     position: relative;
     width: 100%;
     flex: 1;
+    cursor: ns-resize;
     touch-action: none;
 }
 
-.tl-slider.single { flex: 0 0 48px; }
-.tl-slider.single .tl-track { height: 0; }
-.tl-slider:active { cursor: grabbing; }
-
 .tl-track {
     position: absolute;
-    inset: 24px 9px 24px auto;
+    inset: 26px var(--axis) 26px auto;
     width: 1px;
-    background: color-mix(in srgb, currentColor 55%, transparent);
+    background: color-mix(in srgb, var(--g-text) 38%, transparent);
     pointer-events: none;
 }
 
 .tl-tick {
     position: absolute;
     right: 0;
-    width: 5px;
+    width: 4px;
     height: 1px;
-    background: color-mix(in srgb, currentColor 65%, transparent);
+    background: color-mix(in srgb, var(--g-text) 33%, transparent);
 }
 
-.tl-tick.major { width: 11px; background: currentColor; }
+.tl-tick.major {
+    width: 6px;
+    background: color-mix(in srgb, var(--g-text) 54%, transparent);
+}
+
 .tl-year, .tl-preview {
     position: absolute;
+    top: 50%;
     transform: translateY(-50%);
-    text-align: center;
+    white-space: nowrap;
 }
-.tl-year { right: 15px; line-height: 18px; }
+
+.tl-year { right: 5px; }
+
 .tl-dot {
     position: absolute;
+    right: -4px;
     width: 9px;
     height: 9px;
     border-radius: 50%;
-    transform: translate(-4px, -50%);
+    transform: translateY(-50%);
     background: var(--g-accent);
-    box-shadow: 0 0 0 2px var(--g-bg);
 }
+
 .tl-preview {
-    right: 10px;
-    width: 42px;
-    padding: 4px 0;
-    border-radius: 6px;
-    line-height: 16px;
-    background: color-mix(in srgb, var(--g-bg), var(--g-text) 9%);
+    right: calc(46px - var(--axis));
+    padding: 5px 11px;
+    border: 1px solid var(--g-border);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--g-bg), var(--g-text) 7%);
     color: var(--g-text);
-    box-shadow: var(--g-shadow);
+    font-size: 15px;
 }
-.tl-preview::after {
-    content: '';
-    position: absolute;
-    left: 100%;
-    top: 50%;
-    width: 14px;
-    height: 2px;
-    background: var(--g-accent);
+
+.tl-unknown {
+    width: 32px;
+    height: 32px;
+    margin-bottom: 8px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
 }
-.tl-unknown { width: 32px; height: 32px; }
+
 .tl-unknown.active, .tl-unknown:hover { color: var(--g-accent); }
 .tl-slider.pointing:focus { outline: none; }
 .tl-slider:not(.pointing):focus-visible, .tl-unknown:focus-visible {
     outline: 2px solid var(--g-accent);
+    outline-offset: -2px;
+}
+
+@media (max-width: 800px) {
+    .tl-nav {
+        --axis: 8px;
+        font-size: 11px;
+    }
 }
 </style>

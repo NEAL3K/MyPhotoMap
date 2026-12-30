@@ -14,6 +14,9 @@ export interface PhotoCard {
     seq: SequenceInfo | null // 非空表示这是一组
 }
 
+/** 没有拍摄时间的照片所在的「年」 */
+export const UNKNOWN_YEAR = '未知日期'
+
 /** 日级别分组 */
 export interface DayGroup {
     date: string      // e.g. "29"

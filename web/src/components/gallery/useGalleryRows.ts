@@ -1,7 +1,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 import type { PhotoCard, YearGroup } from '../../utils/groupPhotosByDate'
 import { nextRange, type CardRange } from './cardWindow'
-import { dateRows, EMPTY_LAYOUT, firstBelow, flatRows, rowMetrics, type Cell, type PhotoSize, type RowsLayout } from './galleryRows'
+import { isEnglish } from '../../composables/uiText'
+import { dateRows, dayLabelWidth, EMPTY_LAYOUT, firstBelow, flatRows, rowMetrics, type Cell, type PhotoSize, type RowsLayout } from './galleryRows'
 import { monthOfDay } from './readingPosition'
 
 const SIZE_KEY = 'gallery.photo-size'
@@ -36,7 +37,7 @@ export function useGalleryRows(source: {
     groups: Ref<YearGroup[]>
     cards: Ref<PhotoCard[] | null>
     isCollapsed: (id: string) => boolean
-    /** 照片从屏幕上的哪条线开始露出来（日期行的下沿） */
+    /** 照片从屏幕上的哪条线开始露出来（顶部栏或条件行的下沿） */
     line: () => number
 }) {
     /** 照片区的元素，由 PhotoRows 填入 */
@@ -45,7 +46,7 @@ export function useGalleryRows(source: {
 
     const layout = computed<RowsLayout>(() => {
         if (!width.value) return EMPTY_LAYOUT
-        const m = rowMetrics(width.value, viewport.value, size.value)
+        const m = rowMetrics(width.value, viewport.value, size.value, (day) => dayLabelWidth(day, isEnglish.value))
         return source.cards.value ? flatRows(source.cards.value, m) : dateRows(source.groups.value, m, source.isCollapsed)
     })
     const cells = computed(() => {

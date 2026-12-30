@@ -10,8 +10,6 @@ export const findPhotosText = {
   '返回足迹': 'Back to map',
   '返回垃圾桶': 'Back to trash',
   '工具': 'Tools',
-  '切换年份': 'Change year',
-  '切换年份：{0}': 'Change year: {0}',
   '折叠 {0}': 'Collapse {0}',
   '展开 {0}': 'Expand {0}',
   '查看更多': 'Show more',

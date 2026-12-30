@@ -61,26 +61,37 @@ test('照片少的相邻几天共用一行，标签对齐各自的第一张；�
   assert.deepEqual(shared.days.map((d) => d.left), [row.cells[0].left, row.cells[1].left])
 })
 
-test('不跨月共用一行；照片太窄、放不下标签时也不共用', () => {
+test('不跨月共用一行；照片比标签窄时让开标签的宽度，左右不撑满', () => {
   assert.deepEqual(headDays(rowsOf([day('2026-05-09', 12), day('2026-05-01', 1), day('2026-04-30', 1)])), [['2026-05-01'], ['2026-04-30']])
   const narrow = day('2026-05-02', 1, '广州市')
   Object.assign(narrow.photos[0], { width: 1, height: 2 })
-  assert.deepEqual(headDays(rowsOf([day('2026-05-09', 12), day('2026-05-03', 1), narrow])), [['2026-05-03'], ['2026-05-02']])
+  const layout = rowsOf([day('2026-05-09', 12), narrow, day('2026-05-01', 1)])
+  assert.deepEqual(headDays(layout), [['2026-05-02', '2026-05-01']])
+  const [first, second] = layout.heads[0].days
+  assert.equal(second.left, first.left + m.labelWidth(narrow))
+  const row = layout.rows[layout.rows.length - 1]
+  assert.equal(row.height, m.target)
+  assert.equal(row.cells[1].left, second.left)
 })
 
-test('最前面的年、月、日由日期行代替，照片从顶端开始；换月、换年时标签带上年月', () => {
+test('最前面单独起行的一天由顶部栏的日期代替，照片从顶端开始；换月时标签带上月份，年份不写在列表里', () => {
   const layout = rowsOf([day('2026-05-03', 12), day('2026-04-02', 12), day('2025-12-01', 12)])
   assert.deepEqual(layout.lead, { year: '2026', month: '2026-05', day: '2026-05-03' })
   assert.equal(layout.rows[0].top, 0)
-  assert.deepEqual(layout.heads.map((h) => [h.year?.year ?? null, h.month?.fullMonth ?? null]), [[null, '2026-04'], ['2025', '2025-12']])
+  assert.deepEqual(layout.heads.map((h) => [h.year?.year ?? null, h.month?.fullMonth ?? null]), [[null, '2026-04'], [null, '2025-12']])
+  // 第一行由几天共用时，每一天都写出来
+  assert.deepEqual(headDays(rowsOf([day('2026-05-03', 1), day('2026-05-02', 1)])), [['2026-05-03', '2026-05-02']])
 })
 
 test('折叠一天只留标签，折叠一个月只留月份；折叠起来的日期没有跳转位置', () => {
   const days = [day('2026-05-09', 12), day('2026-05-03', 1), day('2026-05-02', 1), day('2026-04-02', 3)]
   const folded = (id: string) => id === 'day-2026-05-03' || id === 'month-2026-04'
   const layout = rowsOf(days, m, folded)
-  assert.deepEqual(headDays(layout), [['2026-05-03'], ['2026-05-02'], []])
+  assert.deepEqual(headDays(layout), [['2026-05-03', '2026-05-02'], []])
   assert.ok(!layout.rows.some((r) => r.cells.some((c) => c.card.photo.id.startsWith('2026-05-03') || c.card.photo.id.startsWith('2026-04'))))
   assert.ok(layout.tops.has('day-2026-05-03') && layout.tops.has('month-2026-04') && !layout.tops.has('day-2026-04-02'))
-  assert.equal(layout.height, layout.heads[2].top + m.headHeight)
+  assert.equal(layout.height, layout.heads[1].top + layout.heads[1].height)
+  // 折叠一年只留年份
+  const [year] = rowsOf(days, m, (id) => id === 'year-2026').heads
+  assert.deepEqual([year.year?.year, year.month, year.days], ['2026', null, []])
 })
