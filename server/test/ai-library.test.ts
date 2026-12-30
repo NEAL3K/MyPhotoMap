@@ -315,7 +315,10 @@ test('换模型时有旧结果的照片识别失败就不换，重试成功后�
   invalid = true
   await connect(clip, next)
   ai.chooseModel('clip', next)
-  await until(() => feature().error?.code === 'protocol')
+  await settled()
+  assert.equal(feature().error, null)
+  assert.deepEqual(numbers(), { total: 1, analysed: 0, failed: 1 })
+  assert.equal(ai.activeModel('clip')?.revision, '1')
   invalid = false
   fs.renameSync(root + '/a.jpg', root + '/missing.jpg')
   try {
@@ -441,6 +444,25 @@ test('同一张照片总让服务断开时记为失败，接着识别后面的',
   ai.retry('clip')
   await settled()
   assert(ai.vector('a'))
+})
+
+test('一张照片得不到有效结果时记为失败，接着识别后面的；接连五张都这样才停下', async () => {
+  refuse = [500]
+  await connect(clip)
+  await settled()
+  assert.equal(feature().error, null)
+  assert.deepEqual(numbers(), { total: 1, analysed: 0, failed: 1 })
+  assert(ai.vector('b'))
+  for (const id of ['c', 'd', 'e', 'f', 'g', 'h']) insert(id)
+  invalid = true
+  resumeAi()
+  await until(() => feature().error?.code === 'protocol' && !ai.state().running)
+  assert.equal(library().state, 'waiting')
+  assert.deepEqual(numbers(), { total: 7, analysed: 0, failed: 6 })
+  invalid = false
+  ai.retry('clip')
+  await settled()
+  assert.deepEqual(numbers(), { total: 7, analysed: 7, failed: 0 })
 })
 
 test('存放模型的文件夹找不到时说明原因，不当成没有下载', async () => {

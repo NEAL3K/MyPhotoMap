@@ -35,7 +35,7 @@ export function serial<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T
 async function verify(service: AiConnection, model: AiModel, signal: AbortSignal) {
   check(signal)
   const info = await capabilities(service, signal, model.task).catch((e: unknown) => {
-    if (e instanceof AiError && ['offline', 'timeout', 'key'].includes(e.code)) lost(e.code)
+    if (e instanceof AiError && ['offline', 'timeout', 'key', 'protocol'].includes(e.code)) lost(e.code)
     throw e
   })
   if (!service.protocol) seen(info)

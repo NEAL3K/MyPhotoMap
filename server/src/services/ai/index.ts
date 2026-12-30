@@ -29,11 +29,14 @@ const waiting: AiFailure[] = ['offline', 'key', 'model', 'timeout', 'location_mi
 export const pace = { retry: 30_000, retryMax: 600_000 }
 /** 同一张照片让服务超时或断开几次后记为失败 */
 const STUCK_TIMES = 3
+/** 接连几张都得不到有效结果时，当作服务的问题停下 */
+const BAD_IN_ROW = 5
 
 const queued = new Set<AiTask>()
 const retries = new Map<AiTask, { wait: number; timer: NodeJS.Timeout }>()
 /** 上一次让服务超时或断开的照片，和接连几次 */
 let stuck = { id: '', times: 0 }
+let badInRow = 0
 /** 文件夹找不到的图库，例如移动硬盘没接上。先跳过，不把里面的照片记成失败 */
 const away = new Set<string>()
 let running: { task: AiTask; root: string | null } | undefined
@@ -203,6 +206,7 @@ function stopRetries() {
 async function batch(task: AiTask, signal: AbortSignal) {
   const { model, error } = loadFeature(task)
   if (!model || error) return
+  badInRow = 0
   // 开启的图库在前。换模型时还要识别已关闭的图库里识别过的照片
   const list = [...switches(task)]
   for (const [root] of [...list.filter(([, on]) => on), ...list.filter(([, on]) => !on)]) {
@@ -255,6 +259,7 @@ async function infer(task: AiTask, model: AiModel, id: string, root: string, sig
     clearTimeout(retries.get(task)?.timer)
     retries.delete(task)
     stuck = { id: '', times: 0 }
+    badInRow = 0
   } catch (e) {
     check(signal)
     const code = failureOf(e)
@@ -264,7 +269,11 @@ async function infer(task: AiTask, model: AiModel, id: string, root: string, sig
     // 服务还连着，却总在同一张上超时或断开，就当作这张的问题，不让它挡住后面的
     if ((code === 'timeout' || code === 'offline') && linkStatus().connected) stuck = { id, times: stuck.id === id ? stuck.times + 1 : 1 }
     const skip = stuck.id === id && stuck.times >= STUCK_TIMES
-    if (code === 'image' || code === 'protocol' || skip) writeResult(model, p, null, code)
+    // 核对服务时就不对，是服务的问题，与照片无关，等重新连上
+    const bad = code === 'protocol' && linkStatus().connected
+    if (code === 'image' || bad || skip) writeResult(model, p, null, code)
+    if (bad && ++badInRow < BAD_IN_ROW) return aiChanged(true)
+    if (code === 'protocol' && !bad) throw new AiError('offline')
     if (code !== 'image' && !skip) throw e
   }
   aiChanged(true)
