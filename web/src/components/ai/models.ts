@@ -24,6 +24,12 @@ export const sameModel = (a: Omit<ModelId, 'task'> | null, b: Omit<ModelId, 'tas
   !!a && !!b && a.modelName === b.modelName && a.revision === b.revision
 /** 选中的那一款 */
 export const chosenOption = (f: AiFeature): ModelOption | undefined => f.options.find(o => sameModel(o, f.model))
+/** 下载到百分之几，没在下载时是 null。不到头时不写成 100% */
+export const downloadPercent = (file?: ModelFile) => file?.status !== 'downloading' ? null
+  : file.bytes ? Math.min(99, Math.floor(file.downloadedBytes / file.bytes * 100)) : 0
+/** 服务给的原因是错误码，只有磁盘满了要主人处理 */
+export const downloadProblem = (file?: ModelFile) => file?.status !== 'failed' ? ''
+  : file.error === 'disk_full' ? ui('下载失败，磁盘空间不足') : ui('下载失败')
 /** 现在能用的结果一共多少张，换模型要重新识别的就是这些 */
 export const usableCount = (f: AiFeature) => f.libraries.reduce((n, l) => n + l.usable, 0)
 

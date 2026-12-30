@@ -24,15 +24,10 @@
         <span class="muted">{{ connected && !file.usable ? ui('当前设备不可用') : file.source && !file.downloadable ? ui('已导入') : ui('已下载') }}</span>
       </template>
       <span v-else-if="!connected" class="muted">{{ file.bytes ? formatModelSize(file.bytes) : ui('未下载') }}</span>
-      <template v-else-if="file.status === 'downloading'">
-        <span class="muted" role="status">{{ ui('正在下载 {0}%', percent) }}</span>
-        <button type="button" class="act-btn" :aria-label="ui('取消下载 {0}', current)" :disabled="busy" @click="transfer('cancel')">{{ ui('取消') }}</button>
+      <template v-else>
+        <span v-if="percent !== null" class="muted" role="status">{{ ui('正在下载 {0}%', percent) }}</span>
+        <ModelGet :feature="feature" @error="error = $event" />
       </template>
-      <button v-else-if="file.downloadable" type="button" class="act-btn" :disabled="busy" :aria-label="ui('下载 {0}', current)" @click="download">
-        {{ file.status === 'failed' ? ui('重新下载') : file.bytes ? ui('下载 {0}', formatModelSize(file.bytes)) : ui('下载') }}
-      </button>
-      <button v-else-if="importFiles[file.modelName]" type="button" class="act-btn" :aria-label="ui('导入模型')" @click="openImport">{{ ui('导入模型') }}</button>
-      <span v-else class="muted">{{ ui('模型不可用') }}</span>
     </div>
     <p v-if="problem" role="alert" class="desc is-error">{{ problem }}</p>
 
@@ -40,28 +35,6 @@
       @confirm="change" @cancel="changing = null">
       <p>{{ usable ? ui('已经识别过的 {0} 张照片会用新模型重新识别。识别完之前，原来的结果还能用。', usable.toLocaleString()) : ui('所有图库都会改用这个模型。') }}</p>
       <p v-if="!changing.ready">{{ ui('这个模型还没有下载，下载好以后才会更换。') }}</p>
-    </ConfirmDialog>
-    <ConfirmDialog v-if="accepting && file" :title="ui('下载 {0}？', current)" :confirm-label="ui('同意并下载')" :busy="busy" :error="dialogError"
-      @confirm="transfer('download', true)" @cancel="accepting = false">
-      <p>{{ ui('下载前请先阅读许可。') }}</p>
-      <p class="license">{{ file.license }}</p>
-      <table v-if="sources.length" class="sources">
-        <tbody>
-          <tr v-for="(item, index) in sources" :key="index">
-            <th scope="row">{{ item.role }}</th>
-            <td>{{ item.source }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <p v-else class="source">{{ file.source }}</p>
-    </ConfirmDialog>
-    <ConfirmDialog v-if="importing && file && !file.ready" :title="ui('导入{0}模型', ui(taskNames[feature.task]))" :confirm-label="ui('导入好了')"
-      :busy="busy" :busy-label="ui('检测中…')" :error="dialogError" @confirm="recheck" @cancel="importing = false">
-      <ol class="steps">
-        <li>{{ ui('双击屏幕右下角的 MyPhotoMap AI 图标。') }}</li>
-        <li>{{ ui('选中「{0}」，点「自备导入」→「从文件夹导入…」。', ui(taskNames[feature.task]) + ' · ' + file.modelName) }}</li>
-        <li>{{ ui('选中放模型的文件夹。') }}{{ ui('里面要有 {0}。', needed) }}</li>
-      </ol>
     </ConfirmDialog>
   </div>
 </template>
@@ -71,28 +44,26 @@
 import { computed, nextTick, ref } from 'vue'
 import { changeAi } from '../../composables/ai'
 import { usePopoverDismiss } from '../../composables/popoverDismiss'
-import { isEnglish, ui } from '../../composables/uiText'
+import { ui } from '../../composables/uiText'
 import { displayError } from '../../locales/errors'
 import { aiApi, type AiFeature, type ModelOption } from '../../utils/aiApi'
 import { formatModelSize } from '../../utils/fileSize'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
-import { chosenOption, importFiles, modelName, modelSources, modelTag, sameModel, taskNames, usableCount } from './models'
+import ModelGet from './ModelGet.vue'
+import { chosenOption, downloadPercent, downloadProblem, modelName, modelTag, sameModel, taskNames, usableCount } from './models'
 
 const props = defineProps<{ feature: AiFeature; connected: boolean }>()
 const file = computed(() => chosenOption(props.feature))
 const current = computed(() => props.feature.provider === 'mt' ? 'MT Photos AI' : props.feature.model ? modelName(props.feature.model.modelName) : ui('没有可用的模型'))
 const usable = computed(() => usableCount(props.feature))
-const sources = computed(() => modelSources(file.value))
-const needed = computed(() => (importFiles[file.value?.modelName ?? ''] ?? []).join(isEnglish.value ? ', ' : '、'))
-/** 不到 100% 时不写成 100% */
-const percent = computed(() => file.value?.bytes ? Math.min(99, Math.floor(file.value.downloadedBytes / file.value.bytes * 100)) : 0)
+const percent = computed(() => downloadPercent(file.value))
 
 const busy = ref(false)
 const error = ref('')
 const dialogError = ref('')
-/** 找不到存放模型的文件夹是三项一起的，写在连接那一行。下载失败的原因是错误码，只有磁盘满了要主人处理 */
+/** 找不到存放模型的文件夹是三项一起的，写在连接那一行 */
 const problem = computed(() => error.value || (props.feature.error ? props.connected ? displayError(props.feature.error.message) : ''
-  : file.value?.status !== 'failed' ? '' : file.value.error === 'disk_full' ? ui('下载失败，磁盘空间不足') : ui('下载失败')))
+  : downloadProblem(file.value)))
 
 /** 做完返回 true。有窗口打开时原因写在窗口里 */
 async function run(work: () => ReturnType<typeof aiApi.state>, where = error) {
@@ -144,27 +115,6 @@ function pick(o: ModelOption) {
 }
 async function change() {
   if (changing.value && await run(() => aiApi.chooseModel(changing.value!), dialogError)) changing.value = null
-}
-
-// ---- 下载和导入 ----
-const accepting = ref(false)
-function download() {
-  if (!file.value?.requiresAcceptance) return void transfer('download')
-  dialogError.value = ''
-  accepting.value = true
-}
-async function transfer(action: 'download' | 'cancel', accepted = false) {
-  if (await run(() => aiApi.transfer(action, file.value!, accepted), accepted ? dialogError : error)) accepting.value = false
-}
-const importing = ref(false)
-function openImport() {
-  dialogError.value = ''
-  importing.value = true
-}
-async function recheck() {
-  if (!(await run(aiApi.refresh, dialogError))) return
-  if (file.value?.ready) importing.value = false
-  else dialogError.value = ui('尚未检测到此模型')
 }
 </script>
 
@@ -278,40 +228,5 @@ small {
   margin-left: auto;
   padding-left: 28px;
   font-variant-numeric: tabular-nums;
-}
-
-.license {
-  max-height: 180px;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-  white-space: pre-wrap;
-  user-select: text;
-}
-
-.source,
-.sources td {
-  user-select: text;
-}
-
-.sources {
-  border-collapse: collapse;
-  font-size: var(--sd-fs-body);
-}
-
-.sources th {
-  width: 1%;
-  padding-right: 12px;
-  font-weight: 500;
-  text-align: left;
-  vertical-align: top;
-  white-space: nowrap;
-}
-
-.steps {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-  padding-left: 22px;
-  list-style: decimal;
 }
 </style>

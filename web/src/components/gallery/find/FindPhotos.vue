@@ -26,14 +26,13 @@
       <div class="find-row status" role="status">
         <template v-if="busy">{{ missing ? ui('加载中…') : ui('查找中…') }}</template>
         <template v-else-if="coverage">
-          <span>{{ ui('已识别 {0} / {1} 张', coverage.analysed.toLocaleString(), coverage.total.toLocaleString()) }}</span>
+          <span v-if="coverage.analysed < coverage.total">{{ ui('已识别 {0} / {1} 张', coverage.analysed.toLocaleString(), coverage.total.toLocaleString()) }}</span>
           <button v-if="!missing && coverage.unanalysed" class="pill" @click="finder.inspect('pending')">
             {{ ui('未识别 {0} 张', coverage.unanalysed.toLocaleString()) }}
           </button>
           <button v-if="!missing && coverage.failed" class="pill" @click="finder.inspect('failed')">
             {{ ui('识别失败 {0} 张', coverage.failed.toLocaleString()) }}
           </button>
-          <button class="pill" @click="openRecognition('clip')">{{ ui('搜图设置') }}</button>
         </template>
       </div>
     </div>
@@ -54,7 +53,6 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted } from 'vue'
-import { openRecognition } from '../../../composables/settingsControl'
 import { ui } from '../../../composables/uiText'
 import type { Photo } from '../../../stores/photos'
 import type { useFindPhotos } from './useFindPhotos'

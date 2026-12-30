@@ -2,7 +2,7 @@
   <div ref="rootRef" class="settings">
     <!-- 有任务、刚完成或有没看过的失败时才出现；在「设置」上面，「设置」的位置不动 -->
     <button v-if="ringState !== 'none' || failedUnseen.length || menuOpen" class="item job" type="button" :aria-label="jobLabel"
-      aria-haspopup="menu" :aria-expanded="menuOpen" :disabled="!menuOpen && !activeTasks.length && !failedUnseen.length" @click="toggleMenu">
+      aria-haspopup="menu" :aria-expanded="menuOpen" :disabled="!menuOpen && !activeTasks.length && !failedUnseen.length && !job" @click="toggleMenu">
       <span class="job-icon">
         <svg class="gr" :class="[`gr-${ringState}`]" viewBox="0 0 30 30" aria-hidden="true">
           <circle class="gr-track" cx="15" cy="15" r="12.5" />
@@ -45,6 +45,14 @@
                 stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
           </div>
+          <div v-if="job" class="task-row" role="menuitem" tabindex="0" @click="openJob" @keydown.enter.self.prevent="openJob">
+            <div class="task-text">
+              <span class="task-title">{{ job.paused ? ui('{0}已暂停', ui(taskNames[job.task])) : ui('正在识别：{0}', ui(taskNames[job.task])) }}</span>
+              <span class="task-sub">{{ ui('已识别 {0} / {1} 张', job.analysed.toLocaleString(), job.photos.toLocaleString()) }}</span>
+              <span class="task-bar" aria-hidden="true"><span class="task-bar-fill" :style="{ width: job.ratio * 100 + '%' }"></span></span>
+            </div>
+            <button type="button" class="task-hold" @click.stop="actAi(() => aiApi.setPaused(!job!.paused))">{{ job.paused ? ui('继续') : ui('暂停') }}</button>
+          </div>
         </div>
       </div>
     </Transition>
@@ -78,9 +86,14 @@ import SettingsDialog from './settings/SettingsDialog.vue'
 import PeopleDialog from './people/PeopleDialog.vue'
 import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
+import { useAi } from '../composables/ai'
+import { aiApi, type AiTask } from '../utils/aiApi'
+import { actAi } from './ai/connection'
+import { taskNames } from './ai/models'
+import { aiJob } from './ai/status'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { openLibrary, openPeople, openSettings, personWindow, settingsOpen } from '../composables/settingsControl'
+import { openLibrary, openPeople, openRecognition, openSettings, personWindow, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -94,19 +107,27 @@ const menuKeys = dialogKeys(() => rootRef.value, () => { menuOpen.value = false 
 
 const { activeTasks, overall, etaSec, showCheck, failedUnseen, tasks } = useTasks()
 
+const { state: aiNow } = useAi()
+/** 智能识别的进度，和后台任务放在同一个列表里 */
+const job = computed(() => aiJob(aiNow.value, lastTask.value))
+const lastTask = ref<AiTask>()
+watch(() => aiNow.value?.running?.task, (task) => { if (task) lastTask.value = task })
+/** 环上的比例：有后台任务时是它们的，否则是识别的 */
+const ringRatio = computed(() => (activeTasks.value.length ? overall.value : job.value ? job.value.ratio : null))
+
 // 进度环：none 无任务；progress 有进度；wait 排队或总数未知；check 刚完成
 const RING_C = 2 * Math.PI * 12.5
 const ringState = computed<'none' | 'progress' | 'wait' | 'check'>(() => {
-  if (activeTasks.value.length) return overall.value === null ? 'wait' : 'progress'
+  if (activeTasks.value.length || job.value) return ringRatio.value === null ? 'wait' : 'progress'
   return showCheck.value ? 'check' : 'none'
 })
-const ringDash = computed(() => `${RING_C * (overall.value ?? 0)} ${RING_C}`)
-const jobText = computed(() => ringState.value === 'progress' ? `${Math.floor((overall.value ?? 0) * 100)}%`
+const ringDash = computed(() => `${RING_C * (ringRatio.value ?? 0)} ${RING_C}`)
+const jobText = computed(() => ringState.value === 'progress' ? `${Math.floor((ringRatio.value ?? 0) * 100)}%`
   : ringState.value === 'wait' ? ui('排队中') : ringState.value === 'check' ? ui('已完成') : ui('任务失败'))
 const jobLabel = computed(() => {
-  const n = activeTasks.value.length
+  const n = activeTasks.value.length + (job.value ? 1 : 0)
   if (!n) return `${ui('后台任务')}${isEnglish.value ? ': ' : '：'}${jobText.value}`
-  const pct = overall.value === null ? '' : Math.floor(overall.value * 100)
+  const pct = ringRatio.value === null ? '' : Math.floor(ringRatio.value * 100)
   if (isEnglish.value) return `${n} background ${n === 1 ? 'task' : 'tasks'} running${pct === '' ? '' : `, ${pct}% overall`}`
   return `${n} 个后台任务进行中${pct === '' ? '' : `，整体 ${pct}%`}`
 })
@@ -128,11 +149,16 @@ watch(menuOpen, (v) => {
 })
 
 // 列表里最后一个任务也结束了，就收起来
-watch(() => menuTasks.value.length, (n) => { if (!n) menuOpen.value = false })
+watch(() => menuTasks.value.length + (job.value ? 1 : 0), (n) => { if (!n) menuOpen.value = false })
 
 function openGear() {
   menuOpen.value = false
   openSettings()
+}
+
+function openJob() {
+  menuOpen.value = false
+  openRecognition(job.value?.task)
 }
 
 // 点任务这一行：去图库页，定位到任务对应的图库；识别人物的去人物页
@@ -570,5 +596,26 @@ watch(() => route.path, () => {
 .task-x:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+.task-hold {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-border-accented);
+  border-radius: 8px;
+  background: none;
+  color: var(--ui-text-highlighted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.task-hold:hover {
+  background: var(--ui-border-accented);
+}
+
+.task-hold:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: 1px;
 }
 </style>

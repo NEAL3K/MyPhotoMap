@@ -102,6 +102,8 @@
             :other-cache-files="otherCacheFiles"
             :has-active-task="hasAnyActiveTask"
             :remembered-preview-modes="rememberedPreviewModes"
+            :main-lines="mainLines"
+            @ai-wire="onAiWire"
             @close="batchOpen = false"
             @select-lib="onBatchSelect"
             @wire-plan="onWirePlan"
@@ -230,12 +232,15 @@
               :batch-busy="batchBusy"
               :reset-key="selKey"
               :remembered-preview-modes="rememberedPreviewModes"
+              :main-lines="mainLines"
+              ref="graphRef"
+              @ai-wire="onAiWire"
               @open-folder="openFolder"
               @wire-plan="onWirePlan"
               @set-preview-mode="onGraphSetPreviewMode"
               @batch-kind-delete="askBatchKindDelete"
               @limit-saved="onPreviewLimitSaved" />
-            <LibraryMaintPanel v-else class="lib-lower"
+            <LibraryMaintPanel v-else ref="panelRef" class="lib-lower"
               :library="cur"
               :cache-ready="curCacheReady"
               :total-cache-bytes="curCacheTotalBytes"
@@ -456,6 +461,14 @@ import ScanErrorList from '../components/library/ScanErrorList.vue'
 import ScanErrorToggle from '../components/library/ScanErrorToggle.vue'
 import LibraryBatchTable from '../components/library/LibraryBatchTable.vue'
 import LibraryGraphView from '../components/library/LibraryGraphView.vue'
+import {
+  keepLines, readMainLines, saveMainLines,
+  type AiChange, type AiNode, type AiPlan, type AiRow, type MainLines,
+} from '../components/library/aiWires'
+import { actAi } from '../components/ai/connection'
+import { taskNames } from '../components/ai/models'
+import { useAi } from '../composables/ai'
+import { aiApi, type AiTask } from '../utils/aiApi'
 import {
   applyLibraryStates,
   type ChangedLibraries,
@@ -760,6 +773,8 @@ type WireToastState = {
   text: string
   canUndo: boolean
   undoChanges?: SettingChange[]
+  /** 智能识别的线：撤销时做的事 */
+  undo?: () => void
   prevMemory?: RememberedPreviewModes
   /** 这次修改顺带清掉的预览张数（撤销找不回来） */
   evicted?: number
@@ -1971,8 +1986,87 @@ async function runWireChanges(
   }
 }
 
+// ===== 智能识别的线 =====
+const { state: aiNow } = useAi()
+/** 「原图」到「智能识别」的线连着哪些图库，只影响显示，记在浏览器里 */
+const mainLines = ref(readMainLines(window.localStorage))
+function setMainLines(next: MainLines) {
+  if (next === mainLines.value) return
+  mainLines.value = next
+  saveMainLines(next, window.localStorage)
+}
+watch(aiNow, (s) => {
+  if (!s) return
+  const on = new Map<string, AiRow>()
+  for (const f of s.features) for (const l of f.libraries) {
+    if (l.enabled) on.set(keyOf(l), { key: keyOf(l), root: l.root, on: new Set([f.task]) })
+  }
+  setMainLines(keepLines(mainLines.value, [...on.values()]))
+}, { immediate: true })
+
+/** 依次改开关；中途失败时把已经改的改回去 */
+async function runAiChanges(changes: AiChange[]): Promise<boolean> {
+  const done: AiChange[] = []
+  for (const c of changes) {
+    if (!(await actAi(() => aiApi.setSwitch(c.task, c.roots, c.enabled)))) {
+      for (const d of done.reverse()) await actAi(() => aiApi.setSwitch(d.task, d.roots, !d.enabled))
+      return false
+    }
+    done.push(c)
+  }
+  return true
+}
+async function onAiWire(plan: Extract<AiPlan, { type: 'apply' }>, wire: { from?: AiNode; to?: AiNode }) {
+  if (graphOpBusy.value || batchBusy.value) return
+  const before = mainLines.value
+  graphOpBusy.value = true
+  try {
+    if (!(await runAiChanges(plan.changes))) return
+    setMainLines(plan.lines)
+  } finally {
+    graphOpBusy.value = false
+  }
+  const text = aiWireText(plan, wire)
+  if (!text) return
+  showWireToast({ text, canUndo: true, undo: async () => {
+    if (graphOpBusy.value) return
+    graphOpBusy.value = true
+    try {
+      if (!(await runAiChanges(plan.undo))) return
+      setMainLines(before)
+      showWireToast({ text: ui('已撤销'), canUndo: false }, 2200)
+    } finally {
+      graphOpBusy.value = false
+    }
+  } }, 5000)
+}
+function aiWireText({ changes }: { changes: AiChange[] }, { from, to }: { from?: AiNode; to?: AiNode }) {
+  if (!changes.length) return ''
+  if (from === 'ai') return ui('已关闭 {0}', ui('智能识别'))
+  const name = (k?: AiNode) => (k && k !== 'ai' ? ui(taskNames[k]) : '')
+  if (from && to) return ui('已开启 {0}，已关闭 {1}', name(to), name(from))
+  if (from) return ui('已关闭 {0}', name(from))
+  return ui('已开启 {0}', name(to))
+}
+
+/** 从搜索框、人物页等处过来：滚到「智能识别」并标出来 */
+const panelRef = ref<InstanceType<typeof LibraryMaintPanel> | null>(null)
+const graphRef = ref<InstanceType<typeof LibraryGraphView> | null>(null)
+const lookFor = ref<AiTask | '1' | null>(null)
+watch([lookFor, panelRef, graphRef, aiNow, cur], async () => {
+  if (!lookFor.value) return
+  await nextTick()
+  const task = lookFor.value
+  if (!task || !aiNow.value || !cur.value) return
+  if (graphRef.value ? graphRef.value.showRecognition(task === '1' ? undefined : task) : panelRef.value?.showRecognition()) lookFor.value = null
+}, { flush: 'post' })
+
 async function undoWireToast() {
   const t = wireToast.value
+  if (t?.undo) {
+    clearWireToast()
+    return t.undo()
+  }
   if (!t || !t.canUndo || !t.undoChanges?.length || graphOpBusy.value) return
   const undoChanges = t.undoChanges
   const restoreMemory = t.prevMemory ?? { ...rememberedPreviewModes.value }
@@ -2639,14 +2733,20 @@ watch(selKey, () => {
   closeRescan()
 })
 
-// 从别处来的：?root= 选中某个图库，?add=1 直接开始添加。用过就从地址里去掉，刷新时不会再来一次
-watch(() => route.query, ({ root, add }) => {
-  if (route.path !== '/library' || (!root && !add)) return
+// 从别处来的：?root= 选中某个图库，?add=1 直接开始添加，?recognition= 标出「智能识别」。用过就从地址里去掉，刷新时不会再来一次
+watch(() => route.query, ({ root, add, recognition }) => {
+  if (route.path !== '/library' || (!root && !add && !recognition)) return
   if (root) {
     batchOpen.value = false
     selKey.value = keyOf({ root: String(root) })
   }
   if (add) openAdd()
+  if (recognition) {
+    batchOpen.value = false
+    slotOn.value = null
+    if (adding.value) cancelAdd()
+    lookFor.value = recognition as AiTask | '1'
+  }
   void router.replace({ query: {} })
 }, { immediate: true })
 

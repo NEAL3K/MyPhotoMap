@@ -6,7 +6,7 @@
     <LibraryStorageBar class="lmp-bar" :items="barItems" :cache-ready="cacheReady" :wait-text="waitText"
       :selected-key="selectedKey" :lit-key="selectedKey" @select="toggleSelect" />
 
-    <!-- 三组并排成三个框。要整行放的框写在后面，加上 lmp-grp wide -->
+    <!-- 三组并排成三个框，最下面一整行是「智能识别」 -->
     <div class="lmp-groups">
       <div v-for="grp in groups" :key="grp.title" class="lmp-grp">
         <h3 class="lmp-grp-title">{{ grp.title }}</h3>
@@ -33,6 +33,7 @@
           <slot v-if="row.key === 'scan'" name="scan-extra" :row="row" />
         </div>
       </div>
+      <RecognitionPanel ref="recognitionRef" class="lmp-grp" :class="{ found }" :library="library" @animationend="found = false" />
     </div>
   </section>
 </template>
@@ -44,6 +45,7 @@ import HelpTip from '../settings/HelpTip.vue'
 import MaintHead from './MaintHead.vue'
 import LibraryStorageBar, { type StorageBarItem } from './LibraryStorageBar.vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
+import RecognitionPanel from './RecognitionPanel.vue'
 import RowMenu, { type RowMenuItem } from './RowMenu.vue'
 import { type CacheSpaceKey, type LibraryInfo, type SpaceKey } from './types'
 import { outsidePress } from '../../composables/overlayDismiss'
@@ -91,6 +93,18 @@ const BAR_KEYS: CacheSpaceKey[] = ['thumb', 'mini-thumb', 'thumbhash', 'heic', '
 const BAR_KEY_SET = new Set<SpaceKey>(BAR_KEYS)
 
 const selectedKey = ref<CacheSpaceKey | null>(null)
+
+const recognitionRef = ref<{ $el?: HTMLElement } | null>(null)
+const found = ref(false)
+/** 滚到「智能识别」并标出来。还没读到识别的情况时返回 false */
+function showRecognition(): boolean {
+  const el = recognitionRef.value?.$el
+  if (!el?.scrollIntoView) return false
+  el.scrollIntoView({ block: 'center' })
+  found.value = true
+  return true
+}
+defineExpose({ showRecognition })
 
 watch(() => props.resetKey, () => {
   selectedKey.value = null
