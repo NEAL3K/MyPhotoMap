@@ -288,7 +288,7 @@ import AlbumMenu, { type AlbumMenuItem } from '../components/album/AlbumMenu.vue
 import PointAlbumPicker from '../components/gallery/PointAlbumPicker.vue'
 import type { AlbumSummary } from '../utils/albumsApi'
 import { showResult, useNotice } from '../composables/useNotice'
-import { outsideResults, pickAll, pickCard, pickedCards, pickedInLibrary, pickState, setPicked } from '../utils/gallerySelection'
+import { outsideResults, pickAll, pickCard, pickedCards, pickedInLibrary, pickState, setPicked, type CardSpot } from '../utils/gallerySelection'
 import { filterConditions } from '../utils/galleryConditions'
 import type { DayGroup } from '../utils/groupPhotosByDate'
 import { useViewerExit } from '../composables/viewerExit'
@@ -414,7 +414,7 @@ const finder = useFindPhotos({
   save: () => ({
     scene: scenes.capture(),
     filter: activeFilter.value, top: startTop ?? reviewing.value?.top ?? window.scrollY, viewer: viewerPhotoId.value,
-    origin: origin.value, visited: [...visited], part: openedPart.value, card: openedCard, anchor: anchorKey,
+    origin: origin.value, visited: [...visited], part: openedPart.value, card: openedCard, anchor,
   }),
   leave() {
     returnToGrid.cancel()
@@ -436,7 +436,7 @@ const finder = useFindPhotos({
     if (revision !== store.libraryRevision) return
     // 等上一层的分类重新读完，再打开大图。
     if (!await scenes.restore(frame.scene) || revision !== store.libraryRevision) return
-    anchorKey = frame.anchor
+    anchor = frame.anchor
     openedCard = frame.card
     openedPart.value = frame.part
     await nextTick()
@@ -987,7 +987,7 @@ watch(pickButton, (button, _, cleanup) => {
 })
 
 // Shift+点击的起点：上一次点击的卡片
-let anchorKey: string | null = null
+let anchor: CardSpot | null = null
 
 // 卡片键 → 它代表的全部照片 id
 const cardPhotoIds = computed(() => {
@@ -1000,8 +1000,8 @@ const cardPhotoIds = computed(() => {
   return map
 })
 
-// 当前显示出来的卡片键，按显示顺序：折叠的年 / 月 / 日不算。Shift+点击按它取范围
-const visibleCardKeys = computed(() => rows.layout.value.rows.flatMap((row) => row.cells.map((c) => c.card.photo.id)))
+// 当前显示出来的卡片，按显示顺序：折叠的年 / 月 / 日不算。Shift+点击按它取范围
+const visibleCards = computed<CardSpot[]>(() => rows.layout.value.rows.flatMap((row) => row.cells.map((c) => ({ id: c.card.photo.id, part: c.part }))))
 
 const pickedKeys = computed(() => pickedCards(cardPhotoIds.value, picked.value))
 // 全选的范围是当前显示的全部卡片，折叠起来的也算
@@ -1021,7 +1021,7 @@ const pickedInScene = computed(() => selectedPhotoIds.value.filter((id) => scene
 function toggleReview() {
   const back = reviewing.value
   reviewing.value = back ? null : { ids: picked.value, top: window.scrollY }
-  anchorKey = null
+  anchor = null
   scrollAfterRender(back ? back.top : 0)
 }
 function scrollAfterRender(top: number) {
@@ -1041,7 +1041,7 @@ function toggleUnsearched() {
 
 function toggleSelectAll() {
   picked.value = pickAll(picked.value, cardPhotoIds.value)
-  anchorKey = null
+  anchor = null
   picker.value = null
 }
 
@@ -1049,7 +1049,7 @@ function exitSelectMode() {
   if (reviewing.value) toggleReview()
   selectMode.value = false
   picked.value = new Set()
-  anchorKey = null
+  anchor = null
   picker.value = null
 }
 
@@ -1062,11 +1062,11 @@ function togglePicker(kind: 'add' | 'remove') {
   picker.value = picker.value === kind ? null : kind
 }
 
-function onCardSelect(photo: Photo, shift: boolean) {
+function onCardSelect(photo: Photo, shift: boolean, part?: string) {
   selectMode.value = true // 右键菜单的「选择」在选择模式外调用：进入选择模式并选中这张
-  const key = photo.id
-  picked.value = pickCard(picked.value, cardPhotoIds.value, visibleCardKeys.value, key, anchorKey, shift)
-  anchorKey = key
+  const at: CardSpot = { id: photo.id, part }
+  picked.value = pickCard(picked.value, cardPhotoIds.value, visibleCards.value, at, anchor, shift)
+  anchor = at
 }
 
 // 某一天照片的选择情况；全选当天 / 取消当天
@@ -1075,16 +1075,16 @@ const daySelectState = (day: DayGroup) => pickState(dayIds(day), picked.value)
 
 function selectDay(day: DayGroup) {
   picked.value = setPicked(picked.value, dayIds(day), daySelectState(day) !== 'all')
-  anchorKey = null
+  anchor = null
 }
 
 // ---- 卡片右键菜单 ----
-type CardMenu = { id: number; x: number; y: number; photo: Photo; items: AlbumMenuItem[] }
+type CardMenu = { id: number; x: number; y: number; photo: Photo; part?: string; items: AlbumMenuItem[] }
 const cardMenu = shallowRef<CardMenu | null>(null)
 const pointPicker = shallowRef<{ id: number; x: number; y: number; ids: string[] } | null>(null)
 let popupSeq = 0
 
-function openCardMenu(photo: Photo, e: MouseEvent) {
+function openCardMenu(photo: Photo, e: MouseEvent, part?: string) {
   // 键盘菜单键有时不带坐标：放在卡片左上角
   let { clientX: x, clientY: y } = e
   if (!x && !y) {
@@ -1107,16 +1107,16 @@ function openCardMenu(photo: Photo, e: MouseEvent) {
       ]
   picker.value = null
   pointPicker.value = null
-  cardMenu.value = { id: ++popupSeq, x, y, photo, items }
+  cardMenu.value = { id: ++popupSeq, x, y, photo, part, items }
 }
 
 function onCardMenuSelect(key: string) {
   const menu = cardMenu.value
   if (!menu || (readOnly.value && key !== 'open')) return
   cardMenu.value = null
-  const { photo, x, y } = menu
+  const { photo, part, x, y } = menu
   if (key === 'open') openViewer(photo.id)
-  else if (key === 'select') onCardSelect(photo, false)
+  else if (key === 'select') onCardSelect(photo, false, part)
   else if (key === 'clear-selected') exitSelectMode()
   else if (key === 'portfolio') void togglePortfolio(photo)
   else {
