@@ -1148,7 +1148,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     key: 'thumbhash' as SpaceKey,
     label: ui('占位图'),
     tone: 'sc-hash',
-    help: [ui('从已有缩略图计算的极小模糊占位编码（thumbhash），存在数据库里'), ui('用于画廊、相册内页的加载过渡和查看器背景，不读原图')],
+    help: [ui('从已有缩略图计算的极小模糊占位编码（thumbhash），存在数据库里'), ui('用于画廊和相册内页的加载过渡，不读原图')],
     state: rowState(hc, hashOff),
     desc: hashOff
       ? ui('已关闭{0}', savedNote(hc))
@@ -2226,7 +2226,7 @@ function askBatchRemove(targets: LibraryInfo[]) {
 const KIND_META: Record<CacheKind, { label: string; url: string; delUrl?: string; note: string }> = {
   thumb: { get label() { return ui('缩略图') }, url: '/api/thumbs/backfill', get note() { return ui('会一并刷新占位图和迷你缩略图。') } },
   'mini-thumb': { get label() { return ui('迷你缩略图') }, url: '/api/mini-thumbs/backfill', delUrl: '/api/mini-thumbs', get note() { return ui('相册内页全貌视图会回退到常规缩略图。') } },
-  thumbhash: { get label() { return ui('占位图') }, url: '/api/thumbhash/backfill', delUrl: '/api/thumbhash', get note() { return ui('画廊、相册内页和查看器背景会回退到平均色。') } },
+  thumbhash: { get label() { return ui('占位图') }, url: '/api/thumbhash/backfill', delUrl: '/api/thumbhash', get note() { return ui('画廊和相册内页的占位图会回退到平均色。') } },
   heic: { get label() { return ui('HEIC 转换') }, url: '/api/heic/backfill', delUrl: '/api/heic', get note() { return ui('查看器在重新转换前无法显示这些 HEIC 照片。') } },
   preview: { get label() { return ui('高像素预览') }, url: '/api/previews/backfill', delUrl: '/api/previews', get note() { return ui('原图不受影响。{0}', cleanupNote('preview', [])) } },
 }

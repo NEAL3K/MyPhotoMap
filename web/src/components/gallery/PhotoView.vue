@@ -1,11 +1,5 @@
 <template>
     <div class="photo-view" :class="{ 'has-source': !!photo?.fileKind, 'has-scope': !!galleryScope, 'custom-strip': !!$slots.filmstrip }">
-        <!-- 背景：打开查看器时固定为当前照片放大的 thumbhash（回退平均色 / 深色底），直到关闭都不再变动；去掉全屏 blur(48px) -->
-        <div class="viewer-bg-wrap" aria-hidden="true">
-            <div class="viewer-bg" :style="lockedBgStyle"></div>
-            <div class="viewer-bg-dim"></div>
-        </div>
-
         <div v-if="photo" ref="mainViewRef" class="main-view">
             <!-- 点图片以外的空白不再关闭查看器：左右两侧的热区切换上一张 / 下一张，上下的空白点了什么都不做 -->
             <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, scaled: scale > 1, dragging: isDragging }"
@@ -145,14 +139,13 @@ import { ui } from '../../composables/uiText'
  * 看图：背景、缩略图 → 预览 → 原图、缩放与瓦片、对焦点、翻页、JPG / RAW 切换、底部胶片条。
  * 照片查看器（PhotoViewer.vue）和「地点」界面共用；顶栏按钮、胶片条上的附加内容由使用方用插槽补上
  */
-import { ref, computed, watch, nextTick, onMounted, onUnmounted, type CSSProperties } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { usePanZoom } from './usePanZoom'
 import { useImagePreload } from './useImagePreload'
 import { useTileLayer } from './useTileLayer'
 import { afterPaint } from './afterPaint'
 import type { Photo, SequenceKind } from '../../stores/photos'
 import type { GalleryScope } from '../../utils/galleryViewer'
-import { placeholderStyle } from '../../utils/thumbhash'
 import { useMotion } from '../../composables/motion'
 import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
@@ -181,12 +174,6 @@ const { isLow } = useMotion()
 
 const index = computed(() => props.photos.findIndex((p) => p.id === props.photoId))
 const photo = computed<Photo | null>(() => props.photos[index.value] ?? null)
-// 背景从打开到关闭都固定用打开时那张照片的 thumbhash（回退平均色 / 深色底）；那张的数据还没读到时等它读到
-const lockedBgStyle = ref<CSSProperties | undefined>(undefined)
-const openedId = props.photoId
-watch(photo, (p) => {
-    if (!lockedBgStyle.value && p?.id === openedId) lockedBgStyle.value = placeholderStyle(p)
-}, { immediate: true })
 const hasPrev = computed(() => index.value > 0)
 const hasNext = computed(() => index.value >= 0 && index.value < props.photos.length - 1)
 
@@ -778,32 +765,9 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
 
     display: flex;
     overflow: hidden;
-    background: #000;
+    --viewer-bg: #000;
+    background: var(--viewer-bg);
     color: var(--v-text);
-}
-
-.viewer-bg {
-    position: absolute;
-    inset: 0;
-    background-color: #111;
-    background-size: cover;
-    background-position: center;
-}
-
-/* 轻量暗色遮罩，替代原先的全屏 blur(48px) brightness(0.4) saturate(1.2) 滤镜 */
-.viewer-bg-dim {
-    position: absolute;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.58);
-}
-
-/* 背景容器：自成层叠上下文，保证内部 z-index 不会盖过 .main-view */
-.viewer-bg-wrap {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    overflow: hidden;
-    pointer-events: none;
 }
 
 /* ---- 左侧主视图 ---- */

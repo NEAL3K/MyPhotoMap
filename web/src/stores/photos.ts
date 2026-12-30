@@ -66,7 +66,7 @@ export interface Photo {
   miniThumbnailUrl?: string | null
   // 平均色 avg(r,g,b)，保留供聚类与占位回退使用
   thumbnailHash?: string | null
-  // thumbhash 占位（base64 字符串），用于模糊占位图与查看器背景
+  // thumbhash 占位（base64 字符串），用于模糊占位图
   thumbhash?: string | null
   // 原始文件的绝对路径（以 / 分隔）
   storageKey?: string
