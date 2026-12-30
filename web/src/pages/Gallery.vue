@@ -774,6 +774,10 @@ function rememberExit(id: string) {
   exitTop = window.scrollY
   returnToGrid.remember(id)
 }
+// 照片重新排版时，页面为停在原来那张会自己滚一点，不算用户滚走。要写在 useGalleryRows 之后，等它滚完再量
+let topBeforeLayout = 0
+watch(rows.layout, () => { topBeforeLayout = window.scrollY }, { flush: 'pre' })
+watch(rows.layout, () => { exitTop += window.scrollY - topBeforeLayout }, { flush: 'post' })
 function cancelOnScroll() {
   // 等筛选返回时，用户自己滚走就放弃定位。定位时为挂载卡片滚到日期的那一步不算。
   if (filterLoading.value && !viewerPhotoId.value && Math.abs(window.scrollY - exitTop) > 2) returnToGrid.cancel()
