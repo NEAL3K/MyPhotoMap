@@ -7,7 +7,7 @@ import { AiError, messages, modelKey } from './client'
 import { aiTasks, type AiFailure, type AiFeature, type AiLibrary, type AiLibraryState, type AiModel, type AiTask, type ModelId, type ModelOption } from './contracts'
 import { immichProtocol } from './immich'
 import { check, encode, inferPhoto, serial, signalFor, stop } from './inference'
-import { linkStatus, onLinkChange, relink, watchLink } from './link'
+import { linkStatus, onLinkChange, refreshLink, relink, watchLink } from './link'
 import { canRun, external, moduleOf } from './modules'
 import { completed, count, countByRoot, dropUnselected, enabledRoots, hasResults, invalidate, isPaused, libraryRoots, loadFeature, losesPrevious,
   markCleared, ocrOf, pending, photo, plan, removeResults, rootOf, rootsOf, saveFeature, savePaused, saveSwitches, selection, switches, switching,
@@ -25,7 +25,15 @@ const recommended = ['embeddinggemma-2-70-fp16', 'embeddinggemma-2-70-q8', 'sigl
 /** 不是照片的问题。连上服务、模型能用以后自动接着识别 */
 const waiting: AiFailure[] = ['offline', 'key', 'model', 'timeout', 'location_missing']
 
+/** 临时出错后隔多久再试，接连出错时每次加倍，直到 retryMax。测试里会调短 */
+export const pace = { retry: 30_000, retryMax: 600_000 }
+/** 同一张照片让服务超时或断开几次后记为失败 */
+const STUCK_TIMES = 3
+
 const queued = new Set<AiTask>()
+const retries = new Map<AiTask, { wait: number; timer: NodeJS.Timeout }>()
+/** 上一次让服务超时或断开的照片，和接连几次 */
+let stuck = { id: '', times: 0 }
 /** 文件夹找不到的图库，例如移动硬盘没接上。先跳过，不把里面的照片记成失败 */
 const away = new Set<string>()
 let running: { task: AiTask; root: string | null } | undefined
@@ -171,6 +179,27 @@ function publish(task: AiTask) {
   if (f.model && !switching(f) && plugin?.partial?.(f.model)) plugin.activate?.(f.model)
 }
 
+/** 服务连着却临时出错，例如超时、正忙、中途断线又马上恢复：隔一会儿再试。没连上时由重新连上来接着识别 */
+function retryLater(task: AiTask) {
+  const last = retries.get(task)
+  clearTimeout(last?.timer)
+  const wait = last ? Math.min(last.wait * 2, pace.retryMax) : pace.retry
+  const timer = setTimeout(() => {
+    const { connected, failure } = linkStatus()
+    if (suspended || !connected || failure) return
+    const cleared = getDB().prepare('UPDATE ai_features SET error=NULL WHERE task=? AND error IN (SELECT value FROM json_each(?))').run(task, JSON.stringify(waiting))
+    if (!cleared.changes) return
+    schedule(task)
+    aiChanged()
+  }, wait)
+  timer.unref()
+  retries.set(task, { wait, timer })
+}
+function stopRetries() {
+  for (const { timer } of retries.values()) clearTimeout(timer)
+  retries.clear()
+}
+
 async function batch(task: AiTask, signal: AbortSignal) {
   const { model, error } = loadFeature(task)
   if (!model || error) return
@@ -223,14 +252,20 @@ async function infer(task: AiTask, model: AiModel, id: string, root: string, sig
   if (!p) return
   try {
     await inferPhoto(task, model, p, signal, { planned: true })
+    clearTimeout(retries.get(task)?.timer)
+    retries.delete(task)
+    stuck = { id: '', times: 0 }
   } catch (e) {
     check(signal)
     const code = failureOf(e)
     if (code === 'cancelled' || (code === 'image' && await isAway(root))) return
     // 连接中断不是照片损坏。整批停止，保留该张为待处理，继续时无需把成功项重跑一遍。
     if (photo(id, plan(loadFeature(task)))?.fingerprint !== p.fingerprint) return
-    if (code === 'image' || code === 'protocol') writeResult(model, p, null, code)
-    if (code !== 'image') throw e
+    // 服务还连着，却总在同一张上超时或断开，就当作这张的问题，不让它挡住后面的
+    if ((code === 'timeout' || code === 'offline') && linkStatus().connected) stuck = { id, times: stuck.id === id ? stuck.times + 1 : 1 }
+    const skip = stuck.id === id && stuck.times >= STUCK_TIMES
+    if (code === 'image' || code === 'protocol' || skip) writeResult(model, p, null, code)
+    if (code !== 'image' && !skip) throw e
   }
   aiChanged(true)
 }
@@ -248,7 +283,11 @@ async function drain() {
       await batch(task, signal)
     } catch (e) {
       if (!signal.aborted && !suspended) {
-        try { getDB().prepare('UPDATE ai_features SET error=? WHERE task=?').run(failureOf(e), task) } catch { /* 存储不可写时停止，不记录服务或照片原文 */ }
+        const code = failureOf(e)
+        try { getDB().prepare('UPDATE ai_features SET error=? WHERE task=?').run(code, task) } catch { /* 存储不可写时停止，不记录服务或照片原文 */ }
+        if (waiting.includes(code)) retryLater(task)
+        // 不等下一次检测，马上弄清服务还在不在
+        if (code === 'offline' || code === 'timeout') void refreshLink().catch(() => {})
       }
     } finally {
       running = undefined
@@ -299,6 +338,7 @@ export function watchAi() {
 export function suspendAi() {
   suspended = true
   clearTimeout(refreshTimer)
+  stopRetries()
   clearTimeout(progressTimer)
   progressTimer = undefined
   queued.clear()

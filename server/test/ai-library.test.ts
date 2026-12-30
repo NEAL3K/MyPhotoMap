@@ -14,7 +14,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-library-'))
 process.env.PHOTOMAP_DATA_DIR = process.env.PHOTOMAP_HOME = process.env.PHOTOMAP_AI_HOME = dir
 process.env.PHOTOMAP_AI_TOKEN = randomUUID()
 const { prepareDB, getDB, closeDB, closeUsageDB } = await import('../src/db')
-const { aiLibrary: ai, registerAiModule, resumeAi, suspendAi, deviceOf, watchAi } = await import('../src/services/ai')
+const { aiLibrary: ai, pace, registerAiModule, resumeAi, suspendAi, deviceOf, watchAi } = await import('../src/services/ai')
 const { relink } = await import('../src/services/ai/link')
 const { broadcastEvent } = await import('../src/services/websocket')
 const { removeLibrary } = await import('../src/services/libraries')
@@ -35,6 +35,8 @@ let files: ModelInfo[] = []
 let device: string | undefined
 let invalid = false
 let hold: Promise<void> | undefined
+/** 接下来的几次识别怎样出错：状态码，或者中途断开 */
+let refuse: (number | 'drop')[] = []
 let meta: sharp.Metadata | undefined
 let captured: string | undefined
 const server = createServer(async (req, res) => {
@@ -53,6 +55,9 @@ const server = createServer(async (req, res) => {
   }
   calls.push(task)
   await hold
+  const refused = refuse.shift()
+  if (refused === 'drop') return req.socket.destroy()
+  if (refused) return res.writeHead(refused).end('{}')
   if (device) res.setHeader('X-PhotoMap-AI-Device', device)
   res.end(JSON.stringify({ imageWidth: meta?.width, imageHeight: meta?.height, clip: invalid ? '[1]' : models.includes(next) ? '[0,1]' : '[1,0]',
     ocr: result, 'facial-recognition': [] }))
@@ -113,6 +118,8 @@ test.beforeEach(async () => {
   calls.length = 0
   device = 'cpu'
   invalid = false
+  refuse = []
+  Object.assign(pace, { retry: 30_000, retryMax: 600_000 })
   insert('a')
   insert('b', other)
 })
@@ -409,6 +416,31 @@ test('识别中途断开，留着没做完的，连上后自动接着', async ()
   await settled()
   assert.equal(calls.length, 3)
   assert(ai.vector('c'))
+})
+
+test('服务临时出错或中途断线又恢复时，隔一会儿自动再试，间隔逐次加长', async () => {
+  Object.assign(pace, { retry: 40, retryMax: 100 })
+  refuse = [503, 409, 'drop']
+  await connect(clip)
+  await until(() => feature().error?.code === 'model')
+  assert.equal(library().state, 'waiting')
+  await settled()
+  assert.equal(feature().error, null)
+  assert.equal(calls.length, 5)
+  assert.deepEqual(numbers(), { total: 1, analysed: 1, failed: 0 })
+  assert(ai.vector('b'))
+})
+
+test('同一张照片总让服务断开时记为失败，接着识别后面的', async () => {
+  Object.assign(pace, { retry: 20, retryMax: 20 })
+  refuse = ['drop', 'drop', 'drop']
+  await connect(clip)
+  await settled()
+  assert.deepEqual(numbers(), { total: 1, analysed: 0, failed: 1 })
+  assert(ai.vector('b'))
+  ai.retry('clip')
+  await settled()
+  assert(ai.vector('a'))
 })
 
 test('存放模型的文件夹找不到时说明原因，不当成没有下载', async () => {
