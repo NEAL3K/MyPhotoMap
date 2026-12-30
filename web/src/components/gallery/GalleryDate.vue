@@ -23,7 +23,7 @@
         <PhotoHeatmap :key="shown.year" :year="shown" :now="position.day.value" @pick="pick" />
         <div class="stats">
           <YearStats :year="shown" dated />
-          <span class="legend" aria-hidden="true">{{ ui('少') }}<i v-for="n in 5" :key="n"></i>{{ ui('多') }}</span>
+          <HeatLegend class="legend" />
         </div>
       </template>
     </div>
@@ -41,6 +41,7 @@ import { dayNumber, isEnglish, monthName, photoCountText, ui } from '../../compo
 import { usePopoverDismiss } from '../../composables/popoverDismiss'
 import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
 import { UNKNOWN_YEAR, type DayGroup, type YearGroup } from '../../utils/groupPhotosByDate'
+import HeatLegend from './HeatLegend.vue'
 import PhotoHeatmap from './PhotoHeatmap.vue'
 import SelectionMark from './SelectionMark.vue'
 import YearStats from './YearStats.vue'
@@ -306,24 +307,8 @@ html.dark .panel {
 }
 
 .legend {
-  display: flex;
-  align-items: center;
-  gap: 4px;
   margin-left: auto;
-  font-size: 13px;
 }
-
-.legend i {
-  width: 13px;
-  height: 13px;
-  border-radius: 3px;
-  background: var(--g-surface);
-}
-
-.legend i:nth-of-type(2) { background: color-mix(in srgb, var(--g-accent) 28%, transparent); }
-.legend i:nth-of-type(3) { background: color-mix(in srgb, var(--g-accent) 50%, transparent); }
-.legend i:nth-of-type(4) { background: color-mix(in srgb, var(--g-accent) 75%, transparent); }
-.legend i:nth-of-type(5) { background: var(--g-accent); }
 
 html[data-motion='low'] .when-btn svg {
   transition: none;

@@ -13,7 +13,7 @@
             <BookImage v-if="coverOf(y.year)" :photo="coverOf(y.year)!" />
           </button>
           <div class="facts"><strong>{{ y.year }}</strong><YearStats :year="y" /></div>
-          <PhotoHeatmap class="heat" :year="y" @pick="openDay" />
+          <PhotoHeatmap class="heat" :year="y" :covered="!!bookYear" @pick="openDay" />
         </article>
       </div>
     </main>

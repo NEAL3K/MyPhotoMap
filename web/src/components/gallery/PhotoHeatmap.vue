@@ -1,14 +1,19 @@
 <template>
-  <!-- 拍摄热力图：一年里每天一格，颜色越深拍得越多。点某一天或月份名跳过去 -->
-  <div ref="root" class="heat-box">
+  <!-- 拍摄热力图：一年里每天一格，拍得越多越显眼，超过 500 张的会呼吸。点某一天或月份名跳过去 -->
+  <div ref="root" class="heat-box heat-cells" :class="{ resting: covered || !onScreen }">
     <div ref="scroller" class="heat-scroll" @scroll.passive="tip = null">
       <svg class="heat" :viewBox="`0 0 ${grid.width} 115`" role="group" :aria-label="ui('{0} 年拍摄热力图', year.year)"
         @click="onClick" @mouseover="onHover" @mouseleave="tip = null">
         <text v-for="(name, i) in rowNames" :key="i" x="2" :y="25 + i * 28">{{ name }}</text>
         <text v-for="m in grid.months" :key="m.name" :x="m.x" y="9" :class="{ go: m.day }" :data-day="m.day"
           :role="m.day ? 'button' : undefined" :tabindex="m.day ? 0 : undefined" @keydown.enter="m.day && emit('pick', m.day)">{{ m.name }}</text>
-        <rect v-for="c in grid.cells" :key="c.day" :x="c.x" :y="c.y" width="11" height="11" rx="2.5"
-          :class="[c.count ? `l${levelOf(c.count)}` : undefined, { now: c.day === now }]" :data-day="c.count ? c.day : undefined" :data-count="c.count || undefined" />
+        <template v-for="c in grid.cells" :key="c.day">
+          <rect class="heat-cell" :class="`l${heatLevel(c.count)}`" :x="c.x" :y="c.y" width="11" height="11" rx="2.5"
+            :data-day="c.count ? c.day : undefined" :data-count="c.count || undefined" />
+          <rect v-if="c.breath" class="heat-glow" :style="{ '--s': `${c.breath}s`, '--i': c.row }" :x="c.x" :y="c.y" width="11" height="11" rx="2.5" />
+        </template>
+        <!-- 单独画在最上面，不跟着格子一起变淡 -->
+        <rect v-if="nowCell" class="now" :x="nowCell.x" :y="nowCell.y" width="11" height="11" rx="2.5" />
       </svg>
     </div>
     <div v-if="tip" class="tip" :style="{ left: `${tip.x}px`, top: `${tip.y}px` }">{{ tip.text }}</div>
@@ -20,12 +25,17 @@ import { computed, onMounted, ref } from 'vue'
 import { isEnglish, monthName, photoCountText, ui } from '../../composables/uiText'
 import type { YearGroup } from '../../utils/groupPhotosByDate'
 import { dayText } from '../../utils/yearBook'
+import './heatCells.css'
+import { breathSeconds, heatLevel } from './heatLevels'
 import { calendarDay } from './timeline'
+import { useOnScreen } from './useOnScreen'
 
 const props = defineProps<{
   year: YearGroup
   /** 正在看的那一天，描白边 */
   now?: string | null
+  /** 被别的窗口整个盖住了，停下呼吸 */
+  covered?: boolean
 }>()
 const emit = defineEmits<{ pick: [date: string] }>()
 
@@ -35,14 +45,11 @@ const TOP = 16
 
 const rowNames = computed(() => isEnglish.value ? ['M', 'W', 'F'] : ['一', '三', '五'])
 
-/** 颜色分四档：1 张、2 到 3 张、4 张以上，0 张是底色。按张数定，各年之间可以直接比 */
-const levelOf = (count: number) => (count > 3 ? 4 : count > 1 ? 3 : 1)
-
 const pad = (n: number) => String(n).padStart(2, '0')
 const grid = computed(() => {
   const year = Number(props.year.year)
   const counts = new Map(props.year.months.flatMap((m) => m.days.map((d) => [d.fullDate, d.photos.length])))
-  const cells: { day: string; x: number; y: number; count: number }[] = []
+  const cells: { day: string; x: number; y: number; row: number; count: number; breath?: number }[] = []
   const months: { name: string; x: number; day?: string }[] = []
   // 1970-01-01 是星期四，周一算第 0 行
   let at = (calendarDay(`${year}-01-01`) + 3) % 7
@@ -57,11 +64,15 @@ const grid = computed(() => {
     })
     for (let d = 1; d <= last; d++, at++) {
       const day = `${month}-${pad(d)}`
-      cells.push({ day, x: LEFT + Math.floor(at / 7) * STEP, y: TOP + (at % 7) * STEP, count: counts.get(day) ?? 0 })
+      const count = counts.get(day) ?? 0
+      const row = at % 7
+      cells.push({ day, x: LEFT + Math.floor(at / 7) * STEP, y: TOP + row * STEP, row, count, breath: breathSeconds(count) })
     }
   }
   return { cells, months, width: Math.max(762, cells[cells.length - 1].x + 11) }
 })
+
+const nowCell = computed(() => grid.value.cells.find((c) => c.day === props.now))
 
 function onClick(e: MouseEvent) {
   const day = (e.target as SVGElement).dataset.day
@@ -69,6 +80,7 @@ function onClick(e: MouseEvent) {
 }
 
 const root = ref<HTMLElement | null>(null)
+const onScreen = useOnScreen(root)
 const scroller = ref<HTMLElement | null>(null)
 const tip = ref<{ x: number; y: number; text: string } | null>(null)
 function onHover(e: MouseEvent) {
@@ -89,8 +101,7 @@ function onHover(e: MouseEvent) {
 onMounted(() => {
   const el = scroller.value
   if (!el || el.scrollWidth <= el.clientWidth) return
-  const cells = grid.value.cells
-  const cell = cells.find((c) => c.day === props.now) ?? [...cells].reverse().find((c) => c.count)
+  const cell = nowCell.value ?? [...grid.value.cells].reverse().find((c) => c.count)
   if (cell) el.scrollLeft = ((cell.x + 11 + STEP) / grid.value.width) * el.scrollWidth - el.clientWidth
 })
 </script>
@@ -137,14 +148,6 @@ onMounted(() => {
   outline-offset: 2px;
 }
 
-.heat rect {
-  fill: var(--g-surface);
-}
-
-.heat .l1 { fill: color-mix(in srgb, var(--g-accent) 28%, transparent); }
-.heat .l3 { fill: color-mix(in srgb, var(--g-accent) 75%, transparent); }
-.heat .l4 { fill: var(--g-accent); }
-
 .heat rect[data-day] {
   cursor: pointer;
 }
@@ -155,6 +158,8 @@ onMounted(() => {
 }
 
 .heat .now {
+  fill: none;
+  pointer-events: none;
   stroke: var(--heat-ring);
   stroke-width: 1.6;
 }
