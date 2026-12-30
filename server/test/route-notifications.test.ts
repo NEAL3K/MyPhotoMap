@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createServer } from 'node:http'
+import { randomUUID } from 'node:crypto'
 import { after, before, describe, it } from 'node:test'
 import express, { type Router } from 'express'
 import WebSocket from 'ws'
 import { useTempHome } from './helpers'
+import { twoTone } from './rawFixture'
 
 /**
  * 改了数据就要通知已打开的界面。src/routes/ 里每个 POST / PUT / PATCH / DELETE 接口都必须在下面的 CASES 里登记：
@@ -17,24 +19,34 @@ const home = useTempHome()
 
 const { PATHS } = await import('../src/config')
 const { wallFromDate } = await import('../src/services/days')
-const { getDB, getUsageDB, prepareDB, setSetting } = await import('../src/db')
+const { closeDB, getDB, getUsageDB, prepareDB, setSetting } = await import('../src/db')
 const { initWebSocketServer } = await import('../src/services/websocket')
 const { querySuggestions, dismissDraft, listDismissed } = await import('../src/services/suggestions')
-const { createAlbum } = await import('../src/services/albums')
+const { createAlbum, removePhotos, listRemovedPhotos } = await import('../src/services/albums')
+const { splitPhotos } = await import('../src/services/albumMoves')
 const { confirmGeneration } = await import('../src/services/confirmSkip')
 const { duplicatePreset } = await import('../src/services/presets')
 const { setPreviewMode } = await import('../src/services/librarySettings')
 const { fillPlaces } = await import('../src/services/placeFill')
 const { createFavorite } = await import('../src/services/favoritePlaces')
 const { getToken } = await import('../src/services/runtime')
+const { pickColumns, pickVersion } = await import('../src/services/picks')
+const { pickStamp } = await import('../src/services/pickWindows')
+const { peopleModule, faceTask, faceModelKey } = await import('../src/services/peopleAi')
+const { registerAiModule } = await import('../src/services/ai')
+const { photo, saveJob, writeResult } = await import('../src/services/ai/store')
+const { stageFaces } = await import('../src/services/faceResults')
+const { model: faceModel } = await import('./people-fixture')
 const { saveFaceService } = await import('../src/services/faceClient')
 const { addPhotoPerson, assignFaces, mergePeople, renamePerson, undoOp } = await import('../src/services/people')
 
 prepareDB()
+registerAiModule(faceTask, peopleModule)
 
 const MOUNTS: Record<string, string> = {
   albumBackdrop: '/api/album-backdrop-tuning',
   miniThumbs: '/api/mini-thumbs',
+  findPhotos: '/api/ai/find',
 }
 const app = express()
 app.use(express.json())
@@ -57,6 +69,16 @@ for (const file of fs.readdirSync(routesDir).filter((f) => f.endsWith('.ts'))) {
 
 /** 不用通知的接口和原因 */
 const SILENT: Record<string, string> = {
+  'POST /api/scenes/query': '只读取画廊范围内的场景分类与排除',
+  'POST /api/ocr/photo': '只查本机识别结果和订正',
+  'POST /api/ocr/albums': '只列出文字搜索范围内的相册',
+  'POST /api/ocr/gallery': '只查画廊条件下的已授权文字或未搜索照片编号',
+  'POST /api/ocr/search': '只查询所选相册',
+  'POST /api/ocr/extract': '临时提取，不保存',
+  'POST /api/ocr/save': '按需识别由核心写入时通知，复用结果不通知；实际推理及通知见 ocr.test.ts',
+  'POST /api/ai/check': '只验证连接，不保存地址和凭据',
+  'POST /api/ai/preview': '只预览识别范围和已有结果',
+  'POST /api/ai/coverage': '只读取当前范围的识别进度',
   'POST /api/albums/preview': '只读：新建前预览',
   'POST /api/albums/preview/page': '只读：预览分批读取',
   'POST /api/albums/cover/preview': '只读：封面预览',
@@ -66,6 +88,11 @@ const SILENT: Record<string, string> = {
   'POST /api/presets/preview': '只读：按参数试算',
   'POST /api/suggestions/query': '只读：读取建议',
   'POST /api/photos/query': '只读：按条件查询',
+  'POST /api/ai/find/preview': '只读：画廊筛选范围的搜图覆盖',
+  'POST /api/ai/find/missing': '只读：分页查看缺少搜图分析的照片',
+  'POST /api/ai/find/query': '本地排序；仅缺少参考图时由 ensureVector 保存并通知 ai-changed',
+  'POST /api/ai/find/image': '只返回临时查询编号，不入库',
+  'POST /api/ai/find/fill': '确认后逐张调用 ensureVector，由图库分析模块通知 ai-changed',
   'POST /api/photos/filename-match': '只读：搜索建议的文件名张数',
   'POST /api/photos/stats': '只读：分组统计',
   'DELETE /api/photos/:id/tiles': '只释放内存里的放大用整图',
@@ -73,6 +100,7 @@ const SILENT: Record<string, string> = {
   'POST /api/libraries/preview-mode/eviction-estimate': '只读：预估清理量',
   'POST /api/libraries/geocode/estimate': '只读：预估额度',
   'POST /api/libraries/scan-errors/reveal': '只在系统文件管理器里选中文件',
+  'POST /api/picks/reveal': '只在系统文件管理器里选中已核实的选片文件',
   'POST /api/libraries/open': '只打开文件夹',
   'DELETE /api/libraries/orphan-cache': '只删没有照片对应的缓存文件，照片和设置不变；占用统计重算后自己通知（storage-changed）',
   'POST /api/trash/delete': '后台任务：任务事件推进度，删完由任务通知照片、相册、建议和垃圾桶（trash.test.ts）',
@@ -109,6 +137,7 @@ const newRoot = slash(path.join(home.dir, 'moved'))
 /** 每个请求前把数据摆回原样：两趟旅行、一次展会，都在同一个图库里 */
 function seed() {
   const db = getDB()
+  db.exec('DELETE FROM ai_jobs; DELETE FROM ai_scopes; DELETE FROM face_scans')
   db.exec('DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM favorite_places; DELETE FROM dismissed_suggestions; DELETE FROM face_marks; DELETE FROM faces; DELETE FROM people; DELETE FROM people_ops; DELETE FROM people_steps; DELETE FROM settings')
   const g = db.prepare('INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, autoName) VALUES (?, ?, ?, ?, ?, ?)')
   g.run(1, 31.23, 121.47, 31.23, 121.47, '外滩')
@@ -147,14 +176,106 @@ const copy = () => duplicatePreset('trip', {}).id
 const PEOPLE = (ok: Case['ok'], bad: Case['bad']): Case => ({ sends: ['people-changed'], ok, bad })
 const person = async (name: string, ref: string) => (await assignFaces([ref], { name })).personId
 
+const aiKey = randomUUID()
+const aiModel = { task: 'clip', modelName: 'sample', revision: '1', dimension: 2, preprocessing: 'rgb', normalization: 'l2', device: 'cpu', ready: true }
+const aiChange = (action: string, body: unknown): Case => ({
+  sends: ['ai-changed'], ok: post('/api/ai/' + action, body), bad: post('/api/ai/' + action, {}),
+})
+async function savedText() {
+  const { saveJob, writeResult } = await import('../src/services/ai/store')
+  const { aiLibrary } = await import('../src/services/ai')
+  const { readText, requirePhoto } = await import('../src/services/ocr/lines')
+  const model = { ...aiModel, task: 'ocr' as const, dimension: null, normalization: 'none' }
+  saveJob({ task: 'ocr', model, mode: 'on-demand', scopes: [], paused: false, error: null, activeModel: model })
+  const p = requirePhoto(PHOTO)
+  writeResult(model, p, Buffer.from(JSON.stringify({ text: ['车站'], box: [0,0,1,0,1,1,0,1], boxScore: [1], textScore: [1] })), null)
+  return { photoId: PHOTO, version: readText(aiLibrary, p).version }
+}
 const CASES: Record<string, Case> = {
+  'POST /api/picks': {
+    sends: ['picks-changed'],
+    ok: async () => {
+      // Windows 核实真实的临时文件，其他系统也要收到这一轮的核对结果（路径不支持）。
+      const id = 'a'.repeat(40)
+      const file = `${root}/sample.jpg`
+      fs.mkdirSync(root, { recursive: true })
+      fs.writeFileSync(file, await twoTone(24, 16), { flag: 'wx' })
+      const db = getDB()
+      db.prepare('INSERT INTO photos (id, storageKey, scanRoot) VALUES (?, ?, ?)').run(id, file, root)
+      db.prepare('INSERT INTO pick_sources (photoId, mainStamp) VALUES (?, ?)').run(id, pickStamp(fs.statSync(file, { bigint: true })))
+      const row = db.prepare(`SELECT ${pickColumns} WHERE p.id=?`).get(id) as Parameters<typeof pickVersion>[0]
+      return { url: '/api/picks', body: { mode: 'raw', photos: [{ id, version: pickVersion(row) }] } }
+    },
+    bad: post('/api/picks', { mode: 'raw', photos: [] }),
+  },
+  'PUT /api/picks/folder': { sends: ['picks-changed'], ok: post('/api/picks/folder', { folder: null }), bad: post('/api/picks/folder', { folder: root }) },
+  'POST /api/scenes/update': {
+    sends: ['ai-changed'],
+    ok: async () => {
+      const { previewModel: model, textKey, rules } = await import('../src/services/scenes/rules')
+      const { saveJob, photo, writeResult } = await import('../src/services/ai/store')
+      saveJob({ task: 'clip', model, activeModel: model, scopes: [], mode: 'on-demand', paused: false, error: null })
+      const bytes = Buffer.from(new Float32Array(model.dimension!).fill(1).buffer)
+      writeResult(model, photo(PHOTO)!, bytes, null, 'cuda')
+      const save = getDB().prepare('INSERT OR REPLACE INTO scene_prompts VALUES (?,?,?)')
+      for (const r of rules) for (const text of r.prompts) save.run(textKey('cuda'), text, bytes)
+      return { url: '/api/scenes/update', body: { ids: [PHOTO], confirm: true } }
+    },
+    bad: post('/api/scenes/update', { ids: [PHOTO] }),
+  },
+  'PUT /api/scenes/exclusion': {
+    sends: ['ai-changed'],
+    ok: () => {
+      getDB().prepare('INSERT INTO scene_exclusions VALUES (?,?)').run(PHOTO, 'food')
+      return { url: '/api/scenes/exclusion', body: { ids: [PHOTO], category: 'food', excluded: false } }
+    },
+    bad: post('/api/scenes/exclusion', { ids: [PHOTO], category: 'food', excluded: true }),
+  },
+  'PUT /api/ocr/line': {
+    sends: ['ai-changed'],
+    ok: async () => ({ url: '/api/ocr/line', body: { ...await savedText(), index: 0, value: '车票' } }),
+    bad: post('/api/ocr/line', {}),
+  },
+  'POST /api/ocr/clear': {
+    sends: ['ai-changed'],
+    ok: async () => ({ url: '/api/ocr/clear', body: { ...await savedText(), confirm: true } }),
+    bad: post('/api/ocr/clear', {}),
+  },
+  'PUT /api/ai/connection': {
+    sends: ['ai-changed'],
+    ok: () => ({ url: '/api/ai/connection', body: { address: faceUrl, key: aiKey } }),
+    bad: () => ({ url: '/api/ai/connection', body: { address: faceUrl, key: randomUUID() } }),
+  },
+  'POST /api/ai/models/download': aiChange('models/download', aiModel),
+  'POST /api/ai/models/cancel': aiChange('models/cancel', aiModel),
+  'PUT /api/ai/plan': aiChange('plan', { task: 'clip', mode: 'on-demand', model: aiModel, scopes: [] }),
+  'POST /api/ai/action': aiChange('action', { task: 'clip', action: 'cancel' }),
+  'POST /api/ai/clear': aiChange('clear', { task: 'clip', scopes: [{ kind: 'library', root }], confirm: true }),
   'POST /api/albums': { sends: ['albums-changed'], ok: post('/api/albums', { name: 'a' }), bad: post('/api/albums', {}) },
   'PATCH /api/albums/:id': onAlbum('', () => ({ name: 'b' })),
   'DELETE /api/albums/:id': onAlbum('', () => undefined),
   'POST /api/albums/:id/photos': onAlbum('/photos', () => ({ ids: ['expo-1'] })),
   'POST /api/albums/:id/photos/remove': onAlbum('/photos/remove', () => ({ ids: [PHOTO] })),
   'POST /api/albums/:id/photos/reset': onAlbum('/photos/reset', () => ({ ids: [PHOTO] })),
+  'POST /api/albums/:id/removed/restore': {
+    sends: ['albums-changed'],
+    ok: () => {
+      const id = album()
+      getDB().prepare("INSERT INTO album_photos(albumId,photoId,mode,addedAt) VALUES (?,?,-1,'old')").run(id, PHOTO)
+      return { url: `/api/albums/${id}/removed/restore`, body: listRemovedPhotos(id).photos[0] }
+    },
+    bad: () => ({ url: `/api/albums/${album()}/removed/restore`, body: { id: PHOTO, removedAt: 'stale' } }),
+  },
   'POST /api/albums/:id/split': onAlbum('/split', () => ({ ids: [PHOTO], action: 'copy', to: { name: 'c' } })),
+  'POST /api/albums/:id/split/undo': {
+    sends: ['albums-changed'],
+    ok: () => {
+      const id = album()
+      const { undo } = splitPhotos(id, { ids: [PHOTO], action: 'move', to: { name: 'c' } })
+      return { url: `/api/albums/${id}/split/undo`, body: undo }
+    },
+    bad: () => ({ url: `/api/albums/${album()}/split/undo`, body: { ids: [PHOTO] } }),
+  },
 
   'POST /api/presets': {
     sends: PRESETS,
@@ -267,6 +388,23 @@ const CASES: Record<string, Case> = {
 
   // 识别服务用一个只会回答 pass 的本机假服务
   'PUT /api/people/service': PEOPLE(() => ({ url: '/api/people/service', body: { address: faceUrl, key: 'k' } }), post('/api/people/service', { address: 'http://example.com', key: 'k' })),
+  'POST /api/people/provider': {
+    sends: ['ai-changed', 'people-changed'],
+    ok: () => {
+      saveFaceService({ address: faceUrl, key: 'k' })
+      saveJob({ task: faceTask, mode: 'on-demand', model: faceModel, activeModel: faceModel, scopes: [], paused: false, error: null })
+      return { url: '/api/people/provider', body: { provider: 'mt', confirm: true } }
+    },
+    bad: post('/api/people/provider', { provider: 'mt' }),
+  },
+  'POST /api/people/photos/:id/recognize': PEOPLE(() => {
+    // 已有完成记录、仍待激活的命中，不需要读取原图。
+    saveJob({ task: faceTask, mode: 'on-demand', model: faceModel, activeModel: faceModel, scopes: [], paused: false, error: null })
+    const p = photo(PHOTO)!
+    writeResult(faceModel, p, Buffer.alloc(0), null)
+    stageFaces(PHOTO, faceModelKey(faceModel), p.fingerprint, { width: 400, height: 220, source: 'original' }, [])
+    return { url: `/api/people/photos/${PHOTO}/recognize` }
+  }, post('/api/people/photos/missing/recognize')),
   'POST /api/people/start': PEOPLE(() => {
     saveFaceService({ address: faceUrl, key: 'k' })
     return { url: '/api/people/start', body: { folders: [`${root}/none`] } }
@@ -372,11 +510,21 @@ const server = createServer(app)
 initWebSocketServer(server)
 let base = ''
 let faceUrl = ''
-const faceServer = createServer((_req, res) => res.end(JSON.stringify({ result: 'pass', detector_backend: 'test', recognition_model: 'm' })))
+const faceServer = createServer((req, res) => {
+  if (req.url === '/ping') return res.end('pong')
+  if (req.url?.startsWith('/v1/')) {
+    if (req.headers.authorization !== 'Bearer ' + aiKey) return res.writeHead(401).end()
+    if (req.url === '/v1/capabilities') return res.end(JSON.stringify({ protocolVersion: 1, serviceVersion: '1', features: ['clip'], models: [aiModel] }))
+    return res.writeHead(202).end(JSON.stringify(aiModel))
+  }
+  res.end(JSON.stringify({ result: 'pass', detector_backend: 'test', recognition_model: 'm' }))
+})
 let ws: WebSocket
 let events: { type: string }[] = []
 
 before(async () => {
+  delete process.env.PHOTOMAP_AI_TOKEN
+  process.env.PHOTOMAP_AI_HOME = home.dir
   // 重置会删整个数据目录，先确认指向临时目录
   for (const dir of [PATHS.DATA_DIR, PATHS.THUMBS_BASE_PATH]) assert.match(dir, /photomap-test-/)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -384,6 +532,8 @@ before(async () => {
   base = `http://127.0.0.1:${port}`
   await new Promise<void>((resolve) => faceServer.listen(0, '127.0.0.1', resolve))
   faceUrl = `http://127.0.0.1:${(faceServer.address() as { port: number }).port}`
+  const { saveConnection } = await import('../src/services/ai/connection')
+  saveConnection({ address: faceUrl, key: aiKey }, false)
   ws = new WebSocket(`ws://127.0.0.1:${port}/ws/events`)
   ws.on('message', (data) => events.push(JSON.parse(String(data))))
   await new Promise((resolve) => ws.once('message', resolve))
@@ -413,6 +563,80 @@ async function send(method: string, request: () => Request | Promise<Request>) {
 }
 
 describe('改数据的接口都登记了通知', () => {
+  it('重新打开数据库后，即使照片和移动记录完全一致，旧凭据也不能使用', async () => {
+    seed()
+    const id = album()
+    const { undo } = splitPhotos(id, { ids: [PHOTO], action: 'move', to: { name: 'c' } })
+    closeDB()
+    const response = await fetch(`${base}/api/albums/${id}/split/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': getToken() },
+      body: JSON.stringify(undo),
+    })
+    assert.equal(response.status, 409)
+    assert.equal(getDB().prepare('SELECT COUNT(*) FROM album_moves').pluck().get(), 1)
+    const history = async () => (await (await fetch(`${base}/api/albums/${id}/moves`)).json()).moves
+    const [move] = await history()
+    assert.deepEqual(move.photoIds, [PHOTO])
+    assert.notDeepEqual(move.undo, undo)
+    const request = (body: unknown, token = getToken()) => fetch(`${base}/api/albums/${id}/split/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
+      body: JSON.stringify(body),
+    })
+    events = []
+    assert.equal((await request(move.undo, '')).status, 401)
+    assert.equal((await request({ ...move.undo, ids: [] })).status, 400)
+    const results = await Promise.all([request(move.undo), request(move.undo)])
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 409])
+    assert.deepEqual(await history(), [])
+    await new Promise((r) => setTimeout(r, 40))
+    assert.deepEqual(events, [{ type: 'albums-changed' }])
+  })
+
+  it('并发撤销只恢复未改动的那一张，旧版加回入口也不能绕过，成功一次只通知一次', async () => {
+    seed()
+    const id = album()
+    const other = 'trip1-1-1'
+    const moved = splitPhotos(id, { ids: [PHOTO, other], action: 'move', to: { name: 'b' } })
+    removePhotos(moved.album.id, { ids: [other] })
+    const send = (path: string, body: unknown, token = getToken()) => fetch(`${base}/api/albums/${id}/${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
+      body: JSON.stringify(body),
+    })
+    events = []
+    const changed = listRemovedPhotos(id).photos.find(p => p.id === other)
+    assert.equal((await send('removed/restore', changed, '')).status, 401)
+    assert.equal((await send('removed/restore', changed)).status, 409)
+    const results = await Promise.all([send('split/undo', moved.undo), send('split/undo', moved.undo)])
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 409])
+    assert.deepEqual(await results.find(r => r.ok)!.json(), {
+      restored: 1, skipped: 1, returnedIds: [PHOTO], skips: [{ id: other, code: 'member', reason: '相册收录已更改' }],
+    })
+    assert.deepEqual(listRemovedPhotos(id).photos.map(p => p.id), [other])
+    await new Promise(r => setTimeout(r, 40))
+    assert.deepEqual(events, [{ type: 'albums-changed' }])
+  })
+
+  it('撤销移动必须授权，未授权不消耗凭据，重复请求不会再改相册', async () => {
+    seed()
+    const id = album()
+    const { undo } = splitPhotos(id, { ids: [PHOTO], action: 'move', to: { name: 'c' } })
+    const request = (token: string) => fetch(`${base}/api/albums/${id}/split/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
+      body: JSON.stringify(undo),
+    })
+    events = []
+    assert.equal((await request('')).status, 401)
+    assert.equal((await request('invalid')).status, 401)
+    const responses = await Promise.all([request(getToken()), request(getToken())])
+    assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409])
+    assert.deepEqual(await responses.find((r) => r.ok)!.json(), { restored: 1, returnedIds: [PHOTO] })
+    await new Promise((r) => setTimeout(r, 40))
+    assert.deepEqual(events, [{ type: 'albums-changed' }])
+  })
+
   it('每个接口要么在 CASES 里实测，要么在 SILENT 里写明原因', () => {
     assert.ok(routes.length > 40, `只找到 ${routes.length} 个接口`)
     const listed = [...Object.keys(CASES), ...Object.keys(SILENT)]
@@ -443,6 +667,10 @@ describe('改数据的接口都登记了通知', () => {
       const ok = await send(method, c.ok)
       assert.ok(ok.status < 400 || ok.status === c.okStatus, `成功请求返回 ${ok.status} ${ok.text}`)
       assert.deepEqual(ok.types, [...c.sends].sort(), '成功后收到的通知不对')
+      if (route === 'POST /api/picks' && process.platform === 'win32') {
+        assert.deepEqual(JSON.parse(ok.text), { added: 1, existing: 0, problems: [] })
+      }
+      if (route.includes('/:id/split')) assert.deepEqual(events, [{ type: 'albums-changed' }])
       const bad = await send(method, c.bad)
       assert.ok(bad.status >= 400, `失败请求返回 ${bad.status} ${bad.text}`)
       assert.deepEqual(bad.types, [], '失败了不该通知')

@@ -11,17 +11,22 @@ import { computed, ref } from 'vue'
  * - 只把改过的项存进 localStorage，读取时校验，无效值回退默认。
  */
 
-export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album' | 'places'
+export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album' | 'places' | 'ai'
 
 export type ShortcutId =
+  | 'ai.pause'
+  | 'ai.retry'
+  | 'ai.connect'
   | 'viewer.prev'
   | 'viewer.next'
   | 'viewer.focusZoom'
   | 'viewer.portfolio'
+  | 'viewer.pick'
   | 'viewer.info'
   | 'viewer.confirmPlace'
   | 'viewer.source'
   | 'viewer.scope'
+  | 'viewer.similar'
   | 'viewer.trash'
   | 'viewer.undoTrash'
   | 'suggest.dismiss'
@@ -41,14 +46,19 @@ export interface ShortcutAction {
 }
 
 const ACTIONS: ShortcutAction[] = [
+  { id: 'ai.pause', scope: 'ai', label: '暂停或继续分析', defaultKey: 'p' },
+  { id: 'ai.retry', scope: 'ai', label: '重试分析', defaultKey: 'r' },
+  { id: 'ai.connect', scope: 'ai', label: '重新检测', defaultKey: 'c' },
   { id: 'viewer.prev', scope: 'viewer', label: '上一张', defaultKey: 'ArrowLeft' },
   { id: 'viewer.next', scope: 'viewer', label: '下一张', defaultKey: 'ArrowRight' },
   { id: 'viewer.focusZoom', scope: 'viewer', label: '放大到对焦点 / 还原', hint: '仅限有对焦点的照片', defaultKey: 'f' },
   { id: 'viewer.portfolio', scope: 'viewer', label: '标为 / 取消成片', defaultKey: 'p' },
+  { id: 'viewer.pick', scope: 'viewer', label: '加入选片夹', defaultKey: 't' },
   { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
   { id: 'viewer.confirmPlace', scope: 'viewer', label: '确认推荐的地点', hint: '仅限有推荐地点的照片', defaultKey: 'l' },
   { id: 'viewer.source', scope: 'viewer', label: '切换 JPG / RAW', hint: '仅限两个文件都有的照片', defaultKey: 'r' },
   { id: 'viewer.scope', scope: 'viewer', label: '切换筛选结果 / 整个画廊', hint: '仅限从画廊筛选结果打开时', defaultKey: 'g' },
+  { id: 'viewer.similar', scope: 'viewer', label: '找相似', hint: '仅限画廊大图', defaultKey: 's' },
   { id: 'viewer.trash', scope: 'viewer', label: '放进垃圾桶', defaultKey: 'Delete' },
   { id: 'viewer.undoTrash', scope: 'viewer', label: '撤销放进垃圾桶', defaultKey: 'z' },
   { id: 'suggest.dismiss', scope: 'suggest', label: '忽略建议', defaultKey: 'x' },
@@ -84,10 +94,12 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'mouse', keys: '点击图片两侧', label: '上一张 / 下一张' },
       { type: 'action', id: 'viewer.focusZoom' },
       { type: 'action', id: 'viewer.portfolio' },
+      { type: 'action', id: 'viewer.pick' },
       { type: 'action', id: 'viewer.info' },
       { type: 'action', id: 'viewer.confirmPlace' },
       { type: 'action', id: 'viewer.source' },
       { type: 'action', id: 'viewer.scope' },
+      { type: 'action', id: 'viewer.similar' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭快捷键面板、照片信息（仅窄屏）、还原缩放、关闭查看器' },
       { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
@@ -103,6 +115,16 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'fixed', keys: '空格', label: '勾选 / 取消勾选当前照片' },
       { type: 'fixed', keys: '回车', label: '搜索地名', hint: '焦点在搜索框里时' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '先还原缩放，再关闭' },
+    ],
+  },
+  {
+    id: 'ai',
+    label: 'AI 分析',
+    rows: [
+      { type: 'action', id: 'ai.pause' },
+      { type: 'action', id: 'ai.retry' },
+      { type: 'action', id: 'ai.connect' },
+      { type: 'fixed', keys: 'Esc', label: '关闭 / 返回' },
     ],
   },
   {

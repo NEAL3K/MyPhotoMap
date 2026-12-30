@@ -2,7 +2,7 @@ import { computed, ref, watch, type Ref } from 'vue'
 import { usePeople, usePeopleActions, usePeopleList, type Notify } from '../../composables/people'
 import { ui } from '../../composables/uiText'
 import {
-  addPhotoPerson, allowPerson, assignFaces, fetchPeople, fetchPhotoFaces, rejectFaces, settleMark,
+  addPhotoPerson, allowPerson, assignFaces, fetchPeople, fetchPhotoFaces, recognizePhoto, rejectFaces, settleMark,
   type PhotoFace, type PhotoFaces, type PhotoMark,
 } from '../../utils/peopleApi'
 
@@ -49,12 +49,28 @@ export function useViewerPeople(photoId: Ref<string | null>, wanted: () => strin
     onCleanup(() => clearTimeout(timer))
   }, { immediate: true })
 
+  const canRecognize = computed(() => data.value?.canRecognize === true)
+  const recognizing = ref(false)
+  async function recognize() {
+    const id = photoId.value
+    if (!id || !canRecognize.value || recognizing.value) return
+    recognizing.value = true
+    try {
+      await recognizePhoto(id)
+      if (id === photoId.value) await list.load()
+    } catch (e) {
+      if (id === photoId.value) notify(ui('识别失败：{0}', (e as Error).message), true)
+    } finally {
+      recognizing.value = false
+    }
+  }
+
   // ---- 选人物 ----
   const people = usePeopleList(() => (on.value ? fetchPeople() : null))
   watch(on, () => void people.load(), { immediate: true })
   const pickError = ref('')
   // 不列出：自己，和这张照片里已经有的人
-  const pickExclude = computed(() => [...(data.value?.faces ?? []).flatMap((f) => f.personId ?? []), ...(data.value?.loose ?? []).map((m) => m.personId)])
+  const pickExclude = computed(() => [...(data.value?.faces ?? []).flatMap((f) => f.personId ?? []), ...(!picking.value?.face ? (data.value?.loose ?? []).map(m => m.personId) : [])])
   const nameOf = (to: Pick) => ('name' in to ? to.name : people.data.value?.find((p) => p.id === to.personId)?.name ?? ui('未命名'))
 
   async function pick(to: Pick) {
@@ -72,7 +88,7 @@ export function useViewerPeople(photoId: Ref<string | null>, wanted: () => strin
   }
 
   return {
-    available, on, active, data, error: list.error, busy, people: people.data, picking, pickError, pickExclude, pick, openPick,
+    available, on, active, data, canRecognize, recognizing, recognize, error: list.error, busy, people: people.data, picking, pickError, pickExclude, pick, openPick,
     reject: (f: PhotoFace) => run(() => rejectFaces([f.ref]), ui('已移出')),
     split: (f: PhotoFace) => run(() => assignFaces([f.ref], { unnamed: true }), f.personId ? ui('已拆成新人物') : ui('已设为新人物')),
     allow: (f: PhotoFace, personId: number) => run(() => allowPerson(f.ref, personId), ui('已取消排除')),

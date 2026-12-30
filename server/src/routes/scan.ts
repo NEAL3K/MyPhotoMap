@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { resolveCanonicalPath } from '../utils/folderPath'
+import { changingLibrary } from './picks'
 import { startScanTask } from '../services/scanTask'
 import { getCpuThreadInfo } from '../services/librarySettings'
 
@@ -73,7 +74,7 @@ scanRouter.post('/validate', async (req, res) => {
   }
 })
 
-scanRouter.post('/', async (req, res) => {
+scanRouter.post('/', (req, res) => changingLibrary(async () => {
   const { folderPath, threadCount } = req.body || {}
 
   // 要求必須提供文件夾路徑
@@ -126,6 +127,7 @@ scanRouter.post('/', async (req, res) => {
     const rawThreads = threadCount !== undefined && threadCount !== null && Number.isFinite(Number(threadCount))
       ? Number(threadCount)
       : undefined
+    if (res.destroyed) return
     const { task, duplicate } = startScanTask(normalizedPath, rawThreads)
     if (duplicate) {
       return res.status(409).json({
@@ -144,5 +146,5 @@ scanRouter.post('/', async (req, res) => {
       message: error.message || '掃描過程中發生未知錯誤，請檢查服務器日誌'
     })
   }
-})
+}))
 

@@ -46,6 +46,23 @@ function pair(placeGroupIds = [group('a')], extra: PhotoFilter = {}) {
   return { id, current, check, ignored }
 }
 
+test('并组、纠偏和还原时同步改写两册，移动与单纯移出仍能按原记录撤销', async () => {
+  const { splitPhotos, undoSplit, listMoveBatches } = await import('../src/services/albumMoves')
+  const a = pair(), c = pair([group('c')])
+  const receipt = splitPhotos(a.id, { ids: ['a'], to: c.id, action: 'move' }).undo!
+  removePhotos(a.id, { ids: ['b'] })
+  for (const lat of [11, 10.003]) {
+    const result = fillPlaces([move(lat)])
+    assert.deepEqual(listMoveBatches(a.id).moves.map(m => m.safeIds), [['b'], ['a']])
+    restoreFills(result.previous)
+    assert.deepEqual(listMoveBatches(a.id).moves.map(m => m.safeIds), [['b'], ['a']])
+  }
+  undoSplit(a.id, receipt)
+  undoSplit(a.id, listMoveBatches(a.id).moves[0].undo)
+  a.check(['a', 'b'])
+  c.check(['c'])
+})
+
 test('整组移出 200 米，空组删除、再次分组和撤销后相册及忽略范围仍有原来的照片', () => {
   const p = pair()
   const old = group('a')

@@ -24,9 +24,13 @@
             <!-- 瀑布流：分列（masonry-col） -->
             <div v-if="estimate" class="masonry">
                 <div v-for="(cells, ci) in columns" :key="ci" class="masonry-col">
-                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p), trashed: allInTrash(p, seq) }" v-for="{ p, long, seq, imgStyle, phStyle } in cells" :key="p.id"
-                        :data-pid="p.id"
-                        :href="p.originalUrl" target="_blank"
+                    <template v-for="{ p, long, seq, imgStyle, phStyle, pick } in cells" :key="pick?.key ?? p.id">
+                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p), trashed: allInTrash(p, seq) }"
+                        :data-pid="p.id" :data-pick="pick?.key"
+                        :href="pick ? undefined : p.originalUrl" :target="pick ? undefined : '_blank'"
+                        :role="pick ? 'button' : undefined" :tabindex="pick ? 0 : undefined"
+                        :aria-label="pick ? pickCaption(pick) : undefined"
+                        @keydown="onCardKey($event, p)"
                         rel="noreferrer" @click="onCardClick($event, p)" @auxclick="onCardAuxClick"
                         @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)"
                         @mousedown="onCardMouseDown" @contextmenu.prevent="emit('menu', p, $event)">
@@ -47,7 +51,8 @@
                                     @load="gifReady = true" />
                                 <span v-if="isGif(p)" class="long-badge gif-badge" :class="{ 'with-long': long }">GIF</span>
                                 <span v-if="long" class="long-badge">{{ ui('长图') }}</span>
-                                <span v-if="p.fileKind" class="long-badge" :class="{ 'raw-with-long': long }">{{ p.fileKind === 'raw' ? 'RAW' : 'JPG + RAW' }}</span>
+                                <span v-if="pick" class="long-badge" :class="{ 'raw-with-long': long }">{{ pickFormat(pick) }}</span>
+                                <span v-else-if="p.fileKind" class="long-badge" :class="{ 'raw-with-long': long }">{{ p.fileKind === 'raw' ? 'RAW' : 'JPG + RAW' }}</span>
                                 <!-- 连拍 / 包围曝光：一组只占一张卡片，角标写明类型与张数 -->
                                 <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
                             </div>
@@ -57,8 +62,17 @@
                             </span>
                             <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
                             <SelectionMark v-if="selectMode" :selected="isSelected(p)" />
+                            <!-- 已加入选片夹；一组连拍 / 包围写其中有几张 -->
+                            <span v-if="!pick && pickedIn(p, seq)" class="trash-tag picked-tag" role="img"
+                                v-tooltip="seq ? ui('{0} 张已加入选片夹', pickedIn(p, seq)) : pickedLabel(p.id)"
+                                :aria-label="seq ? ui('{0} 张已加入选片夹', pickedIn(p, seq)) : pickedLabel(p.id)">
+                                <PickIcon added width="14" height="14" /><template v-if="seq">{{ pickedIn(p, seq) }}</template>
+                            </span>
                             <!-- 悬浮时从底部浮现的标题与时间 -->
-                            <div class="overlay">
+                            <div v-if="pick" class="overlay pick-caption">
+                                <div class="title" v-tooltip.overflow="pickName(pick)">{{ pickName(pick) }}</div>
+                            </div>
+                            <div v-else class="overlay">
                                 <div class="title">{{ p.title }}</div>
                                 <div class="date">{{ formatDate(p) }}</div>
                             </div>
@@ -73,6 +87,8 @@
                             </span>
                         </template>
                     </a>
+                    <slot v-if="pick" name="location" :pick="pick" />
+                    </template>
                 </div>
             </div>
         </div>
@@ -102,10 +118,13 @@
 <script setup lang="ts">
 import { dayNumber, isEnglish, photoCountText, ui } from '../../composables/uiText'
 import SelectionMark from './SelectionMark.vue'
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { useTrashStore } from '../../stores/trash'
 import TrashIcon from '../trash/TrashIcon.vue'
+import PickIcon from './PickIcon.vue'
+import { picked, pickedLabel, pickName, pickFormat, pickCaption } from '../../composables/picks'
+import type { PickLocation, ViewPhoto } from '../../utils/pickFolders'
 import { localWallTime } from '../../utils/localDay'
 import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
 import { noteThumbReady } from '../../composables/irisTransition'
@@ -114,7 +133,7 @@ import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
 import { monthOfDay } from './readingPosition'
 import {
-    gridWidth, estimateMasonry, estimatePackedRow, photoRatio, isLongPhoto,
+    gridWidth as pageGridWidth, estimateMasonry, estimatePackedRow, photoRatio, isLongPhoto,
     registerGroupEl, unregisterGroupEl, PACKED_LABEL_HEIGHT, LAYOUT_CSS_VARS,
 } from './groupMetrics'
 
@@ -122,6 +141,8 @@ import {
 // 卡片是单张照片，或一组连拍 / 包围曝光（只显示封面）
 const props = defineProps<{
     cards?: PhotoCard[]
+    contentWidth?: number
+    gridColumns?: number
     packedDays?: DayGroup[]
     collapsed: boolean
     // 选择模式：点击卡片是勾选而不是打开；selectedKeys 是已选卡片（以封面照片 id 为键）
@@ -144,6 +165,8 @@ const trash = useTrashStore()
 const trashedIn = (p: Photo, seq: PhotoCard['seq']) => (!trash.count ? 0 : seq ? seq.members.filter((m) => trash.byId.has(m.id)).length : Number(trash.byId.has(p.id)))
 const allInTrash = (p: Photo, seq: PhotoCard['seq']) => trashedIn(p, seq) === (seq?.members.length ?? 1)
 
+const pickedIn = (p: Photo, seq: PhotoCard['seq']) => (!picked.value.size ? 0 : seq ? seq.members.filter((m) => picked.value.has(m.id)).length : Number(picked.value.has(p.id)))
+
 const isSelected = (p: Photo) => !!props.selectedKeys?.has(p.id)
 
 // 某一天的选择情况：卡片全部选中为 all，全部没选为 none，其余 some
@@ -154,6 +177,12 @@ function daySelectState(d: DayGroup): 'none' | 'some' | 'all' {
 
 // 普通左键点击在页内查看器中打开；Ctrl/Shift/中键等保留浏览器默认行为（新标签打开原图）。
 // 选择模式下任何点击都只勾选，不打开查看器、不跳转
+function onCardKey(e: KeyboardEvent, p: ViewPhoto) {
+    if (!p.pick || (e.key !== 'Enter' && e.key !== ' ')) return
+    e.preventDefault()
+    if (!e.repeat) emit('open', p)
+}
+
 function onCardClick(e: MouseEvent, p: Photo) {
     if (props.selectMode) {
         e.preventDefault()
@@ -252,11 +281,14 @@ const collapsedPhotoCount = computed(() =>
     cardList.value.reduce((n, c) => n + (c.seq ? c.seq.members.length : 1), 0)
 )
 
+// 弹窗和底层画廊同时存在，弹窗按自己的正文宽度排版，不能参与页面的共享测量。
+const gridWidth = computed(() => props.contentWidth ?? pageGridWidth.value)
+
 // 估算瀑布流高度，作为占位高度与挂载后的 min-height，避免布局抖动
 const estimate = computed(() =>
     props.packedDays
         ? estimatePackedRow(props.packedDays, gridWidth.value)
-        : estimateMasonry(cardList.value, gridWidth.value)
+        : estimateMasonry(cardList.value, gridWidth.value, props.gridColumns)
 )
 
 // 并排行：各天的起始列（0 起），以及日期标签条的列网格（与瀑布流的列数、列宽、间距一致）
@@ -285,6 +317,7 @@ const labelsStyle = computed(() => {
 // long 表示被裁剪的长图
 interface Cell {
     p: Photo
+    pick?: PickLocation
     long: boolean
     seq: PhotoCard['seq']
     imgStyle: Record<string, string | number>
@@ -295,9 +328,9 @@ const columns = computed<Cell[][]>(() => {
     if (!m) return []
     return m.items.map(col =>
         col.map(i => {
-            const p = photoList.value[i]
+            const p: ViewPhoto = photoList.value[i]
             return {
-                p, long: isLongPhoto(p), seq: cardList.value[i].seq,
+                p, pick: p.pick, long: isLongPhoto(p), seq: cardList.value[i].seq,
                 imgStyle: { aspectRatio: photoRatio(p) },
                 phStyle: thumbPlaceholder(p),
             }
@@ -354,7 +387,7 @@ function inMountRange(el: HTMLElement) {
 
 onMounted(() => {
     if (!containerRef.value) return
-    registerGroupEl(containerRef.value)
+    if (props.contentWidth === undefined) registerGroupEl(containerRef.value)
 
     mountObserver = new IntersectionObserver(
         (entries) => {
@@ -382,7 +415,7 @@ onMounted(() => {
     })
 })
 
-onUnmounted(() => {
+onBeforeUnmount(() => {
     mountObserver?.disconnect()
     unmountObserver?.disconnect()
     if (containerRef.value) unregisterGroupEl(containerRef.value)
@@ -761,6 +794,21 @@ html.dark .day-mark.all {
     font-variant-numeric: tabular-nums;
     pointer-events: none;
 }
+
+.trash-tag.picked-tag {
+    pointer-events: auto;
+    left: 8px;
+    right: auto;
+}
+
+/* 标题和时间给左下角的选片标记让位，悬停时仍能核对。 */
+.picked-tag ~ .overlay { padding-left: 42px; }
+.is-seq .picked-tag ~ .overlay { padding-left: 70px; }
+.trash-tag:not(.picked-tag) ~ .overlay { padding-right: 42px; }
+
+.card[role="button"] { cursor: pointer; }
+.card[role="button"]:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 3px; }
+.card .pick-caption { opacity: 1; transform: none; pointer-events: auto; }
 
 /* ---- 选择模式 ---- */
 .select-mode .card {

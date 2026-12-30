@@ -1,7 +1,8 @@
 <template>
   <button ref="btnRef" type="button" class="help-tip-btn" :aria-label="ui('说明')" :aria-describedby="visible ? id : undefined"
     :aria-expanded="clickOnly ? visible : undefined"
-    @mouseenter="!clickOnly && onEnter()" @mouseleave="!clickOnly && hide()" @focus="!clickOnly && show()" @blur="hide" @click.prevent="toggle">?</button>
+    @mouseenter="!clickOnly && onEnter()" @mouseleave="!clickOnly && hide()" @focus="!clickOnly && show()" @blur="hide"
+    @pointerdown="shownBefore = visible" @click.prevent="toggle">?</button>
   <Teleport to="body" :disabled="inline">
     <div v-if="visible" :id="id" ref="tipRef" class="help-tip-bubble app-tooltip is-on" role="tooltip" :style="styles">
       <p v-for="(line, i) in lines" :key="i">{{ line }}</p>
@@ -39,8 +40,12 @@ function hide() {
   clearTimeout(timer)
   visible.value = false
 }
+// 点按会先触发聚焦、把提示打开，按下前的状态才决定这次是开还是关；否则触屏点一下就又收起
+let shownBefore: boolean | undefined
 function toggle() {
-  visible.value = !visible.value
+  clearTimeout(timer)
+  visible.value = !(shownBefore ?? visible.value)
+  shownBefore = undefined
 }
 
 // 捕获阶段拦截 Esc：只收起提示，不让设置对话框跟着关闭

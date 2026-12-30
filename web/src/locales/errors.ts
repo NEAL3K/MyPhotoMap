@@ -1,8 +1,75 @@
+import { aiText } from './ai'
 import { isEnglish, ui } from '../composables/uiText'
 
 // 与接口错误原文精确对应，只在呈现错误时调用。未知响应原样显示，不改服务端判断。
 const messages = new Map([
+  ['正在加入选片夹，请稍后重试', 'Adding to the picks folder. Try again shortly.'],
+  ['图库正在更新，请稍后重试', 'Library update in progress. Try again shortly.'],
+  ['请选择 1 至 10000 张照片和文件格式', 'Select 1 to 10,000 photos and a format.'],
+  ['选片清单无效', 'Invalid photo selection'],
+  ['图库或照片已变化，请刷新后重新选择', 'Library or photos changed. Refresh and select again.'],
+  ['照片在垃圾桶里', 'Photo is in Trash'],
+  ['无法确认原片所在的文件夹', 'Original folder could not be verified'],
+  ['照片本来就在选片夹里', 'Photo is already inside the picks folder'],
+  ['照片和选片夹不在同一个磁盘', 'Photo and picks folder are on different drives'],
+  ['选片夹里的路径过长', 'Path in the picks folder is too long'],
+  ['无法核实选片文件', 'Could not verify the picked file'],
+  ['找不到选片夹', 'Picks folder not found'],
+  ['仅支持 RAW 和 JPEG', 'Only RAW and JPEG are supported'],
+  ['请重新扫描图库，核实原片', 'Rescan the library to verify the original.'],
+  ['已有同名的文件或文件夹，未覆盖', 'A file or folder with the same name exists. Nothing overwritten.'],
+  ['原片已变化，请重新扫描', 'Original missing or changed. Scan again.'],
+  ['无法核实路径、文件权限或磁盘格式', 'Could not verify path, file permissions or disk format'],
+  ['无法建立硬链接', 'Could not create hard link'],
+  ['扫描或删除结束后才能加入', 'Wait for scanning or deletion to finish before adding.'],
+  ['未能核实结果，请检查选片夹后重试', 'Could not verify the result. Check the picks folder and try again.'],
+  ['未收到响应，请检查选片夹后重试', 'No response. Check the picks folder before retrying.'],
+  ['请选择本机磁盘上的文件夹', 'Choose a folder on a local drive.'],
+  ['不能选择图库文件夹或它的上级文件夹', 'A library folder or a folder above it cannot be used.'],
+  ['不能选择软件存放数据的文件夹', 'The app data folder cannot be used.'],
+  ['无法使用这个文件夹，请选择本机 NTFS 磁盘上的普通文件夹', 'This folder cannot be used. Choose a regular folder on a local NTFS drive.'],
+  ['当前设备尚未验证场景分类', 'Scene tagging has not been verified on this device.'],
+  ['当前搜图模型尚未验证场景分类', 'Scene tagging has not been verified for this search model.'],
+  ['场景标签已变更', 'Scene tags have changed.'],
+  ['场景标签无效', 'Invalid scene tag.'],
+  ['订正文字无效', 'Invalid correction'],
+  ['文字识别操作失败', 'Text recognition failed'],
+  ['识别结果已变化，请重新打开照片后订正', 'Recognition changed. Reopen the photo before correcting the text.'],
+  ['识别结果已变化，请重新确认', 'Recognition changed. Confirm again.'],
+  ['照片不存在或已移入垃圾桶', 'Photo missing or in the trash'],
+  ['搜索文字过长或格式不正确', 'Search text is too long or invalid'],
+  ['请确认保存这张照片的文字', 'Confirm saving text for this photo'],
+  ['无法连接识别服务', 'Cannot connect to the recognition service'],
+  ['识别服务密钥无效', 'Invalid recognition service key'],
+  ['识别服务返回的数据无效', 'Invalid response from the recognition service'],
+  ['所选模型不可用或已变更', 'The selected model has changed or is unavailable'],
+  ['识别服务响应超时', 'Recognition timed out'],
+  ['无法读取照片', 'Cannot read the photo'],
+  ['识别已停止', 'Recognition stopped'],
+  ['无法保存识别结果', 'Cannot save recognition results'],
+  ['模型不存在', 'Model not found'],
+  ['请先接受模型许可协议', 'Accept the model license first'],
+  ['离线模式下无法下载模型', 'Model downloads are unavailable in offline mode'],
+  ['模型正在使用，请稍后重试', 'Model in use. Try again later.'],
+  ['模型操作失败', 'Model operation failed'],
+  ['请选择识别范围，最多 100 项', 'Select up to 100 albums or libraries'],
+  ['切换模型前，请选择范围并预先建立索引', 'Select the scope and analyze it before switching models'],
+  ['请先选择识别方式', 'Choose an analysis mode first'],
+  ['无法切换到自动连接', 'Cannot switch to automatic connection'],
+  ['识别操作失败', 'Recognition failed'],
+  ['无效的移出记录', 'Invalid removal record'],
+  ['移出记录已更改', 'Removal record changed'],
+  ['目标相册已删除', 'Destination album deleted'],
+  ['相册收纳条件已更改', 'Album criteria changed'],
+  ['相册里保存的筛选条件已损坏', 'The saved album criteria are corrupted.'],
+  ['照片与收纳条件的匹配结果已变化', 'Match with album criteria changed'],
+  ['照片已更改或移出图库', 'Photo changed or removed from the library'],
+  ['相册收录已更改', 'Album membership changed'],
+  ['照片有不同的变更', 'Photos changed in different ways'],
+  ['移动记录不完整', 'Incomplete move record'],
+  ['无效的移动记录', 'Invalid move record'],
   ['图库不存在', 'Library not found'],
+  ['数据库已更换或正在重置，请重新选择图库', 'The database has changed or is being reset. Select the library again.'],
   ['找不到新位置的文件夹', 'Folder not found at the new location'],
   ['这就是现在的位置，请选别的文件夹', 'This is the current location. Choose a different folder.'],
   ['有扫描等任务在进行，结束后才能重新指定位置', 'Wait for background tasks to finish before changing location.'],
@@ -73,6 +140,21 @@ const messages = new Map([
   ['合并记录不存在', 'Merge record not found'],
   ['记录不存在', 'Record not found'],
   ['头像不存在', 'Face image not found'],
+  ['请先开启按需识别', 'Enable on-demand recognition first'],
+  ['请先切换到 MT Photos AI', 'Switch to MT Photos AI first'],
+  ['更改地址后请重新输入密钥', 'Enter the key again after changing the address'],
+  ['切换服务前，请选中所有已用 MT Photos AI 识别的照片', 'Before switching, include all photos processed by MT Photos AI'],
+  ['切换识别服务前，请先选择范围并完成识别', 'Choose a scope and finish processing it before switching services'],
+  ['请在 MyPhotoMap AI 中选择识别范围', 'Choose the scope in MyPhotoMap AI'],
+  ['重新识别失败，已保留原有结果', 'Recognition failed. Previous results were kept.'],
+  ['无法连接识别服务', 'Could not connect to the recognition service'],
+  ['识别服务密钥无效', 'Invalid recognition service key'],
+  ['识别服务返回的数据无效', 'Invalid response from the recognition service'],
+  ['所选模型不可用或已变更', 'Selected model unavailable or changed'],
+  ['识别服务响应超时', 'Recognition service timed out'],
+  ['无法读取照片', 'Could not read the photo'],
+  ['无法保存识别结果', 'Could not save recognition results'],
+  ['识别已停止', 'Recognition stopped'],
   ['识别服务换了模型，请重新开始', 'The recognition service changed its model. Start again.'],
   ['请先在设置里连接识别服务', 'Connect a recognition service in settings first'],
   ['请选择要识别的文件夹', 'Choose folders to process'],
@@ -90,6 +172,7 @@ const messages = new Map([
 
 export function displayError(text: string): string {
   if (!isEnglish.value || !text) return text
+  if (Object.prototype.hasOwnProperty.call(aiText, text)) return aiText[text as keyof typeof aiText]
   const known = messages.get(text)
   if (known) return known
   const warning = /^(?:删除已停止，已放入回收站 (\d+) 个文件。)?无法确认「(.+)」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。(后续文件未删除。)?$/u.exec(text)
@@ -98,6 +181,7 @@ export function displayError(text: string): string {
     const detail = ui('无法确认「{0}」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。', warning[2])
     return prefix + detail + (warning[3] ? ' Remaining files were not deleted.' : '')
   }
+  if (text.endsWith('，无法撤销这次移动')) return displayError(text.slice(0, -'，无法撤销这次移动'.length)) + '. Cannot undo this move.'
   const path = /^(?:请提供完整的绝对路径（例如：|請提供完整的絕對路徑（例如：)(.+)）$/u.exec(text)
   if (path) return 'Enter a full path, such as ' + path[1].replace(' 或 ', ' or ')
   return text.replace(/^相册名称不能超过 (\d+) 个字符$/, 'Album name cannot exceed $1 characters')

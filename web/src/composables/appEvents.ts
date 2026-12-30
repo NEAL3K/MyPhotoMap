@@ -23,7 +23,7 @@ export type PhotoPlacePatch = {
 
 // moved：有照片的坐标变了，地图要重画
 // photo：这次变化是改了某张照片的成片标记时带上
-export type AppEvent = { type: 'albums-changed'; albumId?: number; photo?: { id: string; portfolioPick: number | null; isFinal: number } } | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean; invalidated?: boolean } | { type: 'reconnected' }
+export type AppEvent = { type: 'albums-changed'; albumId?: number; photo?: { id: string; portfolioPick: number | null; isFinal: number } } | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean; invalidated?: boolean } | { type: 'reconnected' } | { type: 'picks-changed' }
 
 /** 后台任务的事件：单个任务的最新快照，或重连后需要整体重新读取 */
 export type TaskEvent = { type: 'task'; task: unknown } | { type: 'reconnected' }
@@ -53,7 +53,10 @@ const libraryHandlers = new Set<(e: LibraryEvent) => void>()
 const trashHandlers = new Set<(e: TrashEvent) => void>()
 // 人物的变化只有人物窗口、大图和设置关心
 const peopleHandlers = new Set<(e: PeopleEvent) => void>()
-const hasSubscribers = () => peopleHandlers.size > 0 || trashHandlers.size > 0 || handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
+/** AI 任务进度与设置独立刷新，避免每张照片都引起相册刷新。 */
+export type AiEvent = { type: 'ai-changed' } | { type: 'reconnected' }
+const aiHandlers = new Set<(e: AiEvent) => void>()
+const hasSubscribers = () => aiHandlers.size > 0 || peopleHandlers.size > 0 || trashHandlers.size > 0 || handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
 let ws: WebSocket | null = null
 let retry: number | null = null
 let everOpened = false
@@ -97,13 +100,15 @@ function connect() {
         for (const h of [...libraryHandlers]) h({ type: 'reconnected' })
         for (const h of [...trashHandlers]) h({ type: 'reconnected' })
         for (const h of [...peopleHandlers]) h({ type: 'reconnected' })
+        for (const h of [...aiHandlers]) h({ type: 'reconnected' })
+        window.dispatchEvent(new Event('mpm-ai-changed'))
       } else {
         if (typeof msg?.version === 'string' && msg.version) initialServerVersion = msg.version
         if (typeof msg?.buildId === 'string' && msg.buildId) initialServerBuildId = msg.buildId
       }
       everOpened = true
       awaitingReconnect.value = false
-    } else if (msg?.type === 'albums-changed' || msg?.type === 'photos-changed') {
+    } else if (msg?.type === 'albums-changed' || msg?.type === 'photos-changed' || msg?.type === 'picks-changed') {
       for (const h of [...handlers]) h(msg as AppEvent)
     } else if (msg?.type === 'confirms-changed') {
       void loadConfirms()
@@ -113,6 +118,9 @@ function connect() {
       for (const h of [...libraryHandlers]) h(msg as LibraryEvent)
     } else if (msg?.type === 'trash-changed') {
       for (const h of [...trashHandlers]) h(msg as TrashEvent)
+    } else if (msg?.type === 'ai-changed') {
+      for (const h of [...aiHandlers]) h(msg as AiEvent)
+      window.dispatchEvent(new Event('mpm-ai-changed'))
     } else if (msg?.type === 'people-changed') {
       for (const h of [...peopleHandlers]) h(msg as PeopleEvent)
     } else if (msg?.type === 'storage-changed') {
@@ -190,6 +198,15 @@ export function subscribeTrashEvents(handler: (e: TrashEvent) => void): () => vo
   connect()
   return () => {
     trashHandlers.delete(handler)
+    closeIfIdle()
+  }
+}
+
+export function subscribeAiEvents(handler: (e: AiEvent) => void): () => void {
+  aiHandlers.add(handler)
+  connect()
+  return () => {
+    aiHandlers.delete(handler)
     closeIfIdle()
   }
 }

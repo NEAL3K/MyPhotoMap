@@ -134,9 +134,8 @@ export function isLongPhoto(p: Photo): boolean {
  * 列宽 = (宽度 - (n-1)*gap) / n（flex-grow 均分）；
  * 照片按顺序依次放入当前最矮的列（高度含项间 gap，高度差在 1px 内视为并列，取靠前的列）。
  */
-export function estimateMasonry(cards: PhotoCard[], width: number): MasonryEstimate | null {
+export function estimateMasonry(cards: PhotoCard[], width: number, n = columnCountFor(width)): MasonryEstimate | null {
     if (width <= 0 || cards.length === 0) return null
-    const n = columnCountFor(width)
     const colW = (width - (n - 1) * GAP) / n
     const columns: number[][] = Array.from({ length: n }, () => [])
     const items: number[][] = Array.from({ length: n }, () => [])

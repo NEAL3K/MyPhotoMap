@@ -1,3 +1,7 @@
+import { upgradeMoveItems } from './services/albumMoves'
+import { prepareMoveHistory, watchRuleMatches } from './services/albumMoveSchema'
+import { fingerprint, prepareAi } from './services/ai/schema'
+import { prepareScenes } from './services/scenes/schema'
 import Database from 'better-sqlite3'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -14,6 +18,11 @@ import { BUILTIN_PRESETS } from './services/presetParams'
 
 let db: Database.Database | null = null
 
+/** 只查看当前连接。重置期间不能为了核对连接而打开数据库文件。 */
+export function getOpenDB() {
+  return db?.open ? db : null
+}
+
 export function getDB() {
   if (!db) {
     const dbDir = path.dirname(PATHS.DB_PATH)
@@ -22,55 +31,60 @@ export function getDB() {
     db.pragma('journal_mode = WAL')
     // 相册手动记录靠外键随相册一起删除
     db.pragma('foreign_keys = ON')
-    // SQL 里的“一天”：与 services/days.ts 是同一个函数，筛选、分组统计和画廊的分天结果一致。无日期返回 NULL
-    db.function('local_day', { deterministic: true }, (dateTaken: unknown) => dayKey(typeof dateTaken === 'string' ? dateTaken : null))
-    // 比较先后用的时刻；不知道时区时按本机时区，所以不声明 deterministic
-    db.function('taken_ms', (dateTaken: unknown, tzOffset: unknown) =>
-      takenMs(typeof dateTaken === 'string' ? dateTaken : null, typeof tzOffset === 'string' ? tzOffset : null),
-    )
-    // 筛选共用函数：焦段（四舍五入整数 mm 与区间）、光线时段、构图（按已转正的宽高比）
-    // 焦段和品牌只传要用的那一两个字段（由 SQLite 取出），不搬整段 EXIF：分面要对每张照片都算一遍
-    db.function('focal_mm', { deterministic: true }, (focalLength: unknown) => {
-      const mm = parseFocalMmFromValue(focalLength)
-      return mm == null ? null : Math.round(mm)
-    })
-    db.function('focal_band', { deterministic: true }, (focalLength: unknown) => {
-      const mm = parseFocalMmFromValue(focalLength)
-      return mm == null ? null : focalBandKeyOf(mm)
-    })
-    db.function('light_slot', { deterministic: true }, (dateTaken: unknown) => lightSlotOf(typeof dateTaken === 'string' ? dateTaken : null))
-    // 相机型号、镜头型号去首尾空格（规则在 filterDefs.ts）
-    db.function('gear_text', { deterministic: true }, (v: unknown) => gearText(v))
-    // 相机品牌（Make 归一化，规则在 filterDefs.ts）
-    db.function('camera_brand', { deterministic: true }, (make: unknown, model: unknown) => cameraBrandOfExif({ Make: make, Model: model }))
-    db.function('photo_orientation', { deterministic: true }, (width: unknown, height: unknown, aspectRatio: unknown) =>
-      orientationOf(
-        typeof width === 'number' ? width : null,
-        typeof height === 'number' ? height : null,
-        typeof aspectRatio === 'number' ? aspectRatio : null,
-      ),
-    )
-    // “文件名含”匹配，JPG 和同名 RAW 的文件名都查（规则在 utils/fileName.ts）
-    db.function('file_name_contains', { deterministic: true }, (storageKey: unknown, rawKey: unknown, needle: unknown) =>
-      typeof needle === 'string' &&
-      matchedFileName(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null, needle) != null
-        ? 1
-        : 0,
-    )
-    // 有没有 RAW 文件（规则在 utils/rawFile.ts，与照片上的标记同一份）
-    db.function('has_raw', { deterministic: true }, (storageKey: unknown, rawKey: unknown) =>
-      rawKindOf(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null) ? 1 : 0,
-    )
-    // 两点距离（米）：常用地点的范围判断
-    db.function('dist_m', { deterministic: true }, (lat1: unknown, lng1: unknown, lat2: unknown, lng2: unknown) =>
-      [lat1, lng1, lat2, lng2].every((v) => typeof v === 'number') ? distanceMeters(lat1 as number, lng1 as number, lat2 as number, lng2 as number) : null,
-    )
-    // 文件夹前缀边界匹配（与 utils/folderPath.ts 同一份逻辑）
-    db.function('in_folder_prefix', { deterministic: true }, (storageKey: unknown, prefix: unknown, ci: unknown) =>
-      typeof storageKey === 'string' && typeof prefix === 'string' && matchesFolderPrefix(storageKey, prefix, ci === 1) ? 1 : 0,
-    )
+    registerPhotoFunctions(db)
+    watchRuleMatches(db, registerPhotoFunctions)
   }
   return db
+}
+
+function registerPhotoFunctions(db: Database.Database) {
+  // SQL 里的“一天”：与 services/days.ts 是同一个函数，筛选、分组统计和画廊的分天结果一致。无日期返回 NULL
+  db.function('local_day', { deterministic: true }, (dateTaken: unknown) => dayKey(typeof dateTaken === 'string' ? dateTaken : null))
+  // 比较先后用的时刻；不知道时区时按本机时区，所以不声明 deterministic
+  db.function('taken_ms', (dateTaken: unknown, tzOffset: unknown) =>
+    takenMs(typeof dateTaken === 'string' ? dateTaken : null, typeof tzOffset === 'string' ? tzOffset : null),
+  )
+  // 筛选共用函数：焦段（四舍五入整数 mm 与区间）、光线时段、构图（按已转正的宽高比）
+  // 焦段和品牌只传要用的那一两个字段（由 SQLite 取出），不搬整段 EXIF：分面要对每张照片都算一遍
+  db.function('focal_mm', { deterministic: true }, (focalLength: unknown) => {
+    const mm = parseFocalMmFromValue(focalLength)
+    return mm == null ? null : Math.round(mm)
+  })
+  db.function('focal_band', { deterministic: true }, (focalLength: unknown) => {
+    const mm = parseFocalMmFromValue(focalLength)
+    return mm == null ? null : focalBandKeyOf(mm)
+  })
+  db.function('light_slot', { deterministic: true }, (dateTaken: unknown) => lightSlotOf(typeof dateTaken === 'string' ? dateTaken : null))
+  // 相机型号、镜头型号去首尾空格（规则在 filterDefs.ts）
+  db.function('gear_text', { deterministic: true }, (v: unknown) => gearText(v))
+  // 相机品牌（Make 归一化，规则在 filterDefs.ts）
+  db.function('camera_brand', { deterministic: true }, (make: unknown, model: unknown) => cameraBrandOfExif({ Make: make, Model: model }))
+  db.function('photo_orientation', { deterministic: true }, (width: unknown, height: unknown, aspectRatio: unknown) =>
+    orientationOf(
+      typeof width === 'number' ? width : null,
+      typeof height === 'number' ? height : null,
+      typeof aspectRatio === 'number' ? aspectRatio : null,
+    ),
+  )
+  // “文件名含”匹配，JPG 和同名 RAW 的文件名都查（规则在 utils/fileName.ts）
+  db.function('file_name_contains', { deterministic: true }, (storageKey: unknown, rawKey: unknown, needle: unknown) =>
+    typeof needle === 'string' &&
+    matchedFileName(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null, needle) != null
+      ? 1
+      : 0,
+  )
+  // 有没有 RAW 文件（规则在 utils/rawFile.ts，与照片上的标记同一份）
+  db.function('has_raw', { deterministic: true }, (storageKey: unknown, rawKey: unknown) =>
+    rawKindOf(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null) ? 1 : 0,
+  )
+  // 两点距离（米）：常用地点的范围判断
+  db.function('dist_m', { deterministic: true }, (lat1: unknown, lng1: unknown, lat2: unknown, lng2: unknown) =>
+    [lat1, lng1, lat2, lng2].every((v) => typeof v === 'number') ? distanceMeters(lat1 as number, lng1 as number, lat2 as number, lng2 as number) : null,
+  )
+  // 文件夹前缀边界匹配（与 utils/folderPath.ts 同一份逻辑）
+  db.function('in_folder_prefix', { deterministic: true }, (storageKey: unknown, prefix: unknown, ci: unknown) =>
+    typeof storageKey === 'string' && typeof prefix === 'string' && matchesFolderPrefix(storageKey, prefix, ci === 1) ? 1 : 0,
+  )
 }
 
 // 地点组编号只在当前数据库内有效。用主文件身份区分重建和普通重读，
@@ -360,6 +374,16 @@ export function prepareDB() {
     value TEXT
   );
 
+  -- 选片只接受扫描时见过的文件身份。登记写明原片和当时的去向，改了选片夹位置后旧登记照样有效。
+  CREATE TABLE IF NOT EXISTS pick_sources (
+    photoId TEXT PRIMARY KEY REFERENCES photos(id) ON UPDATE CASCADE ON DELETE CASCADE,
+    mainStamp TEXT NOT NULL, rawStamp TEXT
+  );
+  CREATE TABLE IF NOT EXISTS pick_links (
+    source TEXT NOT NULL, target TEXT NOT NULL, identity TEXT NOT NULL, managed INTEGER NOT NULL,
+    PRIMARY KEY (source, target)
+  );
+
   CREATE TABLE IF NOT EXISTS place_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     lat REAL NOT NULL, lng REAL NOT NULL, -- 组内照片坐标均值（WGS-84）
@@ -418,7 +442,7 @@ export function prepareDB() {
   );
   CREATE INDEX IF NOT EXISTS idx_album_photos_photoId ON album_photos(photoId);
 
-  -- 移动记录：「移到相册」时每张照片记一条，说明它从哪本移到了哪本，供以后把它放回（撤销这次移动）用。「复制到相册」不记。
+  -- 移到相册和单纯移出（toAlbumId=0）每张一条，复制不记。批次和逐张校验在 prepareMoveHistory 里建表。
   -- fromPrev* / toPrev* 是移动之前两本相册里这张照片的手动记录原样（Mode：NULL = 没有记录，1 = 手动加入，-1 = 手动移出；AddedAt 是那条记录的时间），撤销时据此原样还原。
   -- movedAt 同时写在这次移动留下的两条手动记录的 addedAt 上，据此判断那两条记录之后有没有被别的操作改过。
   -- 来源相册被删除时记录一起删（外键）；目标相册可能被删，所以 toAlbumId 不设外键，相册 id 自增、不会被复用。
@@ -489,6 +513,15 @@ export function prepareDB() {
     deletedAt TEXT NOT NULL
   );
 
+  -- 文字订正独立于可清理、可重算的识别结果。位置与原文都能对上时才重新采用。
+  CREATE TABLE IF NOT EXISTS ocr_corrections (
+    photoId TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    anchor TEXT NOT NULL,
+    replacement TEXT NOT NULL,
+    PRIMARY KEY (photoId, fingerprint, anchor)
+  );
+
   -- 人物识别（services/people.ts）。people、face_marks、face_exclusions 是主人确认的，重新分析和清掉自动分组都不改；
   -- face_scans、faces 由分析得出，可以整个重算。
   -- 自动聚好的每一组脸就是一个人物，name 为 NULL 是还没起名。hidden 1 = 不在人物清单里显示。
@@ -506,7 +539,7 @@ export function prepareDB() {
   -- 归属已经定下来的每一张脸：位置是转正后画面的比例（0–1），位置为 NULL 表示只记到照片、不知道是哪张脸。
   -- 主人移动、拆分、合并、起名、隐藏时，相关人物当时的脸都记在这里，自动分组不再改动它们。
   -- 自带特征和头像，识别服务不在、分析结果清掉以后照样能看、能认。
-  -- fingerprint 是记下时原图的大小和修改时间；lost 1 = 原图变了，重新分析后对不上位置。
+  -- fingerprint 是记下时的画面版本（旧版只记文件大小和修改时间）；lost 1 = 位置需要复核。
   -- 不设照片外键：与 album_photos 一样，照片被移出图库后记录仍在
   CREATE TABLE IF NOT EXISTS face_marks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -642,6 +675,15 @@ export function prepareDB() {
     }
   })()
   upgradeCaptureTimes(d)
+  upgradePickLinks(d)
+  // 只留扫描已唯一配对的旧路径，等待用户重选图库外的指定根。
+  const sourceCols = new Set((d.prepare("PRAGMA table_info(pick_sources)").all() as { name: string }[]).map(c => c.name))
+  for (const col of ['pendingMain', 'pendingRaw'])
+    if (!sourceCols.has(col)) d.exec(`ALTER TABLE pick_sources ADD COLUMN ` + col + ' TEXT')
+  // 旧登记下次核实后再补目录身份，不从同名目录推断归属。
+  const pickCols = new Set((d.prepare("PRAGMA table_info(pick_links)").all() as { name: string }[]).map(c => c.name))
+  for (const col of ['sourceDir', 'targetDir', 'folder', 'folderId'])
+    if (!pickCols.has(col)) d.exec(`ALTER TABLE pick_links ADD COLUMN ` + col + ' TEXT')
   // 列可能在上次中断前就已建好。补标与完成标记一起提交，保留扫描明确写入的 0 / 1。
   if (!existingCols.has('timeFromFile') || !d.prepare("SELECT 1 FROM settings WHERE key = 'fileTimesMarked'").get()) {
     d.transaction(() => {
@@ -678,6 +720,23 @@ export function prepareDB() {
   splitPeopleOps(d)
   d.exec('CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(personId)')
 
+  prepareMoveHistory(d, upgradeMoveItems)
+  prepareAi(d)
+  prepareScenes(d)
+  if (!(d.prepare('PRAGMA table_info(face_scans)').all() as { name: string }[]).some(c => c.name === 'needsGrouping')) {
+    d.exec('ALTER TABLE face_scans ADD COLUMN needsGrouping INTEGER NOT NULL DEFAULT 0')
+  }
+  // 画面变化时，所有服务（含暂存结果）同时失效。保留人工记录、原位置与头像，待重新对位。
+  d.exec(`CREATE TRIGGER IF NOT EXISTS face_version AFTER UPDATE ON photos
+    WHEN (EXISTS (SELECT 1 FROM face_scans WHERE photoId=OLD.id) OR EXISTS (SELECT 1 FROM face_marks WHERE photoId=OLD.id))
+      AND ${fingerprint('OLD')} IS NOT ${fingerprint('NEW')} BEGIN
+      DELETE FROM faces WHERE photoId=OLD.id;
+      DELETE FROM face_scans WHERE photoId=OLD.id;
+      UPDATE face_marks SET lost=1, fingerprint=CASE WHEN fingerprint=OLD.fileSize || ':' || OLD.lastModified
+        THEN ${fingerprint('OLD')} ELSE fingerprint END WHERE photoId=OLD.id AND x IS NOT NULL;
+    END;`)
+  watchRuleMatches(d, registerPhotoFunctions)
+
   // 内置预设：已存在就不动（用户改过的参数保留，「恢复默认」才回到代码里的默认值）
   const now = new Date().toISOString()
   const seed = d.prepare('INSERT OR IGNORE INTO album_presets (id, name, description, builtin, enabled, params, createdAt, updatedAt) VALUES (?, ?, ?, 1, 1, ?, ?, ?)')
@@ -687,6 +746,21 @@ export function prepareDB() {
   migrateLibrarySettingKeys(d)
   // 迁移：高像素预览默认值改为按需后，原有图库保持常驻（须在键规整之后）
   pinExistingLibrariesToEager(d)
+}
+
+/** 早期的选片登记只有原片路径，去向固定是同一文件夹下的 picked。补上去向，已加入的照片和扫描去重不受影响 */
+function upgradePickLinks(d: Database.Database): void {
+  if (d.prepare("SELECT 1 FROM pragma_table_info('pick_links') WHERE name = 'target'").get()) return
+  d.transaction(() => {
+    const rows = d.prepare('SELECT source, identity, managed FROM pick_links').all() as { source: string; identity: string; managed: number }[]
+    d.exec(`DROP TABLE pick_links;
+      CREATE TABLE pick_links (
+        source TEXT NOT NULL, target TEXT NOT NULL, identity TEXT NOT NULL, managed INTEGER NOT NULL,
+        PRIMARY KEY (source, target)
+      )`)
+    const add = d.prepare('INSERT INTO pick_links (source, target, identity, managed) VALUES (?, ?, ?, ?)')
+    for (const r of rows) add.run(r.source, r.source.replace(/[^/]+$/, 'picked/$&'), r.identity, r.managed)
+  })()
 }
 
 /**

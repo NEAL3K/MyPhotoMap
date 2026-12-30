@@ -197,6 +197,7 @@
 </template>
 
 <script setup lang="ts">
+import { picksWindow } from '../../composables/settingsControl'
 import { ui, isEnglish, photoUnit, uiLabel } from '../../composables/uiText'
 /**
  * 相册墙的「建议」面板：按预设分组列出自动找到的经历（草稿），可以——
@@ -771,6 +772,7 @@ function onDismissedKey(e: KeyboardEvent, r: DismissedSuggestion) {
 
 /** Esc：先退出单条确认，再关闭面板；「管理预设」打开时交给它自己处理 */
 function onKey(e: KeyboardEvent) {
+  if (picksWindow.value) return
   if (e.key !== 'Escape' || managerOpen.value || e.defaultPrevented) return
   if (document.querySelector('.help-tip-bubble')) return // 条件说明开着：这次 Esc 只收起它（HelpTip 自己处理）
   e.preventDefault()

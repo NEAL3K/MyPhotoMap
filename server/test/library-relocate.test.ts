@@ -272,3 +272,21 @@ describe('重新指定图库位置：HEIC 转换图与新旧路径互相嵌套',
     }
   })
 })
+
+it('重新指定图库位置只保护换根照片，另一图库的移出仍可撤销', async () => {
+  const { createAlbum, removePhotos, addPhotos } = await import('../src/services/albums')
+  const { listMoveBatches, undoSplit } = await import('../src/services/albumMoves')
+  const old = key(path.join(home.dir, 'before')), dest = key(path.join(home.dir, 'after'))
+  fs.mkdirSync(dest)
+  fs.writeFileSync(path.join(dest, 'one.jpg'), 'sample')
+  const put = db.prepare('INSERT INTO photos (id,storageKey,scanRoot) VALUES (?,?,?)')
+  put.run('one', old + '/one.jpg', old)
+  put.run('two', dest + '-other/two.jpg', dest + '-other')
+  const { id } = createAlbum({ name: 'A', filter: { folders: [old] } })
+  addPhotos(id, { ids: ['one', 'two'] })
+  removePhotos(id, { ids: ['one', 'two'] })
+  await applyRelocate(old, dest)
+  const [batch] = listMoveBatches(id).moves
+  assert.deepEqual(batch.safeIds, ['two'])
+  assert.equal(undoSplit(id, batch.undo).restored, 1)
+})

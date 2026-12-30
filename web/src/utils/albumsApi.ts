@@ -56,6 +56,8 @@ export const fetchAlbum = (id: number) => getJson<AlbumSummary>(`/api/albums/${i
 
 /** 被手动移出的照片（含移出时间与清除记录后是否符合当前筛选条件） */
 export type RemovedPhoto = {
+  recorded: boolean
+  restoreKey?: string
   id: string
   title: string | null
   dateTaken: string | null
@@ -164,12 +166,13 @@ export function getToken(force = false): Promise<string> {
 }
 
 /** 带令牌的修改请求 */
-export async function mutate<T>(method: string, url: string, body: unknown, check?: () => void): Promise<T> {
+export async function mutate<T>(method: string, url: string, body: unknown, check?: () => void, signal?: AbortSignal): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const token = await getToken(attempt > 0)
     check?.() // 等待令牌或重试期间也可能换库
     const res = await fetch(url, {
       method,
+      signal,
       headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
       body: JSON.stringify(body),
     })
@@ -222,16 +225,6 @@ export const addToAlbum = (albumId: number, ids: string[], check?: () => void) =
 /** 手动移出：一定不在相册里（筛选条件也拉不回来） */
 export const removeFromAlbum = (albumId: number, ids: string[]) => setMembers(albumId, 'photos/remove', ids)
 
-/** 恢复自动：删掉这些照片的手动记录，是否在相册里重新由筛选条件决定；返回实际清除的条数 */
-export async function resetAlbumPhotos(albumId: number, ids: string[]): Promise<number> {
-  let reset = 0
-  for (let i = 0; i < ids.length; i += ID_CHUNK) {
-    const r = await mutate<{ reset: number }>('POST', `/api/albums/${albumId}/photos/reset`, { ids: ids.slice(i, i + ID_CHUNK) })
-    reset += r.reset
-  }
-  return reset
-}
-
 /** 拆到哪里：新建一本（只含这些照片），或一本已有的相册 */
 export type SplitTarget =
   | { kind: 'new'; name: string; description?: string | null }
@@ -242,11 +235,12 @@ export type SplitResult = {
   created: boolean
   changed: number // 实际放进目标相册的张数
   skipped: string[] // 没处理的照片 id：库里没有的，或已经不在原相册里的
+  undo?: { firstId: number; count: number; signature: string }
 }
 
 /**
  * 拆分：把一本相册里选中的照片放进另一本相册（新建的，或已有的）。
- * 目标相册对这些照片记「手动加入」，不改它的收纳范围；move 时原相册再记「手动移出」并留下移动记录（以后放回要用），copy 时原相册不动。
+ * 目标相册对这些照片记「手动加入」，不改它的收纳范围；move 时原相册再记「手动移出」并留下移动记录（用于撤销），copy 时原相册不动。
  * 服务端在一个事务里完成（新建目标也在里面），失败时什么都不会留下，可以直接再试。
  */
 export const splitAlbum = (source: number, ids: string[], action: 'move' | 'copy', target: SplitTarget) =>
@@ -255,6 +249,37 @@ export const splitAlbum = (source: number, ids: string[], action: 'move' | 'copy
     action,
     to: target.kind === 'new' ? { name: target.name, description: target.description ?? null } : target.album.id,
   }).then((r) => (r.created ? { ...r, album: created(r.album) } : r))
+
+type SkippedPhoto = { id: string; code: string; reason: string }
+export type UndoResult = { restored: number; returnedIds: string[]; skipped?: number; skips?: SkippedPhoto[] }
+
+export type AlbumMove = {
+  targetId: number
+  skips: SkippedPhoto[]
+  excludedIds: string[]
+  firstId: number
+  movedAt: string
+  target: string | null
+  count: number
+  kept: number
+  keptIds: string[]
+  photoIds: string[]
+  safeIds: string[]
+  byRuleIds: string[]
+  hiddenIds: string[]
+  removal: boolean
+  reason: string | null
+  undo: SplitResult['undo'] | null
+}
+
+export const restoreEarlyRemoval = (source: number, { id, removedAt, restoreKey }: RemovedPhoto) =>
+  mutate<{ returned: boolean }>('POST', `/api/albums/${source}/removed/restore`, { id, removedAt, restoreKey })
+
+export const fetchAlbumMoves = (source: number, before?: number) =>
+  getJson<{ moves: AlbumMove[]; hasMore: boolean }>(`/api/albums/${source}/moves${before ? '?before=' + before : ''}`)
+
+export const undoAlbumMove = (source: number, undo: NonNullable<SplitResult['undo']>) =>
+  mutate<UndoResult>('POST', `/api/albums/${source}/split/undo`, undo)
 
 /** 相册墙的排序：最后一天新的在前，其次开始日新的在前；没有日期的最后 */
 export function newestFirst(a: AlbumSummary, b: AlbumSummary): number {
