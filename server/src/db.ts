@@ -1,6 +1,6 @@
 import { upgradeMoveItems } from './services/albumMoves'
 import { prepareMoveHistory, watchRuleMatches } from './services/albumMoveSchema'
-import { prepareAi } from './services/ai/schema'
+import { fingerprint, prepareAi } from './services/ai/schema'
 import { prepareScenes } from './services/scenes/schema'
 import Database from 'better-sqlite3'
 import { createHash } from 'node:crypto'
@@ -524,7 +524,7 @@ export function prepareDB() {
   -- 归属已经定下来的每一张脸：位置是转正后画面的比例（0–1），位置为 NULL 表示只记到照片、不知道是哪张脸。
   -- 主人移动、拆分、合并、起名、隐藏时，相关人物当时的脸都记在这里，自动分组不再改动它们。
   -- 自带特征和头像，识别服务不在、分析结果清掉以后照样能看、能认。
-  -- fingerprint 是记下时原图的大小和修改时间；lost 1 = 原图变了，重新分析后对不上位置。
+  -- fingerprint 是记下时的画面版本（旧版只记文件大小和修改时间）；lost 1 = 位置需要复核。
   -- 不设照片外键：与 album_photos 一样，照片被移出图库后记录仍在
   CREATE TABLE IF NOT EXISTS face_marks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -699,6 +699,18 @@ export function prepareDB() {
   prepareMoveHistory(d, upgradeMoveItems)
   prepareAi(d)
   prepareScenes(d)
+  if (!(d.prepare('PRAGMA table_info(face_scans)').all() as { name: string }[]).some(c => c.name === 'needsGrouping')) {
+    d.exec('ALTER TABLE face_scans ADD COLUMN needsGrouping INTEGER NOT NULL DEFAULT 0')
+  }
+  // 画面变化时，所有服务（含暂存结果）同时失效。保留人工记录、原位置与头像，待重新对位。
+  d.exec(`CREATE TRIGGER IF NOT EXISTS face_version AFTER UPDATE ON photos
+    WHEN (EXISTS (SELECT 1 FROM face_scans WHERE photoId=OLD.id) OR EXISTS (SELECT 1 FROM face_marks WHERE photoId=OLD.id))
+      AND ${fingerprint('OLD')} IS NOT ${fingerprint('NEW')} BEGIN
+      DELETE FROM faces WHERE photoId=OLD.id;
+      DELETE FROM face_scans WHERE photoId=OLD.id;
+      UPDATE face_marks SET lost=1, fingerprint=CASE WHEN fingerprint=OLD.fileSize || ':' || OLD.lastModified
+        THEN ${fingerprint('OLD')} ELSE fingerprint END WHERE photoId=OLD.id AND x IS NOT NULL;
+    END;`)
   watchRuleMatches(d, registerPhotoFunctions)
 
   // 内置预设：已存在就不动（用户改过的参数保留，「恢复默认」才回到代码里的默认值）

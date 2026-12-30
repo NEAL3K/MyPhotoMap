@@ -21,9 +21,14 @@ export type PhotoFace = FaceItem & {
   not: { id: number; name: string }[]
 }
 export type PhotoMark = { ref: string; personId: number; name: string | null; lost: boolean }
-export type PhotoFaces = { analysed: boolean; faces: PhotoFace[]; loose: PhotoMark[] }
+export type PhotoFaces = { analysed: boolean; canRecognize?: boolean; error?: string | null; faces: PhotoFace[]; loose: PhotoMark[] }
 
 export type PeopleStatus = {
+  aiAvailable: boolean
+  provider: 'mt' | 'ai'
+  mtModel: string | null
+  switching: boolean
+  ai: { mode: 'off' | 'on-demand' | 'eager'; status: 'running' | 'queued' | 'paused' | 'idle' | 'failed'; error: string | null } | null
   enabled: boolean
   connected: boolean
   model: string
@@ -57,6 +62,9 @@ export type FaceServiceInfo = { address: string; hasKey: boolean }
 export const fetchService = () => get<FaceServiceInfo>('/service')
 export const testService = (address: string, key: string) => send<{ model: string }>('POST', '/service/test', { address, key })
 export const saveService = (address: string, key: string) => send<FaceServiceInfo & { model: string }>('PUT', '/service', { address, key })
+
+export const useMtFaces = () => send<PeopleStatus>('POST', '/provider', { provider: 'mt', confirm: true })
+export const recognizePhoto = (id: string) => send<PhotoFaces>('POST', `/photos/${encodeURIComponent(id)}/recognize`)
 
 export const fetchStatus = () => get<PeopleStatus>('/status')
 export const startPeople = (folders?: string[]) => send<PeopleStatus>('POST', '/start', { folders })
