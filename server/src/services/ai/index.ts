@@ -45,7 +45,7 @@ function status(j: Job): AiStatus {
   const error = j.error ?? (state === 'failed' ? blockingFailure(j)?.error : null) ?? null
   return { ...plan, error, status: state, coverage, activeCoverage }
 }
-function switching(j: Job) {
+export function switching(j: Job) {
   return !!(j.model && j.activeModel && modelKey(j.model) !== modelKey(j.activeModel))
 }
 

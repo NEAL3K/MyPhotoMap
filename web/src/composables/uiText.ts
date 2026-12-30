@@ -6,6 +6,7 @@ import { settingsText } from '../locales/settings'
 import { albumsText } from '../locales/albums'
 import { filterText } from '../locales/filter'
 import { peopleText } from '../locales/people'
+import { ocrText } from '../locales/ocr'
 import { yearbookText } from '../locales/yearbook'
 import { findPhotosText } from '../locales/findPhotos'
 
@@ -81,6 +82,7 @@ export const translations = {
   ...aiText,
   ...libText,
   ...trashText,
+  ...ocrText,
   ...yearbookText,
   ...findPhotosText,
   ...settingsText,

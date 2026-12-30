@@ -303,6 +303,8 @@
     <!-- 存成相册对话框（复用新建相册弹窗，带入当前条件） -->
     <AlbumCreateDialog v-if="createOpen" :blocked="readOnly" :gallery="store" :initial-filter="activeFilter" @close="createOpen = false" @done="onAlbumCreated" />
 
+    <GalleryText v-if="store.databaseId && !store.writesInvalid && !viewerPhotoId && !bookYear" />
+
     <!-- 入场光圈转场 -->
     <ApertureIntro v-if="playIris" />
   </div>
@@ -315,6 +317,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
 import SelectionBar from '../components/gallery/SelectionBar.vue'
+import GalleryText from '../components/ocr/GalleryText.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
 import { isSkipped, rememberConfirm, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
 import TrashIcon from '../components/trash/TrashIcon.vue'

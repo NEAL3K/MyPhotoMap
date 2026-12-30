@@ -3,6 +3,21 @@ import { isEnglish, ui } from '../composables/uiText'
 
 // 与接口错误原文精确对应，只在呈现错误时调用。未知响应原样显示，不改服务端判断。
 const messages = new Map([
+  ['订正文字无效', 'Invalid correction'],
+  ['文字识别操作失败', 'Text recognition failed'],
+  ['识别结果已变化，请重新打开照片后订正', 'Recognition changed. Reopen the photo before correcting the text.'],
+  ['识别结果已变化，请重新确认', 'Recognition changed. Confirm again.'],
+  ['照片不存在或已移入垃圾桶', 'Photo missing or in the trash'],
+  ['搜索文字过长或格式不正确', 'Search text is too long or invalid'],
+  ['请确认保存这张照片的文字', 'Confirm saving text for this photo'],
+  ['无法连接识别服务', 'Cannot connect to the recognition service'],
+  ['识别服务密钥无效', 'Invalid recognition service key'],
+  ['识别服务返回的数据无效', 'Invalid response from the recognition service'],
+  ['所选模型不可用或已变更', 'The selected model has changed or is unavailable'],
+  ['识别服务响应超时', 'Recognition timed out'],
+  ['无法读取照片', 'Cannot read the photo'],
+  ['识别已停止', 'Recognition stopped'],
+  ['无法保存识别结果', 'Cannot save recognition results'],
   ['模型不存在', 'Model not found'],
   ['请先接受模型许可协议', 'Accept the model license first'],
   ['离线模式下无法下载模型', 'Model downloads are unavailable in offline mode'],
