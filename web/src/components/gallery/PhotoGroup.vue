@@ -428,8 +428,8 @@ function formatDate(p: { dateTaken?: string }) {
     gap: 6px;
     min-width: 0;
     padding-left: 4px;
-    /* 时间轴/热力图跳转的落点：让开顶栏和固定行 */
-    scroll-margin-top: var(--pin-scroll-margin, 88px);
+    /* 时间轴/热力图跳转的落点：让开固定行 */
+    scroll-margin-top: var(--pin-scroll-margin, 56px);
     font-family: var(--font-kaiti);
     font-size: 15px;
     font-weight: 500;

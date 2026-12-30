@@ -24,11 +24,11 @@ const emit = defineEmits<{ all: []; exit: [] }>()
 </script>
 <style scoped src="./selectionWidth.css"></style>
 <style scoped>
-/* 选择模式底部的批量操作条：固定在视口底部居中，高于照片流与时间轴，低于查看器 */
+/* 选择模式底部的批量操作条：固定在视口底部，居中于导航右边的内容区，高于照片流与时间轴，低于查看器 */
 .sel-bar {
   position: fixed;
   /* 居中于“去掉滚动条的视口”：查看器锁定滚动期间滚动条消失，向左补回一半宽度（见 useScrollLock） */
-  left: calc(50% - var(--scroll-lock-w, 0px) / 2);
+  left: calc(50% + (var(--nav-w) - var(--scroll-lock-w, 0px)) / 2);
   bottom: 24px;
   z-index: 40;
   display: flex;
@@ -38,7 +38,7 @@ const emit = defineEmits<{ all: []; exit: [] }>()
   width: max-content;
   flex-wrap: wrap;
   justify-content: center;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100vw - var(--nav-w) - 32px);
   padding: 8px 14px;
   border: 1px solid var(--g-float-border);
   /* 单行时是胶囊形，窄窗口换行后不会变成椭圆 */

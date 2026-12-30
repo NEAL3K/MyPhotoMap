@@ -1,6 +1,6 @@
 <template>
   <div class="album" :class="{ leaving }">
-    <!-- 相册抬头：顶栏下方独立一行。最左是「← 相册」回相册墙，右侧是「排布」和「筛选」 -->
+    <!-- 相册抬头：页面顶部独立一行。最左是「← 相册」回相册墙，右侧是「排布」和「筛选」 -->
     <header class="album-head" :inert="reading">
       <button v-if="fromGallery" type="button" class="back-link" :aria-label="ui('返回画廊')" @click="router.back()">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
@@ -57,7 +57,7 @@
     <AlbumCanvas v-if="!finding && clusters.length" ref="canvasRef" class="canvas-layer" :inert="reading" :clusters="clusters" :only-edited="onlyEdited" :mode="layoutMode"
       :selecting="splitting" :selected="picked" @open="openPhoto" @pick="onPick" @pick-group="togglePickGroup" />
 
-    <!-- 画布顶部渐隐：照片平移到抬头和导航下面时不和文字叠在一起 -->
+    <!-- 画布顶部渐隐：照片平移到抬头下面时不和文字叠在一起 -->
     <div class="top-fade" aria-hidden="true"></div>
 
     <!-- 当前筛选下没有照片 -->
@@ -429,9 +429,9 @@ onBeforeRouteLeave(() => {
 
 <style scoped>
 .album {
-  /* 抬头的上下沿：顶栏高 76px，抬头紧贴在它下方。画布渐隐、小地图、单幅页留白、适应视图都以下沿为准 */
-  --album-head-top: 76px;
-  --album-head-bottom: 124px; /* AlbumCanvas 也读它，算适应视图的顶部留白；只写纯 px 值 */
+  /* 抬头的上下沿。画布渐隐、小地图、单幅页留白、适应视图都以下沿为准 */
+  --album-head-top: 8px;
+  --album-head-bottom: 56px; /* AlbumCanvas 也读它，算适应视图的顶部留白；只写纯 px 值 */
   position: relative;
   flex: 1;
   min-height: 0;
@@ -723,7 +723,7 @@ button.back-link { background: transparent; border: 0; font-family: inherit; }
 
 @media (max-width: 900px) {
   .album {
-    --album-head-bottom: 148px;
+    --album-head-bottom: 80px;
   }
 
   .album-head {
@@ -750,7 +750,7 @@ button.back-link { background: transparent; border: 0; font-family: inherit; }
 /* 很窄的屏：操作区另起一行靠右，弹层以抬头为准铺满宽度 */
 @media (max-width: 640px) {
   .album {
-    --album-head-bottom: 184px;
+    --album-head-bottom: 116px;
   }
 
   .album-head {

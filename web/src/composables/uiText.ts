@@ -95,8 +95,6 @@ export const translations = {
   '画廊': 'Gallery',
   '相册': 'Albums',
   '足迹': 'Map',
-  '世界足迹': 'Photo Map',
-  '时光画廊': 'Gallery',
   '垃圾桶': 'Trash',
   '设置、图库、地点、人物与 AI 分析': 'Settings, libraries, places, people and AI analysis',
   '设置与图库': 'Settings and libraries',

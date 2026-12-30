@@ -89,7 +89,7 @@ export const leaveFade = (p: number) => Math.max(0, 1 - p / 0.45)
 export const enterFade = (p: number) => Math.max(0, (p - 0.45) / 0.55)
 
 /**
- * 固定行背后的背景盖层有多不透明：0 = 没有固定行（导航下面是原来的样子），1 = 照片在固定行下沿收住。
+ * 固定行背后的背景盖层有多不透明：0 = 没有固定行（顶部是原来的样子），1 = 照片在固定行下沿收住。
  * 固定行出现、消失时按换内容的进度过渡
  */
 export function coverAmount(p: Pinned): number {

@@ -1,9 +1,6 @@
 <template>
-  <div class="gallery-page gallery-theme" :class="`nav-${navStyle}`">
-    <PageTopBar :title="ui('时光画廊')" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page" />
-
-    <!-- 滚下去后垫在顶部导航下面的深底（日间为浅底） -->
-    <div class="top-veil" :class="{ on: scrolled }" aria-hidden="true"></div>
+  <div class="gallery-page gallery-theme">
+    <SideNav />
 
     <!-- 固定行背后延续画廊底色，照片在固定行下沿收住 -->
     <div ref="coverEl" class="top-cover" aria-hidden="true"></div>
@@ -13,11 +10,11 @@
       :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending" :trash-count="trash.count"
       @filter="toggleFloatingFilter" @select="toggleSelectMode" @sort="toggleSortOrder" />
 
-    <!-- 当前月标题滚出去后固定在导航下面的一行 -->
+    <!-- 当前月标题滚出去后固定在顶部的一行 -->
     <GalleryPinnedHeader :position="position" :groups="groupedPhotos" :is-collapsed="isCollapsed"
       :select-mode="selectMode" :day-select-state="daySelectState" @toggle="togglePinned" @select-day="selectDay" />
 
-    <!-- 就地展开的筛选条挂在这里（main 自成层叠上下文，里面的元素盖不过顶栏） -->
+    <!-- 就地展开的筛选条挂在这里（main 自成层叠上下文，里面的元素盖不过固定行） -->
     <div ref="floatHost"></div>
 
     <main>
@@ -192,7 +189,7 @@
         </div>
 
         <!-- 宽屏侧栏：当前浏览月份的概览；左侧空白放不下时不挂载，也就不会创建地图。
-             与照片流同处网格的第二行，所以顶部与第一个年份标题对齐，向下滚动时吸附在顶栏下方 -->
+             与照片流同处网格的第二行，所以顶部与第一个年份标题对齐，向下滚动时吸附在固定行下方 -->
         <div v-if="showSidebar" class="sidebar-slot">
           <MonthSidebar :month="browsingMonthGroup" :position="position" :layouts="monthLayouts"
             :pending="awaitingFirstMatch" />
@@ -326,11 +323,10 @@ import GalleryText from '../components/ocr/GalleryText.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
 import { isSkipped, rememberConfirm, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
 import TrashIcon from '../components/trash/TrashIcon.vue'
-import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
 import { transientReadError } from '../utils/photoSync'
 import { galleryReturn, galleryViewerOrder, resultPhotoId, type GalleryScope } from '../utils/galleryViewer'
-import PageTopBar from '../components/PageTopBar.vue'
+import SideNav from '../components/nav/SideNav.vue'
 // 全局样式。两个页面都用 <style src> 引它时，插件会误给其中一份加上组件作用域，压过画廊的灰底
 import '../components/gallery/galleryTheme.css'
 import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
@@ -361,7 +357,6 @@ import AlbumMenu, { type AlbumMenuItem } from '../components/album/AlbumMenu.vue
 import PointAlbumPicker from '../components/gallery/PointAlbumPicker.vue'
 import GalleryQuickActions from '../components/gallery/GalleryQuickActions.vue'
 import { useToolbarAway } from '../components/gallery/useToolbarAway'
-import { useNavStyle } from '../composables/navStyle'
 import type { AlbumSummary } from '../utils/albumsApi'
 import { showResult, useNotice } from '../composables/useNotice'
 import { selectCard, isAllSelected, reselect, toggleAllSelected } from '../utils/gallerySelection'
@@ -393,7 +388,6 @@ const trash = useTrashStore()
 const photos = computed(() => store.items)
 const loading = computed(() => store.loading)
 const error = computed(() => store.loadFailed ? ui('读取照片失败，请刷新画廊') : '')
-const { value: currentMode } = useColorMode()
 
 // 空闲时提前解好占位模糊图，滚动或跳转到照片很多的一天时不用当场解码
 let stopPredecode = () => {}
@@ -702,9 +696,8 @@ function closeFilterBar() {
 }
 
 // ---- 滚下去以后：工具栏缩成固定图标，筛选条就地展开 ----
-const { navStyle } = useNavStyle()
 const toolbarRef = ref<HTMLElement | null>(null)
-const { toolbarAway, scrolled } = useToolbarAway(toolbarRef)
+const { toolbarAway } = useToolbarAway(toolbarRef)
 const floatHost = ref<HTMLElement | null>(null)
 const filterWrapRef = ref<HTMLElement | null>(null)
 const floating = ref(false)
@@ -808,10 +801,6 @@ watch(
     if (barOpen.value) ensureFacets(0)
   },
 )
-
-// 顶栏所需的主题与语言：主题跟随全局日夜模式，语言在画廊无意义（隐藏按钮）
-const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ? 'night' : 'day'))
-const lang = ref<'zh' | 'en'>('zh')
 
 // 排序方向状态（false = 倒序，true = 正序）
 const sortAscending = ref(false)
@@ -1333,14 +1322,15 @@ async function togglePinned(level: 'month' | 'day', key: string, byKeyboard: boo
 
 // ---- 宽屏月份侧栏 ----
 // 侧栏只放在照片列左边的空白里，照片列的位置与宽度完全不变。
-// 空白宽度 G = (视口宽 − main 左右留白 − 照片列宽) / 2；侧栏贴着照片列，中间隔一个间距，
+// 空白宽度 G = (视口宽 − 左侧导航 − main 左右留白 − 照片列宽) / 2；侧栏贴着照片列，中间隔一个间距，
 // 所以可用宽度是 G − 间距。可用宽度不足最小宽度时不挂载（也就不会创建地图）。
-// 这几个常量要与下方 CSS 里的 1400px / 24px 保持一致
+// 这几个常量要与下方 CSS 里的 1400px / 24px 和宽窗口的 --nav-w 保持一致
 const COLUMN_MAX = 1400
+const NAV_W = 84
 const MAIN_PAD_X = 24 + 72
 const SIDEBAR_GAP = 24
 const SIDEBAR_MIN = 240
-const SIDEBAR_THRESHOLD = MAIN_PAD_X + COLUMN_MAX + 2 * (SIDEBAR_GAP + SIDEBAR_MIN)
+const SIDEBAR_THRESHOLD = NAV_W + MAIN_PAD_X + COLUMN_MAX + 2 * (SIDEBAR_GAP + SIDEBAR_MIN)
 
 // 用不含滚动条的视口宽度判断（与 main 实际可用宽度一致）
 const isWide = ref(document.documentElement.clientWidth >= SIDEBAR_THRESHOLD)
@@ -1395,7 +1385,6 @@ onMounted(() => {
 </script>
 
 <style scoped src="../components/gallery/galleryPills.css"></style>
-<style scoped src="../components/gallery/galleryVeil.css"></style>
 <style scoped src="../components/gallery/galleryBackground.css"></style>
 <style scoped>
 /* 空结果和照片流共用视口宽度。看大图时仍由滚动锁的内联 overflow 接管。 */
@@ -1408,11 +1397,17 @@ onMounted(() => {
   min-height: 100%;
   display: flex;
   flex-direction: column;
+  padding-left: var(--nav-w);
+  --main-left: 24px; /* 内容与导航的距离，固定行和就地筛选条跟着它对齐 */
+
+  /* 右上角图标和固定行在同一行，张数让到图标左边 */
+  --qa-top: 12px;
+  --qa-right: 16px;
+  --pin-right-space: 120px;
 
   /* 固定行的位置与高度；标题跳转落点（--pin-scroll-margin）跟着它，让目标停在固定行下面 */
-  --pin-top: 80px;
+  --pin-top: 8px;
   --pin-h: 44px;
-  --pin-right-space: 0px;
   --pin-scroll-margin: calc(var(--pin-top) + var(--pin-h) + 4px);
 }
 
@@ -1420,8 +1415,8 @@ main {
   position: relative;
   z-index: 1;
   flex: 1;
-  /* 顶部为固定顶栏留出空间；右侧为时间轴留出空间 */
-  padding: 92px 72px 48px 24px;
+  /* 右侧为时间轴留出空间 */
+  padding: 12px 72px 48px var(--main-left);
 }
 
 /* 布局容器：窄屏是普通块，头部透传，工具栏 / 热力图 / 照片流的 max-width + margin: auto 与此前完全一致 */
@@ -1514,54 +1509,20 @@ main {
   gap: 8px;
 }
 
-/* 滚下去后顶部导航下面的底色：让导航压在亮照片上也看得清。在照片之上、顶栏（20）之下 */
-/* 固定图标与就地筛选条的位置：标尺 / 经典导航在宽屏时右上角是空的，图标放进顶栏那一行；
-   胶片条占满整行、窄窗口放不下时，图标放到顶栏下面（右侧让开时间轴） */
-.gallery-page {
-  --qa-top: 20px;
-  --qa-right: 16px;
-  /* 就地筛选条在固定行下面 */
-  --float-top: 128px;
-}
-
-.gallery-page.nav-film {
-  --qa-top: 84px;
-  --qa-right: 72px;
-  --pin-right-space: 132px;
-}
-
-@media (max-width: 1100px) {
-  .gallery-page.nav-ruler {
-    --qa-top: 84px;
-    --qa-right: 72px;
-    --pin-right-space: 132px;
-  }
-}
-
-@media (max-width: 720px) {
-  .gallery-page.nav-classic {
-    --qa-top: 84px;
-    --qa-right: 72px;
-    --pin-right-space: 132px;
-  }
-}
-
-/* 很窄时固定行和三个图标并排放不下：固定行移到图标下面 */
+/* 很窄时固定行和右上角图标并排放不下：固定行移到图标下面 */
 @media (max-width: 640px) {
-  .gallery-page.nav-film,
-  .gallery-page.nav-ruler,
-  .gallery-page.nav-classic {
-    --pin-top: 124px;
+  .gallery-page {
+    --main-left: 8px;
+    --pin-top: 52px;
     --pin-right-space: 0px;
-    --float-top: 172px;
   }
 }
 
 /* 就地展开的筛选条：左右与页面内容对齐，盖在照片上，垫不透明底 */
 .filter-float {
   position: fixed;
-  top: var(--float-top);
-  left: 24px;
+  top: var(--pin-scroll-margin); /* 固定行下面 */
+  left: calc(var(--nav-w) + var(--main-left));
   right: calc(72px + var(--scroll-lock-w, 0px));
   max-width: 1400px;
   margin: 0 auto;

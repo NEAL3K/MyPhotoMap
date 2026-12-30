@@ -48,7 +48,7 @@
 <script setup lang="ts">
 import { isEnglish, ui, dayNumber as formatDay, monthName, photoCountText } from '../../composables/uiText'
 /**
- * 当前月标题滚出去后固定在导航下面的一行：折叠整个月、折叠这一天。位置由画廊页的 --pin-* 变量决定
+ * 当前月标题滚出去后固定在顶部的一行：折叠整个月、折叠这一天。位置由画廊页的 --pin-* 变量决定
  */
 import { computed, ref, watchEffect } from 'vue'
 import type { DayGroup, MonthGroup, YearGroup } from '../../utils/groupPhotosByDate'
@@ -162,10 +162,10 @@ function pressedOf(day: DayGroup | null) {
 .pin {
     position: fixed;
     top: var(--pin-top);
-    left: 0;
+    left: var(--nav-w);
     right: var(--scroll-lock-w, 0px);
     height: var(--pin-h);
-    padding: 0 calc(72px - var(--scroll-lock-w, 0px)) 0 24px;
+    padding: 0 calc(72px - var(--scroll-lock-w, 0px)) 0 var(--main-left);
     z-index: 19;
     box-sizing: border-box;
     pointer-events: none;
@@ -178,14 +178,14 @@ function pressedOf(day: DayGroup | null) {
 
 /*
  * 箭头、文字起点和张数右边缘与月标题对齐：左 6px + 按钮内距 10px = 月标题的 16px，右 12px 同月标题的内距
- * （悬停底色比文字多向外伸 10px）。胶片条、窄窗口下右上角三个图标落在这一行，
+ * （悬停底色比文字多向外伸 10px）。右上角的图标也在这一行，
  * 照片列右侧的空白放不下它们时，张数改为让到图标左边
  */
 .pin-inner {
     position: absolute;
     top: 0;
     bottom: 0;
-    left: 24px;
+    left: var(--main-left);
     right: calc(72px - var(--scroll-lock-w, 0px));
     display: flex;
     align-items: center;
@@ -313,6 +313,11 @@ html[data-motion='low'] .pin-btn {
 
 /* 很窄时收紧日期一侧，年月一侧保持与月标题对齐；张数去掉胶囊边框，给日期留位置 */
 @media (max-width: 640px) {
+    /* 这一行在图标和时间轴之间单独占一行，右边与图标对齐 */
+    .pin-inner {
+        right: calc(var(--qa-right) - var(--scroll-lock-w, 0px));
+    }
+
     .pin-inner,
     .pin-move {
         gap: 2px;

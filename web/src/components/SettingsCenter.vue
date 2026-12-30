@@ -1,5 +1,5 @@
 <template>
-  <div ref="rootRef" class="settings" :class="{ 'on-map': onMap }">
+  <div ref="rootRef" class="settings">
     <div class="gear-wrap">
       <button class="gear" :class="{ 'is-open': menuOpen, busy: ringState !== 'none' }" type="button"
         :aria-label="gearLabel" v-tooltip.bottom="ui('设置、图库、地点、人物与 AI 分析')" aria-haspopup="menu" :aria-expanded="menuOpen"
@@ -210,9 +210,6 @@ onBeforeUnmount(() => {
 
 // 浏览器后退、切到别的页面时，盖在上面的「地点」「人物」跟着关掉（和查看器一样）
 watch(() => route.path, () => { placesOpen.value = peopleOpen.value = false; aiSettingsTask.value = null })
-
-// 地图页左下角被 Mapbox 标志占用，设置按钮需要上移
-const onMap = computed(() => route.path === '/map')
 </script>
 
 <style scoped>
@@ -267,15 +264,11 @@ const onMap = computed(() => route.path === '/map')
 
 .settings {
   position: fixed;
-  left: 16px;
+  /* 在左侧导航的底部居中 */
+  left: calc((var(--nav-w) - 38px) / 2);
   bottom: 16px;
   /* 高于页面内容（时间轴 100），低于模态框（1000） */
   z-index: 500;
-}
-
-/* 地图页：避开左下角 Mapbox 标志 */
-.settings.on-map {
-  bottom: 44px;
 }
 
 /* 齿轮和菜单用中性灰，不影响从菜单打开的窗口 */

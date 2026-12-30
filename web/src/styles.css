@@ -84,15 +84,32 @@
   --ui-border-inverted: #1f2937;
 
   /*
+    左侧导航（nav/SideNav.vue）的宽度。用到这个导航的页面各自让出左边，齿轮按它居中。
+  */
+  --nav-w: 84px;
+
+  /*
     页面内容容器：相册墙的内容区和相册内页的抬头共用，左右边缘对齐。
-    --page-max 含左右留白；--page-inset 是容器内容左边到视口左边的距离（宽屏时居中，窄屏时等于留白）。
+    --page-max 含左右留白；--page-inset 是容器内容左边到导航右边的距离（宽屏时居中，窄屏时等于留白）。
     相册墙右侧常驻滚动条槽（scrollbar-gutter: stable），居中按去掉滚动条后的宽度算；
     不滚动的页面要对齐它，右边再多让出 --scrollbar-w。--scrollbar-w 由 AlbumPageShell 实测写入，覆盖式滚动条为 0。
   */
   --page-max: 1400px;
   --page-pad: 40px;
   --scrollbar-w: 0px;
-  --page-inset: max(var(--page-pad), calc((100vw - var(--scrollbar-w) - var(--page-max)) / 2 + var(--page-pad)));
+  --page-inset: max(var(--page-pad), calc((100vw - var(--nav-w) - var(--scrollbar-w) - var(--page-max)) / 2 + var(--page-pad)));
+}
+
+@media (max-width: 930px) {
+  :root {
+    --nav-w: 70px;
+  }
+}
+
+@media (max-width: 800px) {
+  :root {
+    --nav-w: 48px;
+  }
 }
 
 @media (max-width: 720px) {
@@ -101,7 +118,7 @@
   }
 }
 
-/* 中性灰：画廊的底色、浮动按钮和筛选栏，以及各页共用的齿轮菜单 */
+/* 中性灰：画廊的底色、浮动按钮和筛选栏，以及各页共用的左侧导航和齿轮菜单 */
 :root {
   --gray-bg: #f4f4f4;
   --gray-panel: #fff;

@@ -192,20 +192,21 @@ watch(() => props.text, () => {
   --width: 636px; /* 没有封面时只有一栏正文 */
   --space: 28px;
   --foot: 28px;
-  --tail: 84px; /* 末行下面的留白，渐隐和左下角的设置按钮都压不到它 */
+  --tail: 84px; /* 末行下面的留白，渐隐压不到它 */
   position: absolute;
   inset: 0;
   z-index: 6;
   display: flex;
   flex-direction: column;
-  padding-top: var(--album-head-top, 76px);
+  padding-top: var(--album-head-top, 8px);
   background: var(--sheet);
   color: var(--copy);
 }
 
-/* 相册墙自己会滚动，扉页固定在窗口上 */
+/* 相册墙自己会滚动，扉页固定在窗口上，露出左侧导航 */
 .album-reader.over-wall {
   position: fixed;
+  left: var(--nav-w);
 }
 
 html.dark .album-reader {
@@ -497,7 +498,6 @@ html.dark .album-reader {
   .album-reader {
     --edge: 5vw;
     --space: 24px;
-    --foot: 60px; /* 左栏贴近窗口左边，底下让开设置按钮 */
   }
 
   .words {
@@ -614,37 +614,6 @@ html.dark .album-reader {
 
   .end {
     display: inline-flex;
-  }
-}
-
-/* 正文贴近左边时让开左下角的设置按钮：高窗口在底部留一条，矮窗口改留左边 */
-@media (max-width: 760px) and (min-height: 481px) {
-  .album-reader:not(.has-cover) {
-    --foot: 28px;
-    --tail: 28px;
-  }
-
-  .album-reader:not(.has-cover) .view {
-    margin-bottom: 58px;
-  }
-}
-
-@media (max-width: 680px) and (min-height: 481px) {
-  .album-reader {
-    --tail: 28px;
-  }
-
-  .view {
-    margin-bottom: 58px;
-  }
-}
-
-@media (max-width: 680px) and (max-height: 480px) {
-  .album-reader .bar-in,
-  .album-reader .spread {
-    width: auto;
-    max-width: none;
-    margin-inline: 64px var(--edge);
   }
 }
 

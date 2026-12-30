@@ -198,8 +198,8 @@ onBeforeUnmount(() => {
   --t-contour: rgba(255, 255, 255, 0.55);
 
   position: fixed;
-  /* 紧贴左下角设置按钮（left 16 / bottom 44 / 38×38）右侧 12px，底边齐平；层级低于设置菜单（500），不会盖住它 */
-  left: 66px;
+  /* 抬到 Mapbox 左下角标志上方，两者不叠在一起；层级低于设置菜单（500），不会盖住它 */
+  left: calc(var(--nav-w) + 16px);
   bottom: 44px;
   z-index: 20;
   width: 46px;
