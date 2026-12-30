@@ -60,7 +60,7 @@ export async function connection(auto = false): Promise<AiConnection> {
   if (source === 'none') throw new AiError('offline')
   if (immich.installedModels) return { protocol: immich.protocol, address, trustedOffline: true, installedModels: immich.installedModels }
   const key = source === 'auto' ? await automaticKey() : source === 'env' ? process.env.PHOTOMAP_AI_TOKEN : saved()?.key
-  return { address, key: cleanFaceKey(key) }
+  return { address, key: cleanFaceKey(key), ...(source === 'auto' ? { automatic: true } : {}) }
 }
 export async function candidate(body: Record<string, unknown>, save: boolean): Promise<AiConnection> {
   if ('protocol' in body || 'installedModels' in body || 'trustedOffline' in body) {

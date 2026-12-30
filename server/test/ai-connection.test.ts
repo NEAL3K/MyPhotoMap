@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'node:http'
+import { createServer, request, type Server } from 'node:http'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
@@ -15,6 +15,7 @@ const { aiRouter } = await import('../src/routes/ai')
 const { listModels, modelKey, parseModel } = await import('../src/services/ai/client')
 const { getToken } = await import('../src/services/runtime')
 const { connection } = await import('../src/services/ai/connection')
+const { createAccountAgent } = await import('../src/services/ai/peer')
 const { closeUsageDB, closeDB, prepareDB } = await import('../src/db')
 prepareDB()
 delete process.env.PHOTOMAP_AI_TOKEN
@@ -29,13 +30,45 @@ async function listen(server: Server) {
   return 'http://127.0.0.1:' + addr.port
 }
 
-test('自动连接只解密当前用户的凭据，端口固定', { skip: process.platform !== 'win32' }, async () => {
+test('自动连接只解密当前用户的凭据，端口固定，在已核对账户的连接上复用请求', { skip: process.platform !== 'win32' }, async t => {
   const encrypted = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     'Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::ASCII.GetBytes([Console]::In.ReadToEnd()),$null,"CurrentUser"))'],
     { input: key, windowsHide: true })
   fs.writeFileSync(path.join(dir, 'token.dpapi'), Buffer.from(encrypted.toString().trim(), 'base64'))
   process.env.PHOTOMAP_AI_URL = 'http://127.0.0.1:1111'
-  assert.deepEqual(await connection(), { address: 'http://127.0.0.1:5321', key })
+  const automatic = await connection()
+  assert.deepEqual(automatic, { address: 'http://127.0.0.1:5321', key, automatic: true })
+  let connections = 0
+  const server = createServer((req, res) => {
+    if (req.headers.authorization !== 'Bearer ' + key) return res.writeHead(401).end()
+    res.end('{"models":[]}')
+  })
+  server.on('connection', () => connections++)
+  const address = await listen(server)
+  t.after(() => { server.closeAllConnections(); server.close() })
+  await listModels({ address, key })
+  await listModels({ ...automatic, address })
+  await listModels({ ...automatic, address })
+  assert.equal(connections, 2)
+})
+
+test('自动连接无法确认对端时连 HTTP 头也不发送，每次新连接重新核对', { timeout: 5000 }, async t => {
+  let bytes = 0, checks = 0
+  const server = createServer()
+  server.on('connection', socket => socket.on('data', chunk => { bytes += chunk.length }))
+  const address = await listen(server)
+  const agent = createAccountAgent(async () => { checks++; return false })
+  t.after(() => { agent.destroy(); server.closeAllConnections(); server.close() })
+  for (let i = 0; i < 2; i++) {
+    const accepted = once(server, 'connection')
+    const req = request(address, { agent, method: 'POST', headers: { Authorization: 'test' } })
+    req.end('sample')
+    const denied = once(req, 'error')
+    const [socket] = await accepted
+    await Promise.all([denied, once(socket, 'close')])
+  }
+  assert.equal(checks, 2)
+  assert.equal(bytes, 0)
 })
 
 test('会话鉴权、只转发允许字段，拒绝把已存密钥发到其他端口', async t => {

@@ -2,6 +2,7 @@ import http from 'node:http'
 import { ApiError } from '../../utils/apiError'
 import { cleanFaceKey, normalizeFaceAddress } from '../faceClient'
 import { immichModel, immichProtocol, immichSample, selectedModels, type ImmichConnection } from './immich'
+import { createAccountAgent } from './peer'
 import {
   aiTasks, modelSourceRoles, type AiCapabilities, type AiModel, type AiFailure, type AiPicture, type AiResults,
   type AiTask, type ModelDownload, type ModelInfo, type ModelSource, type OcrResult,
@@ -15,8 +16,11 @@ const messages: Record<AiFailure, string> = {
 export class AiError extends Error {
   constructor(public code: AiFailure) { super(messages[code]) }
 }
-export type AiConnection = { address: string; key: string; protocol?: never } | (ImmichConnection & { key?: never })
+export type AiConnection =
+  | { address: string; key: string; protocol?: never; automatic?: true }
+  | (ImmichConnection & { key?: never; automatic?: never })
 const agent = new http.Agent({ keepAlive: true, maxSockets: 2 })
+const automaticAgent = createAccountAgent()
 const devices = new WeakMap<AiResults[AiTask], string>()
 export const deviceOf = (result: AiResults[AiTask]) => devices.get(result) ?? null
 export function withDevice<T extends AiResults[AiTask]>(result: T, device: unknown) {
@@ -48,7 +52,7 @@ async function request(service: AiConnection, path: Endpoint, signal?: AbortSign
     const fail = (code: AiFailure) => reject(new AiError(code))
     const disconnected = () => fail(signal?.aborted ? 'cancelled' : timeout.aborted ? 'timeout' : 'offline')
     const req = http.request(url, {
-      agent, headers, method: form ? 'POST' : 'GET', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      agent: service.automatic ? automaticAgent : agent, headers, method: form ? 'POST' : 'GET', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     }, (res) => {
       const status = res.statusCode
       if (meta && !service.protocol) meta.device = res.headers['x-photomap-ai-device']

@@ -100,6 +100,8 @@ export interface AiModule<T extends AiTask> {
   /** 事务外异步准备，save 得到同一个 result 对象。 */
   prepare?(model: AiModel, result: AiResults[T], picture: AiPicture): Promise<void>
   save?(photoId: string, model: AiModel, result: AiResults[T], picture: AiPicture, fingerprint: string): void
+  /** 仅有单张不可读且已有成功项时，在激活事务内复核模块的旧结果。人物模块必须明确允许。 */
+  canActivatePartial?(model: AiModel, scopes: AiScope[]): boolean
   activate?(model: AiModel, scopes: AiScope[], photoId?: string): void
   clear?(photoIds: readonly string[]): void
 }
