@@ -29,10 +29,8 @@
                     </span>
                 </div>
             </div>
-            <!-- 在垃圾桶里；一组连拍 / 包围写其中有几张 -->
-            <span v-if="trashed" class="trash-tag" role="img" :aria-label="seq ? ui('{0} 张在垃圾桶里', trashed) : ui('在垃圾桶里')">
-                <TrashIcon width="14" height="14" /><template v-if="seq">{{ trashed }}</template>
-            </span>
+            <!-- 在垃圾桶里，不是整张删除的写明删哪个；一组连拍 / 包围只写其中有几张 -->
+            <TrashTag v-if="trashed" :count="seq ? trashed : undefined" :files="trash.byId.get(p.id)?.files" />
             <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
             <SelectionMark v-if="selectMode" :selected="!!selected" :partial="partial" />
             <!-- 已加入选片夹；一组连拍 / 包围写其中有几张 -->
@@ -88,7 +86,7 @@ import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
 import { noteThumbReady } from '../../composables/irisTransition'
 import { picked, pickedLabel, pickName, pickFormat, pickCaption } from '../../composables/picks'
-import TrashIcon from '../trash/TrashIcon.vue'
+import TrashTag from '../trash/TrashTag.vue'
 import PickIcon from './PickIcon.vue'
 import SelectionMark from './SelectionMark.vue'
 import { isLongPhoto, photoRatio } from './groupMetrics'
@@ -428,35 +426,7 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
     filter: brightness(0.5) saturate(0.65);
 }
 
-/* ---- 在垃圾桶里：图片变淡，右下角标出（右上角是 RAW、长图角标） ---- */
-.card.trashed .lazy-img,
-.card.trashed .stack-layer img {
-    opacity: 0.32;
-    filter: grayscale(0.6);
-}
-
-.trash-tag {
-    position: absolute;
-    right: 8px;
-    bottom: 8px;
-    z-index: 2;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    min-width: 26px;
-    height: 26px;
-    box-sizing: border-box;
-    justify-content: center;
-    padding: 0 6px;
-    border-radius: 999px;
-    background: rgba(0, 0, 0, 0.62);
-    color: #fff;
-    font-family: var(--font-kaiti);
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-    pointer-events: none;
-}
-
+/* ---- 右下角的垃圾桶标记和图片变淡在 trash/trashMark.css，选片标记用同一种样子，放在左下角 ---- */
 .trash-tag.picked-tag {
     pointer-events: auto;
     left: 8px;
@@ -467,6 +437,7 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
 .picked-tag ~ .overlay { padding-left: 42px; }
 .is-seq .picked-tag ~ .overlay { padding-left: 70px; }
 .trash-tag:not(.picked-tag) ~ .overlay { padding-right: 42px; }
+.trash-tag.named ~ .overlay { padding-right: 116px; }
 
 .card[role="button"] { cursor: pointer; }
 .card[role="button"]:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 3px; }
@@ -583,3 +554,4 @@ html[data-motion='low'] .card.is-seq.pair:hover .stack-1 {
     transform: translate(var(--stack-room), var(--stack-room));
 }
 </style>
+<style scoped src="../trash/trashMark.css"></style>

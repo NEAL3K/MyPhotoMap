@@ -142,6 +142,7 @@ html.dark .panel {
 .panel > :deep(.album-toast) {
   position: absolute;
   bottom: 84px;
+  max-width: calc(100% - 32px);
 }
 
 @media (max-width: 760px) {

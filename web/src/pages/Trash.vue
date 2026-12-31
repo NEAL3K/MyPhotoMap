@@ -11,7 +11,6 @@
         <h1>{{ ui('垃圾桶') }}</h1>
         <span v-if="cards.length" class="count">{{ ui('{0} 张', cards.length) }}</span>
         <div v-if="cards.length" class="actions">
-          <TrashFileMenu v-if="mixed" :jpg-label="jpgLabel" :choice="choice" :disabled="busy" @toggle="choice = toggleFile(choice, $event)" />
           <button class="pill mode" :aria-pressed="selectMode" @click="selectMode ? exitSelection() : selectMode = true">
             <span class="sel-fixed">
               <span class="sel-ghost" aria-hidden="true">{{ ui('退出选择') }}</span>
@@ -30,37 +29,60 @@
 
       <p v-if="error" class="empty" role="alert">{{ error }}</p>
       <p v-else-if="ready && !cards.length" class="empty">{{ ui('垃圾桶是空的') }}</p>
-      <ul v-else class="grid">
-        <li v-for="{ photo, item } in cards" :key="photo.id" class="card" :class="{ selected: selected.has(photo.id) }">
-          <button type="button" class="open card-inner" :aria-pressed="selectMode ? selected.has(photo.id) : undefined"
-            :aria-label="`${ui(selectMode ? '选择' : '查看')} ${photo.title ?? ''}`" @click="openCard(photo.id, $event.shiftKey)">
-            <img :src="photo.thumbnailUrl" alt="" loading="lazy" decoding="async" />
-            <SelectionMark v-if="selectMode" :selected="selected.has(photo.id)" />
-          </button>
-          <p v-if="item.error" class="why" :title="displayError(item.error)">{{ item.uncertain ? displayError(shortWarning(item.error)) : ui('未删除：{0}', displayError(item.error)) }}</p>
-        </li>
-      </ul>
+      <!-- 按要删的文件分组 -->
+      <section v-for="group in groups" v-else :key="group.files" class="group">
+        <h2>{{ groupLabel(group.files) }}<span class="count">{{ ui('{0} 张', group.list.length) }}</span></h2>
+        <ul class="grid">
+          <li v-for="{ photo, item } in group.list" :key="photo.id" class="card" :class="{ selected: selected.has(photo.id) }">
+            <button type="button" class="open card-inner" :aria-pressed="selectMode ? selected.has(photo.id) : undefined"
+              :aria-label="`${ui(selectMode ? '选择' : '查看')} ${photo.title ?? ''}`" @click="openCard(photo.id, $event.shiftKey)">
+              <img :src="photo.thumbnailUrl" alt="" loading="lazy" decoding="async" />
+              <SelectionMark v-if="selectMode" :selected="selected.has(photo.id)" />
+            </button>
+            <TrashFileMenu v-if="!selectMode && isPairItem(item)" class="card-files" :files="item.files" :disabled="busy" @pick="changeFiles([item.id], $event)" />
+            <p v-if="item.error" class="why" :title="displayError(item.error)">{{ item.uncertain ? displayError(shortWarning(item.error)) : ui('未删除：{0}', displayError(item.error)) }}</p>
+          </li>
+        </ul>
+      </section>
     </main>
 
     <SelectionBar :select-mode="selectMode" :count="picked.length" :total="cards.length"
       :all-selected="isAllSelected(cardMap, selected)" @all="toggleAll" @exit="exitSelection">
       <button class="pill" :disabled="busy || !picked.length" @click="putBack(picked)">{{ ui('恢复') }}</button>
+      <TrashFileMenu :disabled="busy" align="right" @pick="changePicked">
+        <template #default="{ open, toggle }">
+          <button class="pill change" :disabled="busy || !pickedPairs.length" :aria-expanded="open" @click="toggle">
+            {{ ui('改要删的文件') }}
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>
+          </button>
+        </template>
+      </TrashFileMenu>
       <button class="pill danger" :disabled="busy || !pickedPlan.ids.length" @click="askDelete(pickedPlan)">{{ ui('删除') }}</button>
     </SelectionBar>
 
     <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" review :review-busy="!!confirming">
       <template #review-actions>
         <p v-if="viewerError" class="why viewer-error" role="alert" :title="displayError(viewerError)">{{ displayError(shortWarning(viewerError)) }}</p>
+        <TrashFileMenu v-if="viewerItem && isPairItem(viewerItem)" :key="viewerItem.id" :files="viewerItem.files" :disabled="busy" dark align="right"
+          @pick="changeFiles([viewerItem.id], $event)" />
         <button class="pill review" :disabled="busy" @click="viewerId && putBack([viewerId])">{{ ui('恢复') }}</button>
         <button class="pill review danger" :disabled="busy || !onePlan.ids.length" @click="askDelete(onePlan)">{{ ui('删除') }}</button>
       </template>
     </PhotoViewer>
 
     <div class="confirm-host">
-      <ConfirmDialog v-if="confirming" :title="ui('删除 {0} 张照片？', confirming.n)" :message="filesText(confirming.counts)" :confirm-label="ui('删除')" :busy-label="ui('删除中…')" danger
+      <ConfirmDialog v-if="confirming" :title="confirmTitle" :message="onlyWhole(confirming) ? filesText(confirming.counts) : undefined" :confirm-label="ui('删除')" :busy-label="ui('删除中…')" danger
         :skip-id="hasUncertain ? undefined : 'trash.delete'" :detail="hasUncertain ? ui('回收结果未确认的照片已跳过。') : undefined"
         :busy="starting" :error="deleteError"
-        @confirm="submit(confirming, $event)" @cancel="confirming = null" />
+        @confirm="submit(confirming, $event)" @cancel="confirming = null">
+        <!-- 各组要删几个什么文件、留下什么 -->
+        <dl v-if="!onlyWhole(confirming)" class="plan">
+          <template v-for="g in confirming.groups" :key="g.files">
+            <dt>{{ ui('{0} {1} 张', g.files === 'both' ? ui('整张删除') : filesLabel(g.files), g.n) }}</dt>
+            <dd>{{ g.files === 'both' ? countsText(g.counts) : ui('{0}，{1} 留下', countsText(g.counts), g.files === 'raw' ? 'JPG' : 'RAW') }}</dd>
+          </template>
+        </dl>
+      </ConfirmDialog>
     </div>
     <AlbumToast :notice="notice" variant="album" />
   </div>
@@ -69,7 +91,7 @@
 <script setup lang="ts">
 import { ui } from '../composables/uiText'
 import { displayError } from '../locales/errors'
-/** 垃圾桶审核页：单张、选中、全部共用当前的文件选择和确认清单 */
+/** 垃圾桶审核页：单张、选中、全部都按每张照片自己记下的要删的文件来，共用确认清单 */
 import { computed, watch, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import '../components/gallery/galleryTheme.css'
@@ -85,8 +107,8 @@ import { showResult, useNotice } from '../composables/useNotice'
 import { isSkipped, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
 import { isActive, trackConfirmedTasks, useTasks } from '../composables/tasks'
 import { usePhotosStore } from '../stores/photos'
-import { useTrashStore, type TrashUndo } from '../stores/trash'
-import { deletion, filesText, toggleFile, type TrashFiles } from '../utils/trashFiles'
+import { useTrashStore, type TrashInput } from '../stores/trash'
+import { countsText, deletion, filesLabel, filesText, groupByFiles, groupLabel, isPairItem, type TrashFiles } from '../utils/trashFiles'
 
 const router = useRouter()
 const photos = usePhotosStore()
@@ -95,10 +117,12 @@ const { notice, notify, clear } = useNotice()
 
 const viewerId = ref<string | null>(null)
 const photoById = computed(() => new Map(photos.items.map((p) => [p.id, p])))
-const cards = computed(() => trash.items.flatMap((item) => {
+const groups = computed(() => groupByFiles(trash.items.flatMap((item) => {
   const photo = photoById.value.get(item.id)
   return photo ? [{ photo, item }] : []
-}))
+}), (card) => card.item.files))
+// 大图左右翻看、Shift 连选都按页面上看到的先后
+const cards = computed(() => groups.value.flatMap((g) => g.list))
 const viewerPhotos = computed(() => cards.value.map((c) => c.photo))
 const allIds = computed(() => cards.value.map((c) => c.item.id))
 const cardMap = computed(() => new Map(cards.value.map((c) => [c.item.id, c.item])))
@@ -135,23 +159,14 @@ watch(allIds, (ids, previous) => {
   for (const id of selected.value) if (!cardMap.value.has(id)) selected.value.delete(id)
 }, { flush: 'sync' })
 
-const override = ref<TrashFiles>()
-const choice = computed({
-  get: () => override.value ?? trash.defaultFiles,
-  set: (value: TrashFiles) => { override.value = value },
-})
 // 超长文件名保留开头和扩展名，悬停可看完整提示。
 const shortWarning = (text: string) => text.replace(/「(.{10}).{6,}(.{9})」/u, '「$1…$2」')
 const hasUncertain = computed(() => trash.items.some((i) => i.uncertain))
-const viewerError = computed(() => viewerId.value && trash.byId.get(viewerId.value)?.error)
-const available = computed(() => new Set(trash.items.flatMap((i) => i.uncertain ? [] : i.kinds)))
-const mixed = computed(() => available.value.has('raw') && (available.value.has('jpg') || available.value.has('other')))
-const jpgLabel = computed(() => available.value.has('other')
-  ? available.value.has('jpg') ? ui('JPG 和其他格式') : ui('其他格式')
-  : 'JPG')
+const viewerItem = computed(() => (viewerId.value ? cardMap.value.get(viewerId.value) : undefined))
+const viewerError = computed(() => viewerItem.value?.error)
 function plan(ids: string[]) {
   const items = ids.flatMap((id) => cardMap.value.get(id) ?? [])
-  return { ...deletion(items, mixed.value ? choice.value : 'both'), rev: trash.rev }
+  return { ...deletion(items), rev: trash.rev }
 }
 const allPlan = computed(() => plan(allIds.value))
 const pickedPlan = computed(() => plan(picked.value))
@@ -180,7 +195,7 @@ async function putBack(ids: string[]) {
     notify(ui('恢复失败：{0}', (e as Error).message), true)
   }
 }
-async function putIn(undo: TrashUndo) {
+async function putIn(undo: TrashInput) {
   clear()
   try {
     await trash.add(undo)
@@ -189,10 +204,34 @@ async function putIn(undo: TrashUndo) {
   }
 }
 
+// ---- 改要删的文件：改的是照片记下的，不改放进垃圾桶时用的选项 ----
+const pickedPairs = computed(() => picked.value.filter((id) => isPairItem(cardMap.value.get(id)!)))
+async function changeFiles(ids: string[], files: TrashFiles) {
+  try {
+    return await trash.setFiles(ids, files)
+  } catch (e) {
+    notify(ui('修改失败：{0}', displayError((e as Error).message)), true)
+  }
+}
+async function changePicked(files: TrashFiles) {
+  const done = await changeFiles(picked.value, files)
+  if (!done) return
+  exitSelection()
+  notify(ui('已把 {0} 张改成{1}', done.changed.length, filesLabel(files))
+    + (done.skipped.length ? ui('，另外 {0} 张只有一种文件，没有变', done.skipped.length) : ''))
+}
+
 const { tasks } = useTasks()
 const deleting = computed(() => tasks.value.some((t) => t.kind === 'delete' && isActive(t)))
 type Plan = ReturnType<typeof plan>
-const confirming = ref<(Plan & { n: number }) | null>(null)
+const confirming = ref<Plan | null>(null)
+const onlyWhole = (plan: Plan) => plan.groups.every((g) => g.files === 'both')
+const confirmTitle = computed(() => {
+  const plan = confirming.value
+  if (!plan) return ''
+  if (onlyWhole(plan)) return ui('删除 {0} 张照片？', plan.ids.length)
+  return ui('把 {0} 个文件放进 Windows 回收站？', plan.counts.jpg + plan.counts.raw + plan.counts.other)
+})
 const starting = ref(false)
 const busy = computed(() => starting.value || deleting.value)
 const deleteError = ref('')
@@ -204,20 +243,20 @@ function askDelete(input: Plan) {
     return
   }
   deleteError.value = ''
-  confirming.value = { ...input, n: input.ids.length }
+  confirming.value = input
 }
 
-async function submit({ rev, ids, kinds }: Plan, remember?: ConfirmChoice) {
+async function submit({ rev, ids, counts }: Plan, remember?: ConfirmChoice) {
   if (busy.value) return
   starting.value = true
   try {
-    const { task } = await trash.deleteFiles({ rev, ids, kinds })
+    const { task } = await trash.deleteFiles({ rev, ids, counts })
     if (!tasks.value.some((t) => t.id === task.id && !isActive(t))) showResult(ui('已提交删除任务'))
     trackConfirmedTasks([task.id], remember)
     confirming.value = null
     exitSelection()
   } catch (e) {
-    const text = ui('删除失败：{0}', (e as Error).message)
+    const text = ui('删除失败：{0}', displayError((e as Error).message))
     if (confirming.value) deleteError.value = text
     else showResult(text, true)
   } finally {
@@ -347,13 +386,64 @@ html.dark .trash-page {
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 14px;
   margin: 0;
-  padding: 16px 0 0;
+  padding: 0;
   list-style: none;
+}
+
+.group { padding-top: 16px; }
+.group + .group { padding-top: 32px; }
+.group h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 14px;
+  font-size: 20px;
+  font-weight: 400;
 }
 
 .card {
   position: relative;
 }
+
+/* 卡片左上角：要删的文件。鼠标停在卡片上才出现 */
+.card-files {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.card:hover .card-files,
+.card-files:has(:focus-visible, [aria-expanded='true']) { opacity: 1; }
+.card-files:has([aria-expanded='true']) { z-index: 3; }
+@media (hover: none) {
+  .card-files { opacity: 1; }
+}
+
+.change {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.change svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.plan {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 9px 18px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.plan dt { white-space: nowrap; }
+.plan dd { margin: 0; color: var(--p-muted); }
 
 .open {
   display: block;
