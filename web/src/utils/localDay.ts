@@ -57,3 +57,10 @@ export function instantWallTime(iso: string | null | undefined, offset?: string 
 export function photoDayKey(photo: Pick<Photo, 'dateTaken'>): string | null {
     return photo.dateTaken && /^\d{4}-\d\d-\d\d/.test(photo.dateTaken) ? photo.dateTaken.slice(0, 10) : null
 }
+
+/** 完整的日期和钟点。t 是上面两个函数给出的；认不出时显示原文 */
+export function formatDateTime(t: Date | null, raw?: string | null): string {
+    if (!t) return raw ?? ''
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${t.getUTCFullYear()}/${pad(t.getUTCMonth() + 1)}/${pad(t.getUTCDate())} ${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}`
+}

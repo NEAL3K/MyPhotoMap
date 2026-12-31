@@ -31,6 +31,8 @@ import { thumbsRouter } from './routes/thumbs'
 import { heicRouter } from './routes/heic'
 import { tasksRouter } from './routes/tasks'
 import { trashRouter } from './routes/trash'
+import { watchComparison, pauseComparison } from './services/compareLibrary'
+import { compareRouter } from './routes/compare'
 import { peopleRouter } from './routes/people'
 import { ocrRouter } from './routes/ocr'
 import { aiRouter } from './routes/ai'
@@ -91,6 +93,7 @@ async function gracefulShutdown(reason: string): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true
   suspendAi()
+  await pauseComparison()
   console.log(`[shutdown] 正在停止服务（${reason}）...`)
   const forceTimer = setTimeout(() => {
     removeRuntimeFile()
@@ -139,6 +142,7 @@ app.use('/api/thumbs', thumbsRouter)
 app.use('/api/heic', heicRouter)
 app.use('/api/tasks', tasksRouter)
 app.use('/api/trash', trashRouter)
+app.use('/api/compare', compareRouter)
 app.use('/api/people', peopleRouter)
 app.use('/api/ai', aiRouter)
 app.use('/api/ai/find', findPhotosRouter)
@@ -216,6 +220,7 @@ function purgeExpired(): void {
 }
 if (!upgradeBlocked) {
   watchAi()
+  watchComparison()
   purgeExpired()
   setInterval(purgeExpired, 86_400_000).unref()
 }
