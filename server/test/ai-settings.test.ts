@@ -14,7 +14,8 @@ const option: ModelOption = { ...file, usable: false }
 const library = { root: 'C:/a', enabled: true, saved: true, state: 'done' as const, total: 9, analysed: 2, failed: 0, usable: 7 }
 const feature: AiFeature = { task: 'clip', provider: 'ai', model: { modelName: file.modelName, revision: 'one' }, ready: true,
   options: [{ ...option, revision: 'two' }, option], active: null, switching: false, error: null, libraries: [library, { ...library, root: null, usable: 3 }] }
-const state: AiState = { source: 'none', configured: false, address: '', connected: true, connecting: false, failure: null, paused: false, running: null, features: [feature] }
+const state: AiState = { source: 'none', configured: false, address: '', connected: true, connecting: false, failure: null, paused: false, running: null,
+  preparation: { photos: 4, recommended: 8, memoryGb: 0.5, options: [2, 4, 8] }, features: [feature] }
 
 test('模型按编号和版本认，名称和档次照设置页的写法，大小按 1000 换算', () => {
   assert.equal(chosenOption(feature), option)
@@ -104,6 +105,7 @@ test('请求只走应用会话。下载默认未同意许可，兼容连接不�
   const input = { ...params, installedModels: [...params.installedModels], key: randomUUID(), auto: true }
   await aiApi.state()
   await aiApi.setSwitch('clip', ['C:/a', null], false)
+  await aiApi.setPreparation(4)
   await aiApi.chooseModel(option)
   await aiApi.transfer('download', option)
   await aiApi.transfer('download', option, true)
@@ -113,6 +115,7 @@ test('请求只走应用会话。下载默认未同意许可，兼容连接不�
   assert.deepEqual(calls, [
     { path: '/api/ai/state', method: 'GET', body: undefined },
     { path: '/api/ai/switch', method: 'PUT', body: { task: 'clip', roots: ['C:/a', null], enabled: false } },
+    { path: '/api/ai/preparation', method: 'PUT', body: { photos: 4 } },
     { path: '/api/ai/model', method: 'PUT', body: identity },
     { path: '/api/ai/models/download', method: 'POST', body: { ...identity, accepted: false } },
     { path: '/api/ai/models/download', method: 'POST', body: { ...identity, accepted: true } },
