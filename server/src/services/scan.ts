@@ -175,21 +175,21 @@ function findDeletedPhotos(baseAbs: string, unreadableDirs: Set<string>, failedR
 
 /**
  * 同名 JPEG 和 RAW 原来各有一条记录（如分别放在两个文件夹，后来挪到一起）时合成一条：
- * 留 JPEG 的 id，RAW 那条的相册、相册封面、图库封面、移动记录、成片标记、手动地名、手动填的地点和确认过的人物并过来；两条都有时以 JPEG 的为准
+ * 留 JPEG 的 id，RAW 那条的相册、相册封面、图库封面、移动记录、成片标记、星级、手动地名、手动填的地点和确认过的人物并过来；两条都有时以 JPEG 的为准
  */
 function mergeRawRecord(jpegId: string, rawId: string): void {
   const db = getDB()
-  const raw = db.prepare('SELECT portfolioPick, placeOverride, placeNameMode, placeGroupId, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE id = ?').get(rawId) as
-    { portfolioPick: number | null; placeOverride: string | null; placeNameMode: string | null; placeGroupId: number | null; thumbnailKey: string | null; miniThumbnailKey: string | null; previewKey: string | null }
+  const raw = db.prepare('SELECT portfolioPick, rating, placeOverride, placeNameMode, placeGroupId, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE id = ?').get(rawId) as
+    { portfolioPick: number | null; rating: number | null; placeOverride: string | null; placeNameMode: string | null; placeGroupId: number | null; thumbnailKey: string | null; miniThumbnailKey: string | null; previewKey: string | null }
   db.transaction(() => {
     // 手动填的地点（坐标、名字、城市）是一起的，不逐列拼；JPEG 已有手动坐标时优先，单张改名独立保留
     db.prepare(`UPDATE photos SET (manualLat, manualLng, manualName, manualCity, manualCountry, gpsArea) =
       (SELECT manualLat, manualLng, manualName, manualCity, manualCountry, gpsArea FROM photos WHERE id = ?)
       WHERE id = ? AND manualLat IS NULL AND manualName IS NULL`).run(rawId, jpegId)
-    db.prepare(`UPDATE photos SET portfolioPick = COALESCE(portfolioPick, ?),
+    db.prepare(`UPDATE photos SET portfolioPick = COALESCE(portfolioPick, ?), rating = COALESCE(rating, ?),
       placeOverride = CASE WHEN placeNameMode IS NULL THEN COALESCE(placeOverride, ?) ELSE placeOverride END,
       placeNameMode = CASE WHEN placeOverride IS NULL AND placeGroupId = ? THEN COALESCE(placeNameMode, ?) ELSE placeNameMode END
-      WHERE id = ?`).run(raw.portfolioPick, raw.placeOverride, raw.placeGroupId, raw.placeNameMode, jpegId)
+      WHERE id = ?`).run(raw.portfolioPick, raw.rating, raw.placeOverride, raw.placeGroupId, raw.placeNameMode, jpegId)
     db.prepare('UPDATE OR IGNORE album_photos SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)
     db.prepare('DELETE FROM album_photos WHERE photoId = ?').run(rawId)
     db.prepare('UPDATE album_moves SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)

@@ -311,7 +311,7 @@ watch(() => props.album.id, () => {
 })
 useAppEvents(event => {
   // 拆分、撤销、重连和照片变化仍全量刷新。只有已看全列表才能排除无关相册。
-  if (event.type === 'albums-changed' && event.albumId && !event.photo && event.albumId !== props.album.id &&
+  if (event.type === 'albums-changed' && event.albumId && !event.photos && event.albumId !== props.album.id &&
       !paging.value && !more.value && !loadError.value && !rows.value.some(row => row.move?.targetId === event.albumId)) return
   if (busy.value) refreshPending = true
   else load()

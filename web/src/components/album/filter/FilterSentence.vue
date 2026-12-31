@@ -11,7 +11,8 @@
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
         </button>
       </div>
-      <!-- 场景与物品不用展开，直接选 -->
+      <!-- 星级、场景与物品不用展开，直接选 -->
+      <RatingFilter class="sf-field" :value="filter.rating" @choose="applyNextFilter({ ...filter, rating: $event })" />
       <div v-if="$slots.scene" class="sf-field is-wide">
         <span aria-hidden="true">{{ ui('场景与物品') }}</span>
         <slot name="scene" />
@@ -51,7 +52,7 @@
         </button>
       </span>
 
-      <!-- RAW 和文件名条件没有固定空位（只能从画廊加），有几个显示几个，排在句尾「照片」之前 -->
+      <!-- 星级、RAW 和文件名条件没有固定空位（只能从画廊加），有几个显示几个，排在句尾「照片」之前 -->
       <template v-if="slot.dim === 'edited'">
         <span v-for="c in extraChips" :key="c.key" class="sf-chip-wrap sf-name">
           <button
@@ -182,6 +183,7 @@ import {
   formatSlotChip,
   hasDim,
   nameConditions,
+  ratingLabel,
   removeCondition,
   removeDim,
   type SentenceDim,
@@ -193,6 +195,7 @@ import FocalPopover from './FocalPopover.vue'
 import FolderTreePopover from './FolderTreePopover.vue'
 import GearPopover from './GearPopover.vue'
 import OrientationPopover from './OrientationPopover.vue'
+import RatingFilter from '../../rating/RatingFilter.vue'
 import PlaceTreePopover from './PlaceTreePopover.vue'
 import TimeSlotPopover from './TimeSlotPopover.vue'
 
@@ -271,6 +274,7 @@ function chipText(dim: SentenceDim): string {
     case 'slot': return formatSlotChip(f)
     case 'orientation': return formatOrientationChip(f)
     case 'edited': return ui('成片')
+    case 'rating': return ratingLabel(f.rating ?? 0)
     case 'raw': return DIM_LABELS.raw
     case 'name':
     case 'path': return nameConditions(f).filter((c) => c.dim === dim).map((c) => c.label).join('、')
@@ -294,8 +298,9 @@ function onRemoveDim(dim: SentenceDim) {
 }
 
 /** 没有固定空位的条件块：只能移除，不能点开编辑。value 仅 name、path，是那一个文字 */
-type ExtraChip = { key: string; dim: 'raw' | 'name' | 'path'; label: string; value?: string }
+type ExtraChip = { key: string; dim: 'rating' | 'raw' | 'name' | 'path'; label: string; value?: string }
 const extraChips = computed<ExtraChip[]>(() => [
+  ...(filled('rating') ? [{ key: 'rating', dim: 'rating' as const, label: chipText('rating') }] : []),
   ...(filled('raw') ? [{ key: 'raw', dim: 'raw' as const, label: DIM_LABELS.raw }] : []),
   ...nameConditions(props.filter),
 ])
@@ -642,7 +647,7 @@ html.dark .sf-sentence.is-dialog {
   white-space: nowrap;
 }
 
-/* RAW 和文件名条件只能移除、不能点开编辑；长文件名省略，窄窗口下不超出这一行 */
+/* 星级、RAW 和文件名条件只能移除、不能点开编辑；长文件名省略，窄窗口下不超出这一行 */
 .sf-chip.is-name {
   max-width: 100%;
   min-width: 0;

@@ -13,11 +13,16 @@ import { computed, ref } from 'vue'
 
 export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album' | 'places'
 
+type RatingKeyId = `viewer.star${0 | 1 | 2 | 3 | 4 | 5}`
+/** 下标就是星级，0 是清除 */
+export const RATING_KEYS: RatingKeyId[] = ['viewer.star0', 'viewer.star1', 'viewer.star2', 'viewer.star3', 'viewer.star4', 'viewer.star5']
+
 export type ShortcutId =
   | 'viewer.prev'
   | 'viewer.next'
   | 'viewer.focusZoom'
   | 'viewer.portfolio'
+  | RatingKeyId
   | 'viewer.pick'
   | 'viewer.info'
   | 'viewer.confirmPlace'
@@ -50,6 +55,12 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.next', scope: 'viewer', label: '下一张', defaultKey: 'ArrowRight' },
   { id: 'viewer.focusZoom', scope: 'viewer', label: '放大到对焦点 / 还原', hint: '仅限有对焦点的照片', defaultKey: 'f' },
   { id: 'viewer.portfolio', scope: 'viewer', label: '标为 / 取消成片', defaultKey: 'p' },
+  { id: 'viewer.star1', scope: 'viewer', label: '打 1 星', defaultKey: '1' },
+  { id: 'viewer.star2', scope: 'viewer', label: '打 2 星', defaultKey: '2' },
+  { id: 'viewer.star3', scope: 'viewer', label: '打 3 星', defaultKey: '3' },
+  { id: 'viewer.star4', scope: 'viewer', label: '打 4 星', defaultKey: '4' },
+  { id: 'viewer.star5', scope: 'viewer', label: '打 5 星', defaultKey: '5' },
+  { id: 'viewer.star0', scope: 'viewer', label: '清除星级', defaultKey: '0' },
   { id: 'viewer.pick', scope: 'viewer', label: '加入选片夹', defaultKey: 't' },
   { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
   { id: 'viewer.confirmPlace', scope: 'viewer', label: '确认推荐的地点', hint: '仅限有推荐地点的照片', defaultKey: 'l' },
@@ -94,6 +105,12 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'mouse', keys: '点击图片两侧', label: '上一张 / 下一张' },
       { type: 'action', id: 'viewer.focusZoom' },
       { type: 'action', id: 'viewer.portfolio' },
+      { type: 'action', id: 'viewer.star1' },
+      { type: 'action', id: 'viewer.star2' },
+      { type: 'action', id: 'viewer.star3' },
+      { type: 'action', id: 'viewer.star4' },
+      { type: 'action', id: 'viewer.star5' },
+      { type: 'action', id: 'viewer.star0' },
       { type: 'action', id: 'viewer.pick' },
       { type: 'action', id: 'viewer.info' },
       { type: 'action', id: 'viewer.confirmPlace' },
@@ -212,8 +229,8 @@ type Overrides = Partial<Record<ShortcutId, string>>
 function effective(overrides: Overrides): Record<ShortcutId, string> {
   const out = {} as Record<ShortcutId, string>
   for (const a of ACTIONS) out[a.id] = overrides[a.id] ?? a.defaultKey
-  // 旧版可能已把 G、J、W 分配给其他看图操作。保留原改键，后来新增的这几个临时用一个空闲键。
-  for (const id of ['viewer.scope', 'viewer.trashJpg', 'viewer.trashRaw'] as const) {
+  // 旧版可能已把 G、J、W 或数字分配给其他看图操作。保留原改键，后来新增的这几个临时用一个空闲键。
+  for (const id of ['viewer.scope', 'viewer.trashJpg', 'viewer.trashRaw', ...RATING_KEYS] as const) {
     if (overrides[id]) continue
     const used = new Set(ACTIONS.filter((a) => a.scope === 'viewer' && a.id !== id).map((a) => out[a.id]))
     if (used.has(out[id])) {

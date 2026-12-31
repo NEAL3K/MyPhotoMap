@@ -100,17 +100,21 @@
             <slot name="strip-top">
                 <!-- 连拍 / 包围曝光：胶片条上方始终预留一格位置（图片不随之缩放）；
                      当前照片属于一组时，这一组的全部成员从主胶片条后方上滑出现，离开时下滑收起 -->
-                <div class="seq-wrap" :class="{ open: !!curRun }" :inert="!curRun">
-                    <div ref="seqStripRef" class="seq-strip" @wheel="seqSmooth.onWheel" @scroll.passive="seqSmooth.onScroll"
-                        @pointerdown.passive="seqSmooth.cancel" @touchstart.passive="seqSmooth.cancel">
-                        <template v-if="shownRun">
-                            <span class="seq-label">{{ SEQ_LABELS[shownRun.kind] }} · {{ shownPos }} / {{ shownRun.end - shownRun.start + 1 }}</span>
-                            <button v-for="m in shownMembers" :key="m.id" class="seq-thumb" :class="{ active: m.id === photoId }"
-                                :data-active="m.id === photoId || undefined" v-tooltip.top.dark="m.title" @click="select(m.id)">
-                                <img :src="m.thumbnailUrl" alt="" loading="lazy" />
-                            </button>
-                        </template>
+                <div class="seq-row">
+                    <div class="seq-wrap" :class="{ open: !!curRun }" :inert="!curRun">
+                        <div ref="seqStripRef" class="seq-strip" @wheel="seqSmooth.onWheel" @scroll.passive="seqSmooth.onScroll"
+                            @pointerdown.passive="seqSmooth.cancel" @touchstart.passive="seqSmooth.cancel">
+                            <template v-if="shownRun">
+                                <span class="seq-label">{{ SEQ_LABELS[shownRun.kind] }} · {{ shownPos }} / {{ shownRun.end - shownRun.start + 1 }}</span>
+                                <button v-for="m in shownMembers" :key="m.id" class="seq-thumb" :class="{ active: m.id === photoId }"
+                                    :data-active="m.id === photoId || undefined" v-tooltip.top.dark="m.title" @click="select(m.id)">
+                                    <img :src="m.thumbnailUrl" alt="" loading="lazy" />
+                                </button>
+                            </template>
+                        </div>
                     </div>
+                    <!-- 这一格的最右边：位置固定，连拍那一排用左边剩下的宽度 -->
+                    <slot name="strip-end" />
                 </div>
             </slot>
 
@@ -1241,12 +1245,23 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
 /* ---- 组内胶片条（连拍 / 包围曝光）：位于主胶片条上方 ----
    槽位始终预留（高度固定），图片区大小不随进出连拍组而变化；
    非连拍时槽位是透明空位，条带自身从主胶片条后方上滑出现 / 下滑收起 */
-.seq-wrap {
+.seq-row {
     flex: none;
+    display: flex;
+    align-items: center;
     height: var(--v-seq-h);
-    /* 叠在图片区（.stage 延伸进来的部分）之上 */
+    /* 叠在图片区（.stage 延伸进来的部分）之上，空着的地方不挡点击 */
     position: relative;
     z-index: 1;
+    pointer-events: none;
+}
+
+.seq-wrap {
+    flex: 1;
+    min-width: 0;
+    height: var(--v-seq-h);
+    position: relative;
+    pointer-events: auto;
     /* 用 clip 而不是 hidden：hidden 仍是可滚动容器，组内条居中时的滚动定位可能把它纵向滚动，
        导致上滑时先冲过头再回落；clip 只裁剪、不可滚动 */
     overflow: clip;
@@ -1261,8 +1276,6 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     padding: 0 12px;
     overflow-x: auto;
     overflow-y: hidden;
-    /* 比主胶片条略亮，一眼看出这是「当前这组」 */
-    background: rgba(255, 255, 255, 0.07);
     border-top: 1px solid var(--v-border);
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
@@ -1283,8 +1296,9 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     margin-right: 4px;
     padding: 2px 10px;
     border-radius: 999px;
-    background: var(--v-btn);
-    color: var(--v-text-muted);
+    /* 滚动时压在缩略图上，底色不能透 */
+    background: #23231f;
+    color: var(--v-text);
     font-family: var(--font-kaiti);
     font-size: 13px;
     white-space: nowrap;

@@ -33,6 +33,7 @@ export type PhotoFilter = {
   placeNames?: string[] // 地名完全匹配：显示的名字，或被常用地点替换掉的原地名
   cities?: string[] // 城市
   edited?: boolean // true = 只要成片，false = 只要未识别为成片的
+  rating?: number // 1～5 = 这么多星及以上，0 = 没打星
   cameraBrands?: string[] // 相机品牌（EXIF Make 归一化后的显示名，如 Sony）：该品牌的所有相机
   cameras?: string[] // EXIF 相机型号（Model）完全匹配：这台相机的所有照片
   cameraLenses?: CameraLens[] // 相机 + 镜头组合：这台相机配这些镜头拍的照片
@@ -60,6 +61,7 @@ const KEYS = [
   'placeNames',
   'cities',
   'edited',
+  'rating',
   'cameraBrands',
   'cameras',
   'cameraLenses',
@@ -301,6 +303,11 @@ export function validateFilter(input: unknown): PhotoFilter {
     f.edited = raw.edited as boolean
   }
 
+  if (raw.rating != null) {
+    if (!Number.isInteger(raw.rating) || (raw.rating as number) < 0 || (raw.rating as number) > 5) bad('rating 必须是 0 到 5 的整数，0 表示没打星')
+    f.rating = raw.rating as number
+  }
+
   const cameraBrands = textList('cameraBrands', raw.cameraBrands)
   if (cameraBrands) f.cameraBrands = cameraBrands
   const cameras = textList('cameras', raw.cameras)
@@ -377,7 +384,7 @@ export const HAS_RAW_SQL = (a = 'p') => `has_raw(${a}.storageKey, ${a}.rawKey)`
 export const LIGHT_SLOT_SQL = (a = 'p') => `light_slot(${a}.dateTaken)`
 export const ORIENTATION_SQL = (a = 'p') => `photo_orientation(${a}.width, ${a}.height, ${a}.aspectRatio)`
 
-export type FilterDim = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'raw' | 'name' | 'path'
+export type FilterDim = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'rating' | 'folder' | 'raw' | 'name' | 'path'
 
 /** 一个维度的条件；fileNames、pathNames 几个都要符合，所以每个单独一项（value 是那一个文字） */
 export type FilterClause = { dim: FilterDim; where: string; params: unknown[]; value?: string }
@@ -459,6 +466,13 @@ export function filterClauses(filter: PhotoFilter | null | undefined, alias = 'p
   if (f.edited === true) conds.push(`${alias}.isFinal = 1`)
   else if (f.edited === false) conds.push(`${alias}.isFinal = 0`)
   end('edited')
+
+  if (f.rating === 0) conds.push(`${alias}.rating IS NULL`)
+  else if (f.rating != null) {
+    conds.push(`${alias}.rating >= ?`)
+    params.push(f.rating)
+  }
+  end('rating')
 
   // 器材维度：品牌 / 整台相机 / 相机配镜头 三者“或者”；旧条件 lenses 与它们“并且”
   const gearParts: string[] = []

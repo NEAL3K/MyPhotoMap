@@ -21,7 +21,7 @@
 
   | 做了什么 | 发哪种通知 | 谁会重读 |
   |---|---|---|
-  | 相册的任何改动、照片的成片标记 | `albums-changed`（成片标记带 `photo`） | 相册墙、内页、已移出面板、选相册弹层、查看器里的相册数、建议；照片 store 只改那张的标记 |
+  | 相册的任何改动、照片的成片标记和星级 | `albums-changed`（成片标记、星级带 `photos`，只含改了的照片和改了的那一项） | 相册墙、内页、已移出面板、选相册弹层、查看器里的相册数、建议；照片 store 只改这几张的标记 |
   | 改地名、撤销改名 | `photos-changed`（带 `rev`、`photos`） | 照片 store 只改这几张 |
   | 填地点、纠偏、清除或撤销填地点，增删改常用地点 | `routes/places.ts` 的 `announce` 发 `photos-changed` 和 `suggestions-changed`。前者始终带 `rev`，最多 500 张时带 `photos`，涉及重新分组时另带 `moved`。超过 500 张时只带 `rev`。改到相册条件时另发 `albums-changed`（填地点类看 `albumsChanged`，常用地点看 `albumsRenamed`） | 照片 store 按需更新或重读，建议抽屉和相册同步更新 |
   | 重新获取或清除地名、改成片文件夹 | `photos-changed` | 整体重读照片：画廊及筛选、相册内页、两个地图页、分组页、相册墙背景等 |
@@ -75,6 +75,8 @@
 | 照片上能复制和搜索的文字 | `server/src/services/ocr/lines.ts` 的 `linesOf`、`readText` 和 `findText`。原文按行保留，订正以画面版本和原文、文字框核对；只用 `searchKey` 转简体、统一大小写和空白。查找范围见下一行 | `/api/ocr`、画廊搜索和大图文字面板。保存、订正或清除后发 `ai-changed`，临时提取不写库 | 行为：`server/test/ocr.test.ts`、`route-notifications.test.ts` |
 | 画廊按照片文字查找的命中行、已识别张数和未搜索原因 | `server/src/services/ocr/gallery.ts` 的 `galleryText`。画廊条件用 `filterToSql`，拍摄顺序用 `orderLimitSql`，查找范围是全部已识别的照片，与图库开关无关。逐行匹配用 `lines.ts` 的 `matchesLine`，当前页及需核对订正的照片由 `linesOf` 读取框。已识别无字算可查，不能识别、未识别和失败分别计数 | `POST /api/ocr/gallery`，命中照片与未搜索照片分别分页 | 行为：`server/test/ocr.test.ts` |
 | 是不是成片 | `photos.isFinal` 计算列；定义只在 `server/src/db.ts` 的 `FINAL_EXPR` | 相册、筛选、分面、建议、照片查询与统计、图库成片数、命令行、前端 | 防绕过：`server/test/final-rule.test.ts` |
+| 照片的星级（1～5，没打星为空） | `photos.rating`。打星、清除和撤销都走 `server/src/routes/photos.ts` 的 `setRatings`（一次事务，返回各自原来的星级供撤销），界面只经 `stores/photos.ts` 的 `setRatings` 写。画廊里选中多张时亮几颗、会改几张由 `web/src/components/rating/usePickedRating.ts` 算；连拍卡片显示组里最高的星级，由 `GalleryCard.vue` 算 | 大图、画廊卡片和操作条、筛选、相册、图库封面、命令行 | 行为：`rating.test.ts`；扫描、移动、删除后还原：`trash.test.ts`、`raw.test.ts`、`scan-moved.test.ts` |
+| 星级条件的含义和写法 | 条件里的 `rating`：1～5 是这么多星及以上，0 是没打星。匹配见下面「是否匹配」一行；文字由 `web/src/utils/filterSummary.ts` 的 `ratingLabel` 写，命令行另有 `format.mjs` 的 `describeFilter` | 画廊和相册的筛选、条件行、网址（`star`）、命令行 `--rating` | 两端比对：`filter-single-source.test.ts`；写法：`rating.test.ts` |
 | 选片夹各级目录、张数和实际格式 | `server/src/services/picks.ts` 的 `pickDetails` 核实登记，同一目录按照片合并格式。`web/src/utils/pickFolders.ts` 的 `pickTree`、`filterPickTree` 用实际存放目录分层，`photoCount` 每级按照片 id 去重，`viewKey` 用登记键区分多处存放的同一张 | 选片夹目录、搜索、网格和大图；`web/src/composables/picks.ts` 的 `picked`、`pickedLabel` 由同一份 `pickDetails` 按照片 id 合并格式，供画廊卡片标记和大图的加入按钮 | 行为：`pick-folders.test.ts`、`picks.test.ts` |
 | 加入选片夹时放哪个文件、放到哪里、能不能加入 | `server/src/services/picks.ts` 的 `planPicks`（格式偏好与只有一种格式时的回退、各项拒绝原因）和 `placeOf`（原图旁新建 `MyPhotoMap_picked` / 指定文件夹下的完整层级，`sameDestination` 复用已核实的旧去向，含旧 `picked`）。设置里的「示例」由 `pickFolderInfo` 调同一个 `placeOf` | 批量加入、大图单张加入、选片夹设置的示例 | 行为：`picks.test.ts` |
 | 选片随目录移动时是否更新登记、排除重复收录 | `server/src/services/picks.ts` 的 `planPickMoves` 核对软件创建的登记、扫描身份、目录身份、链接数和实际文件。扫描和重选图库外指定根可先后进行，按 `pick_sources` 暂存的旧路径或 `pickFolder` 指定的根核实另一端。`applyPickMoves` 只提交两端核实且原图未动或已唯一配对的登记。原目录与旁边的选片夹都消失时，`needPeer` 标记的单文件只允许普通移动配对，须有另一张身份相符的照片独立配对到相同起止目录，不更新选片登记 | `scan.ts` 的 `detectAndApplyMoves`，`setPickFolder` 重选同一指定根 | 行为：`scan-moved.test.ts`、`picks.test.ts` |
@@ -146,7 +148,7 @@
 | 画廊里的地点组、按组建册与大图地点写入所属的数据库 | `server/src/db.ts` 的 `currentDatabaseId` 取数据库主文件标识。整库照片响应通过 `X-PhotoMap-Database` 交给照片 store。画廊为带地点组的历史记录保留标识，建册和查看器地点写入时由服务端核对原库 | 画廊、建册窗口、查看器 | `gallery-database.test.ts`、`gallery-place-database.test.ts` |
 | 核对和更改图库位置时原连接是否仍可用 | `server/src/services/libraryRelocate.ts` 的 `requireRelocateDB` 用 `db.ts` 的 `getOpenDB` 核对当前连接，用 `reset.ts` 的 `isResettingDatabase` 排除重置期间的请求。检查本身不打开数据库 | 图库页核对新位置、更改位置 | `library-events.test.ts` |
 | 画廊重读时的地点保存、撤销与新建相册后加入照片 | `web/src/stores/photos.ts` 用 `refreshing` 表示正在重读，`writesInvalid` 表示读取失败或需要重新确认图库。`PhotoViewer.vue` 和 `place/placeWrites.ts` 还核对筛选读取状态与当前照片。`PlaceView.vue` 用 `useNotice` 暂停计时。`albumsApi.ts` 的 `albumPhotoGuard` 在建册后加入照片前检查写入状态与 `libraryRevision` | `PlaceView.vue`、`AlbumPicker.vue` | `gallery-viewer.test.ts`、`live-refresh.test.ts` |
-| 已读进来的照片怎样跟着改动更新 | `web/src/stores/photos.ts` 的 `startSync`（只在 `App.vue` 订阅一次；合并与写入在 `web/src/utils/photoSync.ts`）；服务端推送 `albums-changed`（带 `photo`）和 `photos-changed`（`server/src/services/websocket.ts`）。`pendingRevs` 暂存需要重读的地点改动编号，发起读取时移入 `seenRevs`，避免重复处理同一改动。后台任务结束后的重读另在 `SettingsCenter.vue` | 画廊、查看器、相册内页 | 行为：`photo-sync.test.ts`、`live-refresh.test.ts`、`library-events.test.ts`、`raw.test.ts` |
+| 已读进来的照片怎样跟着改动更新 | `web/src/stores/photos.ts` 的 `startSync`（只在 `App.vue` 订阅一次；合并与写入在 `web/src/utils/photoSync.ts`）；服务端推送 `albums-changed`（带 `photos`）和 `photos-changed`（`server/src/services/websocket.ts`）。`pendingRevs` 暂存需要重读的地点改动编号，发起读取时移入 `seenRevs`，避免重复处理同一改动。后台任务结束后的重读另在 `SettingsCenter.vue` | 画廊、查看器、相册内页 | 行为：`photo-sync.test.ts`、`live-refresh.test.ts`、`library-events.test.ts`、`raw.test.ts` |
 | 改数据的接口各发哪些通知 | 各路由里的 `broadcastEvent`（`server/src/services/websocket.ts`）；登记表在 `server/test/route-notifications.test.ts` | 全部打开着的界面 | 行为 + 防绕过：`route-notifications.test.ts`、`library-events.test.ts` |
 | 清理缓存确认框里「清理之后会怎样」、高像素预览清理的标题 | `web/src/components/library/cleanupNotes.ts`（`cleanupNote`、`previewCleanupTitle`） | 单个图库、批量表、关系图卡片的清理确认框 | 行为：`cleanup-notes.test.ts` |
 | 别处改了设置时图库页怎样重读（本窗口正在写时推迟，丢掉过时的返回） | `web/src/utils/reloadGate.ts` | 图库页的图库列表 | 行为：`reload-gate.test.ts` |
@@ -157,7 +159,7 @@
 | 图库列表里扫描中的占位行和行的顺序 | `server/src/services/libraries.ts` 的 `listLibraries`（占位行带 `pending`，和真实图库一起排序）；界面照返回的顺序显示，不另排序、不自己造行，只决定何时重读（`libraryRows.ts`） | 图库页侧栏 | 行为：`library-rows.test.ts` |
 | 图库缓存的已有张数、补齐不了的张数 | `libraryStorage.ts` 的后台统计（`CacheCounts`，看硬盘文件；占位图看数据库），经 `listLibraryMaintSummary` 给出；缩略图能从哪里生成在 `cacheRules.ts` 的 `thumbSource`。各类缓存的 `/status` 接口按同一规则现查硬盘 | 关系图节点、卡片、列表、批量表 | 行为：`cache-counts.test.ts`（含与 `/status` 接口比对） |
 | 清理、补齐、重新生成的进行中状态 | `web/src/components/library/cachePending.ts`（何时开始和结束、显示哪个词）；操作结束时间由删除接口的返回值和任务的结束时间给出 | 关系图节点、卡片、列表、批量表 | 行为：`cache-pending.test.ts` |
-| 图库封面用哪几张 | `server/src/services/libraryCovers.ts` 的 `libraryCovers`：先放主人选的（`library_covers`），其余按 `TIERS` 的先后自动挑；排法 `getCoverLayout`。界面只按返回的顺序放，不自己挑 | 图库页的封面、图库列表的小图、换封面 | 行为：`library-covers.test.ts` |
+| 图库封面用哪几张 | `server/src/services/libraryCovers.ts` 的 `libraryCovers`：先放主人选的（`library_covers`），其余按 `TIERS` 的先后自动挑（五星、成片、四星，再随机）；排法 `getCoverLayout`。界面只按返回的顺序放，不自己挑 | 图库页的封面、图库列表的小图、换封面 | 行为：`library-covers.test.ts` |
 | 缩略图文件不在的照片（图库封面跳过） | `libraryStorage.ts` 的 `getMissingThumbIds`（同一次后台统计） | `libraryCovers.ts` 的封面挑选 | 行为：`cache-counts.test.ts` |
 | 关系图连线状态、黑白球、分支个数 | `web/src/components/library/graphWires.ts` 的 `computeWireStates` | 连线、端口、节点、详情卡片 | 行为：`graph-wires.test.ts` |
 | 后台任务的状态与排队 | `server/src/services/tasks.ts`（`listTasks`、`enqueueTask`、`findActiveTask`） | 任务接口、推送、任务菜单 | 行为：`tasks.test.ts` |

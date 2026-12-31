@@ -75,18 +75,19 @@ function put(file: string, data: Buffer) {
 }
 const jpegOf = (r: number) => sharp({ create: { width: 90, height: 60, channels: 3, background: { r, g: 90, b: 90 } } }).jpeg().toBuffer()
 
-/** 主人手动做的数据：放进相册、当封面、标成片、改地名 */
+/** 主人手动做的数据：放进相册、当封面、标成片、打星、改地名 */
 function mark(id: string): number {
   const db = getDB()
   const now = new Date().toISOString()
   const album = Number(db.prepare('INSERT INTO albums (name, coverPhotoId, createdAt, updatedAt) VALUES (?, ?, ?, ?)').run('a', id, now, now).lastInsertRowid)
   db.prepare('INSERT INTO album_photos (albumId, photoId, mode, addedAt) VALUES (?, ?, 1, ?)').run(album, id, now)
-  db.prepare("UPDATE photos SET portfolioPick = 1, placeOverride = '湖边' WHERE id = ?").run(id)
+  db.prepare("UPDATE photos SET portfolioPick = 1, rating = 4, placeOverride = '湖边' WHERE id = ?").run(id)
   return album
 }
 function assertKept(row: any, id: string) {
   assert.equal(row.id, id)
   assert.equal(row.portfolioPick, 1)
+  assert.equal(row.rating, 4)
   assert.equal(row.placeOverride, '湖边')
   assert.deepEqual(getDB().prepare('SELECT photoId FROM album_photos').pluck().all(), [id])
   assert.equal(getDB().prepare('SELECT coverPhotoId FROM albums').pluck().get(), id)

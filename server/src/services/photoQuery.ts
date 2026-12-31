@@ -8,7 +8,7 @@ import { CAMERA_SQL, DAY_SQL, LENS_SQL, filterToSql, validateFilter, type PhotoF
 // 查询结果里的照片：常用的轻量字段，不含整段 EXIF
 export const BRIEF_COLUMNS = `p.id, p.title, p.dateTaken, p.tzOffset, p.tzInferred, ${DAY_SQL()} AS localDay, p.width, p.height, p.aspectRatio,
   p.thumbnailUrl, p.miniThumbnailUrl, p.originalUrl, p.previewUrl, p.mimeType, p.scanRoot, p.storageKey, p.geoLat AS latitude, p.geoLng AS longitude, p.country, p.city, p.locationName, p.placeOriginalName,
-  p.placeGroupId, ${PLACE_SOURCE_SQL} AS placeSource, p.isFinal, p.originalPhotoId,
+  p.placeGroupId, ${PLACE_SOURCE_SQL} AS placeSource, p.isFinal, p.rating, p.originalPhotoId,
   ${CAMERA_SQL()} AS camera, ${LENS_SQL()} AS lens`
 
 export type BriefPhoto = {
@@ -35,6 +35,7 @@ export type BriefPhoto = {
   placeGroupId: number | null
   placeSource: PlaceSource | null
   isFinal: number // 是不是成片（含手动标记）
+  rating: number | null // 星级 1～5，null 没打星
   originalPhotoId: string | null
   camera: string | null
   lens: string | null

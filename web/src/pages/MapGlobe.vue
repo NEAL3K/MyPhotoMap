@@ -556,10 +556,10 @@ function onLightClick(e: mapboxgl.MapMouseEvent) {
 const photoStore = usePhotosStore()
 let revision = 0
 photoStore.$onAction(action => {
-  if (action.name !== 'applyMark' && action.name !== 'applyPlaces') return
+  if (action.name !== 'applyMarks' && action.name !== 'applyPlaces') return
   const places = action.name === 'applyPlaces'
   const version = photoStore.version
-  const changes = action.name === 'applyMark' ? [action.args[0]] : action.args[1]
+  const changes = action.name === 'applyMarks' ? action.args[0] : action.args[1]
   action.after(() => {
     // 地名接口响应和推送可能重复，沿用 store 的 rev 去重结果。
     if (places && version === photoStore.version) return

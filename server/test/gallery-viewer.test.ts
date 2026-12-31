@@ -7,7 +7,7 @@ import { awaitingReconnect } from '../../web/src/composables/appEvents'
 import { addToAlbum, albumPhotoGuard, createAlbum } from '../../web/src/utils/albumsApi'
 import { placeWriteSignal, viewerPlaceEditor } from '../../web/src/components/gallery/place/placeWrites'
 import { fillPlaces, restoreFill, restoreName } from '../../web/src/utils/placesApi'
-import { getAction, ignoreViewerKey, useShortcuts } from '../../web/src/composables/shortcuts'
+import { RATING_KEYS, getAction, ignoreViewerKey, useShortcuts } from '../../web/src/composables/shortcuts'
 import { englishLabel } from '../../web/src/composables/uiText'
 import { usePhotosStore, type Photo } from '../../web/src/stores/photos'
 import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
@@ -51,7 +51,7 @@ describe('画廊大图的翻看范围', () => {
     const keys = useShortcuts()
     t.after(() => keys.resetAll())
     assert.deepEqual([keys.keyOf('viewer.trashJpg'), keys.keyOf('viewer.trashRaw')], ['j', 'w'])
-    for (const id of ['viewer.trashJpg', 'viewer.trashRaw'] as const) assert.ok(keys.rebind(id, id === 'viewer.trashJpg' ? '1' : '2').ok)
+    for (const id of ['viewer.trashJpg', 'viewer.trashRaw'] as const) assert.ok(keys.rebind(id, id === 'viewer.trashJpg' ? ',' : '.').ok)
     assert.ok(keys.rebind('viewer.info', 'j').ok)
     assert.ok(keys.rebind('viewer.pick', 'w').ok)
     keys.reset('viewer.trashJpg')
@@ -59,6 +59,17 @@ describe('画廊大图的翻看范围', () => {
     assert.deepEqual([keys.keyOf('viewer.info'), keys.keyOf('viewer.pick')], ['j', 'w'])
     const used = ['viewer.trashJpg', 'viewer.trashRaw', 'viewer.info', 'viewer.pick'].map((id) => keys.keyOf(id as 'viewer.info'))
     assert.equal(new Set(used).size, 4)
+  })
+
+  it('打星默认用数字键；旧改键占用数字时保留它', (t) => {
+    const keys = useShortcuts()
+    t.after(() => keys.resetAll())
+    assert.deepEqual(RATING_KEYS.map(keys.keyOf), ['0', '1', '2', '3', '4', '5'])
+    assert.ok(keys.rebind('viewer.star3', 'x').ok)
+    assert.ok(keys.rebind('viewer.pick', '3').ok)
+    keys.reset('viewer.star3')
+    assert.equal(keys.keyOf('viewer.pick'), '3')
+    assert.match(keys.keyOf('viewer.star3'), /^[a-z]$/)
   })
 
   it('所有入口共用 Esc 保护，输入、组合输入及上层已处理的按键不会落到大图，方向键可连按', () => {
@@ -375,7 +386,7 @@ describe('画廊筛选与整库刷新', () => {
     await assert.rejects(latest)
     replies[0](Response.json([photo('old')]))
     await older
-    store.applyMark({ id: 'old', isFinal: 1, portfolioPick: 1 })
+    store.applyMarks([{ id: 'old', isFinal: 1, portfolioPick: 1 }])
     assert.equal(store.loadFailed, true)
     const retry = store.load()
     assert.equal(store.loadFailed, true)

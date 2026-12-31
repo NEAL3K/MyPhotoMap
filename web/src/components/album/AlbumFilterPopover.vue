@@ -23,6 +23,10 @@
           </div>
         </section>
 
+        <section class="sec">
+          <RatingFilter :value="modelValue.rating" @choose="emit('update:modelValue', { ...modelValue, rating: $event ?? null })" />
+        </section>
+
         <section v-for="s in chipSections" :key="s.id" class="sec">
           <h3 class="sec-title">{{ s.title }}</h3>
           <div class="chips">
@@ -95,6 +99,7 @@ import { ui } from '../../composables/uiText'
  */
 import { computed, nextTick, ref } from 'vue'
 import FocalPopover from './filter/FocalPopover.vue'
+import RatingFilter from '../rating/RatingFilter.vue'
 import type { Photo } from '../../stores/photos'
 import { computeFocalOptions } from '../../utils/albumFilter'
 import type { FocalBandKey, PhotoFilter } from '../../utils/suggestionsApi'
@@ -393,6 +398,33 @@ html.dark .panel {
 }
 
 .sec :deep(.fc) { width: 100%; }
+
+/* 和这里的小标题、选项一个样子 */
+.rating-filter {
+  --rf-accent: var(--amber);
+}
+
+.rating-filter :deep(.rf-title) {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--p-muted);
+}
+
+.rating-filter :deep(.rf-row) {
+  min-height: 34px;
+}
+
+.rating-filter :deep(.rf-none) {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  font-size: 13px;
+}
+
+.rating-filter :deep(.rf-none[aria-pressed='true']) {
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  color: var(--p-text);
+}
 
 .none {
   margin: 16px 0 4px;
