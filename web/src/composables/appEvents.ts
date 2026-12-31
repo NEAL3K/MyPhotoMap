@@ -39,7 +39,7 @@ export type LibraryEvent = { type: 'libraries-changed' } | { type: 'reconnected'
 /** 垃圾桶变了（或重连后需要重新读取） */
 export type TrashEvent = { type: 'trash-changed' } | { type: 'reconnected' }
 
-/** 对照照片的结果变了：忽略了一对、移回待看（或重连后需要重新读取） */
+/** 重复与相似的分组变了：更新完成、忽略了一对、找回（或重连后需要重新读取） */
 export type CompareEvent = { type: 'compare-changed' } | { type: 'reconnected' }
 /** 人物的识别结果、名字或归属变了（或重连后需要重新读取） */
 export type PeopleEvent = { type: 'people-changed' } | { type: 'reconnected' }
@@ -53,7 +53,7 @@ const storageHandlers = new Set<(e: StorageEvent) => void>()
 const libraryHandlers = new Set<(e: LibraryEvent) => void>()
 // 垃圾桶的变化只有垃圾桶自己的状态关心
 const trashHandlers = new Set<(e: TrashEvent) => void>()
-// 只有对照照片窗口关心
+// 只有重复与相似页关心
 const compareHandlers = new Set<(e: CompareEvent) => void>()
 // 人物的变化只有人物窗口、大图和设置关心
 const peopleHandlers = new Set<(e: PeopleEvent) => void>()
@@ -209,7 +209,7 @@ export function subscribeTrashEvents(handler: (e: TrashEvent) => void): () => vo
   }
 }
 
-/** 订阅对照照片结果的变化（不绑组件生命周期）；返回取消函数 */
+/** 订阅重复与相似分组的变化（不绑组件生命周期）；返回取消函数 */
 export function subscribeCompareEvents(handler: (e: CompareEvent) => void): () => void {
   compareHandlers.add(handler)
   connect()

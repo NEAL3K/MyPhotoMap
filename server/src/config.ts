@@ -109,16 +109,6 @@ export const PATHS = {
   WEB_DIST_DIR: resolved.webDistDir,
 }
 
-/**
- * 画面相似用的本机模型（services/similarModel.ts）。两项都要手动设，不设就不启用，软件自己不下载也不安装：
- * - MODEL_DIR：EmbeddingGemma 2 ONNX 的模型文件夹，里面有 onnx 子文件夹
- * - RUNTIME_DIR：装着 onnxruntime-node 的 node_modules 文件夹
- */
-export const SIMILAR = {
-  MODEL_DIR: process.env.PHOTOMAP_SIMILAR_MODEL_DIR?.trim() || '',
-  RUNTIME_DIR: process.env.PHOTOMAP_SIMILAR_RUNTIME_DIR?.trim() || '',
-}
-
 export const MAPBOX = {
   TOKEN: process.env.MAPBOX_TOKEN || '',
 }

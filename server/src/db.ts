@@ -527,7 +527,7 @@ export function prepareDB() {
     deletedAt TEXT NOT NULL
   );
 
-  -- 对照照片（services/compare.ts）里忽略的照片对。digest 是忽略时两份文件的 SHA-256：
+  -- 重复与相似（services/compare.ts）里忽略的照片对，主人手动点的，不能重算。digest 是忽略时两份文件的 SHA-256：
   -- 照片 id 可能换成别的内容（原处放了新文件），内容对不上就不算忽略过。photoA < photoB
   CREATE TABLE IF NOT EXISTS compare_ignored (
     photoA TEXT NOT NULL,
@@ -537,7 +537,7 @@ export function prepareDB() {
     ignoredAt TEXT NOT NULL,
     PRIMARY KEY (photoA, photoB)
   );
-  -- 以下三张都能重算：最近一次查找的结果、读过的文件的 SHA-256、画面向量（按内容和模型存）
+  -- 以下两张都能重算：重复与相似的分组（compareLibrary.ts）、读过的文件的 SHA-256
   CREATE TABLE IF NOT EXISTS compare_runs (
     mode TEXT PRIMARY KEY,
     data TEXT NOT NULL
@@ -548,13 +548,6 @@ export function prepareDB() {
     digest TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_file_digests_digest ON file_digests(digest);
-  CREATE TABLE IF NOT EXISTS image_vectors (
-    digest TEXT NOT NULL,
-    model TEXT NOT NULL,
-    vector BLOB NOT NULL,
-    usedAt TEXT NOT NULL,
-    PRIMARY KEY (digest, model)
-  );
 
   -- 文字订正独立于可清理、可重算的识别结果。位置与原文都能对上时才重新采用。
   CREATE TABLE IF NOT EXISTS ocr_corrections (

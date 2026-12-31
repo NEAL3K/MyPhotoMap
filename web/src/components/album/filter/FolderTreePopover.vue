@@ -26,7 +26,7 @@
       />
     </div>
 
-    <FilterTip v-if="!scope">{{ tip ?? ui('勾选文件夹即包含其下子文件夹；多项满足任一即可；不选表示不限。') }}</FilterTip>
+    <FilterTip v-if="!scope">{{ ui('勾选文件夹即包含其下子文件夹；多项满足任一即可；不选表示不限。') }}</FilterTip>
   </div>
 </template>
 
@@ -56,8 +56,6 @@ const SEP = ' › '
 const props = defineProps<{
   filter: PhotoFilter
   folders: LibraryFolderTree[]
-  /** 换掉底部的说明（不用来筛选照片时） */
-  tip?: string
   /** 用来选范围（如识别人物），不是筛选条件：不显示「不选表示不限」那句 */
   scope?: boolean
 }>()

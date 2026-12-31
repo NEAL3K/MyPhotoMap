@@ -1,4 +1,4 @@
-/** 对照照片的接口 */
+/** 重复与相似的接口 */
 import { ui } from '../composables/uiText'
 import { displayError } from '../locales/errors'
 import type { Photo } from '../stores/photos'

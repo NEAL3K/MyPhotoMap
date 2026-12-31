@@ -16,7 +16,7 @@ function checkDatabase(database: unknown) {
 }
 
 compareRouter.get('/ignored', route(async (_req, res) => res.json({ pairs: await ignoredPairs() })))
-// 忽略一对 { a, b, digestA, digestB }；移回待看 { a, b }
+// 忽略一对 { a, b, digestA, digestB }；找回 { a, b }
 compareRouter.post('/ignored', requireToken, route(async (req, res) => {
   checkDatabase(req.body?.database)
   await ignorePair(req.body ?? {})

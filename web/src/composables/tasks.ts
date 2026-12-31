@@ -462,8 +462,8 @@ export function cancelCopy(t: TaskInfo): { title: string; body: string; confirm:
       : { title: ui('停止删除照片？'), body: ui('处理完当前照片后停止。未处理的照片会留在垃圾桶里，已放进 Windows 回收站的文件不会自动恢复。'), confirm: ui('停止删除') }
   if (t.kind === 'compare')
     return queued
-      ? { title: ui('取消排队的查找？'), body: ui('尚未开始查找。'), confirm: ui('移出队列') }
-      : { title: ui('停止查找？'), body: ui('已核对的照片下次不用重新核对。'), confirm: ui('停止查找') }
+      ? { title: ui('取消排队的更新？'), body: ui('分组保持不变。'), confirm: ui('移出队列') }
+      : { title: ui('停止更新分组？'), body: ui('分组保持不变，下次扫描后再更新。'), confirm: ui('停止更新') }
   if (t.kind === 'scan')
     return queued
       ? { title: ui('取消排队的扫描？'), body: ui('尚未开始扫描，不会产生任何改动。'), confirm: ui('移出队列') }

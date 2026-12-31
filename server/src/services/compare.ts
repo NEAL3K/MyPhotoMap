@@ -46,7 +46,7 @@ export async function ignorePair(body: { a?: unknown; b?: unknown; digestA?: unk
     .run(first[0], second[0], first[1], second[1], new Date().toISOString())
 }
 
-/** 移回待看 */
+/** 找回 */
 export function restorePair(body: { a?: unknown; b?: unknown }): void {
   const [a, b] = [readId(body.a), readId(body.b)].sort()
   const { changes } = getDB().prepare('DELETE FROM compare_ignored WHERE photoA = ? AND photoB = ?').run(a, b)

@@ -20,7 +20,7 @@ const home = useTempHome()
 
 const { PATHS } = await import('../src/config')
 const { wallFromDate } = await import('../src/services/days')
-const { closeDB, getDB, getUsageDB, prepareDB, setSetting } = await import('../src/db')
+const { closeDB, currentDatabaseId, getDB, getUsageDB, prepareDB, setSetting } = await import('../src/db')
 const { initWebSocketServer } = await import('../src/services/websocket')
 const { querySuggestions, dismissDraft, listDismissed } = await import('../src/services/suggestions')
 const { createAlbum, removePhotos, listRemovedPhotos } = await import('../src/services/albums')
@@ -104,7 +104,6 @@ const SILENT: Record<string, string> = {
   'POST /api/libraries/open': '只打开文件夹',
   'DELETE /api/libraries/orphan-cache': '只删没有照片对应的缓存文件，照片和设置不变；占用统计重算后自己通知（storage-changed）',
   'POST /api/trash/delete': '后台任务：任务事件推进度，删完由任务通知照片、相册、建议和垃圾桶（trash.test.ts）',
-  'POST /api/compare': '后台任务：任务事件推进度，结束后界面重读结果',
   'POST /api/scan': '后台任务：任务事件推进度，结束后界面自己重读',
   'POST /api/libraries/geocode': '后台任务：同上',
   'POST /api/thumbs/backfill': '后台任务：同上',
@@ -519,7 +518,7 @@ function comparePair() {
   fs.mkdirSync(root, { recursive: true })
   for (const id of [a, b]) fs.writeFileSync(`${root}/${id}.jpg`, 'x')
   const digest = crypto.createHash('sha256').update('x').digest('hex')
-  return { url: '/api/compare/ignored', body: { a, b, digestA: digest, digestB: digest } }
+  return { url: '/api/compare/ignored', body: { database: currentDatabaseId(), a, b, digestA: digest, digestB: digest } }
 }
 
 /** 更改图库位置：在新位置放好同样相对路径的文件 */
