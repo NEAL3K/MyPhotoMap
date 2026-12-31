@@ -1,5 +1,6 @@
 /* 「地点」：整页和从大图打开的窗口共用。整页的外框是 ToolPage，窗口的是 PlaceWindow。 */
 .pe-backdrop {
+  color-scheme: dark;
   position: fixed;
   inset: 0;
   z-index: 1100;
@@ -41,7 +42,7 @@
   --ui-border-accented: #d0c9ba;
 }
 
-html.dark .pe-root {
+.dark .pe-root {
   --pe-side: #18181a;
   --pe-panel: #1f1f22;
   --pe-hover: #2a2a2e;
@@ -1060,7 +1061,7 @@ html.dark .pe-root.tool-page {
 }
 
 .pe-toast { --g-float-bg: #fffdf8; --g-text: #3a3225; }
-html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
+.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
 
 .pe-fade-enter-active,
 .pe-fade-leave-active {

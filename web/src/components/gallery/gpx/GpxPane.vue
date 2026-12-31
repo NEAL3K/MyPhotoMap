@@ -504,7 +504,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .gx-empty { grid-column: 1 / -1; display: grid; place-content: center; justify-items: center; gap: 20px; text-align: center; overflow-wrap: anywhere; padding: 24px; height: 100%; }
 .gx-empty svg { color: #007e79; }
-html.dark .gx-empty svg { color: #6fcfc7; }
+.dark .gx-empty svg { color: #6fcfc7; }
 .gx-main { grid-template-columns: minmax(0, 1fr) clamp(280px, 25%, 364px); }
 @media (min-width: 1700px) { .tool-page .gx-main { grid-template-columns: minmax(0, 1fr) 465px; } }
 .gx-summary { display: flex; align-items: center; min-width: 0; margin-right: auto; }

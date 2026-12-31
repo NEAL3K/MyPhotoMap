@@ -11,7 +11,7 @@ import { ui, isEnglish } from '../../../composables/uiText'
 import { ref, watch } from 'vue'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
-import { useMapCommon } from '../../../composables/useMapCommon'
+import { useMapCommon, type MapTheme } from '../../../composables/useMapCommon'
 import { useMapboxToken } from '../../../composables/mapboxToken'
 import { useMapWithToken } from '../../../composables/useMapWithToken'
 import MiniMapNoKey from '../../map/MiniMapNoKey.vue'
@@ -20,7 +20,7 @@ import { FAVORITE_RADIUS, type LatLng } from '../../../utils/placesApi'
 import { renderedPoi } from './mapPick'
 import { fitVisible, mapPadding, type PlaceMapView } from './placeMap'
 
-const props = defineProps<{ view: PlaceMapView | null }>()
+const props = defineProps<{ view: PlaceMapView | null; theme?: MapTheme }>()
 
 const emit = defineEmits<{ (e: 'pan', p: LatLng): void }>()
 const ZOOM = 14.5
@@ -28,7 +28,7 @@ const ACCENT = '#007aff'
 const source = useMapboxToken()
 const { token, loaded } = source
 const mapEl = ref<HTMLDivElement | null>(null)
-const { applyStyle, applyFog, setupMapWatchers, createMapboxMap, lang } = useMapCommon()
+const { applyStyle, applyFog, setupMapWatchers, createMapboxMap, lang } = useMapCommon(props.theme)
 
 let map: mapboxgl.Map | null = null
 /** 手动移动或缩放过地图 */
