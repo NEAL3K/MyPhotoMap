@@ -25,7 +25,10 @@
         <ModelGet v-if="one.none" :feature="one.f" @error="$event && showResult($event, true)" />
         <AiSwitch v-else :on="one.on === one.rows.length" :some="one.on > 0" :label="title" @change="turn(one, $event)" />
       </div>
-      <p v-if="one.none || !all">{{ (one.none ?? one.view)?.text }}<AiTick v-if="one.view?.done" /></p>
+      <p v-if="one.none || !all">
+        <AiProgressText v-if="one.view?.eta" :text="one.view.text" :short="one.view.short" :eta="one.view.eta" />
+        <template v-else>{{ (one.none ?? one.view)?.text }}<AiTick v-if="one.view?.done" /></template>
+      </p>
       <span v-if="progress !== null" class="bar" aria-hidden="true"><i :style="{ width: `${progress * 100}%` }" /></span>
       <!-- 几个图库：每个图库一行 -->
       <div v-if="all && !one.none" class="many">
@@ -55,6 +58,7 @@ import { isEnglish, ui } from '../../composables/uiText'
 import { showResult } from '../../composables/useNotice'
 import { aiApi } from '../../utils/aiApi'
 import AiNotice from '../ai/AiNotice.vue'
+import AiProgressText from '../ai/AiProgressText.vue'
 import AiSwitch from '../ai/AiSwitch.vue'
 import AiTick from '../ai/AiTick.vue'
 import ClearResults from '../ai/ClearResults.vue'

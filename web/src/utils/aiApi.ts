@@ -29,6 +29,8 @@ export type AiLibraryStatus = {
   /** 存下来的开关。没有模型时也照实给出，以后有了模型按它决定识别不识别 */
   saved: boolean
   state: AiLibraryState
+  /** 本图库剩余秒数，null 表示正在估算，无需显示时省略 */
+  etaSeconds?: number | null
   total: number
   /** 当前模型已经识别的。换模型期间从头数 */
   analysed: number
@@ -38,6 +40,8 @@ export type AiLibraryStatus = {
 }
 export type AiFeature = {
   task: AiTask
+  /** 该项所有开启图库的剩余秒数 */
+  etaSeconds?: number | null
   /** mt 是人物识别正在用 MT Photos AI，immich 是搜图和文本识别正在用 Immich ML */
   provider: 'ai' | 'immich' | 'mt'
   /** 选中的模型，可能还没有下载 */

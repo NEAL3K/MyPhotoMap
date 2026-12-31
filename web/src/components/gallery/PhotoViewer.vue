@@ -1,7 +1,7 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
-            <PhotoView v-if="photo" ref="viewRef" class="viewer" :tabindex="nested ? -1 : undefined" @focusin="nestedKeys.remember"
+            <PhotoView v-if="photo" ref="viewRef" class="viewer" tabindex="-1" @focusin="nestedKeys.remember"
                 :class="{ nested, full, 'full-low': full && tools.shown.low, 'full-top': full && tools.shown.top, 'full-still': tools.still.value, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }"
                 :style="{ '--v-trash-w': `${trashWidth}px` }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="viewKey(photo)" :thumb-tip="pick ? pickTip : undefined" :group-sequences="groupSequences" :open-from="openFrom"
@@ -58,9 +58,6 @@
                     </button>
                 </template>
                 <template #icons-after>
-                    <button v-if="!nested && !review && !inTrash" ref="compareButton" class="icon-btn" v-tooltip.bottom.dark="ui('查看重复与相似分组')" :aria-label="ui('查看重复与相似分组')" @click="findSame">
-                        <CompareIcon />
-                    </button>
                     <button v-if="!review" :disabled="readOnly" class="icon-btn" :class="{ active: inPicks }" v-tooltip.bottom.dark="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')"
                         :aria-label="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')" :aria-busy="addingPicks.has(photo.id)" @click="addToPicks">
                         <PickIcon :added="inPicks" />
@@ -355,7 +352,6 @@ import ConfirmDialog from '../album/ConfirmDialog.vue'
 import TrashIcon from '../trash/TrashIcon.vue'
 import ComparePick from '../compare/ComparePick.vue'
 import { viewerHistory } from './viewerHistory'
-import CompareIcon from '../compare/CompareIcon.vue'
 import UndoIcon from '../trash/UndoIcon.vue'
 import TrashModePicker from '../trash/TrashModePicker.vue'
 import TrashFileMenu from '../trash/TrashFileMenu.vue'
@@ -657,12 +653,12 @@ function flashStars(n: number) {
 onUnmounted(() => clearTimeout(flashTimer))
 
 // 从这张照片查找相同和相似的
-const compareButton = ref<HTMLButtonElement>()
 function findSame() {
     const id = props.photoId
     if (!id || props.review || inTrash.value) return
     if (props.nested) return
-    compareButton.value?.focus({ preventScroll: true })
+    // 分组窗口会在关闭时把焦点还给打开它的元素。
+    viewRef.value?.$el.focus({ preventScroll: true })
     compareWindow.value = id
 }
 
@@ -1332,11 +1328,11 @@ const postProcess = computed(() => {
     position: fixed;
     inset: 0;
     z-index: 1000;
+    outline: none;
 }
 
 .viewer.nested {
     z-index: 1020;
-    outline: none;
 }
 
 .viewer.info-open:not(.full) {
@@ -1483,14 +1479,6 @@ const postProcess = computed(() => {
     transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease, scale 0.2s ease;
 }
 
-/* 占满时垃圾桶和星星共用标记栏底色，只有悬停、键盘聚焦和拖入时点亮。 */
-:where(.viewer:not(.full)) .can-btn.can {
-    border-radius: 12px;
-    background: var(--c-surface);
-    box-shadow: var(--tool-shadow);
-    opacity: 1;
-}
-
 .can-btn svg {
     width: 22px;
     height: 22px;
@@ -1504,6 +1492,11 @@ const postProcess = computed(() => {
 .can-btn:focus-visible {
     outline: 2px solid var(--v-text);
     outline-offset: 2px;
+}
+
+:where(.viewer:not(.full)) .can.drag-to {
+    border-radius: 12px;
+    box-shadow: var(--tool-shadow);
 }
 
 .can.drag-to {
