@@ -152,6 +152,7 @@ export const settingsText = {
   '改键': 'Remap',
   '热键': 'Hotkey',
   '对焦点': 'Focus point',
+  '对焦框': 'Focus frame',
   '自动建议': 'Automatic suggestions',
   '忽略': 'Dismiss',
   '足迹入场调参': 'Map intro settings',
