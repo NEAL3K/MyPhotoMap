@@ -69,7 +69,7 @@
       </template>
     </GalleryConditions>
 
-    <main :class="{ dated: !undated }" :style="undated && selectionHeight ? { paddingBottom: `${selectionHeight + 40}px` } : undefined">
+    <main :style="selectionHeight ? { paddingBottom: `${selectionHeight + 40}px` } : undefined">
       <!-- 不查找时什么都不显示，仍要挂着：它接收「按这段描述找图」 -->
       <div v-show="!reviewing">
       <FindPhotos :finder="finder" :photos="photos" :has-photos-in-scope="!!scopePhotos.length"
@@ -1263,15 +1263,23 @@ function toggleInPlace(id: string) {
   toggleCollapse(id)
 }
 
+/** 标签紧接在顶部栏下面，不露出上一行照片的底边。下面的照片不够多时停在最底 */
+function scrollToDate(date: string) {
+  const top = rows.dateTop(date)
+  if (top !== null) rows.scrollBy(top - line())
+}
 /** named：顶部栏写这一天，哪怕它的标签还看得见 */
 function jumpToDate(date: string, named = true) {
-  const top = rows.dateTop(date)
-  if (top === null) return
-  // 标签紧接在顶部栏下面，不露出上一行照片的底边
-  rows.scrollBy(top - line())
-  if (named && rows.idTop(`day-${date}`) !== null) position.land(date)
+  const mark = rows.dateMark(date)
+  if (!mark) return
+  scrollToDate(date)
+  position.land(mark, named)
 }
-provideDateJump((date) => jumpToDate(date))
+// 时间轴只管滚过去，日期和圆点按页面位置算
+provideDateJump((date) => {
+  scrollToDate(date)
+  position.leave()
+})
 
 /** 从日期面板跳过去：所在的年、月或当天折叠着时先展开 */
 function goToDay(date: string) {
@@ -1284,18 +1292,15 @@ function goToDay(date: string) {
 
 /** 在日期面板里折叠或展开一年，停在这一年开头 */
 function foldYear(year: string) {
-  const id = `year-${year}`
-  rows.settleWith(() => {
-    const top = rows.idTop(id)
-    if (top !== null) rows.scrollBy(top - line())
-  })
-  toggleCollapse(id)
+  const first = groupedPhotos.value.find((y) => y.year === year)?.months[0]?.days[0]
+  if (first) rows.settleWith(() => jumpToDate(first.fullDate, false))
+  toggleCollapse(`year-${year}`)
 }
 
 // 换条件后停在原来看的那一天，没有这一天就停在它前面最近的一天；原来在最上面的仍在最上面
 let keepDay: string | null = null
 watch([() => filterSignature(activeFilter.value), () => scenes.selected, () => scenes.excluded], () => {
-  if (window.scrollY > 1) keepDay ??= position.day.value
+  if (window.scrollY > 1 || position.landedLow()) keepDay ??= position.day.value
 }, { flush: 'sync' })
 watch([rows.layout, () => resultsReady.value], () => {
   const days = groupedPhotos.value.flatMap((y) => y.months.flatMap((m) => m.days.map((d) => d.fullDate)))
@@ -1524,11 +1529,6 @@ main {
   flex: 1;
   /* 右侧为时间轴留出空间 */
   padding: var(--pin-bottom) var(--edge) 48px var(--inset);
-}
-
-/* 最后几天也能滚到顶部栏下面 */
-main.dated {
-  padding-bottom: calc((100vh - var(--pin-bottom)) / 2);
 }
 
 .text-status {
