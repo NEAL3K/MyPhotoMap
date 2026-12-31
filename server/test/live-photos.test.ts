@@ -2,11 +2,13 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import { after, before, beforeEach, describe, it } from 'node:test'
 import { useTempHome } from './helpers'
 import { liveJpeg, liveMov } from './liveFixture'
 import { rawBytes, twoTone } from './rawFixture'
+import express from 'express'
 import type { Recycler, RecycleOutcome } from '../src/services/recycleBin'
 
 /** 实况照片的配对和删除。文件都在临时目录里现做，回收站是假的：成功就把文件挪进 bin */
@@ -17,6 +19,7 @@ const { applyRelocate } = await import('../src/services/libraryRelocate')
 const { addToTrash, putBack, startDelete, trashState } = await import('../src/services/trash')
 const { openRecycler } = await import('../src/services/recycleBin')
 const { getTask } = await import('../src/services/tasks')
+const { photosRouter } = await import('../src/routes/photos')
 const { exiftool } = await import('exiftool-vendored')
 
 const lib = path.join(home.dir, 'lib')
@@ -419,5 +422,49 @@ describe('删除', () => {
     const done = await runDelete(openRecycler())
     assert.equal(done.status, 'done', done.error)
     assert.deepEqual([(done.result as any).mov, (done.result as any).jpg, files()], [1, 1, []])
+  })
+})
+
+describe('取视频', () => {
+  const server = http.createServer(express().use('/api/photos', photosRouter))
+  let base = ''
+  before(async () => {
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/photos`
+  })
+  after(() => { server.closeAllConnections(); server.close() })
+  const get = (photoId: string, range?: string) => fetch(`${base}/${encodeURIComponent(photoId)}/live`, { headers: range ? { Range: range } : {} })
+
+  it('配对的视频能整段读，也能分段读，不让浏览器缓存', async () => {
+    await put('.hidden/a # 100%.heic'); await put('.hidden/a # 100%.MOV')
+    await scan()
+    const bytes = fs.readFileSync(at('.hidden/a # 100%.MOV'))
+    const photo = id('.hidden/a # 100%.heic')
+    const all = await get(photo)
+    assert.deepEqual([all.status, all.headers.get('content-type'), all.headers.get('cache-control')], [200, 'video/quicktime', 'no-store'])
+    assert.deepEqual(Buffer.from(await all.arrayBuffer()), bytes)
+    const part = await get(photo, 'bytes=10-19')
+    assert.deepEqual([part.status, part.headers.get('content-range')], [206, `bytes 10-19/${bytes.length}`])
+    assert.deepEqual(Buffer.from(await part.arrayBuffer()), bytes.subarray(10, 20))
+    assert.equal((await get(photo, `bytes=${bytes.length + 5}-`)).status, 416)
+  })
+
+  it('没有配对的照片、不存在的照片、把路径当编号，都取不到文件', async () => {
+    await put('a.jpg'); await put('a.mov', B)
+    await scan()
+    const res = await get(id('a.jpg'))
+    assert.deepEqual([res.status, await res.json()], [404, { error: '这张照片没有实况视频' }])
+    for (const x of ['nope', key('a.mov'), '../a.mov']) {
+      const r = await get(x)
+      assert.deepEqual([r.status, await r.json()], [404, { error: '照片不存在' }], x)
+    }
+  })
+
+  it('视频不见了：写明找不到', async () => {
+    await put('a.jpg'); await put('a.mov')
+    await scan()
+    fs.unlinkSync(at('a.mov'))
+    const res = await get(id('a.jpg'), 'bytes=0-0')
+    assert.deepEqual([res.status, await res.json()], [404, { error: '找不到实况视频' }])
   })
 })

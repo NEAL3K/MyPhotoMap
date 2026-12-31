@@ -7,6 +7,7 @@ import { pickColumns, pickVersion } from '../services/picks'
 import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
 import { DAY_SQL, TAKEN_SQL, validateFilter } from '../services/photoFilter'
 import { generateScreenPreview, planScreenPreview, withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
+import { isLiveVideoPath } from '../services/livePhotos'
 import { imageSource, isRawPath, loadRawImage, photoFiles, rawLabels, RAW_MIME } from '../services/raw'
 import { photoLabels } from '../services/filterDefs'
 import { timeMayBeFromName } from '../services/captureTime'
@@ -201,6 +202,27 @@ photosRouter.get(
     res.setHeader('Content-Type', 'image/jpeg')
     res.setHeader('Cache-Control', 'no-store')
     res.send(jpeg)
+  }),
+)
+
+// 实况照片的视频。文件只取扫描配对的那个，网页只能给照片编号；支持分段读取，不让浏览器缓存
+photosRouter.get(
+  '/:id/live',
+  route((req, res) => {
+    const row = getDB().prepare('SELECT livePhotoVideoKey FROM photos WHERE id = ?').get(req.params.id) as { livePhotoVideoKey: string | null } | undefined
+    if (!row) throw new ApiError(404, '照片不存在')
+    const file = row.livePhotoVideoKey
+    if (!file || !isLiveVideoPath(file)) throw new ApiError(404, '这张照片没有实况视频')
+    const headers = { 'Content-Type': 'video/quicktime', 'Cache-Control': 'no-store' }
+    res.sendFile(file, { dotfiles: 'allow', cacheControl: false, headers }, (err) => {
+      if (!err || res.headersSent) return
+      const { status, code } = err as Error & { status?: number; code?: string }
+      if (code === 'ECONNABORTED') return
+      if (status === 416) return void res.status(416).end()
+      if (status === 404) return void res.status(404).json({ error: '找不到实况视频' })
+      console.error('读取实况视频失败', err)
+      res.status(500).json({ error: '无法读取视频' })
+    })
   }),
 )
 

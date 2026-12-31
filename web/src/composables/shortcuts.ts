@@ -22,6 +22,7 @@ export type ShortcutId =
   | 'viewer.info'
   | 'viewer.confirmPlace'
   | 'viewer.source'
+  | 'viewer.live'
   | 'viewer.scope'
   | 'viewer.similar'
   | 'viewer.trash'
@@ -54,6 +55,7 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
   { id: 'viewer.confirmPlace', scope: 'viewer', label: '确认推荐的地点', hint: '仅限有推荐地点的照片', defaultKey: 'l' },
   { id: 'viewer.source', scope: 'viewer', label: '切换 JPG / RAW', hint: '仅限两个文件都有的照片', defaultKey: 'r' },
+  { id: 'viewer.live', scope: 'viewer', label: '播放 / 停止实况', hint: '仅限实况照片', defaultKey: 'v' },
   { id: 'viewer.scope', scope: 'viewer', label: '切换筛选结果 / 整个画廊', hint: '仅限从画廊筛选结果打开时', defaultKey: 'g' },
   { id: 'viewer.similar', scope: 'viewer', label: '找相似', hint: '仅限画廊大图', defaultKey: 's' },
   { id: 'viewer.trash', scope: 'viewer', label: '放进垃圾桶', defaultKey: 'Delete' },
@@ -98,6 +100,7 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'action', id: 'viewer.info' },
       { type: 'action', id: 'viewer.confirmPlace' },
       { type: 'action', id: 'viewer.source' },
+      { type: 'action', id: 'viewer.live' },
       { type: 'action', id: 'viewer.scope' },
       { type: 'action', id: 'viewer.similar' },
       { type: 'action', id: 'viewer.trash' },
@@ -107,6 +110,7 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭快捷键面板、照片信息（仅窄屏）、还原缩放、关闭查看器' },
       { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
+      { type: 'mouse', keys: '按住图片', label: '播放实况，松开停止' },
       { type: 'mouse', keys: '双击图片', label: '放大到 100%（原图像素）/ 还原' },
       { type: 'mouse', keys: '胶片条上滚轮', label: '横向滚动胶片，点缩略图切换' },
     ],
@@ -212,8 +216,8 @@ type Overrides = Partial<Record<ShortcutId, string>>
 function effective(overrides: Overrides): Record<ShortcutId, string> {
   const out = {} as Record<ShortcutId, string>
   for (const a of ACTIONS) out[a.id] = overrides[a.id] ?? a.defaultKey
-  // 旧版可能已把 G、J、W 分配给其他看图操作。保留原改键，后来新增的这几个临时用一个空闲键。
-  for (const id of ['viewer.scope', 'viewer.trashJpg', 'viewer.trashRaw'] as const) {
+  // 旧版可能已把 G、J、W、V 分配给其他看图操作。保留原改键，后来新增的这几个临时用一个空闲键。
+  for (const id of ['viewer.scope', 'viewer.trashJpg', 'viewer.trashRaw', 'viewer.live'] as const) {
     if (overrides[id]) continue
     const used = new Set(ACTIONS.filter((a) => a.scope === 'viewer' && a.id !== id).map((a) => out[a.id]))
     if (used.has(out[id])) {
