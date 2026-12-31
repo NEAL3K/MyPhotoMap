@@ -109,7 +109,7 @@
 | HTTP / 命令行的参数 | `/api/photos/:id`、`/:id/screen`、`/:id/tiles`、`/:id/tile`、`/:id/portfolio`、`/:id/place`、`/api/photos?ids=`、`photomap album add --ids` 等 | — | id 不存在：相册加入 / 移出忽略并报告（`splitKnown`），其余 404 | — |
 | 内存缓存 | `services/tiles.ts` 的放大瓦片整图按照片 id 缓存 | — | 随进程，换张或关查看器时释放 | — |
 
-不引用照片 id 的：建议草稿 id（`sha1(预设 id|筛选条件 JSON)`）、`dismissed_suggestions` 里 `placeGroupScopes` 以外的部分、前端 `localStorage`（只存草稿 id、失败任务 id、按图库根路径记录断开高像素预览前模式的 `libraryPreviewModeMemory`、选片格式偏好 `pick-mode`，以及跳过了哪些确认框的 `skipped-confirms`）。查看器里「这次放进垃圾桶的」撤销列表只在内存里，关掉查看器就清空。
+不引用照片 id 的：建议草稿 id（`sha1(预设 id|筛选条件 JSON)`）、`dismissed_suggestions` 里 `placeGroupScopes` 以外的部分、前端 `localStorage`（只存草稿 id、失败任务 id、按图库根路径记录断开高像素预览前模式的 `libraryPreviewModeMemory`、选片格式偏好 `pick-mode`、播放实况照片有没有声音 `live-sound`，以及跳过了哪些确认框的 `skipped-confirms`）。查看器里「这次放进垃圾桶的」撤销列表只在内存里，关掉查看器就清空。
 
 ### 2.2 挂在照片行上的数据
 

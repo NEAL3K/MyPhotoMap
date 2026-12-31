@@ -13,7 +13,7 @@
                 <div class="stage-inner">
                     <!-- 缩略图 → 屏幕尺寸预览 → 原图：缩略图先占位，预览画出来后淡入覆盖；
                          原图只在放大到比预览更清晰时才加载，同样等画出来再淡入 -->
-                    <div ref="frameRef" class="frame" @pointerdown="emit('frame-pointer-down', $event)" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
+                    <div ref="frameRef" class="frame" @pointerdown="onFramePointerDown" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
                         <div class="zoom-layer" :style="[transformStyle, { '--photo-scale': scale }]" @dblclick="onImageDblclick">
                             <img v-if="photo.thumbnailUrl && !rawOnly(photo)" class="img thumb-img" :src="photo.thumbnailUrl" alt="" decoding="async" draggable="false" />
                             <img v-if="baseSrc && !baseFailed" :key="photoId" class="img base-img"
@@ -27,6 +27,10 @@
                             <img v-if="hiResSrc && !originalFailed" :key="`${photo.id}:hi`" class="img original-img"
                                 :class="{ loaded: originalLoaded }" :src="hiResSrc" alt="" decoding="async" draggable="false"
                                 @load="onOriginalLoad" @error="originalFailed = true" />
+                            <!-- 实况照片的视频：和照片一样大，随照片缩放，放完淡出 -->
+                            <LiveVideo v-if="livePlay.clip.value" :key="livePlay.clip.value.n" :ref="livePlay.player" class="live-video" :class="{ shown: livePlay.shown.value }"
+                                :src="liveVideoUrl(livePlay.clip.value.id)" :muted="!livePlay.sound.value"
+                                @playing="livePlay.onPlaying" @ended="livePlay.onEnded" @fail="livePlay.onFail" />
                             <!-- 使用方叠在画面上的内容（如人脸框）：按画面的比例定位，随照片缩放 -->
                             <slot name="frame-overlay" :raw="rawShown" />
                         </div>
@@ -76,8 +80,21 @@
                     <button :class="{ active: rawOn }" :aria-pressed="rawOn" @click="setRaw(true)">RAW</button>
                 </div>
                 <div v-else-if="photo.fileKind || pick" class="source-seg"><span class="active">{{ pick?.jpg ? 'JPG' : 'RAW' }}</span></div>
-                <!-- 实况照片：现在只是标记，播放和声音按钮以后放在这一格（#101） -->
-                <div v-if="live" class="source-seg live"><span class="active"><LiveIcon />{{ ui('实况') }}</span></div>
+                <!-- 实况照片：点「实况」播放一次，喇叭开关声音 -->
+                <div v-if="live" class="source-seg live">
+                    <button class="live-play" :class="{ active: livePlaying }" :aria-pressed="livePlaying"
+                        v-tooltip.bottom.dark="livePlaying ? ui('停止播放') : ui('播放实况')" @click="livePlay.toggle">
+                        <LiveIcon :playing="livePlaying" :video="livePlay.player.value?.el" />{{ ui('实况') }}
+                    </button>
+                    <button class="live-sound" :class="{ off: !livePlay.sound.value }" :aria-label="livePlay.sound.value ? ui('关闭声音') : ui('打开声音')"
+                        v-tooltip.bottom.dark="livePlay.sound.value ? ui('关闭声音') : ui('打开声音')" @click="livePlay.toggleSound">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" />
+                            <path v-if="livePlay.sound.value" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" />
+                            <path v-else d="m16 9.5 5 5m0-5-5 5" />
+                        </svg>
+                    </button>
+                </div>
                 <span v-if="photo.fileKind || pick" class="source-note" aria-live="polite">{{ rawNote }}</span>
             </div>
 
@@ -149,6 +166,9 @@ import { ui } from '../../composables/uiText'
  */
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, type CSSProperties } from 'vue'
 import LiveIcon from './LiveIcon.vue'
+import LiveVideo from './LiveVideo.vue'
+import { useLivePlay } from './useLivePlay'
+import { liveVideoUrl } from '../../utils/liveVideo'
 import { usePanZoom } from './usePanZoom'
 import { useImagePreload } from './useImagePreload'
 import { useTileLayer } from './useTileLayer'
@@ -325,6 +345,15 @@ interface PhotoFiles {
 const files = ref<PhotoFiles | null>(null)
 // 选片夹里只有照片，没有视频
 const live = computed(() => !!photo.value?.isLivePhoto && !photo.value.pick)
+const livePlay = useLivePlay({
+    liveId: computed(() => (live.value ? photo.value!.id : null)),
+    onError: (text) => emit('notice', text, true),
+})
+const livePlaying = livePlay.playing
+function onFramePointerDown(e: PointerEvent) {
+    livePlay.onPointerDown(e)
+    emit('frame-pointer-down', e)
+}
 watch(() => [photo.value?.id, photo.value?.fileKind, live.value] as const, async ([id, kind, video]) => {
     files.value = null
     if (!id || !(kind || video)) return
@@ -624,6 +653,7 @@ function resetZoom(animated = true) {
 
 // 双击：放大时还原；未放大时以双击位置为中心放大到 100%（原图比屏幕小时改为放大 2 倍）
 function onImageDblclick(e: MouseEvent) {
+    if (livePlay.justHeld()) return
     if (isZoomed.value) {
         reset(true)
         return
@@ -750,6 +780,9 @@ function handleKey(e: KeyboardEvent): boolean {
     } else if (matches(e, 'viewer.source')) {
         if (e.repeat || !canSwitch.value) return false
         void setRaw(!rawOn.value)
+    } else if (matches(e, 'viewer.live')) {
+        if (e.repeat || !live.value) return false
+        livePlay.toggle()
     } else if (matches(e, 'viewer.prev')) go(-1)
     else if (matches(e, 'viewer.next')) go(1)
     else return false
@@ -914,6 +947,21 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
 .original-img {
     opacity: 0;
     transition: opacity 0.3s ease;
+}
+
+.live-video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 0.22s ease;
+    pointer-events: none;
+}
+
+.live-video.shown {
+    opacity: 1;
 }
 
 /* 放大瓦片：每块铺满画框，再用行内的 transform 平移 / 缩小到自己的位置。
@@ -1176,9 +1224,19 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     outline-offset: 2px;
 }
 
-.source-seg.live > span {
+.source-seg.live > button {
     gap: 7px;
     padding: 0 13px 0 9px;
+    color: var(--v-text);
+}
+
+.source-seg.live > .live-sound {
+    min-width: 38px;
+    padding: 0;
+}
+
+.source-seg.live > .live-sound.off:not(:hover) {
+    color: var(--v-text-muted);
 }
 
 .source-seg.live svg {
@@ -1447,6 +1505,7 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
 /* 低动效：去掉过渡 */
 html[data-motion='low'] .original-img,
 html[data-motion='low'] .tile-img,
+html[data-motion='low'] .live-video,
 html[data-motion='low'] .seq-strip,
 html[data-motion='low'] .nav-btn {
     transition: none;

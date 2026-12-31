@@ -109,6 +109,7 @@ const messages = new Map([
   ['要保留的文件有变化', 'The file to keep has changed'],
   ['无法读取要保留的文件', 'Could not read the file to keep'],
   ['找不到实况视频', 'Live Photo video not found'],
+  ['这张照片没有实况视频', 'This photo has no Live Photo video'],
   ['实况视频有变化，请恢复照片并重新扫描', 'Live Photo video changed. Restore the photo and scan again.'],
   ['旁边有这张照片的实况视频，请恢复照片并重新扫描', 'Found an unscanned Live Photo video for this photo. Restore the photo and scan again.'],
   ['文件有变化，请恢复照片并重新扫描', 'File changed. Restore the photo and scan again.'],
