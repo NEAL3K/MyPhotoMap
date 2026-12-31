@@ -24,6 +24,17 @@ describe('照片占满屏幕时四周的工具', () => {
     assert.equal(tools.shown.top, true)
   })
 
+  it('进入时鼠标没动，左右翻页按钮也马上收起，移动 48 像素以后才出现', (t) => {
+    const { tools, wait } = setup(t)
+    assert.equal(tools.still.value, true)
+    tools.move(1880, 20)
+    assert.equal(tools.still.value, true)
+    tools.move(1840, 20)
+    assert.equal(tools.still.value, false)
+    wait(2000)
+    assert.equal(tools.still.value, true)
+  })
+
   it('底部 70 像素以内滑出，超过 156 像素才算离开，0.45 秒后收回', (t) => {
     const { tools, wait } = setup(t)
     tools.move(500, 929)

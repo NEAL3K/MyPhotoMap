@@ -127,9 +127,10 @@ export function createEdgeTools(o: {
     still.value = false
   }
 
-  /** 全部马上收回，鼠标停在原处不算靠近 */
+  /** 全部马上收回，左右翻页按钮也是。鼠标移开以前当作停着不动 */
   function hide() {
     stop()
+    still.value = true
     rest = pointer
     resting = true
   }
