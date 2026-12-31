@@ -1,4 +1,5 @@
 import type { immichProtocol, immichStatus } from './immich'
+import type { getAiPreparation } from '../librarySettings'
 
 /** 服务协议 v1。示例及 Immich ML v4.0.1 的 multipart 约定见 test/ai-client.test.ts。 */
 export const aiTasks = ['clip', 'ocr', 'facial-recognition'] as const
@@ -72,6 +73,7 @@ export type AiState = AiConnectionStatus & {
   /** 上次连接失败的原因 */
   failure: { code: AiFailure; message: string } | null
   paused: boolean
+  preparation: ReturnType<typeof getAiPreparation>
   /** 正在识别哪一项哪个图库 */
   running: { task: AiTask; root: string | null } | null
   features: AiFeature[]
@@ -92,6 +94,7 @@ export type ModelInfo = Omit<ModelDownload, 'accepted'> & {
  * POST /refresh -> AiState，立即重新检测识别服务
  * PUT /switch {task, roots:(string|null)[], enabled} -> AiState，同一项可一次改多个图库
  * PUT /paused {paused} -> AiState，三项一起暂停或继续
+ * PUT /preparation {photos} -> AiState，调整后台同时准备的照片张数
  * PUT /model {task, modelName, revision} -> AiState，对全部图库生效。没下载的可以先选，下载好后自动换上
  * POST /retry {task, roots?} -> AiState，只重新识别失败的照片，不传 roots 为全部图库
  * POST /clear {task, roots, confirm:true} -> AiState，清除结果并关闭，人物的名字和手动整理保留
@@ -108,6 +111,7 @@ export interface AiLibrary {
   state(): AiState
   setSwitch(task: AiTask, roots: (string | null)[], enabled: boolean): void
   setPaused(paused: boolean): void
+  setPreparation(photos: number): void
   chooseModel(task: AiTask, model: ModelId): void
   retry(task: AiTask, roots?: (string | null)[]): void
   clear(task: AiTask, roots: (string | null)[]): void

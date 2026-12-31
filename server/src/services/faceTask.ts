@@ -28,7 +28,7 @@ import { cancelTask, enqueueTask, findActiveTask, onTaskChange, type TaskContext
 import { broadcastEvent } from './websocket'
 
 /** 送去分析的画面长边。识别服务找脸时会再缩小，这个尺寸够合照里的小脸取特征 */
-const ANALYSIS_EDGE = 1920
+export const ANALYSIS_EDGE = 1920
 /** 比这还小的脸（送去的画面里的像素）特征不可靠，不记 */
 const MIN_FACE_PX = 24
 const CROP_EDGE = 176
@@ -131,13 +131,18 @@ type Source = 'screen' | 'heic' | 'original'
 type Picture = { jpeg: Buffer; width: number; height: number; source: Source }
 
 /** 分析用的画面：有现成的预览就用预览，没有才读原图。都按 EXIF 转正，脸的位置就是看到的位置 */
-export async function analysisPicture(p: { id: string; storageKey: string; previewKey: string | null; mimeType?: string | null }): Promise<Picture> {
+export async function readAnalysisInput(p: { id: string; storageKey: string; previewKey: string | null; mimeType?: string | null }) {
   const screen = p.previewKey && screenPreviewPath(p.previewKey)
   const heic = path.join(PATHS.PREVIEWS_BASE_PATH, heicPreviewFileName(p.id))
   const source: Source = screen && fs.existsSync(screen) ? 'screen' : (p.mimeType === undefined || p.mimeType === 'image/heic') && fs.existsSync(heic) ? 'heic' : 'original'
   // 先读成 Buffer：sharp 在 Windows 上会占着文件，预览就删不掉了
   const input = source === 'original' ? await imageSource(p.storageKey) : await fs.promises.readFile(source === 'screen' ? (screen as string) : heic)
-  return analysisJpeg(typeof input === 'string' ? await fs.promises.readFile(input) : input, source)
+  return { bytes: typeof input === 'string' ? await fs.promises.readFile(input) : input, source }
+}
+
+export async function analysisPicture(p: Parameters<typeof readAnalysisInput>[0]): Promise<Picture> {
+  const { bytes, source } = await readAnalysisInput(p)
+  return analysisJpeg(bytes, source)
 }
 
 export async function analysisJpeg(input: Buffer, source: Source): Promise<Picture> {
