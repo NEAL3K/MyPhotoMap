@@ -12,7 +12,7 @@
                     :class="{ major: tick.major }" :style="{ top: percent(tick.fraction) }">
                     <span v-if="tick.label" class="tl-year">{{ tick.year }}</span>
                 </span>
-                <span v-if="!atUnknown" class="tl-dot" :style="{ top: percent(position.dot.value) }"></span>
+                <span v-if="dragged !== null || !atUnknown" class="tl-dot" :style="{ top: percent(dragged ?? position.dot.value) }"></span>
                 <span v-if="preview" class="tl-preview" :style="{ top: percent(preview.fraction) }">
                     {{ previewText(preview.date) }}
                 </span>
@@ -63,6 +63,8 @@ const drag = ref<number | null>(null)
 const pointing = ref(false)
 const hover = ref<number | null>(null)
 const keyboard = ref<number | null>(null)
+/** 拖动时圆点跟着指针，松开后按页面位置算 */
+const dragged = computed(() => drag.value === null ? null : hover.value)
 const selected = computed(() => keyboard.value ?? current.value)
 const preview = computed(() => {
     const s = scale.value

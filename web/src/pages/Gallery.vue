@@ -1226,16 +1226,23 @@ function toggleInPlace(id: string) {
   toggleCollapse(id)
 }
 
+/** 标签紧接在顶部栏下面，不露出上一行照片的底边。下面的照片不够多时停在最底 */
+function scrollToDate(date: string) {
+  const top = rows.dateTop(date)
+  if (top !== null) rows.scrollBy(top - line())
+}
 /** named：顶部栏写这一天，哪怕它的标签还看得见 */
 function jumpToDate(date: string, named = true) {
   const mark = rows.dateMark(date)
-  const top = rows.dateTop(date)
-  if (!mark || top === null) return
-  // 标签紧接在顶部栏下面，不露出上一行照片的底边。下面的照片不够多时停在最底
-  rows.scrollBy(top - line())
+  if (!mark) return
+  scrollToDate(date)
   position.land(mark, named)
 }
-provideDateJump((date) => jumpToDate(date))
+// 时间轴只管滚过去，日期和圆点按页面位置算
+provideDateJump((date) => {
+  scrollToDate(date)
+  position.leave()
+})
 
 /** 从日期面板跳过去：所在的年、月或当天折叠着时先展开 */
 function goToDay(date: string) {

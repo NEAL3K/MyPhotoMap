@@ -89,6 +89,11 @@ export function useReadingPosition(groups: Ref<YearGroup[]>, layout: Ref<RowsLay
         landed = { mark, top, named }
         schedule()
     }
+    /** 不再停在刚跳到的标签上，按页面位置算 */
+    function leave() {
+        landed = null
+        schedule()
+    }
 
     // 数据、折叠、宽度、照片大小变化后重新判定
     watch(layout, schedule, { flush: 'post' })
@@ -104,7 +109,7 @@ export function useReadingPosition(groups: Ref<YearGroup[]>, layout: Ref<RowsLay
         raf = 0
     })
 
-    return { reading, day, scale, dot, land, landedLow: () => low }
+    return { reading, day, scale, dot, land, leave, landedLow: () => low }
 }
 
 export type ReadingPosition = ReturnType<typeof useReadingPosition>
