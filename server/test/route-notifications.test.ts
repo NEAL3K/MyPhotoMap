@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createServer } from 'node:http'
@@ -19,7 +20,7 @@ const home = useTempHome()
 
 const { PATHS } = await import('../src/config')
 const { wallFromDate } = await import('../src/services/days')
-const { closeDB, getDB, getUsageDB, prepareDB, setSetting } = await import('../src/db')
+const { closeDB, currentDatabaseId, getDB, getUsageDB, prepareDB, setSetting } = await import('../src/db')
 const { initWebSocketServer } = await import('../src/services/websocket')
 const { querySuggestions, dismissDraft, listDismissed } = await import('../src/services/suggestions')
 const { createAlbum, removePhotos, listRemovedPhotos } = await import('../src/services/albums')
@@ -28,6 +29,7 @@ const { confirmGeneration } = await import('../src/services/confirmSkip')
 const { duplicatePreset } = await import('../src/services/presets')
 const { setPreviewMode } = await import('../src/services/librarySettings')
 const { fillPlaces } = await import('../src/services/placeFill')
+const { ignorePair } = await import('../src/services/compare')
 const { createFavorite } = await import('../src/services/favoritePlaces')
 const { getToken } = await import('../src/services/runtime')
 const { pickColumns, pickVersion } = await import('../src/services/picks')
@@ -399,6 +401,16 @@ const CASES: Record<string, Case> = {
   },
   'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
 
+  'POST /api/compare/ignored': { sends: ['compare-changed'], ok: comparePair, bad: post('/api/compare/ignored', { a: PHOTO, b: 'none' }) },
+  'DELETE /api/compare/ignored': {
+    sends: ['compare-changed'],
+    ok: async () => {
+      const { url, body } = comparePair()
+      await ignorePair(body)
+      return { url, body }
+    },
+    bad: post('/api/compare/ignored', { a: PHOTO, b: 'none' }),
+  },
   // 识别服务用一个只会回答 pass 的本机假服务
   'PUT /api/people/service': {
     sends: ['ai-changed'], ok: () => ({ url: '/api/people/service', body: { address: faceUrl, key: 'k' } }),
@@ -507,6 +519,17 @@ const CASES: Record<string, Case> = {
       return { url: '/api/reset' }
     },
   },
+}
+
+/** 两张内容相同的照片，文件真的在硬盘上 */
+function comparePair() {
+  const [a, b] = [PHOTO, 'expo-1']
+  // 前面垃圾桶的用例把它放进去过
+  getDB().prepare('DELETE FROM trash WHERE photoId IN (?, ?)').run(a, b)
+  fs.mkdirSync(root, { recursive: true })
+  for (const id of [a, b]) fs.writeFileSync(`${root}/${id}.jpg`, 'x')
+  const digest = crypto.createHash('sha256').update('x').digest('hex')
+  return { url: '/api/compare/ignored', body: { database: currentDatabaseId(), a, b, digestA: digest, digestB: digest } }
 }
 
 /** 更改图库位置：在新位置放好同样相对路径的文件 */

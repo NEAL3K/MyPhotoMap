@@ -12,7 +12,7 @@ import { libraryName, toDisplayPath } from '../utils/libraryName'
 import { fileCounts, filesText, totalFiles } from '../utils/trashFiles'
 import { formatSize } from '../utils/fileSize'
 
-export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic' | 'delete' | 'faces'
+export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic' | 'delete' | 'faces' | 'compare'
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
 
 export interface TaskInfo {
@@ -145,6 +145,7 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     if (t.status !== 'done') return null
     return { text: ui('地名查询完成：{0}', geocodeSummary(r)), warn: n('failed') > 0 || !!r.reason }
   }
+  if (t.kind === 'compare') return null
   const problems: string[] = []
   if (n('failed') > 0) problems.push(ui('，{0} 张失败', n('failed')))
   if (n('missingSource') > 0) problems.push(ui('，{0} 张缺少原图', n('missingSource')))
@@ -316,6 +317,7 @@ export async function cancelTask(id: string): Promise<void> {
 }
 
 const activeTasks = computed(() => tasks.value.filter(isActive))
+const compareTask = computed(() => activeTasks.value.find((t) => t.kind === 'compare'))
 
 /** 整体进度 0–1：把正在进行、已知总数的任务合起来算；没有已知总数时为 null（显示不定进度） */
 const overall = computed<number | null>(() => {
@@ -350,6 +352,7 @@ export function useTasks() {
   return {
     tasks,
     activeTasks,
+    compareTask,
     overall,
     etaSec,
     showCheck,
@@ -374,9 +377,11 @@ export const kindName = (k: TaskKind) =>
               ? ui('生成迷你缩略图')
               : k === 'delete'
                 ? ui('删除照片')
-                : k === 'faces'
-                  ? ui('识别人物')
-                  : ui('生成预览')
+                : k === 'compare'
+                  ? ui('更新重复与相似分组')
+                  : k === 'faces'
+                    ? ui('识别人物')
+                    : ui('生成预览')
 
 /** 路径太长时在中间省略：保留盘符（或最前面一段）和尽量多的末尾几级，同名文件夹也分得清 */
 export function shortenPath(display: string, max = 26): string {
@@ -455,6 +460,10 @@ export function cancelCopy(t: TaskInfo): { title: string; body: string; confirm:
     return queued
       ? { title: ui('取消排队的删除？'), body: ui('照片会留在垃圾桶里。'), confirm: ui('移出队列') }
       : { title: ui('停止删除照片？'), body: ui('处理完当前照片后停止。未处理的照片会留在垃圾桶里，已放进 Windows 回收站的文件不会自动恢复。'), confirm: ui('停止删除') }
+  if (t.kind === 'compare')
+    return queued
+      ? { title: ui('取消排队的更新？'), body: ui('分组保持不变。'), confirm: ui('移出队列') }
+      : { title: ui('停止更新分组？'), body: ui('分组保持不变，下次扫描后再更新。'), confirm: ui('停止更新') }
   if (t.kind === 'scan')
     return queued
       ? { title: ui('取消排队的扫描？'), body: ui('尚未开始扫描，不会产生任何改动。'), confirm: ui('移出队列') }

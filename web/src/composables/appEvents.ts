@@ -39,6 +39,8 @@ export type LibraryEvent = { type: 'libraries-changed' } | { type: 'reconnected'
 /** 垃圾桶变了（或重连后需要重新读取） */
 export type TrashEvent = { type: 'trash-changed' } | { type: 'reconnected' }
 
+/** 重复与相似的分组变了：更新完成、忽略了一对、找回（或重连后需要重新读取） */
+export type CompareEvent = { type: 'compare-changed' } | { type: 'reconnected' }
 /** 人物的识别结果、名字或归属变了（或重连后需要重新读取） */
 export type PeopleEvent = { type: 'people-changed' } | { type: 'reconnected' }
 
@@ -51,12 +53,14 @@ const storageHandlers = new Set<(e: StorageEvent) => void>()
 const libraryHandlers = new Set<(e: LibraryEvent) => void>()
 // 垃圾桶的变化只有垃圾桶自己的状态关心
 const trashHandlers = new Set<(e: TrashEvent) => void>()
+// 只有重复与相似页关心
+const compareHandlers = new Set<(e: CompareEvent) => void>()
 // 人物的变化只有人物窗口、大图和设置关心
 const peopleHandlers = new Set<(e: PeopleEvent) => void>()
 /** AI 任务进度与设置独立刷新，避免每张照片都引起相册刷新。 */
 export type AiEvent = { type: 'ai-changed' } | { type: 'reconnected' }
 const aiHandlers = new Set<(e: AiEvent) => void>()
-const hasSubscribers = () => aiHandlers.size > 0 || peopleHandlers.size > 0 || trashHandlers.size > 0 || handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
+const hasSubscribers = () => compareHandlers.size > 0 || aiHandlers.size > 0 || peopleHandlers.size > 0 || trashHandlers.size > 0 || handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
 let ws: WebSocket | null = null
 let retry: number | null = null
 let everOpened = false
@@ -99,6 +103,7 @@ function connect() {
         for (const h of [...storageHandlers]) h({ type: 'reconnected' })
         for (const h of [...libraryHandlers]) h({ type: 'reconnected' })
         for (const h of [...trashHandlers]) h({ type: 'reconnected' })
+        for (const h of [...compareHandlers]) h({ type: 'reconnected' })
         for (const h of [...peopleHandlers]) h({ type: 'reconnected' })
         for (const h of [...aiHandlers]) h({ type: 'reconnected' })
         window.dispatchEvent(new Event('mpm-ai-changed'))
@@ -118,6 +123,8 @@ function connect() {
       for (const h of [...libraryHandlers]) h(msg as LibraryEvent)
     } else if (msg?.type === 'trash-changed') {
       for (const h of [...trashHandlers]) h(msg as TrashEvent)
+    } else if (msg?.type === 'compare-changed') {
+      for (const h of [...compareHandlers]) h(msg as CompareEvent)
     } else if (msg?.type === 'ai-changed') {
       for (const h of [...aiHandlers]) h(msg as AiEvent)
       window.dispatchEvent(new Event('mpm-ai-changed'))
@@ -198,6 +205,16 @@ export function subscribeTrashEvents(handler: (e: TrashEvent) => void): () => vo
   connect()
   return () => {
     trashHandlers.delete(handler)
+    closeIfIdle()
+  }
+}
+
+/** 订阅重复与相似分组的变化（不绑组件生命周期）；返回取消函数 */
+export function subscribeCompareEvents(handler: (e: CompareEvent) => void): () => void {
+  compareHandlers.add(handler)
+  connect()
+  return () => {
+    compareHandlers.delete(handler)
     closeIfIdle()
   }
 }

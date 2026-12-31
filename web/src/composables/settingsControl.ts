@@ -1,5 +1,5 @@
 /**
- * 全局设置窗口的打开/定位状态，以及去人物、选片夹、图库页的入口，供任意页面跳转到指定分类、字段或「添加图库」向导。
+ * 全局设置窗口的打开/定位状态，以及去人物、选片夹、重复与相似、图库页的入口，供任意页面跳转到指定分类、字段或「添加图库」向导。
  */
 import { ref } from 'vue'
 import type { AiTask } from '../utils/aiApi'
@@ -11,7 +11,7 @@ export const settingsFocus = ref<string | null>(null)
 export const settingsFocusNonce = ref(0)
 
 /**
- * 人物、选片夹、地点、图库是页面。路由在 router.ts 里登记进来，这里不直接引用它，
+ * 人物、选片夹、重复与相似、地点、图库是页面。路由在 router.ts 里登记进来，这里不直接引用它，
  * 用到这个文件的组件和测试就不会连带加载所有页面。
  */
 let navigate: (to: { path: string; query?: Record<string, string> }) => void = () => {}
@@ -26,6 +26,7 @@ function goPage(path: string, query?: Record<string, string>) {
 }
 
 export const openPeople = () => goPage('/people')
+export const openCompare = () => goPage('/compare')
 export const openPicks = (settings = false) => goPage('/picks', settings ? { settings: '1' } : undefined)
 export function openLibrary(options?: { root?: string; startAdd?: boolean }) {
   const query: Record<string, string> = {}
@@ -39,6 +40,8 @@ export const openRecognition = (task?: AiTask) => goPage('/library', { recogniti
 
 /** 看大图时查看某个人：仍是盖在照片上的窗口，关掉回到这张照片 */
 export const personWindow = ref<number | null>(null)
+/** 看大图时查看这张照片所在的重复与相似分组，也盖在照片上，返回后还是这张照片 */
+export const compareWindow = ref<string | null>(null)
 
 export function openSettings(category?: CategoryId, focus?: string) {
   settingsCategory.value = category ?? 'general'

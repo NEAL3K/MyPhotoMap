@@ -61,6 +61,17 @@ describe('画廊大图的翻看范围', () => {
     assert.equal(new Set(used).size, 4)
   })
 
+  it('旧改键占用 C 时保留它，查看重复与相似改用空闲键', (t) => {
+    const keys = useShortcuts()
+    t.after(() => keys.resetAll())
+    assert.equal(keys.keyOf('viewer.compare'), 'c')
+    assert.ok(keys.rebind('viewer.compare', '1').ok)
+    assert.ok(keys.rebind('viewer.info', 'c').ok)
+    keys.reset('viewer.compare')
+    assert.equal(keys.keyOf('viewer.info'), 'c')
+    assert.equal(keys.matches({ key: 'c' } as KeyboardEvent, 'viewer.compare'), false)
+  })
+
   it('所有入口共用 Esc 保护，输入、组合输入及上层已处理的按键不会落到大图，方向键可连按', () => {
     const ignore = (extra: object) => ignoreViewerKey({ key: 'Escape', ...extra } as KeyboardEvent)
     assert.equal(ignore({}), false)

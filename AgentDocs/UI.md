@@ -186,12 +186,12 @@ Esc（关闭 / 返回，带逐层收起的逻辑）、回车（把建议直接�
 
 ## 7. 整页的框架与字号
 
-人物、选片夹、地点、图库四页共用 `web/src/components/page/`：
+人物、选片夹、重复与相似、地点、图库五页共用 `web/src/components/page/`：
 
 - **`ToolPage.vue`**：左侧导航右边占满，顶上一条和画廊的顶部栏同高同色。左边（`start`）放返回和名字，正中间（`center`）放这一页的切换，用 `PageTabs.vue`；右边（`end`）放操作，图标按钮用 `BarButton.vue`。不写页面标题，`label` 只给读屏用。
 - **字号只在 `pageText.css` 定**：窗口宽 1700px 以上时用 `--pf-name`、`--pf-main`、`--pf-btn`、`--pf-sub`、`--pf-badge`，窄一些时不定义，组件里写 `var(--pf-sub, 13px)`，退回原来的字号。不要在组件里另写宽屏字号。
 - **挂到 `body` 上的菜单、小窗口、问号**不在页面里，读不到上面的变量：用 `pageText.ts` 的 `usePageText()` 取 class 加上去。从页面里打开的大图有自己的字号，用 `providePageText(false)` 关掉。
-- **整页和窗口共用内容**：人物和地点从大图打开时仍是盖在照片上的窗口。内容写在 `PeopleView.vue`、`PlaceView.vue`，外壳换成 `PeopleWindow.vue`、`PlaceWindow.vue`，不写两份。
+- **整页和窗口共用内容**：人物和地点从大图打开时仍是盖在照片上的窗口。内容写在 `PeopleView.vue`、`PlaceView.vue`，外壳换成 `PeopleWindow.vue`、`PlaceWindow.vue`，不写两份。重复与相似的 `CompareView.vue` 两种共用，从大图打开时传 `windowed`。
 - **成批显示的照片用等高行**：排版只在 `galleryRows.ts`，能滚动的框用 `useScrollRows.ts` 加 `PhotoRows.vue`。不要再写网格或瀑布流。
 - **层级**：左侧导航 20，画廊的顶部栏 30，「设置」平时 40，任务列表打开时 500，对话框和查看器都在它们上面。新的弹层要盖住左侧导航时，别低于 40。
 
