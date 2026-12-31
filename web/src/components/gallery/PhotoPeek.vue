@@ -21,7 +21,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { keyLabel, keyOf, matches } from '../../composables/shortcuts'
+import { keyLabel, keyOf, matches, shortcutOverlayOpen } from '../../composables/shortcuts'
 import { ui } from '../../composables/uiText'
 import { useMotion } from '../../composables/motion'
 import { liveVideoUrl } from '../../utils/liveVideo'
@@ -106,7 +106,7 @@ function underPointer() {
   return el && props.host?.contains(el) ? el : null
 }
 function blocked() {
-  return !!props.blocked || !!document.querySelector('[role=dialog], [role=menu], [role=listbox], dialog[open]')
+  return !!props.blocked || shortcutOverlayOpen()
 }
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Tab') {

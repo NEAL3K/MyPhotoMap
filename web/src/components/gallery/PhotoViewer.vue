@@ -93,9 +93,6 @@
                     <div v-if="!readOnly" ref="trashBar" class="trash-bar">
                         <slot v-if="review" name="review-actions" :record="history.record" />
                         <template v-else>
-                            <button v-if="canUndo" type="button" class="can-btn" v-tooltip.top.dark="ui('撤销')" :aria-label="ui('撤销放进垃圾桶')" @click="undoTrash">
-                                <UndoIcon />
-                            </button>
                             <template v-if="inTrash">
                                 <TrashFileMenu v-if="pair || trashItem?.files !== 'both'" :key="photo.id" :files="trashItem?.files" :disabled="!pair" dark align="right" @pick="changeFiles" />
                                 <button type="button" class="restore-btn" @click="toggleTrash">{{ ui('恢复') }}</button>
@@ -103,7 +100,7 @@
                             <!-- 停上去展开三项，点一项只换选项；点图标才放进去 -->
                             <TrashModePicker v-else ref="modePicker" dark align="right" :active="!draggingPhoto" :only="onlyFile(photo)">
                                 <span v-if="trashFiles !== 'both'" class="can-files">{{ filesLabel(trashFiles) }}</span>
-                                <button ref="canRef" type="button" class="can-btn can" :class="{ 'drag-to': draggingPhoto, over: overCan }"
+                                <button ref="canRef" type="button" class="can-btn" :class="{ 'drag-to': draggingPhoto, over: overCan }"
                                     :aria-label="ui('放进垃圾桶') + (trashFiles === 'both' ? '' : ` · ${filesLabel(trashFiles)}`)" @click="onCanClick">
                                     <TrashIcon />
                                     <span v-if="trash.count" class="can-count" aria-hidden="true">{{ trash.count }}</span>
@@ -352,7 +349,6 @@ import ConfirmDialog from '../album/ConfirmDialog.vue'
 import TrashIcon from '../trash/TrashIcon.vue'
 import ComparePick from '../compare/ComparePick.vue'
 import { viewerHistory } from './viewerHistory'
-import UndoIcon from '../trash/UndoIcon.vue'
 import TrashModePicker from '../trash/TrashModePicker.vue'
 import TrashFileMenu from '../trash/TrashFileMenu.vue'
 import { filesLabel, laterText, onlyFile } from '../../utils/trashFiles'
@@ -470,8 +466,8 @@ const frameRef = computed(() => viewRef.value?.frameRef ?? null)
 const isZoomed = computed(() => !!viewRef.value?.isZoomed)
 // ---- 垃圾桶 ----
 const {
-    trash, files: trashFiles, item: trashItem, pair, switchTo, changeFiles, askedFiles, canRef, inTrash, asking: askingTrash, returning, canUndo, dragging: draggingPhoto, over: overCan, ghost,
-    toggle: toggleTrash, ask: askTrash, put: putInTrash, undo: undoTrash, onPointerDown: onPhotoPointerDown,
+    trash, files: trashFiles, item: trashItem, pair, switchTo, changeFiles, askedFiles, canRef, inTrash, asking: askingTrash, returning, dragging: draggingPhoto, over: overCan, ghost,
+    toggle: toggleTrash, ask: askTrash, put: putInTrash, onPointerDown: onPhotoPointerDown,
 } = useViewerTrash({
     readOnly: () => !!props.readOnly || !!textPanel.value?.editing, photo, record: history.record,
     review: () => !!props.review, isLow, isZoomed, frameRef, notify, notice, clearNotice,
@@ -1494,19 +1490,19 @@ const postProcess = computed(() => {
     outline-offset: 2px;
 }
 
-:where(.viewer:not(.full)) .can.drag-to {
+:where(.viewer:not(.full)) .can-btn.drag-to {
     border-radius: 12px;
     box-shadow: var(--tool-shadow);
 }
 
-.can.drag-to {
+.can-btn.drag-to {
     z-index: 1;
     background: #4a4744;
     opacity: 1;
     scale: 1.5;
 }
 
-.can.drag-to.over {
+.can-btn.drag-to.over {
     background: #c4453a;
     scale: 1.72;
 }

@@ -18,6 +18,11 @@ export function matchesUndo(e: KeyboardEvent) {
     && normalizeKey(e.key) === 'z'
 }
 
+/** 弹层打开时，页面快捷键让给弹层。大图本身也是 dialog。 */
+export function shortcutOverlayOpen() {
+  return !!document.querySelector('[role=dialog], [role=menu], [role=listbox], dialog[open]')
+}
+
 export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album' | 'places' | 'compare'
 
 type RatingKeyId = `viewer.star${0 | 1 | 2 | 3 | 4 | 5}`
@@ -150,7 +155,7 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'action', id: 'viewer.trash' },
       { type: 'action', id: 'viewer.trashJpg' },
       { type: 'action', id: 'viewer.trashRaw' },
-      { type: 'fixed', keys: mac ? 'Cmd+Z' : 'Ctrl+Z', label: '撤销' },
+      { type: 'fixed', keys: mac ? 'Cmd+Z' : 'Ctrl+Z', label: '撤销', hint: '大图和对照以外，仅在提示中有「撤销」时可用' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭快捷键面板、照片信息（仅窄屏）、还原缩放、退出占满、关闭查看器' },
       { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },

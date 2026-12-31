@@ -967,12 +967,7 @@ function star(name: string, at: LatLng) {
       tab.value = 'favorites'
       showFavorite(made!.id)
       selectName.value = true
-      notify(ui('已设为常用地点'), false, {
-        label: ui('撤销'),
-        run: () => void undo(signal => deleteFavorite(made!.id, signal).then(() => loadFavorites()), () => {
-          if (favoriteId.value === made!.id) showFavorite(favorites.value[0]?.id ?? null)
-        }),
-      })
+      notify(ui('已设为常用地点'))
     } catch (e) {
       if (!signal?.aborted) fail('设置失败', e)
     }

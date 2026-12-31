@@ -24,6 +24,7 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   t.mock.method(trash, 'putBack', async (ids: string[]) => {
     restored.push(...ids)
     trash.items = []
+    return { ids }
   })
   const notes: { text: string; run?: () => void }[] = []
   t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -32,6 +33,7 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   const readOnly = ref(false)
   const index = computed(() => photos.value.findIndex(p => p.id === current.value))
   const photo = computed(() => photos.value[index.value] ?? null)
+  const history = viewerHistory()
   let viewer!: ReturnType<typeof useViewerTrash>
   const renderer = createRenderer({
     createComment: () => ({}), createText: () => ({}), createElement: () => ({}),
@@ -41,7 +43,7 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   const app = renderer.createApp({
     setup() {
       viewer = useViewerTrash({
-        photo, index, record: viewerHistory().record, photos: () => photos.value, select: id => { current.value = id },
+        photo, index, record: history.record, photos: () => photos.value, select: id => { current.value = id },
         readOnly: () => readOnly.value, review: () => false, isLow: ref(true), isZoomed: ref(false), frameRef: ref(null),
         notify: (text, _error, action) => { notes.push({ text, run: action?.run }) },
       })
@@ -78,7 +80,7 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   // 第一张已经换成下一张，紧跟着到达的第二次点击仍然不能放进去。
   await viewer.put(false)
   assert.deepEqual(added, ['b'])
-  await viewer.undo()
+  await history.undo(() => readOnly.value, ({ key }) => { current.value = key }, () => {})
   assert.deepEqual(restored, ['b'])
   assert.equal(current.value, 'b')
   await nextTick()

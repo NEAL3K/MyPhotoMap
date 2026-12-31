@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, ref } from 'vue'
-import { useNotice } from '../../web/src/composables/useNotice'
+import { noticeButton, useNotice } from '../../web/src/composables/useNotice'
 import { awaitingReconnect } from '../../web/src/composables/appEvents'
 import { addToAlbum, albumPhotoGuard, createAlbum } from '../../web/src/utils/albumsApi'
 import { placeWriteSignal, viewerPlaceEditor } from '../../web/src/components/gallery/place/placeWrites'
@@ -116,6 +116,44 @@ describe('画廊大图的翻看范围', () => {
     const subset = photos.filter((p) => ['end', 'middle', 'single'].includes(p.id))
     assert.deepEqual(order(subset, true), ['single', 'middle', 'end'])
     assert.deepEqual(order(subset.slice(0, 1), false), ['end'])
+  })
+})
+
+describe('提示里的撤销快捷键', () => {
+  const key = () => Object.assign(new Event('keydown', { cancelable: true }), { key: 'z', ctrlKey: true }) as KeyboardEvent
+
+  it('按一次只执行一次，撤销结束前再按或点击都不重复提交', async t => {
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: { querySelector: () => null } })
+    const scope = effectScope()
+    t.after(() => { scope.stop(); Reflect.deleteProperty(globalThis, 'document') })
+    const { notice, notify } = scope.run(() => useNotice())!
+    let finish!: () => void
+    const undo = t.mock.fn(() => new Promise<void>(resolve => { finish = resolve }))
+    notify('已保存', false, { label: '撤销', run: undo })
+    const button = noticeButton({ action: notice.value!.action! })
+    const e = key()
+    button.onKey(e)
+    assert.ok(e.defaultPrevented)
+    await Promise.resolve()
+    button.onKey(key())
+    void button.run()
+    assert.equal(undo.mock.callCount(), 1)
+    finish()
+  })
+
+  it('大图或整页对照打开时，底下的提示不接管撤销键；重做也不接管', t => {
+    let layer = ''
+    const querySelector = (selector: string) => layer && selector.includes(layer)
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: { querySelector } })
+    t.after(() => { Reflect.deleteProperty(globalThis, 'document') })
+    const run = t.mock.fn()
+    for (const [open, label] of [['[role=dialog]', '撤销'], ['.cv.tool-page', '撤销'], ['', '重做']]) {
+      layer = open
+      const e = key()
+      noticeButton({ action: { label, run } }).onKey(e)
+      assert.equal(e.defaultPrevented, false)
+    }
+    assert.equal(run.mock.callCount(), 0)
   })
 })
 

@@ -188,7 +188,7 @@ const split = async () => { if (await run(() => assignFaces(picked.value, { unna
 async function move(to: Destination) {
   const name = 'name' in to ? to.name : 'personId' in to ? others.value.find((p) => p.id === to.personId)?.name : null
   const done = withSkipped(name ? ui('已移到「{0}」', name) : ui('已移动'))
-  if (!(await run(() => assignFaces(picked.value, to), done, (text) => { pickError.value = text }))) return
+  if (!(await run(() => assignFaces(picked.value, to), done, { onError: text => { pickError.value = text } }))) return
   picking.value = null
   clear()
 }
@@ -231,8 +231,8 @@ function merge(ids: number[]) {
   picking.value = null
   emit('merge', [props.id, ...ids])
 }
-const hide = () => run(() => hidePeople([props.id], !person.value!.hidden), person.value!.hidden ? ui('已取消隐藏') : ui('已隐藏'))
-const unmerge = (id: number) => run(() => unmergePerson(id), ui('已撤销合并'))
+const hide = () => run(() => hidePeople([props.id], !person.value!.hidden), person.value!.hidden ? ui('已取消隐藏') : ui('已隐藏'), { showUndo: false })
+const unmerge = (id: number) => run(() => unmergePerson(id), ui('已撤销合并'), { showUndo: false })
 </script>
 
 <style scoped src="./people-pane.css"></style>
