@@ -73,7 +73,12 @@ function onEnter(e: KeyboardEvent) {
   if (typed.value) add(fresh.value || order.value.find((name) => tagKey(name) === typed.value)!)
 }
 
-usePickerDismiss(rootRef, { escape: () => emit('close'), outside: () => emit('close') })
+usePickerDismiss(rootRef, {
+  escape: () => emit('close'),
+  outside: () => emit('close'),
+  // 画廊的提示条紧贴小窗口上方。按下「撤销」时若先收起窗口，按钮会在松开前移走。
+  inside: target => props.variant === 'gallery' && !!target.closest('.album-toast.v-gallery .toast-act'),
+})
 onMounted(() => inputRef.value?.focus({ preventScroll: true }))
 </script>
 
