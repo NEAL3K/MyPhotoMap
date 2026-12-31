@@ -433,6 +433,7 @@ export function usePanZoom(opts: Options) {
     })
 
     return {
+        view,
         transformStyle,
         isZoomed,
         isDragging,

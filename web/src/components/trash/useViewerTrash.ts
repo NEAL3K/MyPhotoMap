@@ -63,16 +63,18 @@ export function useViewerTrash(o: {
     o.frameRef?.value?.querySelector<HTMLImageElement>('.base-img.loaded') ?? o.frameRef?.value?.querySelector<HTMLImageElement>('.thumb-img') ?? null
 
   let putting = false
-  /** 画廊大图右下角的垃圾桶图标和恢复按钮 */
+  /** 同一个位置会立刻变成下一张的垃圾桶或本张的恢复，两个方向共用防连点。 */
   function toggle() {
-    if (o.readOnly?.() || putting || (!o.compare && inTrash.value && isSkipped('trash.put') && repeatedClick('trash.put'))) return
+    if (o.readOnly?.() || putting) return
+    // 略过确认时的放入由 put 自己拦截，不能在这里先记一次。
+    if (!o.compare && (inTrash.value || !isSkipped('trash.put')) && repeatedClick('trash.put')) return
     if (inTrash.value) void putBack()
     else ask()
   }
 
   /** 点图标、按键、拖到图标上都走这里。返回 false 表示这张没有可以单独删的文件，不能放 */
   function ask(as: TrashFiles = files.value, animate = true) {
-    if (o.readOnly?.() || !o.photo.value || inTrash.value || o.review?.() || asking.value) return
+    if (o.readOnly?.() || putting || !o.photo.value || inTrash.value || o.review?.() || asking.value) return
     if (blocked(as)) return
     askedFiles.value = as
     if (isSkipped('trash.put')) void put(animate)
@@ -142,6 +144,7 @@ export function useViewerTrash(o: {
     const p = o.photo.value
     if (!p) return
     const id = p.id
+    putting = true
     void comeBack(id)
     try {
       const saving = trash.putBack([id])
@@ -150,6 +153,8 @@ export function useViewerTrash(o: {
       o.notify(ui('已恢复'))
     } catch (e) {
       o.notify(ui('恢复失败：{0}', (e as Error).message), true)
+    } finally {
+      putting = false
     }
   }
 

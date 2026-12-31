@@ -1,92 +1,91 @@
-/* 照片占满屏幕：照片铺满窗口，四周的工具移到窗口外，靠近时滑进来盖在照片上 */
-.viewer {
-  --full-low-h: calc(var(--v-film-h) + var(--v-seq-h));
+/* 全窗口大图。底栏固定时参与布局，临时滑出时盖在照片上。 */
+.photo-view.viewer {
+  overflow: clip;
   --full-ease: 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --bar-h-viewer: var(--v-film-h);
+  --bar-visible-h: 0px;
 }
 
-.viewer :is(.bottom-bar, .top-actions, .source-bar) {
+.viewer:has(.seq-row) {
+  --bar-h-viewer: calc(var(--v-film-h) + var(--v-seq-h));
+}
+
+.photo-view.viewer.bar-open {
+  --bar-visible-h: var(--bar-h-viewer);
+}
+
+.viewer .main-view .bottom-bar {
   transition: translate var(--full-ease);
 }
 
-.photo-view.viewer .trash-bar {
-  transition: translate var(--full-ease), transform var(--v-sidebar-dur) var(--v-sidebar-ease);
+.viewer:not(.pinned) .bottom-bar {
+  position: absolute;
+  inset: auto 0 0;
 }
 
-.viewer.full {
-  /* 用 Tab 移到窗口外的按钮时，浏览器不能把整页滚过去 */
-  overflow: clip;
-  --v-stage-pad-top: 0px;
+.viewer:not(.bar-open) .bottom-bar {
+  translate: 0 100%;
+  pointer-events: none;
 }
 
-.viewer.full.info-open {
-  --v-zone-right: calc(var(--v-card-w) + var(--v-card-gap));
+.viewer .bottom-bar:has(.scope-menu) {
+  z-index: 4;
 }
 
-.viewer.full .stage {
-  padding: 0;
-  margin-bottom: calc(-1 * var(--full-low-h));
+.viewer .main-view .stage {
+  margin-bottom: 0;
+  padding-bottom: var(--v-card-gap);
 }
 
-.viewer.full .frame {
+.viewer:not(.pinned) .stage {
+  padding: 0 var(--v-stage-reserve) 0 0;
+}
+
+.viewer:not(.pinned) .frame {
   box-shadow: none;
 }
 
-/* ---- 左右翻页 ---- */
-.viewer.full .nav-zone {
+.viewer .main-view .nav-zone {
   bottom: 0;
 }
 
-.viewer.full .nav-btn {
+.viewer:not(.pinned) .nav-zone {
+  top: 0;
+}
+
+.viewer.pinned .nav-btn {
+  top: calc((100% + var(--v-stage-pad-top) - var(--bar-h-viewer) - var(--v-card-gap)) / 2);
+}
+
+.viewer:not(.pinned) .nav-btn {
   top: 50%;
   opacity: 0;
-  transition: opacity 0.2s, translate 0.2s;
+  transition: opacity 0.2s, translate 0.2s, transform var(--v-sidebar-dur) var(--v-sidebar-ease);
 }
 
-.viewer.full .nav-next {
-  transform: translate(calc(-1 * var(--v-zone-right)), -50%);
-}
-
-.viewer.full:not(.full-still) .nav-btn:is(.hint, :hover),
-.viewer.full .nav-btn:focus-visible {
+.viewer:not(.pinned, .full-still) .nav-btn:is(.hint, :hover),
+.viewer:not(.pinned) .nav-btn:focus-visible {
   opacity: 1;
 }
 
-/* ---- 底部：胶片条、连拍、标签和星星、垃圾桶 ---- */
-/* 垃圾桶在星星右边、同一排 */
-.viewer.full .trash-bar {
-  z-index: 3;
-  bottom: var(--v-film-h);
-  height: var(--v-seq-h);
-}
-
-.viewer.full .mark-bar {
-  padding-right: calc(var(--v-card-gap) + var(--v-trash-w, 0px) + 8px);
-}
-
-.viewer.full:not(.full-low) :is(.bottom-bar, .trash-bar) {
-  translate: 0 calc(var(--full-low-h) + 14px);
-}
-
-/* ---- 顶部：右上角按钮、JPG / RAW ---- */
-.viewer.full:not(.full-top) :is(.top-actions, .source-bar) {
-  translate: 0 calc(-1 * (var(--v-top-h) + var(--v-source-h) + 60px));
-}
-
-/* ---- 照片上的提示 ---- */
-.viewer.full .status {
-  bottom: 40px;
+.viewer .main-view .status {
+  bottom: 24px;
   transition: translate var(--full-ease);
 }
 
-.viewer.full.full-low .status {
-  translate: 0 calc(-1 * var(--full-low-h));
+.viewer .main-view .zoom-indicator {
+  bottom: 58px;
+}
+
+.viewer:not(.pinned) .status {
+  translate: 0 calc(-1 * var(--bar-visible-h));
 }
 
 .viewer .star-flash {
   position: absolute;
   z-index: 3;
-  left: 50%;
-  bottom: 52px;
+  left: calc((100% - var(--v-stage-reserve)) / 2);
+  bottom: calc(52px + var(--bar-visible-h));
   display: flex;
   gap: 9px;
   padding: 10px 16px;
@@ -119,7 +118,7 @@
   12%, 75% { opacity: 1; }
 }
 
-html[data-motion='low'] .viewer.viewer :is(.bottom-bar, .top-actions, .source-bar, .trash-bar, .nav-btn, .status) {
+html[data-motion='low'] .viewer.viewer :is(.bottom-bar, .trash-bar, .nav-btn, .status) {
   transition: none;
 }
 

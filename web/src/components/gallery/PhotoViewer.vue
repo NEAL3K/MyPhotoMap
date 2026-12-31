@@ -2,31 +2,24 @@
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
             <PhotoView v-if="photo" ref="viewRef" class="viewer" tabindex="-1" @focusin="nestedKeys.remember"
-                :class="{ nested, full, 'full-low': full && tools.shown.low, 'full-top': full && tools.shown.top, 'full-still': tools.still.value, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }"
-                :style="{ '--v-trash-w': `${trashWidth}px` }" role="dialog" aria-modal="true"
+                :class="{ nested, pinned, 'bar-open': pinned || tools.shown.value, 'full-still': tools.still.value, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }"
+                full-window @back="close" role="dialog" aria-modal="true"
                 :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="viewKey(photo)" :thumb-tip="pick ? pickTip : undefined" :group-sequences="groupSequences" :open-from="openFrom"
-                :gallery-scope="galleryScope" @gallery-scope="scope => afterText(() => emit('gallery-scope', scope))"
-                @compare="openComparison" :inert="!!comparison" @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
+                :gallery-scope="galleryScope"
+                @pointerdown.capture="guardScopeClick" @compare="openComparison" :inert="!!comparison" @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #frame-overlay="{ raw }">
                     <TextBoxes v-if="textOn && textPanel && !raw" :lines="textPanel.lines" :selected="textPanel.selected" @pick="textPanel.pick" />
                     <FaceBoxes v-if="people.data.value && !raw" :faces="people.data.value.faces" :active="people.active.value" @pick="people.active.value = $event" />
                 </template>
-                <template #actions>
-                    <button v-if="findSimilar" class="icon-btn" :aria-label="ui('找相似')" v-tooltip.bottom.dark="ui('找相似')" @click="startSimilar">
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <path d="M8.3 4.9A2.1 2.1 0 0 1 10.3 3h8.6A2.1 2.1 0 0 1 21 5.1v5.4M10.2 20.5H5.1A2.1 2.1 0 0 1 3 18.4V9.8a2.1 2.1 0 0 1 2.1-2.1h8.8A2.1 2.1 0 0 1 16 9.8v.7M3.4 17.3l3.7-3.9 3 3.1" />
-                            <circle cx="12.2" cy="11.3" r="1.1" fill="currentColor" stroke="none" />
-                            <circle cx="16.4" cy="16.4" r="3.7" /><path d="m19.2 19.2 2.7 2.7" />
-                        </svg>
-                    </button>
-                    <button v-if="!review && !inTrash" class="icon-btn" :class="{ active: textOn }" :aria-pressed="textOn"
+                <template #icons-after>
+                    <button v-if="textOn" class="icon-btn active" aria-pressed="true"
                         v-tooltip.bottom.dark="ui('取文字')" :aria-label="ui('取文字')" @click="toggleText">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <rect x="3.5" y="3.5" width="17" height="17" rx="3.5" />
                             <path class="on-fill" d="M8.2 9.6V8h7.6v1.6M12 8v8.2M10.3 16.2h3.4" />
                         </svg>
                     </button>
-                    <button v-if="people.available.value" class="icon-btn" :class="{ active: peopleOn }" :aria-pressed="peopleOn"
+                    <button v-if="peopleOn" class="icon-btn active" aria-pressed="true"
                         v-tooltip.bottom.dark="ui('人物')" :aria-label="ui('人物')" @click="togglePeople">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path class="icon-face" :d="peopleIcon.front" /><path :d="peopleIcon.back" />
@@ -44,9 +37,6 @@
                             align="right" :photo-ids="[photo.id]" @close="albumPickerOpen = false"
                             @notice="notify" />
                     </div>
-                </template>
-                <!-- 图标按钮组：成片旗标、对焦点（看图部分自带）、照片信息、快捷键、关闭 -->
-                <template #icons-before>
                     <!-- 成片开关：旗标，标记后点亮并填充旗面 -->
                     <button class="icon-btn pf-btn" :disabled="readOnly" :class="{ active: inPf }"
                         v-tooltip.bottom.dark="inPf ? ui('取消成片') : ui('标为成片')"
@@ -56,75 +46,98 @@
                             <path d="M5 21V4" />
                         </svg>
                     </button>
-                </template>
-                <template #icons-after>
                     <button v-if="!review" :disabled="readOnly" class="icon-btn" :class="{ active: inPicks }" v-tooltip.bottom.dark="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')"
                         :aria-label="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')" :aria-busy="addingPicks.has(photo.id)" @click="addToPicks">
                         <PickIcon :added="inPicks" />
                     </button>
-                    <button class="icon-btn" :class="{ active: infoOpen && !peopleOn && !textOn }"
-                        :aria-label="ui('照片信息')" :aria-pressed="infoOpen && !peopleOn && !textOn" @click="toggleInfo">
+                    <TrashModePicker v-if="!review" ref="modePicker" dark align="center" down
+                        :active="!draggingPhoto && !readOnly && !menu && (!inTrash || pair)" :only="onlyFile(photo)"
+                        :item-files="trashItem?.files" @change="changeFiles">
+                        <button ref="canRef" type="button" class="icon-btn can-btn" :disabled="readOnly"
+                            :class="{ active: inTrash, 'drag-to': draggingPhoto, over: overCan }"
+                            :aria-expanded="inTrash && !pair ? undefined : !!modePicker?.open"
+                            v-tooltip.bottom.dark="inTrash && !pair ? ui('恢复') : ''" :aria-label="canLabel" @keydown.enter="blockRepeat" @click="onCanClick">
+                            <TrashIcon :filled="inTrash" />
+                            <span v-if="canFiles !== 'both'" class="can-files" aria-hidden="true">{{ canFiles.toUpperCase() }}</span>
+                        </button>
+                    </TrashModePicker>
+                    <button class="icon-btn pin-btn" :class="{ active: pinned }" :aria-pressed="pinned"
+                        v-tooltip.bottom.dark="pinLabel" :aria-label="pinLabel" @click="togglePinned">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path v-if="pinned" fill="currentColor" stroke="none" d="M5 15h4.2v3H6a1 1 0 0 1-1-1zM10 15h4v3h-4zM14.8 15H19v2a1 1 0 0 1-1 1h-3.2z" />
+                            <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+                            <path v-if="!pinned" d="M3 13.5h18M9 13.5v6M15 13.5v6" />
+                        </svg>
+                    </button>
+                    <button class="icon-btn" :class="{ active: showingInfo }"
+                        :aria-label="ui('照片信息')" :aria-pressed="showingInfo" @click="toggleInfo">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <circle cx="12" cy="12" r="9" />
                             <path class="on-fill" d="M12 11v6M12 7.5v.01" />
                         </svg>
                     </button>
-                    <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }"
-                        :aria-label="ui('快捷键')" :aria-expanded="shortcutsOpen" @click="afterText(() => shortcutsOpen = !shortcutsOpen)">
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <rect x="2.5" y="6" width="19" height="12" rx="2" />
-                            <path class="on-fill" d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+                    <button ref="moreBtn" class="icon-btn more-btn" :class="{ active: menu === 'more' || shortcutsOpen }"
+                        aria-haspopup="menu" :aria-label="ui('更多操作')" :aria-expanded="menu === 'more'" @click="toggleMenu('more')">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" stroke="none">
+                            <circle v-for="x in [5, 12, 19]" :key="x" :cx="x" cy="12" r="1.7" />
                         </svg>
                     </button>
-                    <button class="icon-btn" v-tooltip.bottom.dark="full ? ui('退出占满') : ui('照片占满屏幕')"
-                        :aria-label="full ? ui('退出占满') : ui('照片占满屏幕')" :aria-pressed="full" @click="toggleFull">
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <path v-if="full" d="M14.5 4.5v5h5M20 4l-5.5 5.5M9.5 4.5v5h-5M4 4l5.5 5.5M14.5 19.5v-5h5M20 20l-5.5-5.5M9.5 19.5v-5h-5M4 20l5.5-5.5" />
-                            <path v-else d="M15 4h5v5M20 4l-5.5 5.5M9 4H4v5M4 4l5.5 5.5M15 20h5v-5M20 20l-5.5-5.5M9 20H4v-5M4 20l5.5-5.5" />
-                        </svg>
-                    </button>
-                    <button class="icon-btn" :aria-label="ui('关闭')" @click="close">
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <path d="M6 6l12 12M18 6L6 18" />
-                        </svg>
-                    </button>
+                    <div v-if="menu === 'more'" ref="menuRef" class="viewer-menu more-menu" role="menu" :aria-label="ui('更多操作')">
+                        <button v-if="findSimilar" role="menuitem" :aria-label="ui('找相似')" @click="chooseMore(startSimilar)">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M8.3 4.9A2.1 2.1 0 0 1 10.3 3h8.6A2.1 2.1 0 0 1 21 5.1v5.4M10.2 20.5H5.1A2.1 2.1 0 0 1 3 18.4V9.8a2.1 2.1 0 0 1 2.1-2.1h8.8A2.1 2.1 0 0 1 16 9.8v.7M3.4 17.3l3.7-3.9 3 3.1" />
+                                <circle cx="12.2" cy="11.3" r="1.1" fill="currentColor" stroke="none" />
+                                <circle cx="16.4" cy="16.4" r="3.7" /><path d="m19.2 19.2 2.7 2.7" />
+                            </svg>
+                            {{ ui('找相似') }}
+                        </button>
+                        <button v-if="canText" role="menuitemcheckbox" :aria-checked="textOn" :aria-label="ui('取文字')" @click="chooseMore(toggleText)">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <rect x="3.5" y="3.5" width="17" height="17" rx="3.5" />
+                                <path class="on-fill" d="M8.2 9.6V8h7.6v1.6M12 8v8.2M10.3 16.2h3.4" />
+                            </svg>
+                            {{ ui('取文字') }}
+                        </button>
+                        <button v-if="people.available.value" role="menuitemcheckbox" :aria-checked="peopleOn" :aria-label="ui('人物')" @click="chooseMore(togglePeople)">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path class="icon-face" :d="peopleIcon.front" /><path :d="peopleIcon.back" />
+                            </svg>
+                            {{ ui('人物') }}
+                        </button>
+                        <hr v-if="findSimilar || canText || people.available.value">
+                        <button role="menuitem" :aria-label="ui('快捷键')" @click="chooseMore(toggleShortcuts)">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <rect x="2.5" y="6" width="19" height="12" rx="2" />
+                                <path class="on-fill" d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+                            </svg>
+                            {{ ui('快捷键') }}
+                        </button>
+                    </div>
                 </template>
                 <template #stage-actions>
-                    <div v-if="!readOnly" ref="trashBar" class="trash-bar">
-                        <slot v-if="review" name="review-actions" :record="history.record" />
-                        <template v-else>
-                            <template v-if="inTrash">
-                                <TrashFileMenu v-if="pair || trashItem?.files !== 'both'" :key="photo.id" :files="trashItem?.files" :disabled="!pair" dark align="right" @pick="changeFiles" />
-                                <button type="button" class="restore-btn" @click="toggleTrash">{{ ui('恢复') }}</button>
-                            </template>
-                            <!-- 停上去展开三项，点一项只换选项；点图标才放进去 -->
-                            <TrashModePicker v-else ref="modePicker" dark align="right" :active="!draggingPhoto" :only="onlyFile(photo)">
-                                <span v-if="trashFiles !== 'both'" class="can-files">{{ filesLabel(trashFiles) }}</span>
-                                <button ref="canRef" type="button" class="can-btn" :class="{ 'drag-to': draggingPhoto, over: overCan }"
-                                    :aria-label="ui('放进垃圾桶') + (trashFiles === 'both' ? '' : ` · ${filesLabel(trashFiles)}`)" @click="onCanClick">
-                                    <TrashIcon />
-                                    <span v-if="trash.count" class="can-count" aria-hidden="true">{{ trash.count }}</span>
-                                </button>
-                            </TrashModePicker>
-                        </template>
+                    <div v-if="$slots['review-actions']" ref="trashBar" class="trash-bar">
+                        <slot name="review-actions" :record="history.record" />
                     </div>
                     <div v-if="ghost" class="drag-ghost" :class="{ over: overCan, dropped: ghost.dropped }" aria-hidden="true"
                         :style="{ left: `${ghost.x}px`, top: `${ghost.y}px` }"><img :src="ghost.src" alt="" draggable="false" /></div>
-                    <!-- 占满屏幕、星星藏着时按数字键打星：亮一下打了几星 -->
+                    <!-- 星星藏着时按数字键打星：亮一下打了几星 -->
                     <div v-if="starFlash" :key="starFlash.key" class="star-flash" aria-hidden="true">
                         <StarIcon v-for="n in 5" :key="n" :class="{ lit: n <= starFlash.n }" />
                     </div>
                 </template>
-                <!-- 照片下方最右边：标签和星星 -->
-                <template v-if="!review" #strip-end>
-                    <div class="mark-bar">
-                        <PhotoTags v-model:open="tagsOpen" :photo="photo" :record="history.record" :photo-key="viewKey(photo)" :read-only="readOnly" @fail="text => notify(text, true)" />
-                        <div class="rate">
-                            <StarRow :value="rating" :disabled="readOnly" @pick="n => rate(n === rating ? 0 : n)" />
-                            <button type="button" class="next-btn" :aria-pressed="nextAfter" :aria-label="ui('打完翻到下一张')"
-                                v-tooltip.top.dark="nextAfter ? ui('打完翻到下一张：开') : ui('打完翻到下一张：关')" @click="toggleNextAfter">
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h12m-5-5 5 5-5 5M20 5.5v13" /></svg>
-                            </button>
+                <template v-if="galleryScope" #strip-start>
+                    <div class="scope-anchor">
+                        <button ref="scopeBtn" class="icon-btn scope-btn" :class="{ active: galleryScope === 'results' }"
+                            aria-haspopup="menu" :aria-expanded="menu === 'scope'" :aria-label="ui('翻看范围')"
+                            v-tooltip.top.dark="menu === 'scope' ? '' : ui('翻看范围')" @click="toggleMenu('scope')">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 6h4m4 0h10M3 12h11m4 0h3M3 18h6m4 0h8" />
+                                <circle cx="9" cy="6" r="2" /><circle cx="16" cy="12" r="2" /><circle cx="11" cy="18" r="2" />
+                            </svg>
+                        </button>
+                        <div v-if="menu === 'scope'" ref="menuRef" class="viewer-menu scope-menu" role="menu" :aria-label="ui('翻看范围')">
+                            <button v-for="scope in scopes" :key="scope" role="menuitemradio" :aria-checked="galleryScope === scope"
+                                :aria-label="scopeLabel(scope)" @click="chooseScope(scope)">{{ scopeLabel(scope) }}</button>
                         </div>
                     </div>
                 </template>
@@ -168,6 +181,16 @@
                     <PhotoPeople v-else-if="peopleOn" :people="people" />
                     <div v-show="!peopleOn && !textOn" ref="sidebarScrollRef" class="sidebar-scroll" @scroll.passive="updateScrollFade">
                         <h2 class="sidebar-title">{{ heading }}</h2>
+                        <div v-if="!review" class="mark-bar">
+                            <div class="rate">
+                                <StarRow :value="rating" :disabled="readOnly" @pick="n => rate(n === rating ? 0 : n)" />
+                                <button type="button" class="next-btn" :aria-pressed="nextAfter" :aria-label="ui('打完翻到下一张')"
+                                    v-tooltip.top.dark="nextAfter ? ui('打完翻到下一张：开') : ui('打完翻到下一张：关')" @click="toggleNextAfter">
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h12m-5-5 5 5-5 5M20 5.5v13" /></svg>
+                                </button>
+                            </div>
+                            <PhotoTags v-model:open="tagsOpen" :photo="photo" :record="history.record" :photo-key="viewKey(photo)" :read-only="readOnly" @fail="text => notify(text, true)" />
+                        </div>
 
                         <PhotoScenes :scenes="photoScenes" :read-only="readOnly" />
 
@@ -330,6 +353,7 @@ import { fetchMembership } from '../../utils/albumsApi'
 import { usePhotosStore } from '../../stores/photos'
 import { compareWindow, personWindow, settingsOpen } from '../../composables/settingsControl'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
+import { fileNameOf } from '../../utils/compareApi'
 import { formatPhotoFileSize } from '../../utils/fileSize'
 import { instantWallTime, localWallTime, takenMs, formatDateTime } from '../../utils/localDay'
 import { RATING_KEYS, SCOPES, getAction, ignoreViewerKey, keyLabel, keyOf, matches, matchesUndo } from '../../composables/shortcuts'
@@ -350,12 +374,11 @@ import TrashIcon from '../trash/TrashIcon.vue'
 import ComparePick from '../compare/ComparePick.vue'
 import { viewerHistory } from './viewerHistory'
 import TrashModePicker from '../trash/TrashModePicker.vue'
-import TrashFileMenu from '../trash/TrashFileMenu.vue'
 import { filesLabel, laterText, onlyFile } from '../../utils/trashFiles'
 import { useViewerTrash } from '../trash/useViewerTrash'
 import StarRow from '../rating/StarRow.vue'
 import StarIcon from '../rating/StarIcon.vue'
-import { escapeLayer, useFullTools, useFullView, type Edge } from './useFullView'
+import { escapeLayer, useFullTools, useFullView } from './useFullView'
 import PhotoTags from '../tags/PhotoTags.vue'
 import { useViewerRating } from '../rating/useViewerRating'
 import { useMotion } from '../../composables/motion'
@@ -466,7 +489,7 @@ const frameRef = computed(() => viewRef.value?.frameRef ?? null)
 const isZoomed = computed(() => !!viewRef.value?.isZoomed)
 // ---- 垃圾桶 ----
 const {
-    trash, files: trashFiles, item: trashItem, pair, switchTo, changeFiles, askedFiles, canRef, inTrash, asking: askingTrash, returning, dragging: draggingPhoto, over: overCan, ghost,
+    files: trashFiles, item: trashItem, pair, switchTo, changeFiles, askedFiles, canRef, inTrash, asking: askingTrash, returning, dragging: draggingPhoto, over: overCan, ghost,
     toggle: toggleTrash, ask: askTrash, put: putInTrash, onPointerDown: onPhotoPointerDown,
 } = useViewerTrash({
     readOnly: () => !!props.readOnly || !!textPanel.value?.editing, photo, record: history.record,
@@ -474,7 +497,14 @@ const {
     photos: () => props.photos, index, select,
 })
 const modePicker = ref<InstanceType<typeof TrashModePicker> | null>(null)
-function onCanClick() {
+const canFiles = computed(() => trashItem.value?.files ?? trashFiles.value)
+const canLabel = computed(() => [inTrash.value ? ui('恢复') : ui('放进垃圾桶'),
+    canFiles.value !== 'both' && filesLabel(canFiles.value)].filter(Boolean).join(' · '))
+function blockRepeat(event: KeyboardEvent) {
+    if (event.repeat) event.preventDefault()
+}
+function onCanClick(event: MouseEvent) {
+    if (event.detail > 1) return
     modePicker.value?.close()
     toggleTrash()
 }
@@ -519,20 +549,24 @@ onUnmounted(() => {
     if (albumCountTimer != null) clearTimeout(albumCountTimer)
 })
 
-// 宽屏默认展开信息栏，窄屏默认收起。窄屏断点与样式里 @media (max-width: 900px) 一致；
-// 极窄屏（<= 640px）才改为卡片覆盖在图片上，其余尺寸展开时都推开照片舞台
+// 窄窗口每次打开都收起，不覆盖宽窗口的偏好。
 const narrowQuery = window.matchMedia('(max-width: 900px)')
-const overlayQuery = window.matchMedia('(max-width: 640px)')
-const { full, setFull } = useFullView()
-const infoOpen = ref(!narrowQuery.matches && !full.value)
+const { pinned, setPinned, savedInfo, setInfo } = useFullView()
+const infoWanted = ref(false)
+watch(() => !!photo.value, open => {
+    if (open) infoWanted.value = !narrowQuery.matches && savedInfo.value
+}, { immediate: true })
 
 // ---- 人物：打开后标出每张脸，右侧卡片换成人物 ----
 const people = useViewerPeople(computed(() => photo.value?.id ?? null), () => props.faceRef, notify)
 const peopleOn = people.on
 const picking = people.picking
 const textOn = ref(false)
+const canText = computed(() => !props.review && !inTrash.value)
+const infoOpen = computed(() => infoWanted.value || peopleOn.value || textOn.value)
+const showingInfo = computed(() => infoOpen.value && !peopleOn.value && !textOn.value)
 const photoScenes = usePhotoScenes({
-    photoId: () => (!props.review && infoOpen.value && !peopleOn.value && !textOn.value ? photo.value?.id ?? null : null),
+    photoId: () => (!props.review && showingInfo.value ? photo.value?.id ?? null : null),
     readOnly: () => !!props.readOnly,
     notify,
     changed: () => emit('scenes-changed'),
@@ -563,14 +597,6 @@ watch(photo, (p, prev) => {
     if (!p) textOn.value = false
     else if (!prev && props.textQuery) textOn.value = true
 }, { immediate: true })
-// 卡片原来是收起的，关掉人物或文字后照旧收起
-let infoBefore = infoOpen.value
-watch(() => peopleOn.value || textOn.value, (on) => {
-    if (on) {
-        infoBefore = infoOpen.value
-        infoOpen.value = true
-    } else infoOpen.value = infoBefore
-}, { immediate: true })
 function togglePeople() {
     afterText(() => {
         textOn.value = false
@@ -579,11 +605,9 @@ function togglePeople() {
 }
 function toggleInfo() {
     afterText(() => {
-        if (!peopleOn.value && !textOn.value) infoOpen.value = !infoOpen.value
-        else {
-            infoBefore = true
-            peopleOn.value = textOn.value = false
-        }
+        infoWanted.value = !showingInfo.value
+        if (!narrowQuery.matches) setInfo(infoWanted.value)
+        peopleOn.value = textOn.value = false
     })
 }
 
@@ -599,49 +623,62 @@ function close() {
     })
 }
 
-// ---- 照片占满屏幕 ----
-// 进入时收起照片信息，退出时恢复成原来的样子。正在看文字、人物时那张卡片留着，它盖在照片上
-let infoWas = !narrowQuery.matches
-watch(full, (on) => {
-    const panel = peopleOn.value || textOn.value
-    if (on) infoWas = panel ? infoBefore : infoOpen.value
-    if (!on && !infoWas) return
-    if (panel) infoBefore = !on
-    else infoOpen.value = !on
-})
+// ---- 底栏和菜单 ----
+const tagsOpen = ref(false)
+const menu = ref<'more' | 'scope' | null>(null)
+const moreBtn = ref<HTMLButtonElement | null>(null)
+const scopeBtn = ref<HTMLButtonElement | null>(null)
+const menuRef = ref<HTMLElement | null>(null)
 const trashBar = ref<HTMLElement | null>(null)
-// 星星排在垃圾桶左边，按它的实际宽度让开
-const trashWidth = ref(0)
-watch(trashBar, (el, _, cleanup) => {
-    trashWidth.value = 0
-    if (!el) return
-    const observer = new ResizeObserver(() => { trashWidth.value = el.offsetWidth })
-    observer.observe(el)
-    cleanup(() => observer.disconnect())
-})
 const tools = useFullTools({
-    open: () => !!photo.value,
-    isZoomed: () => isZoomed.value,
-    isPanning: () => !!viewRef.value?.isDragging,
-    dragging: draggingPhoto,
-    hold: holdTools,
+    open: () => !!photo.value && !comparison.value,
+    bar: () => viewRef.value?.bottomRef ?? null,
+    dragging: () => draggingPhoto.value || !!viewRef.value?.isDragging,
+    hold: () => menu.value === 'scope' || !!trashBar.value?.querySelector('[aria-expanded="true"]'),
 })
-/** 正在加标签、选相册、选要删的文件，或开着快捷键面板 */
-function holdTools(edge: Edge) {
-    if (shortcutsOpen.value) return true
-    if (edge === 'top') return albumPickerOpen.value
-    return tagsOpen.value || askingTrash.value || !!modePicker.value?.open || !!trashBar.value?.querySelector('[aria-expanded="true"]')
-}
-function toggleFull() {
-    modePicker.value?.close()
+const pinLabel = computed(() => pinned.value ? ui('收起底栏') : ui('固定底栏'))
+function togglePinned() {
     void viewRef.value?.animateLayout()
-    setFull(!full.value)
+    setPinned(!pinned.value)
 }
+
+async function toggleMenu(which: 'more' | 'scope') {
+    modePicker.value?.close()
+    menu.value = menu.value === which ? null : which
+    if (!menu.value) return
+    if (which === 'scope' && !pinned.value) tools.show()
+    await nextTick()
+    menuRef.value?.querySelector('button')?.focus({ preventScroll: true })
+}
+function closeMenu() {
+    const trigger = menu.value === 'more' ? moreBtn : scopeBtn
+    menu.value = null
+    trigger.value?.focus({ preventScroll: true })
+}
+function chooseMore(run: () => void) {
+    closeMenu()
+    run()
+}
+function toggleShortcuts() {
+    afterText(() => shortcutsOpen.value = !shortcutsOpen.value)
+}
+const scopes = ['results', 'all'] as const
+const scopeLabel = (scope: GalleryScope) => scope === 'results' ? ui('筛选结果') : ui('整个画廊')
+function chooseScope(scope: GalleryScope) {
+    closeMenu()
+    if (!pinned.value) tools.keep()
+    if (scope !== props.galleryScope) afterText(() => emit('gallery-scope', scope))
+}
+watch(() => props.galleryScope, scope => {
+    if (!scope && menu.value === 'scope') menu.value = null
+    // 切回筛选结果可能要等查询完成，胶片实际换好后再开始计时。
+    if (scope && tools.shown.value) tools.keep()
+})
 
 const starFlash = ref<{ key: number; n: number } | null>(null)
 let flashTimer = 0
 function flashStars(n: number) {
-    if (!full.value || tools.shown.low) return
+    if (showingInfo.value) return
     clearTimeout(flashTimer)
     starFlash.value = { key: Date.now(), n }
     flashTimer = window.setTimeout(() => { starFlash.value = null }, 1100)
@@ -658,9 +695,10 @@ function findSame() {
     compareWindow.value = id
 }
 
-// 宽度变化时照片平滑移到新位置；极窄屏卡片盖在图片上，照片不动
-watch(infoOpen, () => {
-    if (!overlayQuery.matches) void viewRef.value?.animateLayout()
+watch(infoOpen, () => { void viewRef.value?.animateLayout() })
+watch(showingInfo, shown => {
+    if (!shown) tagsOpen.value = false
+    else starFlash.value = null
 })
 
 // ---- 信息卡片滚动边缘渐隐 ----
@@ -698,7 +736,7 @@ watch(() => photo.value?.id, async () => {
     await nextTick()
     updateScrollFade()
 })
-watch(() => [photo.value?.locationName, infoOpen.value] as const, async () => {
+watch(() => [photo.value?.locationName, photo.value?.userTags, tagsOpen.value, infoOpen.value] as const, async () => {
     await nextTick()
     updateScrollFade()
 })
@@ -744,30 +782,51 @@ watch(placeSignal, () => {
 
 // ---- 标签和打星 ----
 /** 加标签的小窗口开着：下面的快捷键都不响应，也不自动翻页 */
-const tagsOpen = ref(false)
 const { rating, rate, stay, nextAfter, toggleNextAfter } = useViewerRating({
     photo, record: history.record, readOnly: () => !!props.readOnly, notify,
     advance() {
         const next = props.photos[index.value + 1]
         if (next) select(viewKey(next))
     },
-    busy: () => askingTrash.value || draggingPhoto.value || placeDialogOpen.value || albumPickerOpen.value || tagsOpen.value || settingsOpen.value || !!picking.value || !!textPanel.value?.editing,
+    busy: () => !!menu.value || askingTrash.value || draggingPhoto.value || placeDialogOpen.value || albumPickerOpen.value || tagsOpen.value || settingsOpen.value || !!picking.value || !!textPanel.value?.editing,
 })
 
 // ---- 快捷键面板 ----
 const shortcutsOpen = ref(false)
 
 watch(photo, (p) => {
-    if (!p) shortcutsOpen.value = false
+    if (!p) {
+        tagsOpen.value = false
+        shortcutsOpen.value = false
+        menu.value = null
+        starFlash.value = null
+    }
 })
 
 // 面板打开时，点击面板以外的地方先收起面板（捕获阶段处理）。
 // 点在图片、空白处或左右点击热区只收起面板，不翻页、不退出放大；
 // 点在按钮上（翻页按钮、胶片条、顶栏）照常生效。
 // 复制路径的小菜单同样处理。
+function guardScopeClick(e: PointerEvent) {
+    // 在胶片外按下只准备关菜单，不启动照片拖动、实况长按或下层按钮的操作。
+    if (menu.value === 'scope' && !(e.target as Element)?.closest('.scope-anchor')) {
+        e.preventDefault()
+        e.stopPropagation()
+    }
+}
 function onViewerClickCapture(e: MouseEvent) {
     const target = e.target as Element | null
-    const inShortcuts = !shortcutsOpen.value || !!target?.closest('.shortcuts-panel, .shortcuts-btn')
+    if (menu.value) {
+        const trigger = menu.value === 'scope' ? scopeBtn : moreBtn
+        if (menuRef.value?.contains(target) || trigger.value?.contains(target)) return
+        const scope = menu.value === 'scope'
+        menu.value = null
+        if (scope) {
+            e.stopPropagation()
+            return
+        }
+    }
+    const inShortcuts = !shortcutsOpen.value || !!target?.closest('.shortcuts-panel, .more-btn')
     const inCopyMenu = !copyMenuOpen.value || !!target?.closest('.copy-menu, .copy-btn')
     if (!inShortcuts) shortcutsOpen.value = false
     if (!inCopyMenu) copyMenuOpen.value = false
@@ -799,16 +858,18 @@ const shortcutRows = computed(() => {
 // 嵌套查看时，Tab 留在大图，收起后焦点还给对照窗口。Esc 仍由查看器逐层处理。
 const nestedKeys = dialogKeys(() => viewRef.value?.$el, close)
 watch(viewRef, (view, _, cleanup) => {
-    if (!props.nested || !view) return
-    nestedKeys.open()
+    if (!view) return
+    if (props.nested) {
+        nestedKeys.open()
+        cleanup(nestedKeys.close)
+    }
     view.$el.focus({ preventScroll: true })
-    cleanup(nestedKeys.close)
 }, { flush: 'post' })
 
 // ---- 键盘操作 ----
 function undoBlocked() {
     return !!(props.readOnly || props.reviewBusy || comparison.value || store.writesInvalid || store.refreshing ||
-        albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || draggingPhoto.value || tagsOpen.value ||
+        albumPickerOpen.value || menu.value || shortcutsOpen.value || copyMenuOpen.value || draggingPhoto.value || tagsOpen.value ||
         placeDialogOpen.value || textPanel.value?.editing || textPanel.value?.modal || askingTrash.value || picking.value ||
         settingsOpen.value || document.querySelector('.help-tip-bubble') || trashBar.value?.querySelector('[aria-expanded="true"]'))
 }
@@ -823,25 +884,24 @@ function onKeydown(e: KeyboardEvent) {
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
     if (textPanel.value?.modal || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value || tagsOpen.value) return
     if (ignoreViewerKey(e)) return
+    if (menu.value && e.key !== 'Escape') return
     if (e.key === 'Escape') {
-        if (e.repeat || e.isComposing) return
         const layer = escapeLayer({
-            copyMenu: copyMenuOpen.value,
+            menu: !!menu.value || !!modePicker.value?.open || copyMenuOpen.value,
             shortcuts: shortcutsOpen.value,
             text: textOn.value,
-            // 窄屏下信息卡片默认收起，打开后 Esc 先收起它；宽屏信息卡片常驻并排，不参与 Esc 顺序
-            people: peopleOn.value && narrowQuery.matches,
-            info: infoOpen.value && narrowQuery.matches,
             zoom: isZoomed.value,
-            full: full.value,
         })
-        if (layer === 'copyMenu') closeCopyMenu()
+        if (layer === 'menu') {
+            if (menu.value) closeMenu()
+            else if (modePicker.value?.open) {
+                if (modePicker.value.$el.contains(document.activeElement)) canRef.value?.focus({ preventScroll: true })
+                modePicker.value.close()
+            } else closeCopyMenu()
+        }
         else if (layer === 'shortcuts') shortcutsOpen.value = false
         else if (layer === 'text') textPanel.value?.escape()
-        else if (layer === 'people') peopleOn.value = false
-        else if (layer === 'info') infoOpen.value = false
         else if (layer === 'zoom') viewRef.value?.resetZoom()
-        else if (layer === 'full') toggleFull()
         else close()
     }
     // matches 已排除带 Ctrl / Meta / Alt 的按键（如 Ctrl+P 打印不拦截）
@@ -871,7 +931,7 @@ function onKeydown(e: KeyboardEvent) {
     }
     else if (matches(e, 'viewer.full')) {
         if (albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || e.repeat) return
-        toggleFull()
+        togglePinned()
     }
     else if (matches(e, 'viewer.compare')) {
         if (albumPickerOpen.value || e.repeat) return
@@ -892,11 +952,10 @@ function onKeydown(e: KeyboardEvent) {
         askTrash()
     }
     else if (!props.review && (matches(e, 'viewer.trashJpg') || matches(e, 'viewer.trashRaw'))) {
-        // 这张已经在垃圾桶里时，右下角没有垃圾桶图标，也不换
+        // J、W 只换之后放进去的默认选项，不改桶内已有的记录。
         if (albumPickerOpen.value || e.repeat || props.readOnly || inTrash.value) return
         void switchTo(matches(e, 'viewer.trashJpg') ? 'jpg' : 'raw')
         modePicker.value?.flash()
-        if (full.value) tools.show('low')
     }
     else if (matchesUndo(e)) {
         if (e.repeat || undoBlocked()) return
@@ -956,13 +1015,9 @@ const pick = computed(() => photo.value?.pick)
 function pickTip({ pick }: ViewPhoto) {
     return pick ? pickCaption(pick) : ''
 }
-const fileName = computed(() => {
-    const key = photo.value?.storageKey
-    return key ? key.split('/').pop() || key : photo.value?.title || ''
-})
+const fileName = computed(() => photo.value ? fileNameOf(photo.value) : '')
 
-// 标题写文件名：一个文件的带后缀；JPG + RAW 和实况照片不带，后缀在「文件」一组里写。
-// 照片标题和文件名不同时标题写照片标题，文件名另起一行
+// 成对文件的后缀留在「文件」里。标题与文件名不同时保留在基本信息里。
 const fileStem = computed(() => fileName.value.replace(/\.[^.]+$/, ''))
 const ownTitle = computed(() => {
     const t = photo.value?.title
@@ -970,7 +1025,7 @@ const ownTitle = computed(() => {
 })
 // 选片夹里只放照片，不带实况视频
 const manyFiles = computed(() => photo.value?.fileKind === 'jpg+raw' || (!!photo.value?.isLivePhoto && !pick.value))
-const heading = computed(() => pick.value ? pickName(pick.value) : ownTitle.value || (manyFiles.value ? fileStem.value : fileName.value))
+const heading = computed(() => pick.value ? pickName(pick.value) : (manyFiles.value ? fileStem.value : fileName.value))
 
 // 十进制度数加南北 / 东西半球，如 31.4740°N；保留 4 位小数，精度约 10 米
 function toDeg(value: number, pos: string, neg: string) {
@@ -1005,7 +1060,7 @@ const basicRows = computed<InfoRow[]>(() => {
         ['图库', !pick.value && p.scanRoot ? libraryName(p.scanRoot) : ''],
         ['路径', folderPath.value],
         // 不止一个文件的照片在「文件」一组里分别列出
-        ['文件名', !pick.value && ownTitle.value && !manyFiles.value ? fileName.value : ''],
+        ['照片标题', pick.value ? '' : ownTitle.value],
         ['文件大小', manyFiles.value ? '' : formatPhotoFileSize(p.fileSize)],
         ['分辨率', w && h ? `${w} × ${h}` : ''],
         ['像素', w && h ? `${((w * h) / 1e6).toFixed(2)} MP` : ''],
@@ -1023,8 +1078,9 @@ const files = computed(() => viewRef.value?.files)
 const rawFileNote = computed(() => {
     const raw = files.value?.raw
     if (!raw) return ''
-    if (!raw.readable) return ui('读取失败')
-    return raw.preview ? `${ui('自带预览图')} ${raw.preview.width} × ${raw.preview.height}` : ui('没有自带预览图')
+    return raw.preview && !viewRef.value?.rawProblem
+        ? `${ui('自带预览图')} ${raw.preview.width} × ${raw.preview.height}`
+        : viewRef.value?.rawProblem ?? ''
 })
 
 // 不止一个文件的照片：每个文件一行，RAW 另写自带预览图的尺寸
@@ -1331,8 +1387,8 @@ const postProcess = computed(() => {
     z-index: 1020;
 }
 
-.viewer.info-open:not(.full) {
-    --v-stage-reserve: calc(var(--v-card-w) + var(--v-card-gap));
+.viewer.info-open {
+    --v-stage-reserve: calc(var(--v-card-w) + 2 * var(--v-card-gap));
 }
 .album-anchor {
     position: relative;
@@ -1362,31 +1418,30 @@ const postProcess = computed(() => {
     text-align: center;
 }
 
-/* ---- 照片下方最右边：标签和星星 ---- */
+/* ---- 照片信息：文件名、星级、标签 ---- */
 .mark-bar {
-    /* 放不下时先压缩标签上的字，不挤到连拍那一排上 */
-    flex: 0 1 auto;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 0 22px 0 18px;
-    white-space: nowrap;
-    pointer-events: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+    margin: 0 0 18px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--c-divider);
 }
-
 .rate {
-    flex: none;
+    --star-size: 19px;
     display: flex;
     align-items: center;
+    margin-inline: -5px;
 }
-
+.rate :deep(.star-row button) {
+    width: 32px;
+}
 .next-btn {
     display: grid;
     place-items: center;
-    width: 34px;
-    height: 34px;
-    margin-left: 4px;
+    width: 32px;
+    height: 32px;
+    margin-left: auto;
     padding: 0;
     border: 0;
     border-radius: 9px;
@@ -1397,8 +1452,8 @@ const postProcess = computed(() => {
 }
 
 .next-btn svg {
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.8;
@@ -1419,20 +1474,12 @@ const postProcess = computed(() => {
     outline-offset: 2px;
 }
 
-/* ---- 右下角：垃圾桶 ---- */
+html[data-motion='low'] .rate :deep(.star-row button:hover svg) { transform: none; }
+
+/* ---- 垃圾桶 ---- */
 /* 垃圾桶里的照片变暗；从图标里出来的动画放完之前先不显示 */
 .viewer :deep(.frame .zoom-layer) {
     transition: opacity 0.2s ease;
-}
-
-.restore-btn {
-    padding: 8px 20px;
-    border-radius: 99px;
-    border: 1px solid #fff6;
-    background: #181818cc;
-    font: inherit;
-    color: white;
-    cursor: pointer;
 }
 
 .viewer.in-trash :deep(.zoom-layer) {
@@ -1443,94 +1490,38 @@ const postProcess = computed(() => {
     visibility: hidden;
 }
 
+/* 只有垃圾桶页在右下角常驻操作。 */
 .trash-bar {
     position: absolute;
-    z-index: 2;
+    z-index: 3;
     right: var(--v-card-gap);
-    bottom: calc(var(--v-film-h) + var(--v-seq-h) + 4px);
+    bottom: var(--v-card-gap);
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
+    max-width: calc(100% - 2 * var(--v-card-gap));
     gap: 6px;
-    transition: transform var(--v-sidebar-dur) var(--v-sidebar-ease);
+    translate: 0 calc(-1 * var(--bar-visible-h));
+    transition: translate var(--full-ease), transform var(--v-sidebar-dur) var(--v-sidebar-ease);
+}
+@media (min-width: 760px) {
+    .viewer.info-open .trash-bar {
+        max-width: calc(100% - var(--v-stage-reserve) - 2 * var(--v-card-gap));
+        transform: translateX(calc(-1 * var(--v-stage-reserve)));
+    }
 }
 
-/* 信息卡片展开时跟着「下一张」一起让开 */
-.viewer.info-open .trash-bar {
-    transform: translateX(calc(-1 * var(--v-stage-reserve)));
-}
-
-.can-btn {
-    position: relative;
-    display: grid;
-    place-items: center;
-    width: 42px;
-    height: 42px;
-    padding: 0;
-    border: none;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--v-text);
-    opacity: var(--star-dim);
-    cursor: pointer;
-    transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease, scale 0.2s ease;
-}
-
-.can-btn svg {
-    width: 22px;
-    height: 22px;
-}
-
-.can-btn:hover,
-.can-btn:focus-visible {
-    opacity: 1;
-}
-
-.can-btn:focus-visible {
-    outline: 2px solid var(--v-text);
-    outline-offset: 2px;
-}
-
-:where(.viewer:not(.full)) .can-btn.drag-to {
-    border-radius: 12px;
-    box-shadow: var(--tool-shadow);
-}
-
-.can-btn.drag-to {
-    z-index: 1;
-    background: #4a4744;
-    opacity: 1;
-    scale: 1.5;
-}
-
-.can-btn.drag-to.over {
-    background: #c4453a;
-    scale: 1.72;
-}
-
-.can-count {
-    position: absolute;
-    top: 1px;
-    right: 0;
-    min-width: 16px;
-    padding: 0 4px;
-    border-radius: 999px;
-    background: #f5f1eb;
-    color: #1f1d1a;
-    font-family: var(--font-kaiti);
-    font-size: 11px;
-    line-height: 16px;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
-}
-
-/* 不是整张删除时，图标旁边一直写着 */
 .can-files {
-    padding-left: 10px;
-    color: #f7ec9a;
-    font: 16px/42px var(--font-kaiti);
-    white-space: nowrap;
-    text-shadow: 0 0 4px #000c;
-    cursor: default;
+    position: absolute;
+    right: -4px;
+    bottom: 2px;
+    padding: 0 3px;
+    border-radius: 4px;
+    background: #f7ec9a;
+    color: var(--tool-inverse);
+    font: 700 9px/12px 'Segoe UI', system-ui, sans-serif;
+    pointer-events: none;
 }
 
 .drag-ghost {
@@ -1573,7 +1564,7 @@ const postProcess = computed(() => {
     top: calc(var(--v-top-h) + 14px);
     right: var(--v-card-gap);
     z-index: 3;
-    min-width: 240px;
+    min-width: min(240px, 100% - 2 * var(--v-card-gap));
     max-width: min(520px, 100% - 2 * var(--v-card-gap));
     max-height: calc(100% - var(--v-top-h) - 24px);
     overflow-y: auto;
@@ -1632,7 +1623,7 @@ const postProcess = computed(() => {
     opacity: 0;
 }
 /* ---- 照片信息卡片 ---- */
-/* 悬浮在主视图右侧，上方让出顶栏、下方始终让出主胶片条与组内胶片条槽位（与照片画框上下齐平，进出连拍组不跳动）。
+/* 悬浮在主视图右侧，上下让出顶栏与当前可见的胶片条。
    高度随内容，超出上限后在 .sidebar-scroll 内部滚动，上下边缘用渐隐遮罩避免文字被硬切 */
 .sidebar {
     --c-shadow:
@@ -1650,13 +1641,13 @@ const postProcess = computed(() => {
     --c-scroll-hover: rgba(255, 244, 228, 0.28);
 
     position: absolute;
-    top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
+    top: calc(var(--v-top-h) + var(--v-card-gap));
     right: var(--v-card-gap);
     z-index: 2;
     display: flex;
     flex-direction: column;
     width: var(--v-card-w);
-    max-height: calc(100% - var(--v-top-h) - var(--v-source-h) - var(--v-film-h) - var(--v-seq-h) - 2 * var(--v-card-gap));
+    max-height: calc(100% - var(--v-top-h) - var(--bar-visible-h) - 2 * var(--v-card-gap));
     overflow: hidden;
     border: 1px solid var(--c-border);
     border-radius: 16px;
@@ -1715,6 +1706,7 @@ const postProcess = computed(() => {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     overscroll-behavior: contain;
     padding: 20px 22px 26px;
     scrollbar-width: thin;
@@ -1727,9 +1719,7 @@ const postProcess = computed(() => {
 
 /* 标题（文件名）与画廊卡片上的文件名同用霞鹜文楷，点开照片前后保持一致 */
 .sidebar-title {
-    margin: 0 0 16px;
-    padding-bottom: 14px;
-    border-bottom: 1px solid var(--c-divider);
+    margin: 0 0 9px;
     font-family: var(--font-kaiti);
     font-size: 19px;
     font-weight: 600;
@@ -1972,6 +1962,8 @@ const postProcess = computed(() => {
     cursor: default;
 }
 
+html[data-motion='low'] .next-btn,
+html[data-motion='low'] .pf-btn .flag-face,
 html[data-motion='low'] .copy-btn,
 :global(html[data-motion='low'] .viewer .trash-bar),
 :global(html[data-motion='low'] .viewer .can-btn),
@@ -2075,16 +2067,14 @@ html[data-motion='low'] .copy-btn,
 
     .sidebar-title {
         font-size: 17px;
-        padding-bottom: 12px;
-        margin-bottom: 14px;
     }
 }
 
-/* 极窄屏（手机）：空间不足以并排，信息卡片改为覆盖在图片右侧 */
-@media (max-width: 640px) {
-    .viewer.info-open:not(.full) {
-        --v-stage-reserve: 0px;
-        --v-zone-right: calc(var(--v-card-w) + var(--v-card-gap));
+/* 窄屏也给照片留出一块位置。审核按钮换行时让出右下角。 */
+@media (max-width: 759px) {
+    .viewer .trash-bar :deep(.file-menu) { position: static; }
+    .viewer:has(.trash-bar) .sidebar {
+        max-height: calc(100% - var(--v-top-h) - var(--bar-visible-h) - 116px);
     }
 }
 

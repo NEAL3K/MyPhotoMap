@@ -54,9 +54,10 @@ export const restoreConfirms = (): Promise<void> => sync(null)
 const lastRun = new Map<ConfirmId, number>()
 export function repeatedClick(id: ConfirmId, now = Date.now()) {
   const previous = lastRun.get(id)
-  if (previous !== undefined && now - previous < 400) return true
-  lastRun.set(id, now)
-  return false
+  const repeated = previous !== undefined && now - previous < 400
+  // 看图时按钮的位置不变，连点可能跨过多个 400ms，只在停下之后才允许下一次。
+  if (!repeated || id === 'trash.put') lastRun.set(id, now)
+  return repeated
 }
 
 // 取消不提交选择，只有确认且勾选时才把 id 交给执行方。

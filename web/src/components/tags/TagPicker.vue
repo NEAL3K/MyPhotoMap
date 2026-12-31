@@ -80,7 +80,7 @@ usePickerDismiss(rootRef, {
   // 画廊的提示条紧贴小窗口上方。按下「撤销」时若先收起窗口，按钮会在松开前移走。
   inside: target => props.variant === 'gallery' && !!target.closest('.album-toast.v-gallery .toast-act'),
 })
-onMounted(() => inputRef.value?.focus({ preventScroll: true }))
+onMounted(() => inputRef.value?.focus({ preventScroll: props.variant !== 'viewer' }))
 </script>
 
 <style scoped>
@@ -125,11 +125,16 @@ html.dark .tag-picker,
   --tp-muted: rgba(255, 255, 255, 0.55);
   --tp-border: rgba(255, 255, 255, 0.14);
   --tp-hover: rgba(255, 255, 255, 0.09);
-  --tp-w: 290px;
+  --tp-w: 100%;
+  position: static;
+  flex: 1 0 100%;
+  padding: 9px;
+  border-radius: 11px;
+  background: #ffffff0a;
+  box-shadow: none;
   --tp-h: 32px;
 
   backdrop-filter: none;
-  left: 0;
   font-size: 14px;
   transform: none;
 }
