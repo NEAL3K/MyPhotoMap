@@ -3,7 +3,7 @@ import { displayError } from '../../locales/errors'
 import type { AiFeature, AiLibraryStatus, AiState, AiTask } from '../../utils/aiApi'
 import { keyOf } from '../library/types'
 import { linkProblem } from './connection'
-import { chosenOption, downloadPercent, downloadProblem } from './models'
+import { chosenOption, downloadPercent, downloadProblem, taskNames } from './models'
 
 /** 「智能识别」的状态文字和张数。图库页的列表、表格、关系图和左下角的进度都从这里取，不另算 */
 
@@ -80,6 +80,22 @@ export function cellText(f: AiFeature, l: AiLibraryStatus): string {
   if (v.done) return ''
   if (l.state === 'queued' || l.state === 'away' || l.state === 'done') return v.short
   return `${percentOf(l.analysed, l.total)}%`
+}
+
+/** 有照片没识别到的原因，用在只写张数的地方。正常识别中或全部识别完时为空 */
+export function gapReason(state: AiState | undefined, task: AiTask): string {
+  const f = featureOf(state, task)
+  if (!f) return ''
+  const none = modelView(f)
+  if (none) return none.text
+  const { on, total, left, failed } = totalsOf(f)
+  const name = ui(taskNames[task])
+  if (!on) return ui('{0}未开启', name)
+  if (left && state!.paused) return ui('识别已暂停')
+  const problem = left && (serviceProblem(f) || (f.error ? displayError(f.error.message) : ''))
+  if (problem) return problem
+  if (on < total) return ui('部分图库未开启{0}', name)
+  return failed ? ui('{0} 张失败', count(failed)) : ''
 }
 
 export type AiTotals = { on: number; total: number; analysed: number; photos: number; failed: number; left: boolean; running: boolean }

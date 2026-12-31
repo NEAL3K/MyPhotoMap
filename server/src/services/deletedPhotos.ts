@@ -148,6 +148,7 @@ export function purgeDeletedPhotos(): number {
       'DELETE FROM album_move_items WHERE moveId IN (SELECT id FROM album_moves WHERE photoId = ?)',
       'DELETE FROM album_moves WHERE photoId = ?',
       'UPDATE albums SET coverPhotoId = NULL WHERE coverPhotoId = ?',
+      'DELETE FROM compare_ignored WHERE ? IN (photoA, photoB)',
       'DELETE FROM ocr_corrections WHERE photoId = ?',
       'DELETE FROM face_marks WHERE photoId = ?',
       'DELETE FROM scene_exclusions WHERE photoId = ?',
