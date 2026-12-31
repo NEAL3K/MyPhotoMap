@@ -210,7 +210,7 @@
                             </template>
                         </section>
 
-                        <!-- JPG、RAW 都有的照片：两个文件各自的名称和大小 -->
+                        <!-- 不止一个文件的照片（JPG + RAW、实况）：每个文件的名称和大小 -->
                         <section v-if="fileRows.length" class="info-group">
                             <h3 class="group-title">{{ ui('文件') }}</h3>
                             <div v-for="row in fileRows" :key="row.name" class="info-row">
@@ -807,14 +807,16 @@ const fileName = computed(() => {
     return key ? key.split('/').pop() || key : photo.value?.title || ''
 })
 
-// 标题写文件名：一个文件的带后缀；JPG、RAW 都有的不带，后缀在「文件」一组里写。
+// 标题写文件名：一个文件的带后缀；JPG + RAW 和实况照片不带，后缀在「文件」一组里写。
 // 照片标题和文件名不同时标题写照片标题，文件名另起一行
 const fileStem = computed(() => fileName.value.replace(/\.[^.]+$/, ''))
 const ownTitle = computed(() => {
     const t = photo.value?.title
     return t && t !== fileName.value && t !== fileStem.value ? t : ''
 })
-const heading = computed(() => pick.value ? pickName(pick.value) : ownTitle.value || (photo.value?.fileKind === 'jpg+raw' ? fileStem.value : fileName.value))
+// 选片夹里只放照片，不带实况视频
+const manyFiles = computed(() => photo.value?.fileKind === 'jpg+raw' || (!!photo.value?.isLivePhoto && !pick.value))
+const heading = computed(() => pick.value ? pickName(pick.value) : ownTitle.value || (manyFiles.value ? fileStem.value : fileName.value))
 
 // t 是 localDay.ts 给出的钟点；认不出时显示原文
 function formatDateTime(t: Date | null, raw?: string | null) {
@@ -855,9 +857,9 @@ const basicRows = computed<InfoRow[]>(() => {
         // 旧记录没有扫描根目录，不显示这一行
         ['图库', !pick.value && p.scanRoot ? libraryName(p.scanRoot) : ''],
         ['路径', folderPath.value],
-        // JPG、RAW 都有的照片在「文件」一组里分别列出
-        ['文件名', !pick.value && ownTitle.value && p.fileKind !== 'jpg+raw' ? fileName.value : ''],
-        ['文件大小', p.fileKind === 'jpg+raw' ? '' : formatPhotoFileSize(p.fileSize)],
+        // 不止一个文件的照片在「文件」一组里分别列出
+        ['文件名', !pick.value && ownTitle.value && !manyFiles.value ? fileName.value : ''],
+        ['文件大小', manyFiles.value ? '' : formatPhotoFileSize(p.fileSize)],
         ['分辨率', w && h ? `${w} × ${h}` : ''],
         ['像素', w && h ? `${((w * h) / 1e6).toFixed(2)} MP` : ''],
         ['拍摄时间', formatDateTime(localWallTime(p.dateTaken), p.dateTaken)],
@@ -878,13 +880,14 @@ const rawFileNote = computed(() => {
     return raw.preview ? `${ui('自带预览图')} ${raw.preview.width} × ${raw.preview.height}` : ui('没有自带预览图')
 })
 
-// JPG、RAW 都有的照片：每个文件一行，RAW 另写自带预览图的尺寸
+// 不止一个文件的照片：每个文件一行，RAW 另写自带预览图的尺寸
 const fileRows = computed(() => {
     const f = files.value
-    if (photo.value?.fileKind !== 'jpg+raw' || !f) return []
+    if (!manyFiles.value || !f) return []
     const rows: { name: string; size: string; note: string }[] = []
     if (f.jpg && (!pick.value || pick.value.jpg)) rows.push({ name: f.jpg.name, size: formatPhotoFileSize(f.jpg.size ?? undefined), note: '' })
     if (f.raw && (!pick.value || pick.value.raw)) rows.push({ name: f.raw.name, size: formatPhotoFileSize(f.raw.size ?? undefined), note: rawFileNote.value })
+    if (f.video && !pick.value) rows.push({ name: f.video.name, size: formatPhotoFileSize(f.video.size ?? undefined), note: '' })
     return rows
 })
 

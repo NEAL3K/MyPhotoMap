@@ -1,5 +1,6 @@
 import os from 'node:os'
 import { getSetting, setSetting } from '../db'
+import { ApiError } from '../utils/apiError'
 import { pathCompareKey } from '../utils/folderPath'
 import { cacheSkipOf, type CacheSkip } from './cacheSkip'
 
@@ -20,6 +21,7 @@ const KEY_DISABLED_FEATURES = 'libraryDisabledFeatures'
 const KEY_LAST_SCAN_AT = 'libraryLastScanAt'
 const KEY_PREVIEW_CACHE_LIMIT = 'previewCacheLimitBytes'
 const KEY_SCAN_THREADS = 'scanThreadCount'
+const KEY_AI_PREPARATION = 'aiPreparationCount'
 const KEY_HEIC_DECODES = 'heicDecodeCount'
 
 export const DEFAULT_PREVIEW_CACHE_LIMIT_MB = 1024 // 默认 1 GB
@@ -72,6 +74,35 @@ export function setScanThreads(value: number): number {
   const clamped = clampScanThreads(value, cpu.maxThreads)
   setSetting(KEY_SCAN_THREADS, String(clamped))
   return clamped
+}
+
+// 后台识别准备照片时的后端内存峰值（GB），按实测取一位小数。
+const preparationOptions = [
+  { photos: 2, memoryGb: 0.4 },
+  { photos: 4, memoryGb: 0.5 },
+  { photos: 8, memoryGb: 0.7 },
+]
+
+/** 系统报告的是扣除硬件保留后的内存，给标称 8 / 16 GB 各留半个 / 一个 GiB 余量。 */
+export function recommendedAiPhotos(cores = getCpuThreadInfo().physicalCores, bytes = os.totalmem()) {
+  const gib = bytes / 1024 ** 3
+  return cores >= 8 && gib >= 15 ? 8 : cores >= 4 && gib >= 7.5 ? 4 : 2
+}
+
+/** 只在没有有效选择时采用建议值。识别与扫描的张数各自独立。 */
+export function getAiPreparation() {
+  const recommended = recommendedAiPhotos()
+  const saved = Number(getSetting(KEY_AI_PREPARATION))
+  const choice = preparationOptions.find(o => o.photos === saved) ?? preparationOptions.find(o => o.photos === recommended)!
+  return { ...choice, recommended, options: preparationOptions.map(o => o.photos) }
+}
+
+// 让正在准备的一小批收尾，不必每张照片都重新查设置。
+export let aiPreparationRevision = 0
+export function setAiPreparation(photos: unknown) {
+  if (!preparationOptions.some(o => o.photos === photos)) throw new ApiError(400, '识别操作无效')
+  setSetting(KEY_AI_PREPARATION, String(photos))
+  aiPreparationRevision++
 }
 
 // 同时解码几张 HEIC 时，扫描大约占多少内存（GB）：实测的几个点，中间按直线估

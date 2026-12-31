@@ -9,7 +9,7 @@ import { showResult } from './useNotice'
 import { computed, ref } from 'vue'
 import { subscribeTaskEvents } from './appEvents'
 import { libraryName, toDisplayPath } from '../utils/libraryName'
-import { filesText } from '../utils/trashFiles'
+import { fileCounts, filesText, totalFiles } from '../utils/trashFiles'
 import { formatSize } from '../utils/fileSize'
 
 export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic' | 'delete' | 'faces'
@@ -190,8 +190,8 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
   if (t.kind === 'delete') {
     if (t.status !== 'done' && t.status !== 'cancelled') return null
     const parts: string[] = []
-    const counts = { jpg: n('jpg'), raw: n('raw'), other: n('other') }
-    if (counts.jpg || counts.raw || counts.other) parts.push(filesText(counts, '已'))
+    const counts = fileCounts(n)
+    if (totalFiles(counts)) parts.push(filesText(counts, '已'))
     if (n('failed') > 0) parts.push(ui('{0} 张删除失败', n('failed')))
     const text = parts.join(isEnglish.value ? ', ' : '，')
     if (t.status === 'cancelled') return { text: text ? ui('删除已停止：{0}', text) : ui('删除已停止'), warn: n('failed') > 0 }

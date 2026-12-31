@@ -61,7 +61,7 @@ function fakeBin(fail: Record<string, RecycleOutcome> = {}, onFile?: (name: stri
 /** 界面点删除时交的内容：看到的清单版本、这几张、确认框里写的各类文件个数 */
 function request(ids: string[]) {
   const { rev, items } = trashState()
-  const counts = { jpg: 0, raw: 0, other: 0 }
+  const counts = { jpg: 0, heic: 0, raw: 0, other: 0, mov: 0 }
   for (const i of items) if (ids.includes(i.id)) for (const k of i.remove) counts[k]++
   return { rev, ids, counts }
 }
@@ -73,7 +73,10 @@ async function deleteAll(bin: Recycler = fakeBin(), files?: 'both' | 'jpg' | 'ra
   while (['queued', 'running'].includes(getTask(task.id)!.status)) await new Promise((r) => setTimeout(r, 5))
   const done = getTask(task.id)!
   assert.notEqual(done.status, 'failed', done.error)
-  return done.result as { jpg: number; raw: number; other: number; deleted: number; failed: number }
+  // 这里没有 HEIC 和实况视频，在 live-photos.test.ts 里测
+  const { heic, mov, ...result } = done.result as Record<'jpg' | 'heic' | 'raw' | 'other' | 'mov' | 'deleted' | 'failed', number>
+  assert.deepEqual([heic, mov], [0, 0])
+  return result
 }
 
 /** 主人手动做的数据：放进相册并当封面、有移动记录、标成片、打星、单张地名、整组地名 */

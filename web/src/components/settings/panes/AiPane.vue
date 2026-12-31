@@ -18,6 +18,19 @@
       <ModelRow v-for="f in shown" :key="f.task" :feature="f" :connected="state.connected && !state.failure" />
     </template>
 
+    <div v-if="state.preparation" class="ai-row preparation">
+      <span class="row-label">{{ ui('同时处理') }}<HelpTip :text="ui('同时处理的照片越多，通常识别越快，占用的内存也越多。')" /></span>
+      <SegmentedControl :aria-label="ui('同时处理')" :options="options" :model-value="state.preparation.photos"
+        :disabled="saving" @update:model-value="savePreparation">
+        <template #default="{ option }">
+          {{ option.label }}
+          <span v-if="option.value === state.preparation.recommended" class="recommended">{{ isEnglish ? ui('建议值') : ui('建议') }}</span>
+        </template>
+      </SegmentedControl>
+      <span class="end muted" role="status">{{ ui('约占 {0} GB 内存', state.preparation.memoryGb.toFixed(1)) }}</span>
+      <p v-if="saveError" class="desc is-error" role="alert">{{ ui('保存失败：{0}', displayError(saveError)) }}</p>
+    </div>
+
     <div class="ai-row compat">
       <span class="row-label">{{ ui('兼容连接') }}<HelpTip :text="ui('以前用 MT Photos AI 或 Immich 识别过的，可以继续连接。新安装不需要。')" /></span>
       <div class="end">
@@ -31,17 +44,30 @@
 <script setup lang="ts">
 /** 设置 →「智能识别」：有没有连上识别服务、三项功能用哪个模型、兼容连接。每个图库开启或关闭在图库里 */
 import { computed, onMounted, ref } from 'vue'
-import { recheckAi, useAi } from '../../../composables/ai'
-import { ui } from '../../../composables/uiText'
+import { changeAi, recheckAi, useAi } from '../../../composables/ai'
+import { isEnglish, ui } from '../../../composables/uiText'
 import { displayError } from '../../../locales/errors'
+import { aiApi } from '../../../utils/aiApi'
 import CompatDialog from '../../ai/CompatDialog.vue'
 import ModelRow from '../../ai/ModelRow.vue'
 import { useAiConnection } from '../../ai/connection'
 import HelpTip from '../HelpTip.vue'
+import SegmentedControl from '../SegmentedControl.vue'
 
 const { state, error } = useAi()
 onMounted(recheckAi)
 const compat = ref(false)
+const options = computed(() => state.value?.preparation?.options.map(value => ({ value, label: ui('{0} 张', value) })) ?? [])
+const saving = ref(false)
+const saveError = ref('')
+async function savePreparation(photos: number) {
+  if (saving.value) return
+  saving.value = true
+  saveError.value = ''
+  try { await changeAi(aiApi.setPreparation(photos)) }
+  catch (e) { saveError.value = (e as Error).message }
+  finally { saving.value = false }
+}
 /** 从没连上过时还不知道有哪些模型 */
 const shown = computed(() => state.value!.features.filter(f => f.provider === 'mt' || f.model))
 const { immich, service, fault, connecting, offline, checking, checkError, check } = useAiConnection()
@@ -76,7 +102,23 @@ h3 {
   font-weight: 600;
 }
 
-.compat {
+.preparation, .compat {
   margin-top: 22px;
+}
+
+.preparation :deep(.seg) {
+  height: 32px;
+}
+
+.preparation :deep(.seg-btn) {
+  min-width: 72px;
+  height: 28px;
+  gap: 6px;
+  padding: 0 14px;
+}
+
+.recommended {
+  color: var(--sd-ok);
+  font-size: var(--sd-fs-cap);
 }
 </style>
