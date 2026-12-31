@@ -296,7 +296,7 @@ function effective(overrides: Overrides): Record<ShortcutId, string> {
       if (available) out[id] = available
     }
   }
-  // 两套旧设置可能撞键。保留大图的改键，给对照原有操作找一个空位。
+  // 大图改键优先于对照的默认键。发生冲突时对照临时让位，冲突解除后自动恢复。
   const common = new Set([...shared].map(id => out[id]))
   const used = new Set([...common, ...ACTIONS.filter(a => a.scope === 'compare').map(a => out[a.id])])
   for (const a of ACTIONS) {
@@ -397,7 +397,7 @@ function rebind(id: ShortcutId, rawKey: string): RebindResult {
   const check = checkKey(action.scope, key, id)
   if (check !== 'ok') return { ok: false, reason: check }
   const clash = ACTIONS.find((a) => a.id !== id && keys.value[a.id] === key && (
-    a.scope === action.scope || (a.scope === 'compare' && shared.has(id)) || (action.scope === 'compare' && shared.has(a.id))
+    a.scope === action.scope || (a.scope === 'compare' && shared.has(id) && a.id in overrides.value) || (action.scope === 'compare' && shared.has(a.id))
   ))
   if (clash) return { ok: false, reason: 'conflict', by: clash.label }
   const next = { ...overrides.value }
