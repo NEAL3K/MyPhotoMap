@@ -2,7 +2,7 @@ import { ui, uiLabel } from '../composables/uiText'
 import type { Photo } from '../stores/photos'
 import type { AlbumFilter, AlbumFacets, FacetOption } from '../components/album/types'
 import { photoDayKey } from './localDay'
-import { countTags } from './photoTags'
+import { countTags, tagKey, uniqueTags } from './photoTags'
 import { inFocalRange, SUPER_TELE } from './focalRanges'
 import type { OrientationKey } from './suggestionsApi'
 
@@ -94,7 +94,7 @@ export function activeCount(f: AlbumFilter): number {
  * 这里必须当场算：内页筛选只作用于已读进来的照片，每点一下都要立刻反应。两边由 server/test/filter-single-source.test.ts 比对
  *
  * 某张照片是否符合精细筛选；没有对应信息的照片在该维度有条件时一律不符合。「只看成片」不在这里判断，由分团时处理（标签里的地点不受它影响） */
-export function matchesFilter(p: Photo, f: AlbumFilter): boolean {
+export function matchesFilter(p: Photo, f: AlbumFilter, tagKeys = new Set(f.tags.map(tagKey))): boolean {
   if (f.cameras.length) {
     const v = cameraOf(p)
     if (!v || !f.cameras.includes(v)) return false
@@ -131,13 +131,15 @@ export function matchesFilter(p: Photo, f: AlbumFilter): boolean {
     if (!p.orientation || !f.orientations.includes(p.orientation)) return false
   }
   if (f.rating != null && (f.rating === 0 ? !!p.rating : (p.rating ?? 0) < f.rating)) return false
-  if (f.tags.length && !p.userTags?.some((t) => f.tags.includes(t))) return false
+  if (tagKeys.size && !p.userTags?.some(t => tagKeys.has(tagKey(t)))) return false
   if (f.hasRaw && !p.fileKind) return false
   return true
 }
 
 export function applyFilter(photos: Photo[], f: AlbumFilter): Photo[] {
-  return activeCount(f) ? photos.filter((p) => matchesFilter(p, f)) : photos
+  if (!activeCount(f)) return photos
+  const tagKeys = new Set(f.tags.map(tagKey))
+  return photos.filter((p) => matchesFilter(p, f, tagKeys))
 }
 
 // ---------- 候选项 ----------
@@ -161,12 +163,13 @@ function byCount(m: Map<string, number>): FacetOption[] {
 /** 和画廊分面一致，按其余条件计数，忽略焦段本身。 */
 export function computeFocalOptions(photos: Photo[], f?: AlbumFilter) {
   const other = f && { ...f, focalBands: [], focalMin: null, focalMax: null, focalRanges: undefined }
+  const tagKeys = new Set(f?.tags.map(tagKey))
   const bandCount = new Map<string, number>()
   const superTeleCounts = SUPER_TELE.map(() => 0)
   let min = Infinity
   let max = -Infinity
   for (const p of photos) {
-    if (other && ((other.onlyEdited && p.isFinal !== 1) || !matchesFilter(p, other))) continue
+    if (other && ((other.onlyEdited && p.isFinal !== 1) || !matchesFilter(p, other, tagKeys))) continue
     if (p.focalMm != null && p.focalBand) {
       bandCount.set(p.focalBand, (bandCount.get(p.focalBand) ?? 0) + 1)
       const i = SUPER_TELE.findIndex(range => inFocalRange(p.focalMm!, range))
@@ -208,6 +211,8 @@ export function pruneFilter(f: AlbumFilter, facets: AlbumFacets): AlbumFilter {
     const set = new Set(opts.map((o) => o.key))
     return sel.every((k) => set.has(k)) ? sel : sel.filter((k) => set.has(k))
   }
+  const names = new Map(facets.tags.map(t => [tagKey(t.key), t.key]))
+  const tags = uniqueTags(f.tags).map(t => names.get(tagKey(t))).filter((t): t is string => t !== undefined)
   const next: AlbumFilter = {
     ...f,
     cameras: keep(f.cameras, facets.cameras),
@@ -217,7 +222,7 @@ export function pruneFilter(f: AlbumFilter, facets: AlbumFacets): AlbumFilter {
     days: keep(f.days, facets.days),
     slots: keep(f.slots, facets.slots),
     orientations: keep(f.orientations, facets.orientations),
-    tags: keep(f.tags, facets.tags),
+    tags: tags.length === f.tags.length && tags.every((t, i) => t === f.tags[i]) ? f.tags : tags,
     hasRaw: f.hasRaw && facets.raw > 0,
   }
   const same =

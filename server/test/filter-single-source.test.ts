@@ -240,6 +240,7 @@ describe('相册内页的临时筛选和画廊判得一样', () => {
     for (const t of f.tags) same({ tags: [t.key] }, { tags: [t.key] })
     same({ tags: ['日落', '100%_"猫"'] }, { tags: ['日落', '100%_"猫"'] })
     same({ tags: ['海边'], rating: 5 }, { tags: ['海边'], rating: 5 })
+    same({ tags: ['海 边', '海边'] }, { tags: ['海 边', '海边'] })
     assert.equal(f.raw, 2)
     same({ hasRaw: true }, { hasRaw: true })
     same({ orientations: ['landscape'], hasRaw: true }, { orientations: ['landscape'], hasRaw: true })

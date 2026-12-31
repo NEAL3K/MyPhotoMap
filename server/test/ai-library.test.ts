@@ -492,6 +492,27 @@ test('扫描打断后台识别，取消后等所有补图结束再继续，期�
   } finally { release(); waits.forEach(w => w.resolve()); unwatch() }
 })
 
+test('更新重复与相似分组时，后台识别照常进行', async () => {
+  const unwatch = watchAi()
+  const release = holding()
+  const wait = Promise.withResolvers<void>()
+  try {
+    await connect(clip)
+    await until(() => calls.length === 1)
+    const { task } = enqueueTask({ kind: 'compare', target: null, run: () => wait.promise })
+    assert.deepEqual(ai.state().running, { task: 'clip', root })
+    release()
+    await settled()
+    assert(ai.vector('a') && ai.vector('b'))
+    insert('c')
+    resumeAi()
+    await until(() => !!ai.vector('c'))
+    assert.equal(getTask(task.id)?.status, 'running')
+    wait.resolve()
+    await until(() => !!getTask(task.id)?.finishedAt)
+  } finally { release(); wait.resolve(); unwatch() }
+})
+
 test('扫描失败也能自动恢复，等待时手动暂停则保持暂停', async () => {
   const unwatch = watchAi()
   const fail = Promise.withResolvers<void>()

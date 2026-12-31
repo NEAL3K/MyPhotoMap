@@ -9,6 +9,7 @@ import AlbumWall from './pages/AlbumWall.vue'
 import AlbumDetail from './pages/AlbumDetail.vue'
 import People from './pages/People.vue'
 import Picks from './pages/Picks.vue'
+import Compare from './pages/Compare.vue'
 import Places from './pages/Places.vue'
 import Library from './pages/Library.vue'
 import { setNavigator } from './composables/settingsControl'
@@ -30,10 +31,12 @@ export const router = createRouter({
     { path: '/gallery', component: Gallery },
     { path: '/people/:id(\\d+)?', component: People },
     { path: '/picks', component: Picks },
+    { path: '/compare', component: Compare },
     { path: '/places', component: Places },
     { path: '/library', component: Library },
     // 兼容旧地址
     { path: '/gallery/picks', redirect: (to) => ({ path: '/picks', query: to.query }) },
+    { path: '/gallery/compare', redirect: (to) => ({ path: '/compare', query: to.query }) },
     // 垃圾桶审核页，从画廊右上角进入
     { path: '/gallery/trash', component: Trash },
     { path: '/map', component: MapGlobe },

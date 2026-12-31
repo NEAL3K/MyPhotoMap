@@ -63,6 +63,9 @@
       <Transition name="people-fade">
         <PeopleView v-if="personWindow !== null" windowed @close="personWindow = null" />
       </Transition>
+      <Transition name="compare-fade">
+        <CompareView v-if="compareWindow !== null" :photo="compareWindow" windowed @close="compareWindow = null" />
+      </Transition>
     </Teleport>
     <TaskCancelConfirm />
     <Teleport to="body">
@@ -83,6 +86,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { dialogKeys } from '../composables/dialogKeys'
 import SettingsDialog from './settings/SettingsDialog.vue'
+import CompareView from './compare/CompareView.vue'
 import PeopleView from './people/PeopleView.vue'
 import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
@@ -93,7 +97,7 @@ import { taskNames } from './ai/models'
 import { aiJob } from './ai/status'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { openLibrary, openPeople, openRecognition, openSettings, personWindow, settingsOpen } from '../composables/settingsControl'
+import { compareWindow, openCompare, openLibrary, openPeople, openRecognition, openSettings, personWindow, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -161,10 +165,11 @@ function openJob() {
   openRecognition(job.value?.task)
 }
 
-// 点任务这一行：去图库页，定位到任务对应的图库；识别人物的去人物页
+// 点任务这一行：去图库页，定位到任务对应的图库；识别人物的去人物页，更新分组的去重复与相似页
 function openTask(t: TaskInfo) {
   menuOpen.value = false
-  if (t.kind === 'faces') openPeople()
+  if (t.kind === 'compare') openCompare()
+  else if (t.kind === 'faces') openPeople()
   else openLibrary({ root: t.target ?? undefined })
 }
 
@@ -207,6 +212,7 @@ onBeforeUnmount(() => {
 // 切换页面时关掉盖在上面的窗口
 watch(() => route.path, () => {
   personWindow.value = null
+  compareWindow.value = null
   menuOpen.value = false
 })
 </script>
