@@ -260,6 +260,8 @@ export const translations = {
   '原图无法显示，当前为缩略图': 'Original unavailable. Showing thumbnail.',
   '还原': 'Reset zoom',
   '显示的文件': 'Displayed file',
+  '实况': 'Live',
+  '实况照片': 'Live Photo',
   '翻看范围': 'Viewing range',
   '筛选结果': 'Filtered results',
   '整个画廊': 'Entire gallery',

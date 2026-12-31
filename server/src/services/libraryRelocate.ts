@@ -23,7 +23,7 @@ import { isResettingDatabase } from './reset'
  * 重新指定图库位置：文件夹搬了家（换盘符、换目录）后，把整个图库的根目录改到新位置。
  *
  * 照片 id 不变，所以相册里的手动记录、封面、移动记录都不用动；缓存文件（缩略图、迷你缩略图、HEIC 转换图、
- * 高像素预览）也按照片 id 命名，无需重命名。这里只改照片的路径字段（storageKey、同名 RAW 的 rawKey、scanRoot、非 HEIC 的 originalUrl）、
+ * 高像素预览）也按照片 id 命名，无需重命名。这里只改照片的路径字段（storageKey、同名 RAW 的 rawKey、实况视频的 livePhotoVideoKey、scanRoot、非 HEIC 的 originalUrl）、
  * 垃圾桶、还原记录和选片登记里的路径、图库设置和相册筛选里的文件夹条件。
  */
 
@@ -54,6 +54,7 @@ type PhotoPaths = {
   storageKey: string | null
   originalUrl: string | null
   rawKey: string | null
+  livePhotoVideoKey: string | null
 }
 
 const withSlash = (p: string) => (p.endsWith('/') ? p : p + '/')
@@ -209,11 +210,11 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
 
   const relocated = withAlbumFilterRewrites(() => {
     const rows = db
-      .prepare('SELECT id, storageKey, originalUrl, rawKey FROM photos WHERE scanRoot = ?')
+      .prepare('SELECT id, storageKey, originalUrl, rawKey, livePhotoVideoKey FROM photos WHERE scanRoot = ?')
       .all(oldRoot) as PhotoPaths[]
 
     const upd = db.prepare(`UPDATE photos SET
-      storageKey = @storageKey, scanRoot = @scanRoot, originalUrl = @originalUrl, rawKey = @rawKey
+      storageKey = @storageKey, scanRoot = @scanRoot, originalUrl = @originalUrl, rawKey = @rawKey, livePhotoVideoKey = @video
       WHERE id = @id`)
 
     for (const r of rows) {
@@ -231,6 +232,7 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
         id: r.id,
         storageKey: newKey,
         rawKey: newKeyOf(oldRoot, newRoot, r.rawKey),
+        video: newKeyOf(oldRoot, newRoot, r.livePhotoVideoKey),
         scanRoot: newRoot,
         originalUrl: heicBacked ? r.originalUrl : r.originalUrl ? `/local-image/${encodeURIComponent(newKey)}` : r.originalUrl,
       })

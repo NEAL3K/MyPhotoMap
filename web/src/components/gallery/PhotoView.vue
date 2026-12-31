@@ -1,5 +1,5 @@
 <template>
-    <div class="photo-view" :class="{ 'has-source': !!photo?.fileKind || !!pick, 'has-scope': !!galleryScope, 'custom-strip': !!$slots.filmstrip }">
+    <div class="photo-view" :class="{ 'has-source': !!photo?.fileKind || !!pick || live, 'has-scope': !!galleryScope, 'custom-strip': !!$slots.filmstrip }">
         <!-- 背景：打开查看器时固定为当前照片放大的 thumbhash（回退平均色 / 深色底），直到关闭都不再变动；去掉全屏 blur(48px) -->
         <div class="viewer-bg-wrap" aria-hidden="true">
             <div class="viewer-bg" :style="lockedBgStyle"></div>
@@ -63,7 +63,7 @@
             </button>
 
             <slot name="stage-actions" />
-            <div v-if="photo.fileKind || pick || galleryScope" class="source-bar">
+            <div v-if="photo.fileKind || pick || live || galleryScope" class="source-bar">
                 <div v-if="galleryScope" class="source-seg scope" role="group" :aria-label="ui('翻看范围')">
                     <button :class="{ active: galleryScope === 'results' }" :aria-pressed="galleryScope === 'results'"
                         @click="emit('gallery-scope', 'results')">{{ ui('筛选结果') }}</button>
@@ -76,6 +76,8 @@
                     <button :class="{ active: rawOn }" :aria-pressed="rawOn" @click="setRaw(true)">RAW</button>
                 </div>
                 <div v-else-if="photo.fileKind || pick" class="source-seg"><span class="active">{{ pick?.jpg ? 'JPG' : 'RAW' }}</span></div>
+                <!-- 实况照片：现在只是标记，播放和声音按钮以后放在这一格（#101） -->
+                <div v-if="live" class="source-seg live"><span class="active"><LiveIcon />{{ ui('实况') }}</span></div>
                 <span v-if="photo.fileKind || pick" class="source-note" aria-live="polite">{{ rawNote }}</span>
             </div>
 
@@ -146,6 +148,7 @@ import { ui } from '../../composables/uiText'
  * 照片查看器（PhotoViewer.vue）和「地点」界面共用；顶栏按钮、胶片条上的附加内容由使用方用插槽补上
  */
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, type CSSProperties } from 'vue'
+import LiveIcon from './LiveIcon.vue'
 import { usePanZoom } from './usePanZoom'
 import { useImagePreload } from './useImagePreload'
 import { useTileLayer } from './useTileLayer'
@@ -317,11 +320,14 @@ const rawShown = ref(false)
 interface PhotoFiles {
     jpg: { name: string; size: number | null } | null
     raw: { name: string; size: number | null; readable: boolean; preview: { width: number; height: number } | null; small: boolean } | null
+    video: { name: string; size: number | null } | null
 }
 const files = ref<PhotoFiles | null>(null)
-watch(() => [photo.value?.id, photo.value?.fileKind] as const, async ([id, kind]) => {
+// 选片夹里只有照片，没有视频
+const live = computed(() => !!photo.value?.isLivePhoto && !photo.value.pick)
+watch(() => [photo.value?.id, photo.value?.fileKind, live.value] as const, async ([id, kind, video]) => {
     files.value = null
-    if (!id || !kind) return
+    if (!id || !(kind || video)) return
     try {
         const res = await fetch(`/api/photos/${encodeURIComponent(id)}/files`)
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -1168,6 +1174,16 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
 .source-seg > button:focus-visible {
     outline: 2px solid var(--v-text);
     outline-offset: 2px;
+}
+
+.source-seg.live > span {
+    gap: 7px;
+    padding: 0 13px 0 9px;
+}
+
+.source-seg.live svg {
+    width: 18px;
+    height: 18px;
 }
 
 .source-note {

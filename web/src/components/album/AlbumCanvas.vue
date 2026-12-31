@@ -37,6 +37,7 @@
         ]">
         <img v-if="camReady && c.p.thumbnailUrl" :src="initialThumbSrc(c.p)" alt="" loading="lazy" decoding="async"
           draggable="false" @load="onImgLoad" @error="onImgError($event, c.p)" @vue:mounted="onImgMounted" />
+        <span v-if="c.p.isLivePhoto" class="live" role="img" :aria-label="ui('实况照片')"><LiveIcon /></span>
       </div>
     </div>
 
@@ -66,6 +67,7 @@ export type { AlbumCluster } from './types'
 <script setup lang="ts">
 import { ui } from '../../composables/uiText'
 import { onMounted, onUnmounted, shallowRef, watch, nextTick, ref } from 'vue'
+import LiveIcon from '../gallery/LiveIcon.vue'
 import type { Photo } from '../../stores/photos'
 import type { AlbumCluster } from './types'
 import { decodeThumbHash, getCachedThumbHash, parseAvgColor } from '../../utils/thumbhash'
@@ -1071,6 +1073,20 @@ watch(
   opacity: 0;
   transition: opacity 180ms ease-out;
 }
+
+.cell .live {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #0009;
+  color: #fff;
+}
+.cell .live svg { width: 11px; height: 11px; }
 
 .cell img.is-loaded {
   opacity: 1;

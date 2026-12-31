@@ -19,8 +19,9 @@
                 <img v-if="isGif && gifHover" :src="p.originalUrl" alt=""
                     class="lazy-img gif-live" :class="{ ready: gifReady }"
                     @load="gifReady = true" />
-                <!-- 角标：左边是动图和连拍 / 包围曝光（一组只占一张卡片，写明类型与张数），右边是格式和长图。窄照片一行放不下时右边的换到下一行 -->
+                <!-- 角标：左边是实况（只有图标）、动图和连拍 / 包围曝光（一组只占一张卡片，写明类型与张数），右边是格式和长图。窄照片一行放不下时右边的换到下一行 -->
                 <div class="badges">
+                    <span v-if="p.isLivePhoto && !pick" class="badge live" role="img" :aria-label="ui('实况照片')"><LiveIcon /></span>
                     <span v-if="isGif" class="badge">GIF</span>
                     <span v-if="seq" class="badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
                     <span v-if="format || long" class="badges-end">
@@ -90,6 +91,7 @@ import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
 import { noteThumbReady } from '../../composables/irisTransition'
 import { picked, pickedLabel, pickName, pickFormat, pickCaption } from '../../composables/picks'
 import TrashIcon from '../trash/TrashIcon.vue'
+import LiveIcon from './LiveIcon.vue'
 import PickIcon from './PickIcon.vue'
 import SelectionMark from './SelectionMark.vue'
 import { isLongPhoto, photoRatio } from './groupMetrics'
@@ -324,6 +326,7 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
     z-index: 1;
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 4px;
     pointer-events: none;
 }
@@ -347,6 +350,22 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
     color: #fff;
     background: rgba(0, 0, 0, 0.55);
     backdrop-filter: blur(4px);
+}
+
+/* 只有图标：正圆 */
+.badge.live {
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+}
+
+.badge.live svg {
+    width: 16px;
+    height: 16px;
+    stroke-width: 1.9;
 }
 
 /* 叠放卡片：组里的第 2、3 张压暗后向右下斜向错开，叠在封面后面。整叠都在自己的格子里：封面和后层一样大，
