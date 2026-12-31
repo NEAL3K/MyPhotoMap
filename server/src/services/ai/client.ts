@@ -1,4 +1,5 @@
 import http from 'node:http'
+import type { Socket } from 'node:net'
 import { ApiError } from '../../utils/apiError'
 import { cleanFaceKey, normalizeFaceAddress } from '../faceClient'
 import { immichModel, immichProtocol, immichSample, selectedModels, type ImmichConnection } from './immich'
@@ -22,6 +23,9 @@ export type AiConnection =
   | (ImmichConnection & { key?: never; automatic?: never })
 const agent = new http.Agent({ keepAlive: true, maxSockets: 2 })
 const automaticAgent = createAccountAgent()
+// 每次 connection() 都给出独立对象。只在本机跟踪该次请求用的连接，不放进服务响应。
+const sockets = new WeakMap<AiConnection, Socket>()
+export const socketOf = (service: AiConnection) => sockets.get(service)
 const devices = new WeakMap<AiResults[AiTask], string>()
 export const deviceOf = (result: AiResults[AiTask]) => devices.get(result) ?? null
 export function withDevice<T extends AiResults[AiTask]>(result: T, device: unknown) {
@@ -58,6 +62,7 @@ async function request(service: AiConnection, path: Endpoint, signal?: AbortSign
     const req = http.request(url, {
       agent: service.automatic ? automaticAgent : agent, headers, method: form ? 'POST' : 'GET', signal: signal ? AbortSignal.any([signal, late.signal]) : late.signal,
     }, (res) => {
+      sockets.set(service, res.socket)
       const status = res.statusCode
       if (meta && !service.protocol) meta.device = res.headers['x-photomap-ai-device']
       const management = path === '/v1/models/download' || path === '/v1/models/cancel'

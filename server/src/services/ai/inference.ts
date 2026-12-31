@@ -1,13 +1,12 @@
-import { stat } from 'node:fs/promises'
 import { getDB } from '../../db'
-import { screenPreviewFileName } from '../../utils/cacheNames'
-import { analysisJpeg, analysisPicture } from '../faceTask'
+import { analysisJpeg } from '../faceTask'
 import { connection } from './connection'
-import { capabilities, modelKey, predict, AiError, deviceOf, type AiConnection } from './client'
+import { predict, AiError, deviceOf } from './client'
 import type { AiModel, AiPicture, AiResults, AiTask } from './contracts'
-import { lost, seen } from './link'
+import { forgetModels, needsRecheck, verifyModel } from './link'
 import { moduleOf } from './modules'
-import { loadFeature, photo, plan, writeResult, type Photo } from './store'
+import { checkFile, preparePicture } from './prepare'
+import { loadFeature, samePhoto, writeResult, type Photo } from './store'
 
 /** 后台识别和用户当场要的结果分开停止：关闭、暂停只停后台识别，不打断正在进行的搜索和单张识别 */
 type Work = AiTask | `use:${AiTask}`
@@ -32,51 +31,64 @@ export function serial<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T
   return result
 }
 
-async function verify(service: AiConnection, model: AiModel, signal: AbortSignal) {
-  check(signal)
-  const info = await capabilities(service, signal, model.task).catch((e: unknown) => {
-    if (e instanceof AiError && ['offline', 'timeout', 'key', 'protocol'].includes(e.code)) lost(e.code)
-    throw e
-  })
-  if (!service.protocol) seen(info)
-  if (!info.models.some(m => m.ready && modelKey(m) === modelKey(model))) throw new AiError('model')
-  check(signal)
-}
-
-async function checkFile(p: Photo) {
-  const file = await stat(p.storageKey).catch(() => null)
-  if (!file?.isFile() || file.size !== p.fileSize || file.mtime.toISOString() !== p.lastModified) throw new AiError('image')
-}
-
-/** planned：后台识别，期间关闭了图库就丢弃这张。persist：保存结果，否则只返回 */
-export async function inferPhoto<T extends AiTask>(
-  task: T, model: AiModel, p: Photo, signal: AbortSignal, { planned = false, persist = true } = {},
-): Promise<AiResults[T]> {
-  function samePhoto() {
+/** 后台只有一个消费者。等待期间再有交互请求，继续让它先走，不占用队列的位置。 */
+export async function background<T>(signal: AbortSignal, run: () => Promise<T>) {
+  for (;;) {
+    const last = tail
+    await last
     check(signal)
-    // 移除或关闭图库不一定中止请求。同路径重新扫描也不能写到新的照片上。
-    const current = photo(p.id, planned ? plan(loadFeature(task)) : undefined)
-    if (current?.fingerprint !== p.fingerprint || current.storageKey !== p.storageKey) throw new AiError('cancelled')
+    if (last === tail) return serial(signal, run)
   }
-  const service = await connection()
-  await verify(service, model, signal)
-  samePhoto()
-  let pic: AiPicture
+}
+
+async function inferChecked<T extends AiTask>(
+  task: T, model: AiModel, signal: AbortSignal, input: () => Promise<AiPicture | string>,
+  { first = false, singleSave = false } = {},
+) {
+  check(signal)
   try {
-    if (/[\\/]/.test(p.id)) throw new AiError('image')
+    const service = await connection()
+    check(signal)
+    // 兼容协议无版本凭据。单张主动写入仍用样本前后核对，后台批量和临时搜索可复用。
+    const probe = service.protocol && singleSave
+    const checked = await verifyModel(service, model, signal, probe ? 'force' : first ? 'batch' : 'reuse')
+    check(signal)
+    const content = await input()
+    check(signal)
+    const result = await predict(service, task, model, content, signal)
+    check(signal)
+    if (probe || needsRecheck(service, checked)) await verifyModel(service, model, signal, 'force')
+    check(signal)
+    return result
+  } catch (e) {
+    if (!(e instanceof AiError) || (e.code !== 'image' && e.code !== 'cancelled')) forgetModels()
+    throw e
+  }
+}
+
+/** prepared：后台提前准备的画面，null 表示读取失败。persist：保存结果，否则只返回 */
+export async function inferPhoto<T extends AiTask>(
+  task: T, model: AiModel, p: Photo, signal: AbortSignal,
+  { prepared, persist = true, first = false }: { prepared?: AiPicture | null; persist?: boolean; first?: boolean } = {},
+): Promise<AiResults[T]> {
+  function checkPhoto() {
+    check(signal)
+    if (!samePhoto(p, prepared === undefined ? undefined : model)) throw new AiError('cancelled')
+  }
+  let pic!: AiPicture
+  const result = await inferChecked(task, model, signal, async () => {
+    checkPhoto()
+    if (prepared === null) throw new AiError('image')
+    pic = prepared ?? await preparePicture(p, signal)
     await checkFile(p)
-    pic = await analysisPicture({ ...p, previewKey: p.previewKey === screenPreviewFileName(p.id) ? p.previewKey : null })
-    await checkFile(p)
-  } catch { throw new AiError('image') }
-  samePhoto()
-  const result = await predict(service, task, model, pic, signal)
-  // v1 响应不带权重修订。服务重启或同名模型替换时，拒绝把返回值记到之前的模型名下。
-  await verify(service, model, signal)
+    checkPhoto()
+    return pic
+  }, { first, singleSave: prepared === undefined && persist })
   const plugin = persist ? moduleOf(task) : undefined
-  if (plugin?.prepare) samePhoto()
+  if (plugin?.prepare) checkPhoto()
   await plugin?.prepare?.(model, result, pic)
   await checkFile(p)
-  samePhoto()
+  checkPhoto()
   if (persist) {
     const payload = result instanceof Float32Array ? Buffer.from(result.buffer, result.byteOffset, result.byteLength)
       : task === 'ocr' ? Buffer.from(JSON.stringify(result)) : Buffer.alloc(0)
@@ -93,12 +105,6 @@ export function encode(input: Buffer | string) {
   const signal = signalFor('use:clip')
   const { active: model } = loadFeature('clip')
   if (!model) throw new AiError('model')
-  return serial(signal, async () => {
-    const service = await connection()
-    await verify(service, model, signal)
-    const content = typeof input === 'string' ? input : await analysisJpeg(input, 'original').catch(() => { throw new AiError('image') })
-    const result = await predict(service, 'clip', model, content, signal)
-    await verify(service, model, signal)
-    return result
-  })
+  return serial(signal, () => inferChecked('clip', model, signal, async () =>
+    typeof input === 'string' ? input : analysisJpeg(input, 'original').catch(() => { throw new AiError('image') })))
 }

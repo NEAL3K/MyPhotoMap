@@ -301,6 +301,11 @@ export const RAW_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   rawNoPreview: 'INTEGER', // 1 = 只有 RAW 文件，且里面没有可用的自带预览图（画面是占位图）
 }
 
+// 实况照片（services/livePhotos.ts）。isLivePhoto、livePhotoVideoKey 建表时就有
+export const LIVE_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  liveCheck: 'TEXT', // 上次核对编号时，同名的照片和 MOV 各自的名称、大小、修改时间（JSON）。没变就不重读；NULL = 没核对过
+}
+
 // 简单的键值设置（值为字符串，JSON 由调用方序列化）
 export function getSetting(key: string): string | null {
   const row = getDB().prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
@@ -683,7 +688,7 @@ export function prepareDB() {
   const existingCols = new Set(
     (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
   )
-  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...MINI_THUMB_COLUMNS, ...PORTFOLIO_COLUMNS, ...RATING_COLUMNS, ...TAG_COLUMNS, ...PLACE_COLUMNS, ...TIME_COLUMNS, ...RAW_COLUMNS })) {
+  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...MINI_THUMB_COLUMNS, ...PORTFOLIO_COLUMNS, ...RATING_COLUMNS, ...TAG_COLUMNS, ...PLACE_COLUMNS, ...TIME_COLUMNS, ...RAW_COLUMNS, ...LIVE_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
   // 计算列依赖上面补的列；table_info 不列出计算列，要用 table_xinfo 判断是否已经有
@@ -902,9 +907,10 @@ export type PhotoRow = {
   country?: string
   city?: string
   locationName?: string
-  isLivePhoto?: number
+  isLivePhoto?: number // 1 = 实况照片，视频在 livePhotoVideoKey
   livePhotoVideoUrl?: string
-  livePhotoVideoKey?: string
+  livePhotoVideoKey?: string | null // 配上的 MOV 的绝对路径
+  liveCheck?: string | null
   // 按真实内容识别的 MIME 类型（不依赖扩展名）
   mimeType?: string
   scanRoot?: string | null // 扫描根目录（正斜杠绝对路径）

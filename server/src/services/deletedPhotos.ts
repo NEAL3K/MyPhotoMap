@@ -17,6 +17,10 @@ export const isDeletedPhotoId = (id: string): boolean => has('SELECT 1 FROM dele
 
 export type FileStamp = { path: string; fileSize: number | null; lastModified: string | null }
 
+/** 一张照片的全部文件：照片本身、同名 RAW、实况视频 */
+export const filesOf = (p: { storageKey: string; rawKey: string | null; livePhotoVideoKey: string | null }): string[] =>
+  [p.storageKey, p.rawKey, p.livePhotoVideoKey].filter((f): f is string => !!f)
+
 export async function stampOf(file: string): Promise<FileStamp & { failure?: RecycleFailure }> {
   try {
     const s = await fsp.stat(path.normalize(file))
