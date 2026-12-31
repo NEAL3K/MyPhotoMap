@@ -26,7 +26,7 @@ import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos } from './places'
-import { parseTags, setTag } from './tags'
+import { mergeRawTags } from './tags'
 import { applyDeletedMarks, deletedPhotoOf, filesOf, finishRestores, isDeletedPhotoId, keepDeletedPhoto, moveTrashPaths, purgeDeletedPhotos, stampOf, type FileStamp } from './deletedPhotos'
 import { classifyScanError, recordScanErrors, type ScanErrorReason } from './scanErrors'
 import sharp from 'sharp'
@@ -193,7 +193,7 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
       placeOverride = CASE WHEN placeNameMode IS NULL THEN COALESCE(placeOverride, ?) ELSE placeOverride END,
       placeNameMode = CASE WHEN placeOverride IS NULL AND placeGroupId = ? THEN COALESCE(placeNameMode, ?) ELSE placeNameMode END
       WHERE id = ?`).run(raw.portfolioPick, raw.rating, raw.placeOverride, raw.placeGroupId, raw.placeNameMode, jpegId)
-    for (const tag of parseTags(raw.userTags)) setTag([jpegId], tag, true)
+    mergeRawTags(jpegId, raw.userTags)
     db.prepare('UPDATE OR IGNORE album_photos SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)
     db.prepare('DELETE FROM album_photos WHERE photoId = ?').run(rawId)
     db.prepare('UPDATE album_moves SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)
@@ -202,6 +202,8 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
     db.prepare('UPDATE library_covers SET photoId = ? WHERE photoId = ? AND NOT EXISTS (SELECT 1 FROM library_covers WHERE photoId = ?)').run(jpegId, rawId, jpegId)
     // 垃圾桶里的选择不并过来：放进去的是 RAW 那一条，不能让 JPG 跟着被删
     db.prepare('DELETE FROM trash WHERE photoId = ?').run(rawId)
+    // 忽略的照片对也不并：当时对照的是 RAW 文件，和 JPG 不是同一份内容
+    db.prepare('DELETE FROM compare_ignored WHERE ? IN (photoA, photoB)').run(rawId)
     // 保留 RAW 的订正供复核，若同一位置已订正则沿用 JPEG 的记录。
     db.prepare('UPDATE OR IGNORE ocr_corrections SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)
     db.prepare('DELETE FROM ocr_corrections WHERE photoId = ?').run(rawId)

@@ -139,17 +139,18 @@ photosRouter.put('/:id/portfolio', (req, res) => {
 // 打星：1～5，0 清除（存 NULL）。同名 JPG 和 RAW 是一条记录，共用一个星级；原图和旁车文件都不写
 const isRating = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 5
 
-export type RatingGroup = { rating: number; ids: string[] }
+export type RatingGroup = { rating: number; ids: string[]; expected?: number }
 
 /**
  * 一次给很多张打星，全部成功或全部不改。原来就是这个星级的、已经不在库里的不算。
- * previous 是改了的照片各自原来的星级，格式和传进来的一样，原样传回来就是撤销
+ * previous 同时带原星级和这次写入的星级。撤销时只改仍是这次写入值的照片。
  */
 export function setRatings(groups: unknown): { changed: PhotoMark[]; previous: RatingGroup[] } {
   if (!Array.isArray(groups) || !groups.length) throw new ApiError(400, 'groups 必须是非空数组')
   const seen = new Set<string>()
   for (const g of groups) {
     if (!isRating(g?.rating)) throw new ApiError(400, 'rating 必须是 0 到 5 的整数，0 表示清除')
+    if (g.expected !== undefined && !isRating(g.expected)) throw new ApiError(400, 'expected 必须是 0 到 5 的整数')
     if (!Array.isArray(g.ids) || g.ids.some((id: unknown) => typeof id !== 'string')) throw new ApiError(400, 'ids 必须是字符串数组')
     for (const id of new Set<string>(g.ids)) {
       if (seen.has(id)) throw new ApiError(400, '同一张照片不能有两个星级')
@@ -160,26 +161,27 @@ export function setRatings(groups: unknown): { changed: PhotoMark[]; previous: R
   const read = db.prepare('SELECT rating FROM photos WHERE id = ?')
   const write = db.prepare('UPDATE photos SET rating = ? WHERE id = ?')
   const changed: PhotoMark[] = []
-  const previous = new Map<number, string[]>()
+  const previous = new Map<string, RatingGroup>()
   let found = false
   db.transaction(() => {
-    for (const { rating, ids } of groups as RatingGroup[]) {
+    for (const { rating, ids, expected } of groups as RatingGroup[]) {
       for (const id of new Set(ids)) {
         const row = read.get(id) as { rating: number | null } | undefined
         if (!row) continue
         found = true
         const old = row.rating ?? 0
-        if (old === rating) continue
+        if (old === rating || (expected !== undefined && old !== expected)) continue
         write.run(rating || null, id)
         changed.push({ id, rating: rating || null })
-        const same = previous.get(old)
-        if (same) same.push(id)
-        else previous.set(old, [id])
+        const key = `${old}:${rating}`
+        const same = previous.get(key)
+        if (same) same.ids.push(id)
+        else previous.set(key, { rating: old, expected: rating, ids: [id] })
       }
     }
   })()
-  if (!found) throw new ApiError(404, '照片不存在')
-  return { changed, previous: [...previous].map(([rating, ids]) => ({ rating, ids })) }
+  if (!found && groups.some(g => g.expected === undefined)) throw new ApiError(404, '照片不存在')
+  return { changed, previous: [...previous.values()] }
 }
 
 photosRouter.put(
@@ -191,7 +193,7 @@ photosRouter.put(
   }),
 )
 
-// 标签：{ ids, tag, on } 给这些照片加上或去掉一个；{ groups } 把每张改回给出的样子（原样传回 previous，撤销用）
+// 标签：{ ids, tag, on } 给这些照片加上或去掉一个；{ groups } 只撤销这一个标签的改动（原样传回 previous）
 photosRouter.put(
   '/tags',
   route((req, res) => {

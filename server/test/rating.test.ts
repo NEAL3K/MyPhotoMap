@@ -66,9 +66,10 @@ describe('打星', () => {
   })
 
   it('打星、改星、清除；不认的值不写', () => {
-    assert.deepEqual(setRating('d', 3), { changed: [{ id: 'd', rating: 3 }], previous: [{ rating: 0, ids: ['d'] }] })
-    assert.deepEqual(setRating('d', 5), { changed: [{ id: 'd', rating: 5 }], previous: [{ rating: 3, ids: ['d'] }] })
-    assert.deepEqual(setRating('d', 0), { changed: [{ id: 'd', rating: null }], previous: [{ rating: 5, ids: ['d'] }] })
+    assert.deepEqual(setRating('d', 3), { changed: [{ id: 'd', rating: 3 }], previous: [{ rating: 0, expected: 3, ids: ['d'] }] })
+    assert.deepEqual(setRating('d', 5), { changed: [{ id: 'd', rating: 5 }], previous: [{ rating: 3, expected: 5, ids: ['d'] }] })
+    assert.deepEqual(setRating('d', 0), { changed: [{ id: 'd', rating: null }], previous: [{ rating: 5, expected: 0, ids: ['d'] }] })
+    assert.throws(() => setRatings([{ rating: 3, expected: null, ids: ['d'] }]), { status: 400 })
     assert.equal(rating('d'), null)
     for (const bad of [6, -1, 2.5, '3', null, undefined]) assert.throws(() => setRating('a', bad), { status: 400 })
     assert.equal(rating('a'), 5)
@@ -81,6 +82,28 @@ describe('打星', () => {
     assert.deepEqual(['a', 'b', 'c', 'd'].map(rating), [4, 4, 4, 4])
     setRatings(previous)
     assert.deepEqual(['a', 'b', 'c', 'd'].map(rating), [5, 4, 3, null])
+  })
+
+  it('另一窗口改过星级的照片跳过，其他照片逐张撤销，清除星级也要核对', () => {
+    const first = setRatings([{ rating: 3, ids: ['b', 'd'] }])
+    setRating('b', 5)
+    assert.deepEqual(setRatings(first.previous).changed, [{ id: 'd', rating: null }])
+    assert.deepEqual(['b', 'd'].map(rating), [5, null])
+    const clear = setRatings([{ rating: 0, ids: ['a', 'b'] }])
+    setRating('a', 1)
+    assert.deepEqual(setRatings(clear.previous).changed, [{ id: 'b', rating: 5 }])
+    assert.deepEqual(setRatings(clear.previous).changed, [])
+    assert.equal(rating('a'), 1)
+    db.exec('DELETE FROM photos')
+    assert.deepEqual(setRatings(clear.previous), { changed: [], previous: [] })
+  })
+
+  it('同一批中原星级相同、打的星级不同，撤销分别核对各自的值', () => {
+    setRating('b', 5)
+    const result = setRatings([{ rating: 1, ids: ['a'] }, { rating: 2, ids: ['b'] }])
+    setRating('a', 2)
+    assert.deepEqual(setRatings(result.previous).changed, [{ id: 'b', rating: 5 }])
+    assert.equal(rating('a'), 2)
   })
 
   it('一次改很多张：中途出错或有一项不对时一张都不改', () => {

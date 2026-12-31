@@ -1029,6 +1029,13 @@ async function changePhotos(run: () => Promise<{ text: string; undo?: () => Prom
     moving.value = false
   }
 }
+// 按服务端实际写回的张数报告撤销结果。其他窗口改过的照片可能被跳过。
+const markCount = (groups: { ids: string[] }[]) => groups.reduce((sum, g) => sum + g.ids.length, 0)
+async function undoMarks(count: number, request: Promise<{ ids: string[] }[]>) {
+  const restored = markCount(await request)
+  if (restored < count) notify(ui('已撤销 {0} 张，跳过 {1} 张。', restored, count - restored))
+}
+
 // ---- 给选中的照片打星：点了马上改 ----
 const { value: pickedStars, target: starTarget, say: sayStars } = usePickedRating(selectedPhotoIds, () => store.items)
 function ratePicked(n: number) {
@@ -1038,10 +1045,10 @@ function ratePicked(n: number) {
   const ids = selectedPhotoIds.value
   void changePhotos(async () => {
     const previous = await store.setRatings([{ rating, ids }])
-    const count = previous.reduce((sum, g) => sum + g.ids.length, 0)
+    const count = markCount(previous)
     return {
       text: rating ? ui('{0} 张改成 {1} 星', count, rating) : ui('已清除 {0} 张的星级', count),
-      undo: count ? () => store.setRatings(previous) : undefined,
+      undo: count ? () => undoMarks(count, store.setRatings(previous)) : undefined,
     }
   }, true)
 }
@@ -1066,11 +1073,11 @@ function tagPicked(tag: string, on: boolean) {
   const ids = selectedPhotoIds.value
   void changePhotos(async () => {
     const previous = await store.setTag(ids, tag, on)
-    const count = previous.reduce((sum, g) => sum + g.ids.length, 0)
+    const count = markCount(previous)
     if (!count) return
     return {
       text: on ? ui('已给 {0} 张加上「{1}」', count, tag) : ui('已从 {0} 张去掉「{1}」', count, tag),
-      undo: () => store.restoreTags(previous),
+      undo: () => undoMarks(count, store.restoreTags(previous)),
     }
   }, true)
 }

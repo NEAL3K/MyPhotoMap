@@ -5,6 +5,7 @@ import { trashText } from '../locales/trash'
 import { settingsText } from '../locales/settings'
 import { albumsText } from '../locales/albums'
 import { filterText } from '../locales/filter'
+import { compareText } from '../locales/compare'
 import { sceneText } from '../locales/scenes'
 import { peopleText } from '../locales/people'
 import { ocrText } from '../locales/ocr'
@@ -90,6 +91,7 @@ export const translations = {
   ...settingsText,
   ...albumsText,
   ...filterText,
+  ...compareText,
   ...sceneText,
   ...peopleText,
   ...gpxText,
@@ -98,7 +100,6 @@ export const translations = {
   '相册': 'Albums',
   '足迹': 'Map',
   '垃圾桶': 'Trash',
-  '设置、图库、地点、人物与选片夹': 'Settings, libraries, places, people and picks folder',
   '设置与图库': 'Settings and libraries',
   '设置': 'Settings',
   '图库': 'Libraries',

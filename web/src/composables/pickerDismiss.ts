@@ -9,6 +9,8 @@ import { onMounted, onUnmounted, type Ref } from 'vue'
 export function usePickerDismiss(root: Ref<HTMLElement | null>, o: {
   escape: () => void
   outside: () => void
+  /** 窗口外与它一起操作的控件 */
+  inside?: (target: Element) => boolean
   /** 上面还有确认框，按键和点击归它 */
   hold?: () => boolean
 }) {
@@ -25,7 +27,7 @@ export function usePickerDismiss(root: Ref<HTMLElement | null>, o: {
     const el = root.value
     const target = e.target as Element | null
     if (!el || !target || o.hold?.()) return
-    if (el.contains(target) || el.parentElement?.contains(target)) return
+    if (el.contains(target) || el.parentElement?.contains(target) || o.inside?.(target)) return
     o.outside()
     const swallow = (ev: MouseEvent) => {
       cleanup()
