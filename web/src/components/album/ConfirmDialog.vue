@@ -54,7 +54,9 @@ const skip = ref(false)
   z-index: 1200;
 }
 
-:global(html.dark .cd-shell) {
+.dark .cd-shell,
+.cd-shell.dark {
+  color-scheme: dark;
   --cd-danger: #e48a6c;
 }
 

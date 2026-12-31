@@ -99,7 +99,8 @@ function applyContent(host: HTMLElement) {
   const st = states.get(host)
   if (!st || !bubble) return
   bubble.textContent = st.text
-  bubble.classList.toggle('tooltip-dark', st.dark)
+  // 气泡挂在 body 上，单独继承大图局部的夜间外观（包括共用的标签选择器）。
+  bubble.classList.toggle('tooltip-dark', st.dark || !!host.closest('.photo-view'))
   // 人物、选片夹、地点、图库页里的提示跟着页面的字号
   bubble.classList.toggle('page-text', !!host.closest('.page-text'))
 }

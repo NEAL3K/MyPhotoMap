@@ -13,16 +13,17 @@
 <script setup lang="ts">
 /** 所有页面共用的左侧导航，由 App.vue 放在路由视图外面。宽度是 styles.css 的 --nav-w，各页自己按它让出左边。最下面的进度和「设置」在 SettingsCenter.vue */
 import { isEnglish, ui } from '../../composables/uiText'
+import { albumIcon, peopleIcon } from './photoIcons'
 import { RouterLink, useRoute } from 'vue-router'
 
 type Label = '画廊' | '相册' | '足迹' | '年度画册' | '人物' | '选片夹' | '重复与相似' | '地点' | '图库'
 const items: { to: string; label: Label; icon: string; box?: string; line?: boolean }[] = [
   { to: '/gallery', label: '画廊', icon: 'M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM9.6 9a1.6 1.6 0 1 1-3.2 0 1.6 1.6 0 0 1 3.2 0zM4 17l5-4 3 3 4-5 5 5' },
-  { to: '/albums', label: '相册', icon: 'M5.5 7h13A2.5 2.5 0 0 1 21 9.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5v-9A2.5 2.5 0 0 1 5.5 7zM6 3.5h12M8 12h8' },
+  { to: '/albums', label: '相册', icon: albumIcon.body + albumIcon.top + albumIcon.line },
   { to: '/map', label: '足迹', icon: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM16 12a4 9 0 1 1-8 0 4 9 0 0 1 8 0zM3 12h18' },
   // 书的外形按 20 × 20 画
   { to: '/yearbook', label: '年度画册', box: '0 -2 20 20', icon: 'M10 3.2C8.2 1.9 5.4 1.4 1.8 1.6v11.2c3.6-.2 6.4.3 8.2 1.6 1.8-1.3 4.6-1.8 8.2-1.6V1.6C14.6 1.4 11.8 1.9 10 3.2zm0 0v11.2' },
-  { to: '/people', label: '人物', line: true, icon: 'M13.1 8a3.6 3.6 0 1 1-7.2 0 3.6 3.6 0 0 1 7.2 0zM3 20c.4-3.9 3-6 6.5-6s6.1 2.1 6.5 6M16 4.8a3.4 3.4 0 0 1 0 6.4M18 14.4c1.9.8 3 2.6 3.2 5.1' },
+  { to: '/people', label: '人物', line: true, icon: peopleIcon.front + peopleIcon.back },
   { to: '/picks', label: '选片夹', icon: 'M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2.2 2.4h7.2A2.5 2.5 0 0 1 21 9.9v7.6a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5zM8.8 13.7l2.2 2.2 4.2-4.3' },
   { to: '/compare', label: '重复与相似', icon: 'M5.5 3h8A2.5 2.5 0 0 1 16 5.5v8a2.5 2.5 0 0 1-2.5 2.5h-8A2.5 2.5 0 0 1 3 13.5v-8A2.5 2.5 0 0 1 5.5 3zM19.5 8.2a2.5 2.5 0 0 1 1.5 2.3v8a2.5 2.5 0 0 1-2.5 2.5h-8a2.5 2.5 0 0 1-2.3-1.5M3.5 13.5l3.5-3.5 3 3 2-2 4 4' },
   { to: '/places', label: '地点', icon: 'M12 21.5s7-6.3 7-11.7a7 7 0 1 0-14 0c0 5.4 7 11.7 7 11.7zM14.5 9.8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z' },

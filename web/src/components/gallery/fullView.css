@@ -38,7 +38,6 @@
 
 .viewer.full .nav-btn {
   top: 50%;
-  background: #0009;
   opacity: 0;
   transition: opacity 0.2s, translate 0.2s;
 }
@@ -53,18 +52,6 @@
 }
 
 /* ---- 底部：胶片条、连拍、标签和星星、垃圾桶 ---- */
-.viewer.full .bottom-bar::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: #131211d9;
-  backdrop-filter: blur(16px);
-}
-
-.viewer.full .filmstrip {
-  background: none;
-}
-
 /* 垃圾桶在星星右边、同一排 */
 .viewer.full .trash-bar {
   z-index: 3;
@@ -81,18 +68,6 @@
 }
 
 /* ---- 顶部：右上角按钮、JPG / RAW ---- */
-.viewer.full .main-view::before {
-  content: '';
-  position: absolute;
-  z-index: 1;
-  inset: 0 0 auto;
-  height: 104px;
-  background: linear-gradient(#000c, #0000);
-  pointer-events: none;
-  transition: translate var(--full-ease);
-}
-
-.viewer.full:not(.full-top) .main-view::before,
 .viewer.full:not(.full-top) :is(.top-actions, .source-bar) {
   translate: 0 calc(-1 * (var(--v-top-h) + var(--v-source-h) + 60px));
 }
@@ -144,8 +119,7 @@
   12%, 75% { opacity: 1; }
 }
 
-html[data-motion='low'] .viewer.viewer :is(.bottom-bar, .top-actions, .source-bar, .trash-bar, .nav-btn, .status),
-html[data-motion='low'] .viewer.full .main-view::before {
+html[data-motion='low'] .viewer.viewer :is(.bottom-bar, .top-actions, .source-bar, .trash-bar, .nav-btn, .status) {
   transition: none;
 }
 

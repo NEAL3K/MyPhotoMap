@@ -197,7 +197,7 @@ function submit() {
   font-size: var(--pf-sub, 14px);
 }
 
-html.dark .error {
+.dark .error {
   color: #e48a6c;
 }
 </style>

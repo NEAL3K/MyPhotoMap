@@ -32,7 +32,7 @@ let marker: mapboxgl.Marker | null = null
 let markerEl: HTMLDivElement | null = null
 let alive = true
 
-const { applyStyle, applyFog, setupMapWatchers, createMapboxMap, lang } = useMapCommon()
+const { applyStyle, applyFog, setupMapWatchers, createMapboxMap, lang } = useMapCommon('night')
 setupMapWatchers(() => map)
 
 // 标记：沿用足迹页单张照片的样式（白色内描边的圆角缩略图卡片），无缩略图时退回为蓝色圆点

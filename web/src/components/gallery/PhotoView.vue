@@ -1,11 +1,5 @@
 <template>
-    <div class="photo-view" :class="{ 'has-source': !!photo?.fileKind || !!pick || live, 'has-scope': !!galleryScope, 'custom-strip': !!$slots.filmstrip }">
-        <!-- 背景：打开查看器时固定为当前照片放大的 thumbhash（回退平均色 / 深色底），直到关闭都不再变动；去掉全屏 blur(48px) -->
-        <div class="viewer-bg-wrap" aria-hidden="true">
-            <div class="viewer-bg" :style="lockedBgStyle"></div>
-            <div class="viewer-bg-dim"></div>
-        </div>
-
+    <div class="photo-view dark" :class="{ 'has-source': !!photo?.fileKind || !!pick || live, 'has-scope': !!galleryScope, 'custom-strip': !!$slots.filmstrip }">
         <div v-if="photo" ref="mainViewRef" class="main-view">
             <!-- 点图片以外的空白不再关闭查看器：左右两侧的热区切换上一张 / 下一张，上下的空白点了什么都不做 -->
             <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, scaled: scale > 1, dragging: isDragging }"
@@ -178,7 +172,7 @@ import { ui } from '../../composables/uiText'
  * 看图：背景、缩略图 → 预览 → 原图、缩放与瓦片、对焦点、翻页、JPG / RAW 切换、底部胶片条。
  * 照片查看器（PhotoViewer.vue）和「地点」界面共用；顶栏按钮、胶片条上的附加内容由使用方用插槽补上
  */
-import { ref, computed, watch, nextTick, onMounted, onUnmounted, type CSSProperties } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import LiveIcon from './LiveIcon.vue'
 import LiveVideo from './LiveVideo.vue'
 import { useLivePlay } from './useLivePlay'
@@ -191,7 +185,6 @@ import { afterPaint } from './afterPaint'
 import { viewKey, type ViewPhoto } from '../../utils/pickFolders'
 import type { Photo, SequenceKind } from '../../stores/photos'
 import type { GalleryScope } from '../../utils/galleryViewer'
-import { placeholderStyle } from '../../utils/thumbhash'
 import { useMotion } from '../../composables/motion'
 import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
@@ -220,12 +213,6 @@ const { isLow } = useMotion()
 
 const index = computed(() => props.photos.findIndex((p) => viewKey(p) === props.photoId))
 const photo = computed<ViewPhoto | null>(() => props.photos[index.value] ?? null)
-// 背景从打开到关闭都固定用打开时那张照片的 thumbhash（回退平均色 / 深色底）；那张的数据还没读到时等它读到
-const lockedBgStyle = ref<CSSProperties | undefined>(undefined)
-const openedId = props.photoId
-watch(photo, (p) => {
-    if (!lockedBgStyle.value && p && viewKey(p) === openedId) lockedBgStyle.value = placeholderStyle(p)
-}, { immediate: true })
 const hasPrev = computed(() => index.value > 0)
 const hasNext = computed(() => index.value >= 0 && index.value < props.photos.length - 1)
 
@@ -808,6 +795,7 @@ function handleKey(e: KeyboardEvent): boolean {
 defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, animateLayout })
 </script>
 
+<style src="./viewerTools.css"></style>
 <style scoped>
 .photo-view {
     /* 使用方挂在 body 下，继承不到画廊页的字体，这里默认楷体 */
@@ -830,6 +818,7 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     --v-stage-pad-x: calc(var(--v-nav-edge) + var(--v-nav-size) + 16px);
     /* 顶栏放不下时，为范围和文件切换留出高度 */
     --v-source-h: 0px;
+    --v-row-gap: calc(2 * var(--tool-pad) + 4px);
     --v-stage-pad-top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
     --v-film-h: 84px;
     /* 组内胶片条高度（含上下留白）；舞台与信息卡片底部均始终预留该槽位，照片与卡片上下齐平且不随进出连拍组跳动 */
@@ -840,36 +829,12 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     --v-panel: rgba(22, 20, 18, 0.86);
     --v-border: rgba(255, 245, 230, 0.11);
     --v-btn: rgba(255, 255, 255, 0.1);
-    --v-btn-hover: rgba(255, 255, 255, 0.2);
+    color-scheme: dark;
 
     display: flex;
     overflow: hidden;
-    background: #000;
+    background: var(--v-bg);
     color: var(--v-text);
-}
-
-.viewer-bg {
-    position: absolute;
-    inset: 0;
-    background-color: #111;
-    background-size: cover;
-    background-position: center;
-}
-
-/* 轻量暗色遮罩，替代原先的全屏 blur(48px) brightness(0.4) saturate(1.2) 滤镜 */
-.viewer-bg-dim {
-    position: absolute;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.58);
-}
-
-/* 背景容器：自成层叠上下文，保证内部 z-index 不会盖过 .main-view */
-.viewer-bg-wrap {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    overflow: hidden;
-    pointer-events: none;
 }
 
 /* ---- 左侧主视图 ---- */
@@ -1096,54 +1061,19 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     font-variant-numeric: tabular-nums;
 }
 
-.zoom-indicator:hover {
-    background: rgba(0, 0, 0, 0.7);
-    color: var(--v-text);
-}
-
-.nav-btn,
-.icon-btn,
-:slotted(.icon-btn) {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: none;
-    border-radius: 50%;
-    background: var(--v-btn);
-    color: var(--v-text);
-    cursor: pointer;
-    backdrop-filter: blur(8px);
-    transition: background 0.2s ease;
-}
-
-.nav-btn:hover,
-.nav-btn.hint,
-.icon-btn:hover,
-.icon-btn.active,
-:slotted(.icon-btn:hover),
-:slotted(.icon-btn.active) {
-    background: var(--v-btn-hover);
-}
-
 /* 键盘聚焦：2px 浅色描边（深色背景上看得清）；鼠标点击不显示 */
 .nav-btn:focus-visible,
-.icon-btn:focus-visible,
-:slotted(.icon-btn:focus-visible),
 .zoom-indicator:focus-visible {
     outline: 2px solid var(--v-text);
     outline-offset: 2px;
 }
 
 .nav-btn:focus:not(:focus-visible),
-.icon-btn:focus:not(:focus-visible),
-:slotted(.icon-btn:focus:not(:focus-visible)),
 .zoom-indicator:focus:not(:focus-visible) {
     outline: none;
 }
 
-.nav-btn svg,
-.icon-btn svg,
-:slotted(.icon-btn svg) {
+.nav-btn svg {
     width: 20px;
     height: 20px;
     fill: none;
@@ -1153,20 +1083,19 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     stroke-linejoin: round;
 }
 
-/* 打开时才填实的那一块 */
-.icon-btn .fill,
-:slotted(.icon-btn .fill) {
-    fill: none;
-    stroke: none;
-}
-
 .nav-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 50%;
+    cursor: pointer;
     position: absolute;
     top: calc((100% + var(--v-stage-pad-top) - var(--v-film-h) - var(--v-seq-h) - var(--v-card-gap)) / 2);
     transform: translateY(-50%);
     width: var(--v-nav-size);
     height: var(--v-nav-size);
-    transition: background 0.2s ease, translate 0.2s ease, transform var(--v-sidebar-dur) var(--v-sidebar-ease);
+    transition: translate 0.2s ease, transform var(--v-sidebar-dur) var(--v-sidebar-ease);
 }
 
 /* 信息卡片展开时「下一张」随之平移到卡片左边（只动 transform，与卡片及画框 FLIP 同步滑动） */
@@ -1174,7 +1103,7 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     transform: translate(calc(-1 * var(--v-stage-reserve)), -50%);
 }
 
-/* 悬停在点击热区上：按钮点亮，并朝翻页方向轻推一点 */
+/* 悬停在点击热区上，朝翻页方向轻推一点 */
 .nav-prev.hint {
     translate: -3px 0;
 }
@@ -1199,14 +1128,13 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     right: var(--v-card-gap);
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 2px;
 }
-/* 图标按钮组：组内间距统一；与左侧文字按钮之间留出更宽的分组间隔 */
+
 .icon-group {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin-left: 6px;
+    gap: inherit;
 }
 
 .counter {
@@ -1215,12 +1143,6 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     font-family: var(--font-kaiti);
     font-size: 15px;
     font-variant-numeric: tabular-nums;
-}
-
-.icon-btn,
-:slotted(.icon-btn) {
-    width: var(--v-btn-size);
-    height: var(--v-btn-size);
 }
 
 /* ---- 左上角：显示的文件 ---- */
@@ -1239,10 +1161,6 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
 
 .source-seg {
     display: flex;
-    padding: 2px;
-    border-radius: 999px;
-    background: var(--v-btn);
-    backdrop-filter: blur(8px);
 }
 
 .source-seg > * {
@@ -1250,38 +1168,37 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     align-items: center;
     justify-content: center;
     min-width: 52px;
-    height: 32px;
+    height: var(--v-btn-size);
     padding: 0 10px;
     border: none;
-    border-radius: 999px;
+    border-radius: 10px;
     background: none;
-    color: var(--v-text-muted);
+    color: var(--tool-ink);
     font: inherit;
 }
 
 .source-seg > button {
     cursor: pointer;
-    transition: background 0.2s ease, color 0.2s ease;
+    transition: opacity 0.12s;
 }
 
-.source-seg > button:hover,
-.source-seg > .active {
-    color: var(--v-text);
+.source-seg > button:not(.active, :hover, :focus-visible) {
+    opacity: 0.8;
 }
 
 .source-seg > button.active {
-    background: var(--v-btn-hover);
+    background: var(--tool-ink);
+    color: var(--tool-inverse);
 }
 
 .source-seg > button:focus-visible {
-    outline: 2px solid var(--v-text);
+    outline: 2px solid var(--tool-ink);
     outline-offset: 2px;
 }
 
 .source-seg.live > button {
     gap: 7px;
     padding: 0 13px 0 9px;
-    color: var(--v-text);
 }
 
 .source-seg.live > .live-sound {
@@ -1299,9 +1216,14 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
 }
 
 .source-note {
-    color: var(--v-text-muted);
+    padding-right: 6px;
+    color: var(--tool-ink);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
+}
+
+.source-note:empty {
+    display: none;
 }
 
 /* 使用方自带的胶片条（齿孔胶片）高 96px，翻页按钮按它居中 */
@@ -1339,7 +1261,8 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     padding: 0 12px;
     overflow-x: auto;
     overflow-y: hidden;
-    background: rgba(0, 0, 0, 0.45);
+    background: var(--c-surface);
+    box-shadow: var(--v-row-line);
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
@@ -1386,8 +1309,10 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
 
 /* ---- 组内胶片条（连拍 / 包围曝光）：位于主胶片条上方 ----
    槽位始终预留（高度固定），图片区大小不随进出连拍组而变化；
-   非连拍时槽位是透明空位，条带自身从主胶片条后方上滑出现 / 下滑收起 */
+   条带自身从主胶片条后方上滑出现 / 下滑收起 */
 .seq-row {
+    background: var(--v-upper);
+    box-shadow: var(--v-row-line);
     flex: none;
     display: flex;
     align-items: center;
@@ -1420,7 +1345,6 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     padding: 0 12px;
     overflow-x: auto;
     overflow-y: hidden;
-    border-top: 1px solid var(--v-border);
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
     /* 收起时下沉到槽位之外（被 .seq-wrap 裁掉，看起来缩进主胶片条后方） */
@@ -1441,7 +1365,7 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     padding: 2px 10px;
     border-radius: 999px;
     /* 滚动时压在缩略图上，底色不能透 */
-    background: #23231f;
+    background: var(--v-upper);
     color: var(--v-text);
     font-family: var(--font-kaiti);
     font-size: 13px;
@@ -1501,28 +1425,21 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     }
 }
 
+/* 窄屏给两块工具各自的底色留出间隙。 */
 @media (max-width: 960px) {
-    .photo-view.has-scope {
-        --v-source-h: calc(var(--v-btn-size) + 6px);
+    .viewer.has-scope, .viewer.has-source {
+        --v-source-h: calc(var(--v-btn-size) + var(--v-row-gap));
     }
 
-    .has-scope .source-bar {
-        top: calc(var(--v-top-h) + 6px);
+    .viewer .source-bar {
+        top: calc(var(--v-top-h) + var(--v-row-gap));
     }
 }
 
 /* 为英文范围按钮和 RAW 预览尺寸留出空间，避免按钮文字折成两行。 */
 @media (max-width: 600px) {
-    .has-scope .counter {
-        position: absolute;
-        top: calc(var(--v-btn-size) + 6px);
-        right: 0;
-        line-height: var(--v-btn-size);
-        white-space: nowrap;
-    }
-
     .photo-view.has-scope.has-source {
-        --v-source-h: calc(2 * (var(--v-btn-size) + 6px));
+        --v-source-h: calc(2 * var(--v-btn-size) + 6px + var(--v-row-gap));
     }
 
     .has-scope.has-source .source-bar {
@@ -1537,35 +1454,31 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
         justify-self: start;
     }
 
-    /* 大图有多个文字操作时，计数和图标占第一行，第二行留给操作。
-       范围、文件切换和信息卡片沿用顶栏高度定位。地点窗口有自己的工具栏。 */
-    .viewer:has(.top-actions > :nth-child(4)) {
-        --v-top-h: calc(var(--v-top-gap) + 2 * var(--v-btn-size) + 6px);
+    /* 窄屏把旗标及其右侧的图标移到第二行，张数和前面的图标留在第一行。 */
+    .photo-view.viewer {
+        --v-top-h: calc(var(--v-top-gap) + 2 * var(--v-btn-size) + 2px);
     }
 
-    .viewer .top-actions:has(> :nth-child(4)) {
-        left: var(--v-card-gap);
+    .viewer .top-actions {
+        padding-bottom: calc(var(--v-btn-size) + 2px);
+        min-width: calc(8 * var(--v-btn-size) + 14px);
         justify-content: flex-end;
-        padding-top: calc(var(--v-btn-size) + 6px);
-        gap: 6px;
-        white-space: nowrap;
     }
 
-    .viewer .top-actions:has(> :nth-child(4)) .counter {
-        position: absolute;
-        inset: 0 auto auto 0;
-        line-height: var(--v-btn-size);
+    .viewer .top-actions .counter {
+        margin-right: auto;
     }
 
-    .viewer .top-actions:has(> :nth-child(4)) .icon-group {
+    .viewer .icon-group {
         position: absolute;
-        top: 0;
+        bottom: 0;
         right: 0;
     }
+}
 
-    .viewer .top-actions:has(> :nth-child(4)) :deep(.pill-btn) {
-        min-width: var(--v-btn-size);
-        padding-inline: 8px;
+@media (max-width: 360px) {
+    .photo-view.viewer {
+        --v-btn-size: 32px;
     }
 }
 
@@ -1574,15 +1487,6 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
         --v-card-gap: 12px;
         --v-card-w: min(320px, calc(100vw - 2 * var(--v-card-gap)));
         --v-stage-pad-x: 12px;
-    }
-
-    /* 顶栏放不下，移到第二行；照片和信息卡片跟着下移，互不遮挡 */
-    .photo-view.has-source {
-        --v-source-h: calc(var(--v-btn-size) + 6px);
-    }
-
-    .source-bar {
-        top: calc(var(--v-top-h) + 6px);
     }
 }
 
