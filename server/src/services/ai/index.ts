@@ -1,17 +1,19 @@
 import { stat } from 'node:fs/promises'
 import { getDB } from '../../db'
 import { ApiError } from '../../utils/apiError'
+import { hasActiveTask, onTaskChange, type TaskKind } from '../tasks'
 import { broadcastEvent, onAppEvent } from '../websocket'
 import { connectionStatus } from './connection'
 import { AiError, messages, modelKey } from './client'
-import { aiTasks, type AiFailure, type AiFeature, type AiLibrary, type AiLibraryState, type AiModel, type AiTask, type ModelId, type ModelOption } from './contracts'
+import { aiTasks, type AiFailure, type AiFeature, type AiLibrary, type AiLibraryState, type AiModel, type AiPicture, type AiTask, type ModelId, type ModelOption } from './contracts'
 import { immichProtocol } from './immich'
-import { check, encode, inferPhoto, serial, signalFor, stop } from './inference'
+import { background, check, encode, inferPhoto, serial, signalFor, stop } from './inference'
 import { linkStatus, onLinkChange, refreshLink, relink, watchLink } from './link'
 import { canRun, external, moduleOf } from './modules'
-import { completed, count, countByRoot, dropUnselected, enabledRoots, hasResults, invalidate, isPaused, libraryRoots, loadFeature, losesPrevious,
-  markCleared, ocrOf, pending, photo, photosIn, plan, removeResults, rootOf, rootsOf, saveFeature, savePaused, saveSwitches, selection, switches, switching,
-  taskOf, vectors, writeResult, type Feature } from './store'
+import { preparePage } from './prepare'
+import { count, countByRoot, dropUnselected, enabledRoots, hasResult, hasResults, invalidate, isPaused, libraryRoots, loadFeature, losesPrevious,
+  markCleared, ocrOf, pending, photo, photosIn, plannedPhoto, removeResults, rootOf, rootsOf, samePhoto, saveFeature, savePaused, saveSwitches, selection, switches, switching,
+  taskOf, vectors, writeResult, type Feature, type Photo } from './store'
 
 export * from './contracts'
 export { registerAiModule } from './modules'
@@ -152,8 +154,11 @@ function runningNow() {
 
 // ---------- 识别 ----------
 
+// 排队中的补图也算，连续几项之间不要抢先恢复识别。
+const libraryWork: TaskKind[] = ['scan', 'thumb', 'mini-thumb', 'thumbhash', 'preview', 'heic']
+
 function schedule(task: AiTask) {
-  if (suspended || isPaused() || external(task) || !canRun(task)) return
+  if (suspended || hasActiveTask(libraryWork) || isPaused() || external(task) || !canRun(task)) return
   const f = loadFeature(task)
   if (!f.model || f.error || ![...switches(task).values()].some(Boolean)) return
   queued.add(task)
@@ -243,11 +248,14 @@ async function batch(task: AiTask, signal: AbortSignal) {
         running = { task, root: rootOf(root) }
         aiChanged()
       }
-      for (const id of ids) {
-        after = id
-        await serial(signal, () => infer(task, model, id, root, signal))
+      after = ids[ids.length - 1]
+      const page = preparePage(ids, id => plannedPhoto(model, id), signal)
+      for await (const item of page) {
+        if (!item) continue
+        await background(signal, () => infer(task, model, item.p, item.picture, root, signal))
         if (away.has(root)) break
       }
+      check(signal)
       if (away.has(root)) break
     }
     if (after) publish(task)
@@ -272,12 +280,10 @@ async function batch(task: AiTask, signal: AbortSignal) {
   if (switching(f)) stop(`use:${task}`)
 }
 
-async function infer(task: AiTask, model: AiModel, id: string, root: string, signal: AbortSignal) {
-  if (completed(model, id)) return
-  const p = photo(id, plan(loadFeature(task)))
-  if (!p) return
+async function infer(task: AiTask, model: AiModel, p: Photo, picture: AiPicture | null, root: string, signal: AbortSignal) {
+  const { id } = p
   try {
-    await inferPhoto(task, model, p, signal, { planned: true })
+    await inferPhoto(task, model, p, signal, { prepared: picture })
     clearTimeout(retries.get(task)?.timer)
     retries.delete(task)
     stuck = { id: '', times: 0 }
@@ -287,7 +293,8 @@ async function infer(task: AiTask, model: AiModel, id: string, root: string, sig
     const code = failureOf(e)
     if (code === 'cancelled' || (code === 'image' && await isAway(root))) return
     // 连接中断不是照片损坏。整批停止，保留该张为待处理，继续时无需把成功项重跑一遍。
-    if (photo(id, plan(loadFeature(task)))?.fingerprint !== p.fingerprint) return
+    check(signal)
+    if (!samePhoto(p, model)) return
     // 服务还连着，却总在同一张上超时或断开，就当作这张的问题，不让它挡住后面的
     if ((code === 'timeout' || code === 'offline') && linkStatus().connected) stuck = { id, times: stuck.id === id ? stuck.times + 1 : 1 }
     const skip = stuck.id === id && stuck.times >= STUCK_TIMES
@@ -306,7 +313,7 @@ async function drain() {
   if (running || suspended) return
   for (;;) {
     const task = order.find(t => queued.has(t))
-    if (!task || suspended) return
+    if (!task || suspended || hasActiveTask(libraryWork)) return
     queued.delete(task)
     running = { task, root: null }
     const signal = signalFor(task)
@@ -351,21 +358,30 @@ onLinkChange(fresh => {
 /** 软件启动后一直留意识别服务和照片的变化。返回停止 */
 export function watchAi() {
   const offLink = watchLink()
-  const offEvents = onAppEvent(event => {
-    if (suspended || !['photos-changed', 'trash-changed', 'libraries-changed', 'task'].includes(event.type)) return
-    // 扫描进新照片、新图库只有任务事件
-    if (event.type === 'task' && (event.task.kind !== 'scan' || !event.task.finishedAt)) return
-    if (event.type === 'photos-changed' && event.invalidated) {
-      queued.clear()
-      for (const task of aiTasks) stop(task)
-    }
+  function refresh() {
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => {
       if (!suspended) { resumeAi(); aiChanged() }
     }, 300)
     refreshTimer.unref()
+  }
+  const offTasks = onTaskChange(task => {
+    if (suspended || !libraryWork.includes(task.kind)) return
+    if (task.status === 'queued') {
+      for (const t of aiTasks) halt(t)
+    } else if (task.finishedAt && !hasActiveTask(libraryWork)) {
+      // 正常结束、取消和失败都要恢复。手动暂停仍由 schedule 把关。
+      refresh()
+    }
   })
-  return () => { offLink(); offEvents() }
+  const offEvents = onAppEvent(event => {
+    if (suspended || !['photos-changed', 'trash-changed', 'libraries-changed'].includes(event.type)) return
+    if (event.type === 'photos-changed' && event.invalidated) {
+      for (const task of aiTasks) halt(task)
+    }
+    refresh()
+  })
+  return () => { offLink(); offTasks(); offEvents() }
 }
 export function suspendAi() {
   suspended = true
@@ -415,7 +431,7 @@ function oneText(id: string, persist: boolean) {
     if (!model) throw new AiError('model')
     const p = photo(id)
     if (!p) throw new ApiError(404, '照片不存在或已移入垃圾桶')
-    if (persist && completed(model, id)) return
+    if (persist && hasResult(model, id, true)) return
     try {
       const result = await inferPhoto('ocr', model, p, signal, { persist })
       if (persist) aiChanged()
@@ -423,7 +439,7 @@ function oneText(id: string, persist: boolean) {
     } catch (e) {
       check(signal)
       const code = failureOf(e)
-      if (persist && (code === 'image' || code === 'protocol') && photo(id)?.fingerprint === p.fingerprint) {
+      if (persist && (code === 'image' || code === 'protocol') && samePhoto(p)) {
         writeResult(model, p, null, code)
         aiChanged()
       }

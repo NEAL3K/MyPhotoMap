@@ -19,6 +19,9 @@ const { relink } = await import('../src/services/ai/link')
 const { broadcastEvent } = await import('../src/services/websocket')
 const { removeLibrary } = await import('../src/services/libraries')
 const { changeAiRoot } = await import('../src/services/ai/schema')
+const { decodedPixels, limits, pixelBudget } = await import('../src/services/ai/prepare')
+const { cancelTask, enqueueTask, getTask } = await import('../src/services/tasks')
+const { background, serial } = await import('../src/services/ai/inference')
 
 const clip: AiModel = { task: 'clip', modelName: 'test', dimension: 2, revision: '1', preprocessing: 'rgb', normalization: 'l2', device: 'cuda', ready: true }
 const next = { ...clip, modelName: 'test2', revision: '2' }
@@ -30,6 +33,7 @@ const file = (m: AiModel, patch: Partial<ModelInfo> = {}): ModelInfo => ({ task:
   status: 'ready', error: null, ...patch })
 
 const calls: string[] = []
+const requests: string[] = []
 let models: AiModel[] = []
 let files: ModelInfo[] = []
 let device: string | undefined
@@ -54,6 +58,7 @@ const server = createServer(async (req, res) => {
     captured = image.name
   }
   calls.push(task)
+  requests.push(image ? task : 'search')
   await hold
   const refused = refuse.shift()
   if (refused === 'drop') return req.socket.destroy()
@@ -116,6 +121,7 @@ test.beforeEach(async () => {
   await connect()
   getDB().exec("DELETE FROM photos; DELETE FROM ai_features; DELETE FROM ai_switches; DELETE FROM settings WHERE key='aiPaused'")
   calls.length = 0
+  requests.length = 0
   device = 'cpu'
   invalid = false
   refuse = []
@@ -253,6 +259,144 @@ test('关闭以后停下，结果保留，照常能搜；服务关掉也能读',
   await relink()
   await settled()
   assert(ai.vector('c'))
+})
+
+test('解码预算按输入图计算，JPEG 的长边、临界值和非整除尺寸都考虑在内', () => {
+  const jpeg = (width: number, height: number) => decodedPixels({ format: 'jpeg', width, height })
+  assert.equal(jpeg(2560, 1920), 2560 * 1920)
+  assert.equal(jpeg(7008, 4672), 3504 * 2336)
+  assert.equal(jpeg(6656, 9984), 1664 * 2496)
+  assert.equal(jpeg(7680, 4320), 3840 * 2160)
+  assert.equal(jpeg(18001, 9001), 2251 * 1126)
+  assert.equal(decodedPixels({ format: 'png', width: 7008, height: 4672 }), 7008 * 4672)
+})
+
+test('解码像素可用完，超限的一张独占，失败后后面的还能继续', async () => {
+  const decode = pixelBudget(10)
+  const started: number[] = []
+  const a = Promise.withResolvers<void>(), b = Promise.withResolvers<void>()
+  const first = decode(6, async () => { started.push(6); await a.promise })
+  const second = decode(4, async () => { started.push(4); await b.promise })
+  const large = decode(11, async () => { started.push(11); throw Error('image') })
+  const last = decode(3, async () => { started.push(3) })
+  await Promise.resolve()
+  assert.deepEqual(started, [6, 4])
+  a.resolve()
+  await first
+  assert.deepEqual(started, [6, 4])
+  b.resolve()
+  await second
+  await assert.rejects(large, /image/)
+  await last
+  assert.deepEqual(started, [6, 4, 11, 3])
+})
+
+test('同时准备和等待推理的张数都有上限，暂停丢弃准备好的图', async t => {
+  for (let i = 0; i < limits.photos + 2; i++) insert('next-' + i)
+  const decode = Promise.withResolvers<void>()
+  const original = sharp.prototype.toBuffer
+  let started = 0, ready = 0
+  t.mock.method(sharp.prototype, 'toBuffer', async function (this: sharp.Sharp, ...args: unknown[]) {
+    started++
+    await decode.promise
+    const pic = await Reflect.apply(original, this, args)
+    ready++
+    return pic
+  })
+  const release = holding()
+  try {
+    await connect(clip)
+    await until(() => started >= limits.photos)
+    assert.equal(started, limits.photos)
+    decode.resolve()
+    await until(() => calls.length === 1 && ready === limits.photos + 1)
+    assert.equal(started, limits.photos + 1)
+    ai.setPaused(true)
+    release()
+    await until(() => !ai.state().running)
+    assert.deepEqual(calls, ['clip'])
+    assert.equal(getDB().prepare('SELECT count(*) FROM ai_results').pluck().get(), 0)
+  } finally { decode.resolve(); release() }
+})
+
+test('当场搜图和识别文字只等当前一张，预先准备的照片不排在它们前面', async () => {
+  insert('c')
+  insert('d')
+  const release = holding()
+  try {
+    await connect(clip, ocr)
+    await until(() => calls.length === 1)
+    const search = ai.encodeText('example')
+    const single = ai.ensureOcr('c')
+    assert.deepEqual(requests, ['clip'])
+    release()
+    await Promise.all([search, single])
+    await settled('ocr')
+    assert.deepEqual(requests.slice(0, 4), ['clip', 'search', 'ocr', 'clip'])
+    assert.equal(calls.filter(t => t === 'ocr').length, 4)
+  } finally { release() }
+})
+
+test('后台已在等前一个交互请求时，后来的交互也优先', async () => {
+  const signal = new AbortController().signal
+  const gate = Promise.withResolvers<void>()
+  const order: string[] = []
+  const first = serial(signal, () => gate.promise)
+  const queued = background(signal, async () => { order.push('background') })
+  const search = serial(signal, async () => { order.push('search') })
+  gate.resolve()
+  await Promise.all([first, queued, search])
+  assert.deepEqual(order, ['search', 'background'])
+})
+
+test('扫描打断后台识别，取消后等所有补图结束再继续，期间仍可搜图和识别文字', async () => {
+  const unwatch = watchAi()
+  const release = holding()
+  const gates = ['scan', 'thumb', 'mini-thumb', 'thumbhash', 'preview', 'heic'] as const
+  const waits = gates.map(() => Promise.withResolvers<void>())
+  try {
+    await connect(clip, ocr)
+    await until(() => calls.length === 1)
+    const tasks = gates.map((kind, i) => enqueueTask({ kind, target: root, run: () => waits[i].promise }).task)
+    release()
+    await until(() => !ai.state().running)
+    assert.equal(library().state, 'queued')
+    await ai.encodeText('example')
+    await ai.extractText('a')
+    assert.equal(cancelTask(tasks[0].id), 'ok')
+    for (const [i, task] of tasks.entries()) {
+      assert.equal(getTask(task.id)?.status, 'running')
+      resumeAi()
+      await delay(10)
+      assert.equal(ai.state().running, null)
+      waits[i].resolve()
+      await until(() => !!getTask(task.id)?.finishedAt)
+    }
+    assert.equal(getTask(tasks[0].id)?.status, 'cancelled')
+    assert.deepEqual(requests, ['clip', 'search', 'ocr'])
+    await settled('ocr')
+    assert(ai.vector('a') && ai.vector('b') && ai.ocr('a') && ai.ocr('b'))
+  } finally { release(); waits.forEach(w => w.resolve()); unwatch() }
+})
+
+test('扫描失败也能自动恢复，等待时手动暂停则保持暂停', async () => {
+  const unwatch = watchAi()
+  const fail = Promise.withResolvers<void>()
+  try {
+    const { task } = enqueueTask({ kind: 'scan', target: root, run: () => fail.promise })
+    await connect(clip)
+    assert.deepEqual(calls, [])
+    fail.reject(Error('test scan failure'))
+    await settled()
+    assert.equal(getTask(task.id)?.status, 'failed')
+    assert(ai.vector('a'))
+    insert('c')
+    enqueueTask({ kind: 'scan', target: root, run: async () => {} })
+    ai.setPaused(true)
+    await delay(400)
+    assert.equal(ai.vector('c'), null)
+    assert.equal(library().state, 'paused')
+  } finally { fail.resolve(); unwatch() }
 })
 
 test('正在识别时关闭，在途的一张不写入，其他图库继续', async () => {
