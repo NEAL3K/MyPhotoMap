@@ -14,6 +14,7 @@ import { acquireTileSource, releaseTileSource, renderTile, TileError, tileKey } 
 import { searchPhotos } from '../services/gallerySearch'
 import { matchFileName, photoStats, queryPhotoIds, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
 import { yearBook } from '../services/yearBook'
+import { parseTags, restoreTags, setTag } from '../services/tags'
 import { ApiError, route } from '../utils/apiError'
 import { broadcastEvent, type PhotoMark } from '../services/websocket'
 
@@ -38,7 +39,7 @@ function withEditedIds<T extends { id: string }>(rows: T[]): (T & { editedPhotoI
   return rows.map((r) => {
     const { mainStamp, rawStamp, ...photo } = r as any
     return {
-      ...withPreviewUrl(photo), ...photoLabels(photo), ...rawLabels(photo),
+      ...withPreviewUrl(photo), userTags: parseTags(photo.userTags), ...photoLabels(photo), ...rawLabels(photo),
       timeMayBeFromName: timeMayBeFromName(photo), pickVersion: pickVersion(r as any), editedPhotoIds: map.get(r.id) ?? [],
     }
   }) as any
@@ -183,6 +184,17 @@ photosRouter.put(
   '/ratings',
   route((req, res) => {
     const r = setRatings(req.body?.groups)
+    res.json(r)
+    if (r.changed.length) broadcastEvent({ type: 'albums-changed', photos: r.changed })
+  }),
+)
+
+// 标签：{ ids, tag, on } 给这些照片加上或去掉一个；{ groups } 把每张改回给出的样子（原样传回 previous，撤销用）
+photosRouter.put(
+  '/tags',
+  route((req, res) => {
+    const { ids, tag, on, groups } = req.body ?? {}
+    const r = groups === undefined ? setTag(ids, tag, on) : restoreTags(groups)
     res.json(r)
     if (r.changed.length) broadcastEvent({ type: 'albums-changed', photos: r.changed })
   }),

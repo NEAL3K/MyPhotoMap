@@ -179,6 +179,11 @@
     <SelectionBar :select-mode="selectMode" :total="displayPhotos.length" :count="selectedPhotoIds.length" :disabled="readOnly"
       :all-selected="allSelected" :outside="resultsReady ? outside.size : 0" :reviewing="!!reviewing" @review="toggleReview" @all="toggleSelectAll" @exit="exitSelectMode">
         <StarRow class="sel-stars" :value="pickedStars" :label="sayStars" tips :disabled="readOnly || !selectedPhotoIds.length" @pick="ratePicked" />
+        <div class="sel-anchor">
+          <button class="pill" :class="{ active: picker === 'tags' }" :disabled="readOnly || !selectedPhotoIds.length"
+            :aria-expanded="picker === 'tags'" @click="togglePicker('tags')">{{ ui('标签') }}</button>
+          <TagPicker v-if="picker === 'tags'" ref="tagPicker" variant="gallery" :photos="pickedPhotos" @pick="tagPicked" @close="picker = null" />
+        </div>
         <button ref="pickButton" class="pill" :disabled="readOnly || !selectedPhotoIds.length" @click="openPicks">{{ ui('加入选片夹') }}</button>
         <div class="sel-anchor">
           <button class="pill" :class="{ active: picker === 'add' }" :disabled="readOnly || !selectedPhotoIds.length"
@@ -207,7 +212,7 @@
     <ConfirmDialog v-if="pendingPut" :title="ui('把 {0} 张照片放进垃圾桶？', pendingPut.ids.length)" :confirm-label="ui('放进垃圾桶')"
       :message="pendingText"
       danger :skip-id="pendingOutside ? undefined : 'trash.put'" @confirm="putPhotos(pendingPut, $event)" @cancel="pendingPut = null" />
-    <AlbumToast v-if="!viewer?.placeDialogOpen" :notice="readNotice ?? notice" :variant="viewerPhotoId ? 'viewer' : 'gallery'" :style="!viewerPhotoId && selectionHeight ? { bottom: selectionHeight + 36 + 'px' } : undefined" />
+    <AlbumToast v-if="!viewer?.placeDialogOpen" :notice="readNotice ?? notice" :variant="viewerPhotoId ? 'viewer' : 'gallery'" :style="!viewerPhotoId && selectionHeight ? { bottom: selectionHeight + tagPickerHeight + 36 + 'px' } : undefined" />
 
     <!-- 卡片右键菜单，以及从菜单里打开的选相册浮层 -->
     <AlbumMenu v-if="cardMenu" :key="cardMenu.id" :items="cardMenu.items" :x="cardMenu.x" :y="cardMenu.y"
@@ -247,6 +252,7 @@ import { usePhotosStore, type Photo } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
 import SelectionBar from '../components/gallery/SelectionBar.vue'
 import StarRow from '../components/rating/StarRow.vue'
+import TagPicker from '../components/tags/TagPicker.vue'
 import { usePickedRating } from '../components/rating/usePickedRating'
 import GalleryTextStatus from '../components/ocr/GalleryTextStatus.vue'
 import { useGalleryText } from '../components/ocr/useGalleryText'
@@ -926,7 +932,7 @@ const selectMode = ref(false)
 const picked = shallowRef<ReadonlySet<string>>(new Set())
 /** 批量操作作用在全部已选照片上，包括不在当前结果中的 */
 const selectedPhotoIds = computed(() => [...picked.value])
-const picker = ref<'add' | 'remove' | null>(null)
+const picker = ref<'tags' | 'add' | 'remove' | null>(null)
 type PutPlan = { ids: string[]; files: TrashFiles; skipped: number }
 const pendingPut = ref<PutPlan | null>(null)
 const pendingOutside = computed(() => pendingPut.value?.ids.filter((id) => outside.value.has(id)).length ?? 0)
@@ -978,13 +984,15 @@ const putPhotos = (plan: PutPlan, remember?: ConfirmChoice) => changePhotos(asyn
   return { text: ui('已放进垃圾桶 {0} 张', added.length) + putTail(plan.files, missed), undo: added.length ? () => trash.putBack(added) : undefined }
 })
 
-/** 一次改选中的照片，改完给出结果和「撤销」。keep：改完还选着，可以接着改 */
-async function changePhotos(run: () => Promise<{ text: string; undo?: () => Promise<unknown> }>, keep = false) {
+/** 一次改选中的照片，改完给出结果和「撤销」。keep：改完还选着，可以接着改。run 没有返回结果时不提示 */
+async function changePhotos(run: () => Promise<{ text: string; undo?: () => Promise<unknown> } | undefined>, keep = false) {
   pendingPut.value = null
   if (readOnly.value) return
   moving.value = true
   try {
-    const { text, undo } = await run()
+    const done = await run()
+    if (!done) return
+    const { text, undo } = done
     if (!keep) exitSelectMode()
     notify(text, false, undo && {
       label: ui('撤销'),
@@ -1017,6 +1025,35 @@ function ratePicked(n: number) {
     return {
       text: rating ? ui('{0} 张改成 {1} 星', count, rating) : ui('已清除 {0} 张的星级', count),
       undo: count ? () => store.setRatings(previous) : undefined,
+    }
+  }, true)
+}
+// ---- 给选中的照片加标签：点了马上改，小窗口一直开着 ----
+const tagPicker = ref<InstanceType<typeof TagPicker>>()
+/** 小窗口开着时占的高度：提示条排在它上面，不盖住标签 */
+const tagPickerHeight = ref(0)
+watch(tagPicker, (picker, _, cleanup) => {
+  tagPickerHeight.value = 0
+  if (!picker) return
+  const el = picker.$el as HTMLElement
+  const observer = new ResizeObserver(() => { tagPickerHeight.value = el.offsetHeight })
+  observer.observe(el)
+  cleanup(() => observer.disconnect())
+})
+const pickedPhotos = computed(() => {
+  const ids = new Set(selectedPhotoIds.value)
+  return store.items.filter((p) => ids.has(p.id))
+})
+function tagPicked(tag: string, on: boolean) {
+  if (readOnly.value || !selectedPhotoIds.value.length) return
+  const ids = selectedPhotoIds.value
+  void changePhotos(async () => {
+    const previous = await store.setTag(ids, tag, on)
+    const count = previous.reduce((sum, g) => sum + g.ids.length, 0)
+    if (!count) return
+    return {
+      text: on ? ui('已给 {0} 张加上「{1}」', count, tag) : ui('已从 {0} 张去掉「{1}」', count, tag),
+      undo: () => store.restoreTags(previous),
     }
   }, true)
 }
@@ -1119,7 +1156,7 @@ function toggleSelectMode() {
   else selectMode.value = true
 }
 
-function togglePicker(kind: 'add' | 'remove') {
+function togglePicker(kind: 'tags' | 'add' | 'remove') {
   picker.value = picker.value === kind ? null : kind
 }
 

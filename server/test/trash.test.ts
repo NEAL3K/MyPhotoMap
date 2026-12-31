@@ -86,7 +86,7 @@ function mark(photoId: string) {
   join.run(a, photoId, -1, now)
   join.run(b, photoId, 1, now)
   db.prepare('INSERT INTO album_moves (photoId, fromAlbumId, toAlbumId, movedAt) VALUES (?, ?, ?, ?)').run(photoId, a, b, now)
-  db.prepare("UPDATE photos SET portfolioPick = 1, rating = 4, placeOverride = '湖边' WHERE id = ?").run(photoId)
+  db.prepare("UPDATE photos SET portfolioPick = 1, rating = 4, userTags = json_array('海边'), placeOverride = '湖边' WHERE id = ?").run(photoId)
 }
 const age = (days: number) => {
   const t = new Date(Date.now() - days * 86_400_000).toISOString()
@@ -98,6 +98,7 @@ function assertMarked(name: string, photoId: string) {
   assert.equal(r.id, photoId)
   assert.equal(r.portfolioPick, 1)
   assert.equal(r.rating, 4)
+  assert.equal(r.userTags, '["海边"]')
   assert.equal(r.placeOverride, '湖边')
   assert.deepEqual(getDB().prepare('SELECT photoId, mode FROM album_photos ORDER BY mode').all(), [{ photoId, mode: -1 }, { photoId, mode: 1 }])
   assert.equal(getDB().prepare('SELECT photoId FROM album_moves').pluck().get(), photoId)

@@ -2,13 +2,14 @@ import { getDB } from '../db'
 import { matchedFileName } from '../utils/fileName'
 import { ApiError } from '../utils/apiError'
 import { photoPreviewUrl } from './screenPreview'
+import { parseTags } from './tags'
 import { PLACE_SOURCE_SQL, type PlaceSource } from './placeName'
 import { CAMERA_SQL, DAY_SQL, LENS_SQL, filterToSql, validateFilter, type PhotoFilter, TAKEN_SQL } from './photoFilter'
 
 // 查询结果里的照片：常用的轻量字段，不含整段 EXIF
 export const BRIEF_COLUMNS = `p.id, p.title, p.dateTaken, p.tzOffset, p.tzInferred, ${DAY_SQL()} AS localDay, p.width, p.height, p.aspectRatio,
   p.thumbnailUrl, p.miniThumbnailUrl, p.originalUrl, p.previewUrl, p.mimeType, p.scanRoot, p.storageKey, p.geoLat AS latitude, p.geoLng AS longitude, p.country, p.city, p.locationName, p.placeOriginalName,
-  p.placeGroupId, ${PLACE_SOURCE_SQL} AS placeSource, p.isFinal, p.rating, p.originalPhotoId,
+  p.placeGroupId, ${PLACE_SOURCE_SQL} AS placeSource, p.isFinal, p.rating, p.userTags, p.originalPhotoId,
   ${CAMERA_SQL()} AS camera, ${LENS_SQL()} AS lens`
 
 export type BriefPhoto = {
@@ -36,16 +37,17 @@ export type BriefPhoto = {
   placeSource: PlaceSource | null
   isFinal: number // 是不是成片（含手动标记）
   rating: number | null // 星级 1～5，null 没打星
+  userTags: string[] // 主人加的标签，按加上的先后排
   originalPhotoId: string | null
   camera: string | null
   lens: string | null
 }
 
-/** BRIEF_COLUMNS 查出来的行都经过它：补上 previewUrl，去掉只为算它取的 mimeType */
+/** BRIEF_COLUMNS 查出来的行都经过它：补上 previewUrl，去掉只为算它取的 mimeType，标签从存的 JSON 读成数组 */
 export function briefRows<T extends BriefPhoto>(rows: T[]): T[] {
   return rows.map((r) => {
     const { mimeType, ...rest } = r as T & { mimeType?: string | null; scanRoot?: string | null }
-    return { ...rest, previewUrl: photoPreviewUrl({ ...rest, mimeType }) } as unknown as T
+    return { ...rest, userTags: parseTags(rest.userTags), previewUrl: photoPreviewUrl({ ...rest, mimeType }) } as unknown as T
   })
 }
 

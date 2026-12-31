@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import type { PhotoMark, PhotoPlacePatch } from '../composables/appEvents'
 import { awaitingReconnect, subscribeAppEvents } from '../composables/appEvents'
 import { coalesce, isFullChange, mergePhotos, patchPhotos, transientReadError } from '../utils/photoSync'
+import { countTags, type TagCount } from '../utils/photoTags'
 import type { FocalBandKey, LightSlotKey, OrientationKey } from '../utils/suggestionsApi'
 
 /**
@@ -127,6 +128,8 @@ export interface Photo {
   portfolioPick?: number | null
   // 星级 1～5，没打星为空
   rating?: number | null
+  // 主人加的标签，按加上的先后排
+  userTags?: string[]
   // 所属地点组（无 GPS 为空）与单张手动地名（空 = 跟随组）
   placeGroupId?: number | null
   placeOverride?: string | null
@@ -260,7 +263,10 @@ let reloadSoon: (() => void) | null = null
 let syncing = false
 /** 要改成同一个星级的照片，0 是没打星 */
 export type RatingGroup = { rating: number; ids: string[] }
-let ratingQueue: Promise<unknown> = Promise.resolve()
+/** 照片各自的标签 */
+export type TagGroup = { tags: string[]; ids: string[] }
+// 打星、改标签按先后一个个发
+let markQueue: Promise<unknown> = Promise.resolve()
 // 已经处理过的改地名编号：自己发起的改动，接口返回和推送通知只处理先到的那一次
 const seenRevs = new Set<string>()
 // 整批通知先到时，在下一次读取发出前仍可直接应用接口返回的照片。
@@ -318,9 +324,11 @@ export const usePhotosStore = defineStore('photos', {
     mustVerify: false,
     databaseId: null as string | null, // 整库重读成功后才更新，失效和暂时断线期间留作比较
     libraryRevision: 0, // 清库、移除图库、访问失效时，连同在途的筛选请求一起作废
-    version: 0, // 照片数据变过几次（重新读取、成片标记、星级、地名）；按条件筛选的结果据此重新查询
+    version: 0, // 照片数据变过几次（重新读取、成片标记、星级、标签、地名）；按条件筛选的结果据此重新查询
   }),
   getters: {
+    /** 用过的标签和张数，用得多的排前面。加标签的小窗口和各处筛选都用它 */
+    tags: (s): TagCount[] => countTags(s.items),
     writesInvalid: (s) => s.loadFailed || s.mustVerify || awaitingReconnect.value,
   },
   actions: {
@@ -416,7 +424,7 @@ export const usePhotosStore = defineStore('photos', {
         }
       }
     },
-    /** 把服务端返回或广播的成片标记、星级写到已读进来的照片上 */
+    /** 把服务端返回或广播的成片标记、星级、标签写到已读进来的照片上 */
     applyMarks(marks: PhotoMark[]) {
       if (inFlight) missed = true
       if (patchPhotos(this.items, marks)) this.version++
@@ -455,19 +463,30 @@ export const usePhotosStore = defineStore('photos', {
     },
     /** 一次给很多张打星，全部成功或全部不改。返回改了的照片各自原来的星级，再传进来就是撤销 */
     setRatings(groups: RatingGroup[]): Promise<RatingGroup[]> {
+      return this.putMarks('ratings', { groups })
+    },
+    /** 给一张或很多张照片加上（on）或去掉一个标签，全部成功或全部不改。返回改了的照片各自原来的标签，传给 restoreTags 就是撤销 */
+    setTag(ids: string[], tag: string, on: boolean): Promise<TagGroup[]> {
+      return this.putMarks('tags', { ids, tag, on })
+    },
+    restoreTags(groups: TagGroup[]): Promise<TagGroup[]> {
+      return this.putMarks('tags', { groups })
+    },
+    /** 改星级或标签：排队发出，把结果写到已读进来的照片上，返回撤销用的原值 */
+    putMarks<T>(kind: 'ratings' | 'tags', body: unknown): Promise<T[]> {
       const revision = this.libraryRevision
-      const sent = ratingQueue.then(async () => {
-        const res = await fetch('/api/photos/ratings', {
+      const sent = markQueue.then(async () => {
+        const res = await fetch(`/api/photos/${kind}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ groups }),
+          body: JSON.stringify(body),
         })
         if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || String(res.status))
-        const { changed, previous } = await res.json() as { changed: PhotoMark[]; previous: RatingGroup[] }
+        const { changed, previous } = await res.json() as { changed: PhotoMark[]; previous: T[] }
         if (revision === this.libraryRevision) this.applyMarks(changed)
         return previous
       })
-      ratingQueue = sent.catch(() => {})
+      markQueue = sent.catch(() => {})
       return sent
     },
     /**

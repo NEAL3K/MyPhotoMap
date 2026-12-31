@@ -2,12 +2,13 @@ import { ui, uiLabel } from '../composables/uiText'
 import type { Photo } from '../stores/photos'
 import type { AlbumFilter, AlbumFacets, FacetOption } from '../components/album/types'
 import { photoDayKey } from './localDay'
+import { countTags } from './photoTags'
 import { inFocalRange, SUPER_TELE } from './focalRanges'
 import type { OrientationKey } from './suggestionsApi'
 
 /**
  * 相册内页的精细筛选：只在前端对已加载的照片做，不改相册成员。
- * 各个维度（相机、镜头、焦段、地点、日期、光线时段、构图、星级、有没有 RAW）之间取交集，同一维度内多选取并集；
+ * 各个维度（相机、镜头、焦段、地点、日期、光线时段、构图、星级、标签、有没有 RAW）之间取交集，同一维度内多选取并集；
  * 候选项全部从本相册的照片汇总，只列出实际出现的。
  */
 
@@ -66,7 +67,7 @@ const dayOf = (p: Photo) => photoDayKey(p) ?? UNKNOWN_DAY
 // ---------- 筛选条件 ----------
 
 export function emptyFilter(): AlbumFilter {
-  return { cameras: [], lenses: [], focalBands: [], focalMin: null, focalMax: null, places: [], days: [], slots: [], orientations: [], rating: null, hasRaw: false, onlyEdited: false }
+  return { cameras: [], lenses: [], focalBands: [], focalMin: null, focalMax: null, places: [], days: [], slots: [], orientations: [], rating: null, tags: [], hasRaw: false, onlyEdited: false }
 }
 
 const hasFocalRange = (f: AlbumFilter) => !!f.focalRanges?.length || f.focalMin != null || f.focalMax != null
@@ -82,6 +83,7 @@ export function activeCount(f: AlbumFilter): number {
     (f.slots.length ? 1 : 0) +
     (f.orientations.length ? 1 : 0) +
     (f.rating != null ? 1 : 0) +
+    (f.tags.length ? 1 : 0) +
     (f.hasRaw ? 1 : 0) +
     (f.onlyEdited ? 1 : 0)
   )
@@ -129,6 +131,7 @@ export function matchesFilter(p: Photo, f: AlbumFilter): boolean {
     if (!p.orientation || !f.orientations.includes(p.orientation)) return false
   }
   if (f.rating != null && (f.rating === 0 ? !!p.rating : (p.rating ?? 0) < f.rating)) return false
+  if (f.tags.length && !p.userTags?.some((t) => f.tags.includes(t))) return false
   if (f.hasRaw && !p.fileKind) return false
   return true
 }
@@ -194,6 +197,7 @@ export function computeFacets(photos: Photo[]): AlbumFacets {
     slots: LIGHT_SLOTS.filter((s) => slotCount.has(s.key)).map((s) => ({ key: s.key, label: uiLabel(s.label), hint: s.range, count: slotCount.get(s.key)! })),
     orientations: (Object.keys(ORIENTATION_LABELS) as OrientationKey[]).filter((k) => orientationCount.has(k))
       .map((key) => ({ key, label: ORIENTATION_LABELS[key], count: orientationCount.get(key)! })),
+    tags: countTags(photos).map(({ name, count }) => ({ key: name, label: name, count })),
     raw: photos.filter((p) => p.fileKind).length,
   }
 }
@@ -213,11 +217,12 @@ export function pruneFilter(f: AlbumFilter, facets: AlbumFacets): AlbumFilter {
     days: keep(f.days, facets.days),
     slots: keep(f.slots, facets.slots),
     orientations: keep(f.orientations, facets.orientations),
+    tags: keep(f.tags, facets.tags),
     hasRaw: f.hasRaw && facets.raw > 0,
   }
   const same =
     next.cameras === f.cameras && next.lenses === f.lenses && next.focalBands === f.focalBands &&
     next.places === f.places && next.days === f.days && next.slots === f.slots &&
-    next.orientations === f.orientations && next.hasRaw === f.hasRaw
+    next.orientations === f.orientations && next.tags === f.tags && next.hasRaw === f.hasRaw
   return same ? f : next
 }

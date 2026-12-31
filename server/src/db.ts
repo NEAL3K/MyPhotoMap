@@ -249,6 +249,12 @@ export const RATING_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   rating: 'INTEGER',
 }
 
+// 主人加的标签：JSON 字符串数组，NULL 没有标签。只存在这里，不写进照片文件；扫描不会改写此列，读写规则在 services/tags.ts。
+// 不能叫 tags：photos 一直有这个旧列，早期版本写过自动识别的内容，现在不再使用
+export const TAG_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  userTags: 'TEXT',
+}
+
 // 「是不是成片」的唯一定义：手动标过的以手动为准，没标过的按自动识别。
 // 用虚拟计算列：不占存储、不用回填，手动标记或重算成片后立即一致，SELECT * 和接口自动带上
 export const FINAL_EXPR = 'CASE portfolioPick WHEN 1 THEN 1 WHEN -1 THEN 0 ELSE COALESCE(isEdited = 1, 0) END'
@@ -677,7 +683,7 @@ export function prepareDB() {
   const existingCols = new Set(
     (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
   )
-  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...MINI_THUMB_COLUMNS, ...PORTFOLIO_COLUMNS, ...RATING_COLUMNS, ...PLACE_COLUMNS, ...TIME_COLUMNS, ...RAW_COLUMNS })) {
+  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...MINI_THUMB_COLUMNS, ...PORTFOLIO_COLUMNS, ...RATING_COLUMNS, ...TAG_COLUMNS, ...PLACE_COLUMNS, ...TIME_COLUMNS, ...RAW_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
   // 计算列依赖上面补的列；table_info 不列出计算列，要用 table_xinfo 判断是否已经有
@@ -725,7 +731,7 @@ export function prepareDB() {
   const trashCols = new Set((d.prepare('PRAGMA table_info(trash)').all() as { name: string }[]).map((c) => c.name))
   for (const name of ['filesAtAdd', 'deleteKind']) if (!trashCols.has(name)) d.exec(`ALTER TABLE trash ADD COLUMN ${name} TEXT`)
   const deletedCols = new Set((d.prepare('PRAGMA table_info(deleted_photos)').all() as { name: string }[]).map(c => c.name))
-  for (const [name, type] of Object.entries({ ...RETAINED_PLACE_COLUMNS, ...RATING_COLUMNS })) {
+  for (const [name, type] of Object.entries({ ...RETAINED_PLACE_COLUMNS, ...RATING_COLUMNS, ...TAG_COLUMNS })) {
     if (!deletedCols.has(name)) d.exec(`ALTER TABLE deleted_photos ADD COLUMN ${name} ${type}`)
   }
   // 旧库的 place_groups 补列
@@ -929,6 +935,7 @@ export type PhotoRow = {
   portfolioPick?: number | null // 1 手动加入 / -1 手动排除 / null 自动
   isFinal?: number // 1 / 0，是不是成片（计算列，只读）
   rating?: number | null // 星级 1～5，null 没打星
+  userTags?: string | null // 主人加的标签，JSON 字符串数组，null 没有
   placeGroupId?: number | null // 所属地点组
   placeOverride?: string | null // 单张手动地名
   manualLat?: number | null // 手动填的地点

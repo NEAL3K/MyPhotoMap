@@ -7,9 +7,9 @@ import { normalizeLegacyGear } from './gearSelection'
 import type { AlbumFacetsResult, DateRange, FacetDimKey, PhotoFilter } from './suggestionsApi'
 
 /** 一句话条件块的维度（器材合成一个块，含相机与镜头两列） */
-export type SentenceDim = 'folder' | 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'rating' | 'raw' | 'name' | 'path'
+export type SentenceDim = 'folder' | 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'rating' | 'tag' | 'raw' | 'name' | 'path'
 
-export const DIM_ORDER: SentenceDim[] = ['folder', 'date', 'place', 'gear', 'focal', 'slot', 'orientation', 'edited', 'rating', 'raw', 'name', 'path']
+export const DIM_ORDER: SentenceDim[] = ['folder', 'date', 'place', 'gear', 'focal', 'slot', 'orientation', 'edited', 'rating', 'tag', 'raw', 'name', 'path']
 
 export const DIM_LABELS: Record<SentenceDim, string> = {
   get folder() { return ui('文件夹') },
@@ -21,6 +21,7 @@ export const DIM_LABELS: Record<SentenceDim, string> = {
   get orientation() { return ui('构图') },
   get edited() { return ui('成片') },
   get rating() { return ui('星级') },
+  get tag() { return ui('标签') },
   raw: 'RAW',
   get name() { return ui('文件名') },
   get path() { return ui('文件名和文件夹') },
@@ -88,6 +89,7 @@ export function cleanFilter(f: PhotoFilter | null | undefined, options?: { prune
   if (f.folders?.length) out.folders = [...f.folders]
   if (f.edited === true || f.edited === false) out.edited = f.edited
   if (f.rating != null) out.rating = f.rating
+  if (f.tags?.length) out.tags = [...f.tags]
   if (f.hasRaw) out.hasRaw = true
   if (f.fileNames?.length) out.fileNames = [...f.fileNames]
   if (f.pathNames?.length) out.pathNames = [...f.pathNames]
@@ -147,6 +149,8 @@ export function hasDim(f: PhotoFilter, dim: SentenceDim): boolean {
       return f.edited === true
     case 'rating':
       return f.rating != null
+    case 'tag':
+      return !!f.tags?.length
     case 'raw':
       return !!f.hasRaw
     case 'name':
@@ -188,6 +192,8 @@ export function removeDim(f: PhotoFilter, dim: SentenceDim | FacetDimKey): Photo
     delete next.edited
   } else if (dim === 'rating') {
     delete next.rating
+  } else if (dim === 'tag') {
+    delete next.tags
   } else if (dim === 'raw') {
     delete next.hasRaw
   } else if (dim === 'name') {
@@ -374,6 +380,9 @@ export function formatOrientationChip(f: PhotoFilter): string {
 /** 星级条件的说法，0 是没打星 */
 export const ratingLabel = (n: number): string => n === 0 ? ui('没打星') : n === 5 ? ui('{0} 星', n) : ui('{0} 星及以上', n)
 
+/** 标签条件的说法，写明是标签，免得和场景与物品分不清 */
+export const formatTagChip = (f: PhotoFilter): string => ui('标签：{0}', (f.tags ?? []).join(isEnglish.value ? ', ' : '、'))
+
 /** 一个文件名条件的说法；条件块、0 张建议等共用 */
 export function formatNameChip(name: string): string {
   return ui('文件名含 {0}', name)
@@ -403,7 +412,7 @@ export function formatFolderChip(f: PhotoFilter): string {
  * 一句话的固定版式：每个条件在句子里有固定的位置，空位用占位块占着，填上值后值就留在原位，
  * 其余成分的顺序不因填了哪一个而改变。每个条件块前面的连接词跟它同组换行，句尾「照片」跟最后一个块。
  *
- *   从 [文件夹] 收进 [日期] 在 [地点] 用 [器材] 拍的 [焦段] [时段] [构图] [成片] 照片
+ *   从 [文件夹] 收进 [日期] 在 [地点] 用 [器材] 拍的 [焦段] [时段] [构图] [标签] [成片] 照片
  */
 export const SENTENCE_SLOTS: { dim: SentenceDim; before: string }[] = [
   { dim: 'folder', before: '从' },
@@ -413,6 +422,7 @@ export const SENTENCE_SLOTS: { dim: SentenceDim; before: string }[] = [
   { dim: 'focal', before: '拍的' },
   { dim: 'slot', before: '' },
   { dim: 'orientation', before: '' },
+  { dim: 'tag', before: '' },
   { dim: 'edited', before: '' },
 ]
 

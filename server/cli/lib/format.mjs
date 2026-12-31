@@ -72,6 +72,7 @@ export function describeFilter(f) {
   if (f.edited === true) parts.push('只要成片')
   if (f.edited === false) parts.push('只要非成片')
   if (f.rating != null) parts.push(f.rating === 0 ? '没打星' : f.rating === 5 ? '5 星' : `${f.rating} 星及以上`)
+  if (f.tags?.length) parts.push(`标签 ${f.tags.join('/')}`)
   if (f.cameraBrands?.length) parts.push(`品牌 ${f.cameraBrands.join('/')}`)
   if (f.cameras?.length) parts.push(`相机 ${f.cameras.join('/')}`)
   if (f.cameraLenses?.length) {
@@ -104,6 +105,7 @@ export function photosTable(photos, extra = []) {
     { title: '城市', get: (p) => p.city },
     { title: '成片', get: (p) => (p.isFinal === 1 ? '是' : '') },
     { title: '星级', get: (p) => p.rating ?? '' },
+    { title: '标签', get: (p) => p.userTags?.join('、') },
     { title: '相机', get: (p) => p.camera },
     ...extra,
   ])

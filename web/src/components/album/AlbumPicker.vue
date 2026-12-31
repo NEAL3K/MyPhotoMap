@@ -55,6 +55,7 @@ import {
 import { usePhotosStore } from '../../stores/photos'
 import { showResult } from '../../composables/useNotice'
 import { useAppEvents } from '../../composables/appEvents'
+import { usePickerDismiss } from '../../composables/pickerDismiss'
 
 /**
  * 相册选择器（弹出层）：画廊的批量加入 / 移出和查看器里的单张加入 / 移出共用。
@@ -236,50 +237,17 @@ async function doCreate() {
 }
 
 // ---- 关闭：Esc 与点击外部 ----
-// Esc 在捕获阶段处理并拦下：先收起新建输入，再关闭选择器；不会传给查看器 / 画廊，它们不会同时响应 Esc
-function onKeydownCapture(e: KeyboardEvent) {
-  if (asking.value) return // 由确认框处理
-  if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented) return
-  e.stopPropagation()
-  e.stopImmediatePropagation()
-  e.preventDefault()
-  if (creating.value) {
+usePickerDismiss(rootRef, {
+  hold: () => !!asking.value,
+  outside: () => emit('close'),
+  escape() {
+    // 先收起新建输入，再关闭选择器
+    if (!creating.value) return emit('close')
     creating.value = false
     newName.value = ''
-  } else {
-    emit('close')
-  }
-}
-
-// 点在选择器及其触发按钮（父元素）之外时关闭；触发按钮自己负责开关。
-// 这次点击若落在图片、空白处（不是按钮 / 链接 / 输入框），吞掉它，避免同时触发「点空白关闭查看器」之类的操作
-function onPointerDownCapture(e: PointerEvent) {
-  const root = rootRef.value
-  const target = e.target as Element | null
-  if (!root || !target || asking.value) return
-  if (root.contains(target) || root.parentElement?.contains(target)) return
-  emit('close')
-  const swallow = (ev: MouseEvent) => {
-    cleanup()
-    if (!(ev.target as Element | null)?.closest('button, a, input, textarea, select, [role="button"]')) ev.stopPropagation()
-  }
-  const cleanup = () => {
-    window.removeEventListener('click', swallow, true)
-    window.clearTimeout(timer)
-  }
-  window.addEventListener('click', swallow, true)
-  const timer = window.setTimeout(cleanup, 600)
-}
-
-onMounted(() => {
-  window.addEventListener('keydown', onKeydownCapture, true)
-  window.addEventListener('pointerdown', onPointerDownCapture, true)
+  },
 })
-onUnmounted(() => {
-  disposed = true
-  window.removeEventListener('keydown', onKeydownCapture, true)
-  window.removeEventListener('pointerdown', onPointerDownCapture, true)
-})
+onUnmounted(() => { disposed = true })
 </script>
 
 <style scoped>

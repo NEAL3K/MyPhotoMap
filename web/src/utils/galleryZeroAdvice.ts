@@ -19,6 +19,7 @@ import {
   formatOrientationChip,
   formatPlaceChip,
   formatSlotChip,
+  formatTagChip,
   ratingLabel,
 } from './filterSummary'
 import type { AlbumFacetsResult, FacetDimKey, PhotoFilter, StaleFilterValue } from './suggestionsApi'
@@ -54,6 +55,7 @@ export function dimValueLabel(dim: FacetDimKey, filter: PhotoFilter, facets: Alb
     case 'orientation': return formatOrientationChip(filter)
     case 'edited': return filter.edited === false ? ui('非成片') : filter.edited === true ? ui('成片') : ''
     case 'rating': return ratingLabel(filter.rating ?? 0)
+    case 'tag': return formatTagChip(filter)
     case 'raw': return DIM_LABELS.raw
     case 'name': return formatNameChip(value ?? (filter.fileNames ?? []).join(isEnglish.value ? ', ' : '、'))
     case 'path': return formatPathChip(value ?? (filter.pathNames ?? []).join(isEnglish.value ? ', ' : '、'))

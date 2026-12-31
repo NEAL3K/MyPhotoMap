@@ -321,6 +321,7 @@ const CASES: Record<string, Case> = {
   },
 
   'PUT /api/photos/:id/portfolio': { sends: ['albums-changed'], ok: post(`/api/photos/${PHOTO}/portfolio`, { pick: 'add' }), bad: post(`/api/photos/${PHOTO}/portfolio`, { pick: 'x' }) },
+  'PUT /api/photos/tags': { sends: ['albums-changed'], ok: post('/api/photos/tags', { ids: [PHOTO], tag: '海边', on: true }), bad: post('/api/photos/tags', { ids: [PHOTO], tag: '', on: true }) },
   'PUT /api/photos/ratings': { sends: ['albums-changed'], ok: post('/api/photos/ratings', { groups: [{ rating: 4, ids: [PHOTO] }] }), bad: post('/api/photos/ratings', { groups: [{ rating: 6, ids: [PHOTO] }] }) },
   'PUT /api/photos/:id/place': { sends: ['photos-changed'], ok: post(`/api/photos/${PHOTO}/place`, { scope: 'group', name: '花园' }), bad: post(`/api/photos/${PHOTO}/place`, { scope: 'x' }) },
   // 没有密钥，查询本身会失败，但区域名可能已经写入，照样通知

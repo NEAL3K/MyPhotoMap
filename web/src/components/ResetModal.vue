@@ -3,7 +3,7 @@
   <Teleport to="body">
     <ConfirmDialog v-if="show && step === 'confirm'" :title="ui('重置数据库')" danger :confirm-label="ui('确认重置')"
       :disabled="!confirmed" @cancel="handleCancel" @confirm="handleReset">
-      <p>{{ ui('将删除所有照片记录、相册、手动填写的地名、成片标记、星级、设置和缓存，无法恢复。原图不受影响。') }}</p>
+      <p>{{ ui('将删除所有照片记录、相册、手动填写的地名、成片标记、星级、标签、设置和缓存，无法恢复。原图不受影响。') }}</p>
       <label class="checkbox-label">
         <input type="checkbox" v-model="confirmed" class="checkbox-input" />
         <span class="checkbox-text">{{ ui('我了解此操作不可恢复') }}</span>

@@ -11,15 +11,16 @@
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
         </button>
       </div>
-      <!-- 星级、场景与物品不用展开，直接选 -->
+      <!-- 星级、标签、场景与物品不用展开，直接选 -->
       <RatingFilter class="sf-field" :value="filter.rating" @choose="applyNextFilter({ ...filter, rating: $event })" />
+      <TagFilter class="sf-field is-tags" :value="filter.tags ?? []" @choose="applyNextFilter({ ...filter, tags: $event })" />
       <div v-if="$slots.scene" class="sf-field is-wide">
         <span aria-hidden="true">{{ ui('场景与物品') }}</span>
         <slot name="scene" />
       </div>
     </template>
     <template v-else>
-    <span v-for="slot in SENTENCE_SLOTS" :key="slot.dim" class="sf-seg" :data-fx="`slot:${slot.dim}`">
+    <span v-for="slot in slots" :key="slot.dim" class="sf-seg" :data-fx="`slot:${slot.dim}`">
       <span v-if="connectorOf(slot.dim, slot.before)" class="sf-conn">{{ connectorOf(slot.dim, slot.before) }}</span>
 
       <span class="sf-chip-wrap" :class="{ open: openDim === slot.dim, 'is-empty': !filled(slot.dim), 'is-focal': slot.dim === 'focal' }">
@@ -148,6 +149,7 @@
             @choose="applyNextFilter({ ...filter, edited: $event })" />
           <ChoicePopover v-else-if="openDim === 'raw'" :label="dimLabel(openDim)" :value="filter.hasRaw || undefined" :options="rawOptions"
             @choose="applyNextFilter({ ...filter, hasRaw: $event || undefined })" />
+          <TagFilter v-else-if="openDim === 'tag'" bare class="fp-tags" :value="filter.tags ?? []" @choose="applyNextFilter({ ...filter, tags: $event })" />
           <span v-if="facetsLoading" class="fp-loading" aria-hidden="true">{{ ui('更新计数…') }}</span>
         </div>
       </Transition>
@@ -181,6 +183,7 @@ import {
   formatOrientationChip,
   formatPlaceChip,
   formatSlotChip,
+  formatTagChip,
   hasDim,
   nameConditions,
   ratingLabel,
@@ -196,6 +199,8 @@ import FolderTreePopover from './FolderTreePopover.vue'
 import GearPopover from './GearPopover.vue'
 import OrientationPopover from './OrientationPopover.vue'
 import RatingFilter from '../../rating/RatingFilter.vue'
+import TagFilter from '../../tags/TagFilter.vue'
+import { usePhotosStore } from '../../../stores/photos'
 import PlaceTreePopover from './PlaceTreePopover.vue'
 import TimeSlotPopover from './TimeSlotPopover.vue'
 
@@ -242,6 +247,10 @@ function connectorOf(dim: SentenceDim, fallback: string): string {
 
 const filled = (dim: SentenceDim) => hasDim(props.filter, dim)
 
+const store = usePhotosStore()
+/** 一个标签都没用过时，句子里不留它的空位 */
+const slots = computed(() => SENTENCE_SLOTS.filter(({ dim }) => dim !== 'tag' || store.tags.length || filled('tag') || openDim.value === 'tag'))
+
 const FIELD_DIMS: SentenceDim[] = ['date', 'place', 'folder', 'gear', 'focal', 'slot', 'orientation', 'edited', 'raw']
 const dimLabel = (dim: SentenceDim) => dim === 'raw' ? ui('格式') : DIM_LABELS[dim]
 const fields = computed(() => props.variant !== 'fields' ? null
@@ -275,6 +284,7 @@ function chipText(dim: SentenceDim): string {
     case 'orientation': return formatOrientationChip(f)
     case 'edited': return ui('成片')
     case 'rating': return ratingLabel(f.rating ?? 0)
+    case 'tag': return formatTagChip(f)
     case 'raw': return DIM_LABELS.raw
     case 'name':
     case 'path': return nameConditions(f).filter((c) => c.dim === dim).map((c) => c.label).join('、')
@@ -517,6 +527,15 @@ html.dark .sf-sentence.is-dialog {
 /* 场景与物品单独占最后一行 */
 .sf-field.is-wide {
   grid-column: 1 / -1;
+}
+
+/* 标签和星级同一行，占两格 */
+.sf-field.is-tags {
+  grid-column: span 2;
+}
+
+.fp-tags {
+  width: min(320px, calc(100vw - 60px));
 }
 
 .sf-value {

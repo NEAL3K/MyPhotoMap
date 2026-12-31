@@ -30,7 +30,7 @@ import { CAMERA_SQL, HAS_RAW_SQL, LENS_SQL, NO_LENS_SQL, filterClauses, filterTo
  * 一次轻量查询（各项是否符合各成一列）+ 位掩码单次线性扫描，算出每个维度「排除自身条件」后的候选值与张数，
  * 并在 total === 0 时直接得出「去掉哪个维度能恢复最多照片」。
  *
- * 维度掩码共 12 位（不同维度 AND，同一维度内部 OR）：
+ * 维度掩码共 13 位（不同维度 AND，同一维度内部 OR）：
  * - DATE (dateFrom / dateTo / dateRanges)
  * - PLACE (countries / cities / placeNames / placeGroupIds 互为 OR)
  * - GEAR (cameraBrands / cameras / cameraLenses 互为 OR，再与旧条件 lenses 取 AND)
@@ -39,6 +39,7 @@ import { CAMERA_SQL, HAS_RAW_SQL, LENS_SQL, NO_LENS_SQL, filterClauses, filterTo
  * - ORIENT (orientations)
  * - EDITED (edited)
  * - RATING (rating)
+ * - TAG (tags，有其中任意一个)
  * - FOLDER (folders 前缀边界匹配)
  * - RAW (hasRaw)
  * - NAME (fileNames，几个要全部符合；放宽建议里每个单独算一项)
@@ -57,6 +58,7 @@ const BIT_NAME = 1 << 8
 const BIT_RAW = 1 << 9
 const BIT_PATH = 1 << 10
 const BIT_RATING = 1 << 11
+const BIT_TAG = 1 << 12
 
 export type FacetDimKey = FilterDim
 
@@ -69,6 +71,7 @@ const DIM_META: { bit: number; key: FacetDimKey; label: string }[] = [
   { bit: BIT_ORIENT, key: 'orientation', label: '构图' },
   { bit: BIT_EDITED, key: 'edited', label: '成片' },
   { bit: BIT_RATING, key: 'rating', label: '星级' },
+  { bit: BIT_TAG, key: 'tag', label: '标签' },
   { bit: BIT_FOLDER, key: 'folder', label: '文件夹' },
   { bit: BIT_RAW, key: 'raw', label: 'RAW' },
   { bit: BIT_NAME, key: 'name', label: '文件名' },

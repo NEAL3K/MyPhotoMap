@@ -33,6 +33,7 @@ export const FILTER_QUERY_KEYS = [
   'ori',
   'edited',
   'star',
+  'tag',
   'raw',
   'file',
   'name',
@@ -155,6 +156,7 @@ export function encodeFilterQuery(filter: PhotoFilter | null | undefined): Recor
   if (f.edited === true) q.edited = '1'
   else if (f.edited === false) q.edited = '0'
   if (f.rating != null) q.star = String(f.rating)
+  putList('tag', f.tags)
   if (f.hasRaw) q.raw = '1'
   putList('file', f.fileNames)
   putList('name', f.pathNames)
@@ -272,6 +274,9 @@ export function decodeFilterQuery(query: QueryRecord): PhotoFilter {
 
   const star = toStrings(query.star)[0]
   if (star && /^[0-5]$/.test(star)) f.rating = Number(star)
+
+  const tags = uniqueStrings(toStrings(query.tag))
+  if (tags) f.tags = tags
 
   if (toStrings(query.raw)[0] === '1') f.hasRaw = true
 

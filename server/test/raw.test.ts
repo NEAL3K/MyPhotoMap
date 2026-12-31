@@ -81,13 +81,14 @@ function mark(id: string): number {
   const now = new Date().toISOString()
   const album = Number(db.prepare('INSERT INTO albums (name, coverPhotoId, createdAt, updatedAt) VALUES (?, ?, ?, ?)').run('a', id, now, now).lastInsertRowid)
   db.prepare('INSERT INTO album_photos (albumId, photoId, mode, addedAt) VALUES (?, ?, 1, ?)').run(album, id, now)
-  db.prepare("UPDATE photos SET portfolioPick = 1, rating = 4, placeOverride = '湖边' WHERE id = ?").run(id)
+  db.prepare("UPDATE photos SET portfolioPick = 1, rating = 4, userTags = json_array('海边'), placeOverride = '湖边' WHERE id = ?").run(id)
   return album
 }
 function assertKept(row: any, id: string) {
   assert.equal(row.id, id)
   assert.equal(row.portfolioPick, 1)
   assert.equal(row.rating, 4)
+  assert.equal(row.userTags, '["海边"]')
   assert.equal(row.placeOverride, '湖边')
   assert.deepEqual(getDB().prepare('SELECT photoId FROM album_photos').pluck().all(), [id])
   assert.equal(getDB().prepare('SELECT coverPhotoId FROM albums').pluck().get(), id)
@@ -232,6 +233,20 @@ describe('文件变化后保留照片', () => {
     assert.deepEqual(getDB().prepare('SELECT category FROM scene_exclusions WHERE photoId=? ORDER BY category').pluck().all(jpg.id), ['boat', 'dog'])
     assert.equal(getDB().prepare('SELECT 1 FROM scene_exclusions WHERE photoId=?').get(raw.id), undefined)
     assert.equal(one().rawKey, key('j', 'a.arw'))
+  })
+
+  it('合成一张时，两边的标签都留，同一个不重复', async () => {
+    put(at('j', 'a.jpg'), await jpegOf(30))
+    put(at('r', 'a.arw'), rawBytes({ embedded }))
+    await scan()
+    const [jpg, raw] = rows()
+    const save = getDB().prepare('UPDATE photos SET userTags = ? WHERE id = ?')
+    save.run('["日落","海边"]', jpg.id)
+    save.run('["海边","夜景"]', raw.id)
+    fs.renameSync(at('r', 'a.arw'), at('j', 'a.arw'))
+    await scan()
+    assert.equal(one().id, jpg.id)
+    assert.deepEqual(JSON.parse(one().userTags), ['日落', '海边', '夜景'])
   })
 
   it('合成一张时，选过的图库封面并过来；JPG 已经选在另一格的不动', async () => {

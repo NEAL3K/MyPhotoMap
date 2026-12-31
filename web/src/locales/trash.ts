@@ -8,7 +8,7 @@ export const trashText = {
   '无法连接到服务器': 'Could not connect to the server',
   '重置数据库': 'Reset database',
   '确认重置': 'Confirm reset',
-  '将删除所有照片记录、相册、手动填写的地名、成片标记、星级、设置和缓存，无法恢复。原图不受影响。': 'All photo records, albums, custom place names, edited flags, ratings, settings and caches will be permanently deleted. Original files are unaffected.',
+  '将删除所有照片记录、相册、手动填写的地名、成片标记、星级、标签、设置和缓存，无法恢复。原图不受影响。': 'All photo records, albums, custom place names, edited flags, ratings, tags, settings and caches will be permanently deleted. Original files are unaffected.',
   '我了解此操作不可恢复': 'I understand this cannot be undone',
   '重置中...': 'Resetting…',
   '正在清理数据库和缩略图，请稍候': 'Clearing the database and thumbnails…',

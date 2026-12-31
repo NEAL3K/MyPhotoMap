@@ -21,7 +21,7 @@
 
   | 做了什么 | 发哪种通知 | 谁会重读 |
   |---|---|---|
-  | 相册的任何改动、照片的成片标记和星级 | `albums-changed`（成片标记、星级带 `photos`，只含改了的照片和改了的那一项） | 相册墙、内页、已移出面板、选相册弹层、查看器里的相册数、建议；照片 store 只改这几张的标记 |
+  | 相册的任何改动、照片的成片标记、星级和标签 | `albums-changed`（成片标记、星级、标签带 `photos`，只含改了的照片和改了的那一项） | 相册墙、内页、已移出面板、选相册弹层、查看器里的相册数、建议；照片 store 只改这几张的标记 |
   | 改地名、撤销改名 | `photos-changed`（带 `rev`、`photos`） | 照片 store 只改这几张 |
   | 填地点、纠偏、清除或撤销填地点，增删改常用地点 | `routes/places.ts` 的 `announce` 发 `photos-changed` 和 `suggestions-changed`。前者始终带 `rev`，最多 500 张时带 `photos`，涉及重新分组时另带 `moved`。超过 500 张时只带 `rev`。改到相册条件时另发 `albums-changed`（填地点类看 `albumsChanged`，常用地点看 `albumsRenamed`） | 照片 store 按需更新或重读，建议抽屉和相册同步更新 |
   | 重新获取或清除地名、改成片文件夹 | `photos-changed` | 整体重读照片：画廊及筛选、相册内页、两个地图页、分组页、相册墙背景等 |
@@ -77,6 +77,10 @@
 | 是不是成片 | `photos.isFinal` 计算列；定义只在 `server/src/db.ts` 的 `FINAL_EXPR` | 相册、筛选、分面、建议、照片查询与统计、图库成片数、命令行、前端 | 防绕过：`server/test/final-rule.test.ts` |
 | 照片的星级（1～5，没打星为空） | `photos.rating`。打星、清除和撤销都走 `server/src/routes/photos.ts` 的 `setRatings`（一次事务，返回各自原来的星级供撤销），界面只经 `stores/photos.ts` 的 `setRatings` 写。画廊里选中多张时亮几颗、会改几张由 `web/src/components/rating/usePickedRating.ts` 算；连拍卡片显示组里最高的星级，由 `GalleryCard.vue` 算 | 大图、画廊卡片和操作条、筛选、相册、图库封面、命令行 | 行为：`rating.test.ts`；扫描、移动、删除后还原：`trash.test.ts`、`raw.test.ts`、`scan-moved.test.ts` |
 | 星级条件的含义和写法 | 条件里的 `rating`：1～5 是这么多星及以上，0 是没打星。匹配见下面「是否匹配」一行；文字由 `web/src/utils/filterSummary.ts` 的 `ratingLabel` 写，命令行另有 `format.mjs` 的 `describeFilter` | 画廊和相册的筛选、条件行、网址（`star`）、命令行 `--rating` | 两端比对：`filter-single-source.test.ts`；写法：`rating.test.ts` |
+| 照片的标签 | `photos.userTags`。加、去掉和撤销都走 `server/src/services/tags.ts` 的 `setTag`、`restoreTags`（一次事务，返回各自原来的标签供撤销），界面只经 `stores/photos.ts` 的同名方法写。选中多张时会改几张由 `web/src/components/tags/TagPicker.vue` 算；连拍卡片显示整组用到的标签，由 `GalleryCard.vue` 算 | 大图、画廊卡片和操作条、筛选、相册、命令行 | 行为：`tags.test.ts`；扫描、移动、删除后还原：`trash.test.ts`、`raw.test.ts`、`scan-moved.test.ts` |
+| 用过的标签和张数 | `web/src/utils/photoTags.ts` 的 `countTags`：从已读进来的照片数出来，不另存。全部照片的是 `stores/photos.ts` 的 `tags`，相册内页只数本相册的 | 加标签的小窗口、画廊筛选弹窗、按条件收录的相册、相册内页筛选 | `tags.test.ts` |
+| 哪些写法算同一个标签 | `tagKey`：只差大小写或空格的算同一个。服务端 `services/tags.ts` 定存哪个写法；`web/src/utils/photoTags.ts` 有一份，输入时当场判断要不要显示「新建」 | 加标签 | 两端比对：`tags.test.ts` |
+| 标签条件的含义和写法 | 条件里的 `tags`：完全匹配，有其中任意一个就算。匹配见下面「是否匹配」一行；文字由 `web/src/utils/filterSummary.ts` 的 `formatTagChip` 写，命令行另有 `format.mjs` 的 `describeFilter` | 画廊和相册的筛选、条件行、网址（`tag`）、命令行 `--tag` | 两端比对：`filter-single-source.test.ts`；写法：`tags.test.ts` |
 | 选片夹各级目录、张数和实际格式 | `server/src/services/picks.ts` 的 `pickDetails` 核实登记，同一目录按照片合并格式。`web/src/utils/pickFolders.ts` 的 `pickTree`、`filterPickTree` 用实际存放目录分层，`photoCount` 每级按照片 id 去重，`viewKey` 用登记键区分多处存放的同一张 | 选片夹目录、搜索、网格和大图；`web/src/composables/picks.ts` 的 `picked`、`pickedLabel` 由同一份 `pickDetails` 按照片 id 合并格式，供画廊卡片标记和大图的加入按钮 | 行为：`pick-folders.test.ts`、`picks.test.ts` |
 | 加入选片夹时放哪个文件、放到哪里、能不能加入 | `server/src/services/picks.ts` 的 `planPicks`（格式偏好与只有一种格式时的回退、各项拒绝原因）和 `placeOf`（原图旁新建 `MyPhotoMap_picked` / 指定文件夹下的完整层级，`sameDestination` 复用已核实的旧去向，含旧 `picked`）。设置里的「示例」由 `pickFolderInfo` 调同一个 `placeOf` | 批量加入、大图单张加入、选片夹设置的示例 | 行为：`picks.test.ts` |
 | 选片随目录移动时是否更新登记、排除重复收录 | `server/src/services/picks.ts` 的 `planPickMoves` 核对软件创建的登记、扫描身份、目录身份、链接数和实际文件。扫描和重选图库外指定根可先后进行，按 `pick_sources` 暂存的旧路径或 `pickFolder` 指定的根核实另一端。`applyPickMoves` 只提交两端核实且原图未动或已唯一配对的登记。原目录与旁边的选片夹都消失时，`needPeer` 标记的单文件只允许普通移动配对，须有另一张身份相符的照片独立配对到相同起止目录，不更新选片登记 | `scan.ts` 的 `detectAndApplyMoves`，`setPickFolder` 重选同一指定根 | 行为：`scan-moved.test.ts`、`picks.test.ts` |
