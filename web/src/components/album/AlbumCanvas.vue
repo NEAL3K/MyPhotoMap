@@ -37,7 +37,7 @@
         ]">
         <img v-if="camReady && c.p.thumbnailUrl" :src="initialThumbSrc(c.p)" alt="" loading="lazy" decoding="async"
           draggable="false" @load="onImgLoad" @error="onImgError($event, c.p)" @vue:mounted="onImgMounted" />
-        <span v-if="c.p.isLivePhoto" class="live" role="img" :aria-label="ui('实况照片')"><LiveIcon /></span>
+        <span v-if="c.p.isLivePhoto" class="live" role="img" :aria-label="ui('实况照片')" @vue:mounted="onTagMounted"><LiveIcon /></span>
         <TrashTag v-if="trash.byId.has(c.id)" :files="trash.byId.get(c.id)?.files" @vue:mounted="onTagMounted" />
       </div>
     </div>
@@ -529,7 +529,7 @@ function schedule() {
   })
 }
 
-// 垃圾桶标记跟着照片缩放，放大后不超过画廊里的大小。和标签一样直接写在各元素上，不用继承变量
+// 垃圾桶标记和实况图标跟着照片缩放，放大后不超过画廊里的大小。和标签一样直接写在各元素上，不用继承变量
 const TAG_SCALE = 0.6
 let tagScale = TAG_SCALE
 const tagTransform = () => (tagScale === TAG_SCALE ? '' : `scale(${tagScale})`)
@@ -552,7 +552,7 @@ function applyNow() {
   const ts = Math.min(TAG_SCALE, 1 / cam.k)
   if (ts !== tagScale) {
     tagScale = ts
-    for (const el of w.querySelectorAll<HTMLElement>('.trash-tag')) el.style.transform = tagTransform()
+    for (const el of w.querySelectorAll<HTMLElement>('.trash-tag, .live')) el.style.transform = tagTransform()
   }
   // 交互中只改 transform；收窄标签宽度要重排文字，几百个标签每帧做会超出帧预算，等停下来再做
   if (!interacting) syncLabelWidths()
@@ -1112,13 +1112,15 @@ watch(
   left: 3px;
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: #0009;
   color: #fff;
+  transform: scale(0.6);
+  transform-origin: left top;
 }
-.cell .live svg { width: 11px; height: 11px; }
+.cell .live svg { width: 16px; height: 16px; stroke-width: 1.9; }
 
 .cell img.is-loaded {
   opacity: 1;
