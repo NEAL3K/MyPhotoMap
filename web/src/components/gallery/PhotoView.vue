@@ -1330,6 +1330,11 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     pointer-events: none;
 }
 
+/* 从这一排弹出的小窗口（加标签）盖在照片信息和垃圾桶上面 */
+.seq-row:has([aria-expanded='true']) {
+    z-index: 3;
+}
+
 .seq-wrap {
     flex: 1;
     min-width: 0;

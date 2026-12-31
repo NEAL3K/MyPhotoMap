@@ -4,6 +4,8 @@ import {
   FOCAL_BAND_KEYS,
   LIGHT_SLOT_KEYS,
   ORIENTATION_KEYS,
+  tagKey,
+  uniqueTags,
   type FocalBandKey,
   type LightSlotKey,
   type OrientationKey,
@@ -34,6 +36,7 @@ export type PhotoFilter = {
   cities?: string[] // 城市
   edited?: boolean // true = 只要成片，false = 只要未识别为成片的
   rating?: number // 1～5 = 这么多星及以上，0 = 没打星
+  tags?: string[] // 主人加的标签，完全匹配，有其中任意一个就算
   cameraBrands?: string[] // 相机品牌（EXIF Make 归一化后的显示名，如 Sony）：该品牌的所有相机
   cameras?: string[] // EXIF 相机型号（Model）完全匹配：这台相机的所有照片
   cameraLenses?: CameraLens[] // 相机 + 镜头组合：这台相机配这些镜头拍的照片
@@ -62,6 +65,7 @@ const KEYS = [
   'cities',
   'edited',
   'rating',
+  'tags',
   'cameraBrands',
   'cameras',
   'cameraLenses',
@@ -308,6 +312,9 @@ export function validateFilter(input: unknown): PhotoFilter {
     f.rating = raw.rating as number
   }
 
+  const tags = textList('tags', raw.tags)
+  if (tags) f.tags = uniqueTags(tags)
+
   const cameraBrands = textList('cameraBrands', raw.cameraBrands)
   if (cameraBrands) f.cameraBrands = cameraBrands
   const cameras = textList('cameras', raw.cameras)
@@ -384,7 +391,7 @@ export const HAS_RAW_SQL = (a = 'p') => `has_raw(${a}.storageKey, ${a}.rawKey)`
 export const LIGHT_SLOT_SQL = (a = 'p') => `light_slot(${a}.dateTaken)`
 export const ORIENTATION_SQL = (a = 'p') => `photo_orientation(${a}.width, ${a}.height, ${a}.aspectRatio)`
 
-export type FilterDim = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'rating' | 'folder' | 'raw' | 'name' | 'path'
+export type FilterDim = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'rating' | 'tag' | 'folder' | 'raw' | 'name' | 'path'
 
 /** 一个维度的条件；fileNames、pathNames 几个都要符合，所以每个单独一项（value 是那一个文字） */
 export type FilterClause = { dim: FilterDim; where: string; params: unknown[]; value?: string }
@@ -473,6 +480,12 @@ export function filterClauses(filter: PhotoFilter | null | undefined, alias = 'p
     params.push(f.rating)
   }
   end('rating')
+
+  if (f.tags?.length) {
+    conds.push(`EXISTS (SELECT 1 FROM json_each(${alias}.userTags) WHERE tag_key(value) IN (${f.tags.map(() => '?').join(',')}))`)
+    params.push(...f.tags.map(tagKey))
+  }
+  end('tag')
 
   // 器材维度：品牌 / 整台相机 / 相机配镜头 三者“或者”；旧条件 lenses 与它们“并且”
   const gearParts: string[] = []

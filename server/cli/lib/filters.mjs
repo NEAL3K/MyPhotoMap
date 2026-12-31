@@ -22,11 +22,12 @@ export const FILTER_OPTIONS = {
   edited: { type: 'boolean', description: '只要成片' },
   'not-edited': { type: 'boolean', description: '只要非成片' },
   rating: { type: 'string', valueName: '0-5', description: '星级：1 到 5 表示这么多星及以上，0 表示没打星' },
+  tag: { type: 'string', valueName: '标签', multiple: true, description: '自己加的标签，完全匹配；可重复（有其中任意一个就算）' },
   folder: { type: 'string', valueName: '路径', multiple: true, description: '文件夹路径（包含子文件夹，按目录边界匹配）；可重复（多个文件夹之间是“或者”）' },
   raw: { type: 'boolean', description: '只要有 RAW 文件的照片（同时有 JPG 的也算，不分哪种 RAW 格式）' },
   'file-name': { type: 'string', valueName: '文字', multiple: true, description: '文件名里包含这段文字（含扩展名，不分大小写，按普通字符匹配）；可重复（几段要同时包含，先后顺序不限）' },
   'path-name': { type: 'string', valueName: '文字', multiple: true, description: '文件名或所在文件夹的名字里包含这段文字（文件夹从图库自己的那一层算起，其余同 --file-name）；可重复（几段要同时包含）' },
-  'filter-json': { type: 'string', valueName: 'JSON', description: '用 JSON 对象一次给出全部筛选条件（字段：dateFrom dateTo dateRanges countries placeGroupIds placeGroupScopes placeNames cities edited rating cameraBrands cameras cameraLenses lenses focalBands focalMin focalMax focalRanges timeSlots orientations folders hasRaw fileNames pathNames）；不能与上面的单项参数混用' },
+  'filter-json': { type: 'string', valueName: 'JSON', description: '用 JSON 对象一次给出全部筛选条件（字段：dateFrom dateTo dateRanges countries placeGroupIds placeGroupScopes placeNames cities edited rating tags cameraBrands cameras cameraLenses lenses focalBands focalMin focalMax focalRanges timeSlots orientations folders hasRaw fileNames pathNames）；不能与上面的单项参数混用' },
 }
 
 const FLAG_KEYS = Object.keys(FILTER_OPTIONS)
@@ -119,6 +120,7 @@ export function buildFilter(values) {
     if (!/^[0-5]$/.test(values.rating.trim())) throw usageError(`--rating 必须是 0 到 5 的整数：${values.rating}`)
     f.rating = Number(values.rating)
   }
+  if (values.tag) f.tags = values.tag
   if (values.folder) f.folders = values.folder
   if (values.raw) f.hasRaw = true
   if (values['file-name']) f.fileNames = values['file-name']

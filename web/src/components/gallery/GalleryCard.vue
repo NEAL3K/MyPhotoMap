@@ -52,6 +52,7 @@
             <div v-else class="overlay">
                 <div class="title">{{ p.title }}</div>
                 <div class="date">{{ timeOf(p) }}</div>
+                <div v-if="tags.length" class="tags">{{ tags.join(' · ') }}</div>
             </div>
         </div>
         <!-- 叠放效果：组里第 2、3 张压暗后向右下斜向错开，叠在封面后面；只有两张时只叠一层 -->
@@ -133,6 +134,8 @@ const trash = useTrashStore()
 const trashed = computed(() => (trash.count ? members.value.filter((m) => trash.byId.has(m.id)).length : 0))
 const allInTrash = computed(() => trashed.value === members.value.length)
 const pickedCount = computed(() => (picked.value.size ? members.value.filter((m) => picked.value.has(m.id)).length : 0))
+/** 一组连拍 / 包围写整组用到的标签 */
+const tags = computed(() => [...new Set(members.value.flatMap((m) => m.userTags ?? []))])
 const stars = computed(() => Math.max(...members.value.map((m) => m.rating ?? 0)))
 
 function onKey(e: KeyboardEvent) {
@@ -597,6 +600,16 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
     font-family: var(--font-kaiti);
     opacity: 0.8;
     font-size: 12px;
+}
+
+.tags {
+    margin-top: 2px;
+    overflow: hidden;
+    font-family: var(--font-kaiti);
+    font-size: 14px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.9;
 }
 
 /* 低动效：悬浮不缩放图片（保留遮罩淡入），真图好了直接换上，叠层保持静止 */

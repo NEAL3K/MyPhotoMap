@@ -1,7 +1,7 @@
 import { ui } from '../composables/uiText'
 import {
   DIM_ORDER, formatDateChip, formatFocalChip, formatFolderChip, formatGearChip,
-  formatOrientationChip, formatPlaceChip, formatSlotChip, hasDim, nameConditions, ratingLabel, type SentenceDim,
+  formatOrientationChip, formatPlaceChip, formatSlotChip, hasDim, formatTagChip, nameConditions, ratingLabel, type SentenceDim,
 } from './filterSummary'
 import type { AlbumFacetsResult, PhotoFilter } from './suggestionsApi'
 
@@ -19,6 +19,7 @@ export function conditionText(f: PhotoFilter, dim: SentenceDim, facets: AlbumFac
     case 'slot': return formatSlotChip(f)
     case 'orientation': return formatOrientationChip(f)
     case 'rating': return ratingLabel(f.rating!)
+    case 'tag': return formatTagChip(f)
     case 'raw': return ui('有 RAW')
     case 'name':
     case 'path': return nameConditions(f).filter(c => c.dim === dim).map(c => c.label).join('、')

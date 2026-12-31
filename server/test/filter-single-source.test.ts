@@ -20,6 +20,7 @@ type Sample = {
   group?: number
   edited?: boolean
   rating?: number
+  tags?: string[]
   size?: [number, number]
   file?: string
   exif?: Record<string, unknown>
@@ -28,9 +29,9 @@ type Sample = {
 const sony = (extra: Record<string, unknown> = {}) => ({ Make: 'SONY', Model: 'ILCE-7CM2', LensModel: 'FE 24mm F1.4 GM', FocalLength: 24, ...extra })
 
 const SAMPLES: Sample[] = [
-  { id: 'a1', date: '2026-07-04T06:00:00.000', country: '日本', city: '东京', place: '涩谷', group: 1, edited: true, rating: 5, size: [4000, 3000], exif: sony() },
-  { id: 'a2', date: '2026-07-04T23:00:00.000', country: '日本', city: '东京', place: '新宿', group: 1, rating: 4, size: [3000, 4000], exif: sony({ FocalLength: '85.0 mm', LensModel: 'FE 85mm F1.8' }) },
-  { id: 'a3', date: '2026-07-05T11:00:00.000', country: '日本', city: '京都', place: '稻荷山', group: 2, rating: 1, size: [2000, 2000], file: 'IMG_0003.HEIC', exif: { Make: 'Apple', Model: 'iPhone 16 Pro', LensMake: 'Apple', LensModel: 'back camera', FocalLength: 14 } },
+  { id: 'a1', date: '2026-07-04T06:00:00.000', country: '日本', city: '东京', place: '涩谷', group: 1, edited: true, rating: 5, tags: ['海边', '日落'], size: [4000, 3000], exif: sony() },
+  { id: 'a2', date: '2026-07-04T23:00:00.000', country: '日本', city: '东京', place: '新宿', group: 1, rating: 4, tags: ['海边'], size: [3000, 4000], exif: sony({ FocalLength: '85.0 mm', LensModel: 'FE 85mm F1.8' }) },
+  { id: 'a3', date: '2026-07-05T11:00:00.000', country: '日本', city: '京都', place: '稻荷山', group: 2, rating: 1, tags: ['100%_"猫"'], size: [2000, 2000], file: 'IMG_0003.HEIC', exif: { Make: 'Apple', Model: 'iPhone 16 Pro', LensMake: 'Apple', LensModel: 'back camera', FocalLength: 14 } },
   // 没有对应信息：没日期、没定位、没尺寸、没 EXIF
   { id: 'b1', date: null },
   { id: 'b2', date: '2026-07-06T14:00:00.000', exif: { Model: 'X100' } },
@@ -53,13 +54,13 @@ before(async () => {
   prepareDB()
   const db = getDB()
   db.prepare("INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng) VALUES (1, 35.6, 139.7, 35.6, 139.7), (2, 35.0, 135.7, 35.0, 135.7)").run()
-  const ins = db.prepare(`INSERT INTO photos (id, title, storageKey, scanRoot, dateTaken, country, city, locationName, placeGroupId, isEdited, rating, width, height, aspectRatio, exif)
-    VALUES (@id, @id, @key, '/lib', @date, @country, @city, @place, @group, @edited, @rating, @w, @h, @ratio, @exif)`)
+  const ins = db.prepare(`INSERT INTO photos (id, title, storageKey, scanRoot, dateTaken, country, city, locationName, placeGroupId, isEdited, rating, userTags, width, height, aspectRatio, exif)
+    VALUES (@id, @id, @key, '/lib', @date, @country, @city, @place, @group, @edited, @rating, @tags, @w, @h, @ratio, @exif)`)
   for (const s of SAMPLES) {
     ins.run({
       id: s.id, key: `/lib/${s.id}/${s.file ?? `DSC_${s.id}.jpg`}`, date: s.date,
       country: s.country ?? null, city: s.city ?? null, place: s.place ?? null, group: s.group ?? null,
-      edited: s.edited ? 1 : 0, rating: s.rating ?? null, w: s.size?.[0] ?? null, h: s.size?.[1] ?? null, ratio: s.size ? s.size[0] / s.size[1] : null,
+      edited: s.edited ? 1 : 0, rating: s.rating ?? null, tags: s.tags ? JSON.stringify(s.tags) : null, w: s.size?.[0] ?? null, h: s.size?.[1] ?? null, ratio: s.size ? s.size[0] / s.size[1] : null,
       exif: s.exif ? JSON.stringify(s.exif) : null,
     })
   }
@@ -86,6 +87,7 @@ const BASES: PhotoFilter[] = [
   { hasRaw: true },
   { rating: 4 },
   { rating: 0 },
+  { tags: ['海边', '日落'] },
 ]
 
 describe('分面的张数就是勾上之后筛出的张数', () => {
@@ -206,13 +208,14 @@ describe('相机型号、镜头型号首尾的空格不算数', () => {
 })
 
 describe('相册内页的临时筛选和画廊判得一样', () => {
-  it('焦段、地点、日期、时段、构图、星级、有没有 RAW 逐项比对', async () => {
+  it('焦段、地点、日期、时段、构图、星级、标签、有没有 RAW 逐项比对', async () => {
     const { getDB } = await import('../src/db')
     const { photoLabels } = await import('../src/services/filterDefs')
     const { rawLabels } = await import('../src/services/raw')
+    const { parseTags } = await import('../src/services/tags')
     // 同时有 JPG 和 RAW 的
     getDB().prepare("UPDATE photos SET rawKey = '/lib/a2/DSC_a2.ARW' WHERE id = 'a2'").run()
-    const photos = (getDB().prepare('SELECT * FROM photos ORDER BY id').all() as any[]).map((r) => ({ ...r, ...photoLabels(r), ...rawLabels(r) }))
+    const photos = (getDB().prepare('SELECT * FROM photos ORDER BY id').all() as any[]).map((r) => ({ ...r, ...photoLabels(r), ...rawLabels(r), userTags: parseTags(r.userTags) }))
     const same = (web: Partial<ReturnType<typeof emptyFilter>>, server: PhotoFilter) =>
       assert.deepEqual(
         applyFilter(photos, { ...emptyFilter(), ...web }).map((p) => p.id).sort(),
@@ -233,6 +236,11 @@ describe('相册内页的临时筛选和画廊判得一样', () => {
     same({ orientations: ['portrait', 'square'] }, { orientations: ['portrait', 'square'] })
     for (const rating of [0, 1, 2, 3, 4, 5]) same({ rating }, { rating })
     same({ rating: 4, orientations: ['landscape'] }, { rating: 4, orientations: ['landscape'] })
+    assert.deepEqual(f.tags.map((t) => t.count), [2, 1, 1])
+    for (const t of f.tags) same({ tags: [t.key] }, { tags: [t.key] })
+    same({ tags: ['日落', '100%_"猫"'] }, { tags: ['日落', '100%_"猫"'] })
+    same({ tags: ['海边'], rating: 5 }, { tags: ['海边'], rating: 5 })
+    same({ tags: ['海 边', '海边'] }, { tags: ['海 边', '海边'] })
     assert.equal(f.raw, 2)
     same({ hasRaw: true }, { hasRaw: true })
     same({ orientations: ['landscape'], hasRaw: true }, { orientations: ['landscape'], hasRaw: true })

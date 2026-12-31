@@ -133,11 +133,12 @@ async function toggle() {
   }
 }
 
-type KeyDim = 'cameras' | 'lenses' | 'places' | 'days' | 'slots' | 'orientations'
+type KeyDim = 'tags' | 'cameras' | 'lenses' | 'places' | 'days' | 'slots' | 'orientations'
 
 const chipSections = computed(() => {
   const f = props.modelValue
   const list: { id: KeyDim; title: string; options: FacetOption[]; selected: string[] }[] = [
+    { id: 'tags', title: ui('标签'), options: props.facets.tags, selected: f.tags },
     { id: 'cameras', title: ui('相机'), options: props.facets.cameras, selected: f.cameras },
     { id: 'lenses', title: ui('镜头'), options: props.facets.lenses, selected: f.lenses },
     { id: 'places', title: ui('地点'), options: props.facets.places, selected: f.places },
@@ -147,7 +148,7 @@ const chipSections = computed(() => {
 
 const hasAnyOption = computed(() => {
   const x = props.facets
-  return !!(x.cameras.length || x.lenses.length || x.focalBands.length || x.focalRange || x.places.length || x.days.length > 1 || x.slots.length || x.orientations.length || x.raw)
+  return !!(x.tags.length || x.cameras.length || x.lenses.length || x.focalBands.length || x.focalRange || x.places.length || x.days.length > 1 || x.slots.length || x.orientations.length || x.raw)
 })
 
 function toggleKey(dim: KeyDim, key: string) {

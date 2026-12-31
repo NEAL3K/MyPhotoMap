@@ -96,9 +96,10 @@
                     <div v-if="ghost" class="drag-ghost" :class="{ over: overCan, dropped: ghost.dropped }" aria-hidden="true"
                         :style="{ left: `${ghost.x}px`, top: `${ghost.y}px` }"><img :src="ghost.src" alt="" draggable="false" /></div>
                 </template>
-                <!-- 照片下方最右边：以后的标签也放在这里，排在星星左边 -->
+                <!-- 照片下方最右边：标签和星星 -->
                 <template v-if="!review" #strip-end>
                     <div class="mark-bar">
+                        <PhotoTags v-model:open="tagsOpen" :photo="photo" :read-only="readOnly" @fail="text => notify(text, true)" />
                         <div class="rate">
                             <StarRow :value="rating" :disabled="readOnly" @pick="n => rate(n === rating ? 0 : n)" />
                             <button type="button" class="next-btn" :aria-pressed="nextAfter" :aria-label="ui('打完翻到下一张')"
@@ -333,6 +334,7 @@ import TrashFileMenu from '../trash/TrashFileMenu.vue'
 import { filesLabel, laterText, onlyFile } from '../../utils/trashFiles'
 import { useViewerTrash } from '../trash/useViewerTrash'
 import StarRow from '../rating/StarRow.vue'
+import PhotoTags from '../tags/PhotoTags.vue'
 import { useViewerRating } from '../rating/useViewerRating'
 import { useMotion } from '../../composables/motion'
 import TextBoxes from '../ocr/TextBoxes.vue'
@@ -650,10 +652,12 @@ watch(placeSignal, () => {
     if (notice.value?.action) clearNotice()
 }, { flush: 'sync' })
 
-// ---- 打星 ----
+// ---- 标签和打星 ----
+/** 加标签的小窗口开着：下面的快捷键都不响应，也不自动翻页 */
+const tagsOpen = ref(false)
 const { rating, rate, nextAfter, toggleNextAfter } = useViewerRating({
     photo, photos: () => props.photos, index, readOnly: () => !!props.readOnly, select, notify,
-    busy: () => askingTrash.value || draggingPhoto.value || placeDialogOpen.value || albumPickerOpen.value || settingsOpen.value || !!picking.value || !!textPanel.value?.editing,
+    busy: () => askingTrash.value || draggingPhoto.value || placeDialogOpen.value || albumPickerOpen.value || tagsOpen.value || settingsOpen.value || !!picking.value || !!textPanel.value?.editing,
 })
 
 // ---- 快捷键面板 ----
@@ -717,7 +721,7 @@ function onKeydown(e: KeyboardEvent) {
     // 人物、重复与相似盖在这张大图上面，按键归它们
     else if (personWindow.value !== null || compareWindow.value !== null) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
-    if (textPanel.value?.modal || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value) return
+    if (textPanel.value?.modal || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value || tagsOpen.value) return
     if (ignoreViewerKey(e)) return
     if (e.key === 'Escape') {
         if (e.repeat || e.isComposing) return
@@ -1250,23 +1254,26 @@ const postProcess = computed(() => {
     .similar-btn svg { display: block; }
 }
 
-/* ---- 照片下方最右边：星星 ---- */
+/* ---- 照片下方最右边：标签和星星 ---- */
 .mark-bar {
-    flex: none;
+    /* 放不下时先压缩标签上的字，不挤到连拍那一排上 */
+    flex: 0 1 auto;
+    min-width: 0;
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 12px;
     padding: 0 22px 0 18px;
     white-space: nowrap;
     pointer-events: auto;
 }
 
-.mark-bar svg {
+.rate svg {
     /* 放大后的照片会铺到下面 */
     filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7));
 }
 
 .rate {
+    flex: none;
     display: flex;
     align-items: center;
 }

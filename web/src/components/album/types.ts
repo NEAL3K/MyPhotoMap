@@ -28,6 +28,7 @@ export interface AlbumFilter {
   slots: string[] // 光线时段的 key
   orientations: OrientationKey[]
   rating: number | null // 1～5 = 这么多星及以上，0 = 没打星，null = 不限
+  tags: string[] // 主人加的标签
   hasRaw: boolean // 有 RAW 文件，同时有 JPG 的也算
   onlyEdited: boolean // 只看成片：和上面的维度一样，只管这次查看
 }
@@ -50,5 +51,6 @@ export interface AlbumFacets {
   days: FacetOption[]
   slots: FacetOption[]
   orientations: FacetOption[]
+  tags: FacetOption[]
   raw: number // 有 RAW 文件的张数
 }

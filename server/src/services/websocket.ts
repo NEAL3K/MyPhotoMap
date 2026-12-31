@@ -18,8 +18,8 @@ import type { TaskInfo } from './tasks'
  * - people-changed：人物变了（分析出新的脸、分组、确认、更正、合并、撤销，或人物识别的设置）；
  * - task：后台任务（扫描、查询地名、预览补生成、人物分析）的状态或进度有变化，附带该任务的最新快照
  */
-/** 一张照片改了成片标记或星级后的结果，只带改了的那一项 */
-export type PhotoMark = { id: string } & ({ portfolioPick: number | null; isFinal: number } | { rating: number | null })
+/** 一张照片改了成片标记、星级或标签后的结果，只带改了的那一项 */
+export type PhotoMark = { id: string } & ({ portfolioPick: number | null; isFinal: number } | { rating: number | null } | { userTags: string[] })
 
 /** 改地名、填地点后一张照片的结果 */
 export type PhotoPlacePatch = {

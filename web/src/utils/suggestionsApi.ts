@@ -71,6 +71,8 @@ export type PhotoFilter = {
   edited?: boolean
   /** 1～5 = 这么多星及以上，0 = 没打星 */
   rating?: number
+  /** 主人加的标签，完全匹配，有其中任意一个就算 */
+  tags?: string[]
   /** 相机品牌（EXIF Make 归一化后的名称）：该品牌的所有相机 */
   cameraBrands?: string[]
   /** 相机型号（EXIF Model）：这台相机的所有照片 */
@@ -186,7 +188,7 @@ export type BriefPhoto = {
   localDay: string | null
 }
 
-export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'rating' | 'folder' | 'raw' | 'name' | 'path'
+export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'rating' | 'tag' | 'folder' | 'raw' | 'name' | 'path'
 /** value 仅 name、path：要去掉的是哪一个文字 */
 export type ZeroHint = { dim: FacetDimKey; label: string; count: number; value?: string }
 export type ZeroPairHint = { dims: [FacetDimKey, FacetDimKey]; labels: [string, string]; count: number; values?: [string | undefined, string | undefined] }

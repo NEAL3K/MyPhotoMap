@@ -67,11 +67,13 @@ test('Vue 模板的静态正文和属性（含占位符、读屏提示）不能�
   assert.deepEqual(errors, [])
 })
 
-test('移除图库和重置数据库的确认框说明会丢掉星级，和成片标记写在一起', () => {
+test('移除图库和重置数据库的确认框说明会丢掉星级和标签，和成片标记写在一起', () => {
   const lost = Object.entries(translations).filter(([zh]) => /手动填写的地名/.test(zh) && /成片标记/.test(zh))
   assert.equal(lost.length, 3)
   for (const [zh, en] of lost) {
     assert.match(zh, /星级/)
     assert.match(en, /ratings/)
+    assert.match(zh, /标签/)
+    assert.match(en, /tags/)
   }
 })
