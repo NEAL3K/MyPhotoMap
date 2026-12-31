@@ -21,7 +21,7 @@ import { enqueueTask, hasActiveTask, type TaskInfo } from './tasks'
 import { releaseTileSource, tileKey } from './tiles'
 import { broadcastEvent } from './websocket'
 
-/** 要删的文件：整张 / 只删 JPG（含 HEIC、PNG 等非 RAW 格式）/ 只删 RAW */
+/** 要删的文件：整张 / 只删 JPG/ 只删 RAW */
 type TrashFiles = 'both' | 'jpg' | 'raw'
 const isTrashFiles = (v: unknown): v is TrashFiles => v === 'both' || v === 'jpg' || v === 'raw'
 
@@ -61,7 +61,7 @@ const scannedFile = (p: PhotoFiles): FileStamp => ({ path: p.storageKey, fileSiz
 const SELECT = 'SELECT p.id, p.storageKey, p.rawKey, p.fileSize, p.lastModified, t.addedAt, t.error, t.filesAtAdd, t.deleteKind FROM trash t JOIN photos p ON p.id = t.photoId'
 const kind = (path: string) => isRawPath(path) ? 'raw' : /\.jpe?g$/i.test(path) ? 'jpg' : 'other'
 const paths = (row: PhotoFiles) => row.rawKey ? [row.storageKey, row.rawKey] : [row.storageKey]
-/** 同时有普通照片和 RAW，才能只删其中一个 */
+/** 同时有 JPG 和 RAW，才能只删其中一个。扫描只给 JPG 配 RAW（raw.ts 的 pairRawFiles） */
 const isPair = (p: PhotoFiles) => !!p.rawKey && isRawPath(p.rawKey) && !isRawPath(p.storageKey)
 /** 这张照片记下的「要删的文件」。没记过的旧条目按整张 */
 const chosen = (row: Pick<Row, 'deleteKind'>): TrashFiles => isTrashFiles(row.deleteKind) ? row.deleteKind : 'both'

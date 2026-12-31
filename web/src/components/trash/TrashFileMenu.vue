@@ -2,13 +2,13 @@
   <div ref="root" class="file-menu">
     <slot :open="open" :toggle="toggle">
       <button type="button" class="kind" :class="{ dark, partial: files !== 'both' }" :disabled="disabled" :aria-expanded="open"
-        :aria-label="ui('要删的文件：{0}', filesLabel(files ?? 'both', jpgLabel))" @click="toggle">
-        {{ filesLabel(files ?? 'both', jpgLabel) }}
+        :aria-label="ui('要删的文件：{0}', filesLabel(files ?? 'both'))" @click="toggle">
+        {{ filesLabel(files ?? 'both') }}
         <svg v-if="!disabled" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>
       </button>
     </slot>
     <div v-if="open" ref="drop" class="drop" :class="[up ? 'up' : 'down', align]">
-      <FileOptions :current="files" :dark="dark" :jpg-label="jpgLabel" @pick="pick" />
+      <FileOptions :current="files" :dark="dark" @pick="pick" />
     </div>
   </div>
 </template>
@@ -25,9 +25,8 @@ withDefaults(defineProps<{
   files?: TrashFiles | null
   disabled?: boolean
   dark?: boolean
-  jpgLabel?: string
   align?: 'left' | 'right'
-}>(), { files: null, align: 'left', jpgLabel: 'JPG' })
+}>(), { files: null, align: 'left' })
 const emit = defineEmits<{ pick: [files: TrashFiles] }>()
 
 const root = ref<HTMLElement | null>(null)

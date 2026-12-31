@@ -31,7 +31,7 @@
       <p v-else-if="ready && !cards.length" class="empty">{{ ui('垃圾桶是空的') }}</p>
       <!-- 按要删的文件分组 -->
       <section v-for="group in groups" v-else :key="group.files" class="group">
-        <h2>{{ groupLabel(group.files, jpgLabel) }}<span class="count">{{ ui('{0} 张', group.list.length) }}</span></h2>
+        <h2>{{ groupLabel(group.files) }}<span class="count">{{ ui('{0} 张', group.list.length) }}</span></h2>
         <ul class="grid">
           <li v-for="{ photo, item } in group.list" :key="photo.id" class="card" :class="{ selected: selected.has(photo.id) }">
             <button type="button" class="open card-inner" :aria-pressed="selectMode ? selected.has(photo.id) : undefined"
@@ -39,7 +39,7 @@
               <img :src="photo.thumbnailUrl" alt="" loading="lazy" decoding="async" />
               <SelectionMark v-if="selectMode" :selected="selected.has(photo.id)" />
             </button>
-            <TrashFileMenu v-if="!selectMode && isPairItem(item)" class="card-files" :files="item.files" :jpg-label="jpgLabel" :disabled="busy" @pick="changeFiles([item.id], $event)" />
+            <TrashFileMenu v-if="!selectMode && isPairItem(item)" class="card-files" :files="item.files" :disabled="busy" @pick="changeFiles([item.id], $event)" />
             <p v-if="item.error" class="why" :title="displayError(item.error)">{{ item.uncertain ? displayError(shortWarning(item.error)) : ui('未删除：{0}', displayError(item.error)) }}</p>
           </li>
         </ul>
@@ -49,7 +49,7 @@
     <SelectionBar :select-mode="selectMode" :count="picked.length" :total="cards.length"
       :all-selected="isAllSelected(cardMap, selected)" @all="toggleAll" @exit="exitSelection">
       <button class="pill" :disabled="busy || !picked.length" @click="putBack(picked)">{{ ui('恢复') }}</button>
-      <TrashFileMenu :disabled="busy" :jpg-label="jpgLabel" align="right" @pick="changePicked">
+      <TrashFileMenu :disabled="busy" align="right" @pick="changePicked">
         <template #default="{ open, toggle }">
           <button class="pill change" :disabled="busy || !pickedPairs.length" :aria-expanded="open" @click="toggle">
             {{ ui('改要删的文件') }}
@@ -63,7 +63,7 @@
     <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" review :review-busy="!!confirming">
       <template #review-actions>
         <p v-if="viewerError" class="why viewer-error" role="alert" :title="displayError(viewerError)">{{ displayError(shortWarning(viewerError)) }}</p>
-        <TrashFileMenu v-if="viewerItem && isPairItem(viewerItem)" :key="viewerItem.id" :files="viewerItem.files" :jpg-label="jpgLabel" :disabled="busy" dark align="right"
+        <TrashFileMenu v-if="viewerItem && isPairItem(viewerItem)" :key="viewerItem.id" :files="viewerItem.files" :disabled="busy" dark align="right"
           @pick="changeFiles([viewerItem.id], $event)" />
         <button class="pill review" :disabled="busy" @click="viewerId && putBack([viewerId])">{{ ui('恢复') }}</button>
         <button class="pill review danger" :disabled="busy || !onePlan.ids.length" @click="askDelete(onePlan)">{{ ui('删除') }}</button>
@@ -78,8 +78,8 @@
         <!-- 各组要删几个什么文件、留下什么 -->
         <dl v-if="!onlyWhole(confirming)" class="plan">
           <template v-for="g in confirming.groups" :key="g.files">
-            <dt>{{ ui('{0} {1} 张', g.files === 'both' ? ui('整张删除') : filesLabel(g.files, jpgLabel), g.n) }}</dt>
-            <dd>{{ g.files === 'both' ? countsText(g.counts) : ui('{0}，{1} 留下', countsText(g.counts), g.files === 'raw' ? jpgLabel : 'RAW') }}</dd>
+            <dt>{{ ui('{0} {1} 张', g.files === 'both' ? ui('整张删除') : filesLabel(g.files), g.n) }}</dt>
+            <dd>{{ g.files === 'both' ? countsText(g.counts) : ui('{0}，{1} 留下', countsText(g.counts), g.files === 'raw' ? 'JPG' : 'RAW') }}</dd>
           </template>
         </dl>
       </ConfirmDialog>
@@ -164,11 +164,6 @@ const shortWarning = (text: string) => text.replace(/「(.{10}).{6,}(.{9})」/u,
 const hasUncertain = computed(() => trash.items.some((i) => i.uncertain))
 const viewerItem = computed(() => (viewerId.value ? cardMap.value.get(viewerId.value) : undefined))
 const viewerError = computed(() => viewerItem.value?.error)
-// 和 RAW 配成一张的有 HEIC、PNG 等格式时，不能只叫 JPG
-const available = computed(() => new Set(trash.items.flatMap((i) => isPairItem(i) ? i.kinds : [])))
-const jpgLabel = computed(() => available.value.has('other')
-  ? available.value.has('jpg') ? ui('JPG 和其他格式') : ui('其他格式')
-  : 'JPG')
 function plan(ids: string[]) {
   const items = ids.flatMap((id) => cardMap.value.get(id) ?? [])
   return { ...deletion(items), rev: trash.rev }
@@ -222,7 +217,7 @@ async function changePicked(files: TrashFiles) {
   const done = await changeFiles(picked.value, files)
   if (!done) return
   exitSelection()
-  notify(ui('已把 {0} 张改成{1}', done.changed.length, filesLabel(files, jpgLabel.value))
+  notify(ui('已把 {0} 张改成{1}', done.changed.length, filesLabel(files))
     + (done.skipped.length ? ui('，另外 {0} 张只有一种文件，没有变', done.skipped.length) : ''))
 }
 
