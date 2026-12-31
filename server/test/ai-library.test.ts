@@ -19,6 +19,10 @@ const { relink } = await import('../src/services/ai/link')
 const { broadcastEvent } = await import('../src/services/websocket')
 const { removeLibrary } = await import('../src/services/libraries')
 const { changeAiRoot } = await import('../src/services/ai/schema')
+const { decodedPixels, preparationLimits, pixelBudget, preparePage } = await import('../src/services/ai/prepare')
+const { recommendedAiPhotos, setAiPreparation, setScanThreads } = await import('../src/services/librarySettings')
+const { cancelTask, enqueueTask, getTask } = await import('../src/services/tasks')
+const { background, serial } = await import('../src/services/ai/inference')
 
 const clip: AiModel = { task: 'clip', modelName: 'test', dimension: 2, revision: '1', preprocessing: 'rgb', normalization: 'l2', device: 'cuda', ready: true }
 const next = { ...clip, modelName: 'test2', revision: '2' }
@@ -30,6 +34,7 @@ const file = (m: AiModel, patch: Partial<ModelInfo> = {}): ModelInfo => ({ task:
   status: 'ready', error: null, ...patch })
 
 const calls: string[] = []
+const requests: string[] = []
 let models: AiModel[] = []
 let files: ModelInfo[] = []
 let device: string | undefined
@@ -39,10 +44,15 @@ let hold: Promise<void> | undefined
 let refuse: (number | 'drop')[] = []
 let meta: sharp.Metadata | undefined
 let captured: string | undefined
+let checks = 0
+let closeAfterPhoto = false
 const server = createServer(async (req, res) => {
   if (req.url === '/ping') return res.end('pong')
-  if (req.url === '/v1/capabilities') return res.end(JSON.stringify({ protocolVersion: 1, serviceVersion: '1',
-    features: ['clip', 'ocr', 'facial-recognition'], models }))
+  if (req.url === '/v1/capabilities') {
+    checks++
+    return res.end(JSON.stringify({ protocolVersion: 1, serviceVersion: '1',
+      features: ['clip', 'ocr', 'facial-recognition'], models }))
+  }
   if (req.url === '/v1/models') return res.end(JSON.stringify({ models: files }))
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
@@ -54,10 +64,15 @@ const server = createServer(async (req, res) => {
     captured = image.name
   }
   calls.push(task)
+  requests.push(image ? task : 'search')
   await hold
   const refused = refuse.shift()
   if (refused === 'drop') return req.socket.destroy()
   if (refused) return res.writeHead(refused).end('{}')
+  if (closeAfterPhoto) {
+    closeAfterPhoto = false
+    res.setHeader('Connection', 'close')
+  }
   if (device) res.setHeader('X-PhotoMap-AI-Device', device)
   res.end(JSON.stringify({ imageWidth: meta?.width, imageHeight: meta?.height, clip: invalid ? '[1]' : models.includes(next) ? '[0,1]' : '[1,0]',
     ocr: result, 'facial-recognition': [] }))
@@ -114,8 +129,11 @@ test.beforeEach(async () => {
   suspendAi()()
   files = []
   await connect()
-  getDB().exec("DELETE FROM photos; DELETE FROM ai_features; DELETE FROM ai_switches; DELETE FROM settings WHERE key='aiPaused'")
+  getDB().exec("DELETE FROM photos; DELETE FROM ai_features; DELETE FROM ai_switches; DELETE FROM settings WHERE key IN ('aiPaused','aiPreparationCount','scanThreadCount')")
   calls.length = 0
+  checks = 0
+  closeAfterPhoto = false
+  requests.length = 0
   device = 'cpu'
   invalid = false
   refuse = []
@@ -253,6 +271,245 @@ test('关闭以后停下，结果保留，照常能搜；服务关掉也能读',
   await relink()
   await settled()
   assert(ai.vector('c'))
+})
+
+test('每批跨图库只核对一次，搜图和单张识别复用，下一批重新核对', async () => {
+  insert('c')
+  insert('d')
+  ai.setSwitch('ocr', [root, other], false)
+  await connect(clip, ocr)
+  await settled()
+  assert.equal(checks, 1)
+  assert.equal(calls.length, 4)
+  await ai.encodeText('example')
+  await ai.ensureOcr('a')
+  assert.equal(checks, 1)
+  insert('e')
+  resumeAi()
+  await settled()
+  assert.equal(checks, 2)
+  assert(ai.vector('e'))
+})
+
+test('两张之间连接正常关闭，下一张仍会重新核对模型', async () => {
+  closeAfterPhoto = true
+  await connect(clip)
+  await settled()
+  assert.equal(checks, 2)
+  assert.deepEqual(calls, ['clip', 'clip'])
+})
+
+test('推理还在进行时换模型，重排后核对新模型，不写入旧请求的结果', async () => {
+  const release = holding()
+  try {
+    await connect(clip, next)
+    await until(() => calls.length === 1)
+    ai.chooseModel('clip', next)
+    release()
+    await settled()
+    assert.equal(checks, 2)
+    assert.equal(calls.length, 3)
+    assert.equal(ai.activeModel('clip')?.revision, next.revision)
+    const saved = getDB().prepare("SELECT model FROM ai_results WHERE task='clip'").pluck().all()
+    const { modelKey } = await import('../src/services/ai/client')
+    assert.deepEqual(saved, [modelKey(next), modelKey(next)])
+  } finally { release() }
+})
+
+test('识别建议张数同时看核数和内存，给硬件保留的内存留余量', () => {
+  const tier = (cores: number, gib: number) => recommendedAiPhotos(cores, gib * 1024 ** 3)
+  assert.equal(tier(3, 32), 2)
+  assert.equal(tier(8, 7.49), 2)
+  assert.equal(tier(4, 7.5), 4)
+  assert.equal(tier(4, 8), 4)
+  assert.equal(tier(7, 16), 4)
+  assert.equal(tier(8, 14.99), 4)
+  assert.equal(tier(8, 15), 8)
+  assert.equal(tier(8, 16), 8)
+})
+
+test('未选择时按建议准备，手选后重启保留，扫描线程不影响识别', t => {
+  t.mock.method(os, 'totalmem', () => 4 * 1024 ** 3)
+  setScanThreads(1)
+  assert.deepEqual(ai.state().preparation, { photos: 2, recommended: 2, memoryGb: 0.4, options: [2, 4, 8] })
+  assert.deepEqual(preparationLimits(), { photos: 2, pixels: 24_000_000 })
+  ai.setPreparation(4)
+  assert.equal(ai.state().preparation.memoryGb, 0.5)
+  assert.deepEqual(preparationLimits(), { photos: 4, pixels: 48_000_000 })
+  ai.setPreparation(8)
+  restart()
+  assert.deepEqual(ai.state().preparation, { photos: 8, recommended: 2, memoryGb: 0.7, options: [2, 4, 8] })
+  assert.deepEqual(preparationLimits(), { photos: 8, pixels: 96_000_000 })
+})
+
+test('拒绝无效张数，保留上一次选择', () => {
+  ai.setPreparation(4)
+  for (const value of [undefined, null, '2', true, 0, 1, 3, 4.1, 12, NaN]) {
+    assert.throws(() => setAiPreparation(value), { status: 400 })
+  }
+  assert.equal(ai.state().preparation.photos, 4)
+})
+
+test('识别中调整张数，先交出已准备的照片，下一批按新上限补位，不遗漏不重做', async () => {
+  const { photo } = await import('../src/services/ai/store')
+  const ids = Array.from({ length: 16 }, (_, i) => 'photo-' + i)
+  for (const id of ids) insert(id)
+  ai.setPreparation(2)
+  const started: string[] = [], received: string[] = []
+  for await (const item of preparePage(ids, id => {
+    started.push(id)
+    return photo(id)
+  }, new AbortController().signal)) {
+    assert.ok(item?.picture)
+    received.push(item.p.id)
+    if (received.length === 1) {
+      await until(() => started.length === 3)
+      ai.setPreparation(8)
+    }
+    if (received.length === 3) assert.equal(started.length, 3)
+    if (received.length === 4) await until(() => started.length === 12)
+  }
+  assert.deepEqual(started, ids)
+  assert.deepEqual(received, ids)
+})
+
+test('解码预算按输入图计算，JPEG 的长边、临界值和非整除尺寸都考虑在内', () => {
+  const jpeg = (width: number, height: number) => decodedPixels({ format: 'jpeg', width, height })
+  assert.equal(jpeg(2560, 1920), 2560 * 1920)
+  assert.equal(jpeg(7008, 4672), 3504 * 2336)
+  assert.equal(jpeg(6656, 9984), 1664 * 2496)
+  assert.equal(jpeg(7680, 4320), 3840 * 2160)
+  assert.equal(jpeg(18001, 9001), 2251 * 1126)
+  assert.equal(decodedPixels({ format: 'png', width: 7008, height: 4672 }), 7008 * 4672)
+})
+
+test('解码像素可用完，超限的一张独占，失败后后面的还能继续', async () => {
+  const decode = pixelBudget(10)
+  const started: number[] = []
+  const a = Promise.withResolvers<void>(), b = Promise.withResolvers<void>()
+  const first = decode(6, async () => { started.push(6); await a.promise })
+  const second = decode(4, async () => { started.push(4); await b.promise })
+  const large = decode(11, async () => { started.push(11); throw Error('image') })
+  const last = decode(3, async () => { started.push(3) })
+  await Promise.resolve()
+  assert.deepEqual(started, [6, 4])
+  a.resolve()
+  await first
+  assert.deepEqual(started, [6, 4])
+  b.resolve()
+  await second
+  await assert.rejects(large, /image/)
+  await last
+  assert.deepEqual(started, [6, 4, 11, 3])
+})
+
+test('同时准备和等待推理的张数都有上限，暂停丢弃准备好的图', async t => {
+  const limits = preparationLimits()
+  for (let i = 0; i < limits.photos + 2; i++) insert('next-' + i)
+  const decode = Promise.withResolvers<void>()
+  const original = sharp.prototype.toBuffer
+  let started = 0, ready = 0
+  t.mock.method(sharp.prototype, 'toBuffer', async function (this: sharp.Sharp, ...args: unknown[]) {
+    started++
+    await decode.promise
+    const pic = await Reflect.apply(original, this, args)
+    ready++
+    return pic
+  })
+  const release = holding()
+  try {
+    await connect(clip)
+    await until(() => started >= limits.photos)
+    assert.equal(started, limits.photos)
+    decode.resolve()
+    await until(() => calls.length === 1 && ready === limits.photos + 1)
+    assert.equal(started, limits.photos + 1)
+    ai.setPaused(true)
+    release()
+    await until(() => !ai.state().running)
+    assert.deepEqual(calls, ['clip'])
+    assert.equal(getDB().prepare('SELECT count(*) FROM ai_results').pluck().get(), 0)
+  } finally { decode.resolve(); release() }
+})
+
+test('当场搜图和识别文字只等当前一张，预先准备的照片不排在它们前面', async () => {
+  insert('c')
+  insert('d')
+  const release = holding()
+  try {
+    await connect(clip, ocr)
+    await until(() => calls.length === 1)
+    const search = ai.encodeText('example')
+    const single = ai.ensureOcr('c')
+    assert.deepEqual(requests, ['clip'])
+    release()
+    await Promise.all([search, single])
+    await settled('ocr')
+    assert.deepEqual(requests.slice(0, 4), ['clip', 'search', 'ocr', 'clip'])
+    assert.equal(calls.filter(t => t === 'ocr').length, 4)
+  } finally { release() }
+})
+
+test('后台已在等前一个交互请求时，后来的交互也优先', async () => {
+  const signal = new AbortController().signal
+  const gate = Promise.withResolvers<void>()
+  const order: string[] = []
+  const first = serial(signal, () => gate.promise)
+  const queued = background(signal, async () => { order.push('background') })
+  const search = serial(signal, async () => { order.push('search') })
+  gate.resolve()
+  await Promise.all([first, queued, search])
+  assert.deepEqual(order, ['search', 'background'])
+})
+
+test('扫描打断后台识别，取消后等所有补图结束再继续，期间仍可搜图和识别文字', async () => {
+  const unwatch = watchAi()
+  const release = holding()
+  const gates = ['scan', 'thumb', 'mini-thumb', 'thumbhash', 'preview', 'heic'] as const
+  const waits = gates.map(() => Promise.withResolvers<void>())
+  try {
+    await connect(clip, ocr)
+    await until(() => calls.length === 1)
+    const tasks = gates.map((kind, i) => enqueueTask({ kind, target: root, run: () => waits[i].promise }).task)
+    release()
+    await until(() => !ai.state().running)
+    assert.equal(library().state, 'queued')
+    await ai.encodeText('example')
+    await ai.extractText('a')
+    assert.equal(cancelTask(tasks[0].id), 'ok')
+    for (const [i, task] of tasks.entries()) {
+      assert.equal(getTask(task.id)?.status, 'running')
+      resumeAi()
+      await delay(10)
+      assert.equal(ai.state().running, null)
+      waits[i].resolve()
+      await until(() => !!getTask(task.id)?.finishedAt)
+    }
+    assert.equal(getTask(tasks[0].id)?.status, 'cancelled')
+    assert.deepEqual(requests, ['clip', 'search', 'ocr'])
+    await settled('ocr')
+    assert(ai.vector('a') && ai.vector('b') && ai.ocr('a') && ai.ocr('b'))
+  } finally { release(); waits.forEach(w => w.resolve()); unwatch() }
+})
+
+test('扫描失败也能自动恢复，等待时手动暂停则保持暂停', async () => {
+  const unwatch = watchAi()
+  const fail = Promise.withResolvers<void>()
+  try {
+    const { task } = enqueueTask({ kind: 'scan', target: root, run: () => fail.promise })
+    await connect(clip)
+    assert.deepEqual(calls, [])
+    fail.reject(Error('test scan failure'))
+    await settled()
+    assert.equal(getTask(task.id)?.status, 'failed')
+    assert(ai.vector('a'))
+    insert('c')
+    enqueueTask({ kind: 'scan', target: root, run: async () => {} })
+    ai.setPaused(true)
+    await delay(400)
+    assert.equal(ai.vector('c'), null)
+    assert.equal(library().state, 'paused')
+  } finally { fail.resolve(); unwatch() }
 })
 
 test('正在识别时关闭，在途的一张不写入，其他图库继续', async () => {
@@ -454,8 +711,10 @@ test('识别中途断开，留着没做完的，连上后自动接着', async ()
     assert.equal(feature().error?.code, 'offline')
     assert.deepEqual(numbers(), { total: 2, analysed: 1, failed: 0 })
   } finally { process.env.PHOTOMAP_AI_URL = url }
+  const before = checks
   await relink()
   await settled()
+  assert.equal(checks, before + 1)
   assert.equal(calls.length, 3)
   assert(ai.vector('c'))
 })
@@ -469,6 +728,7 @@ test('服务临时出错或中途断线又恢复时，隔一会儿自动再试�
   await settled()
   assert.equal(feature().error, null)
   assert.equal(calls.length, 5)
+  assert(checks >= 4, '503、409 和断线后均应重新核对模型')
   assert.deepEqual(numbers(), { total: 1, analysed: 1, failed: 0 })
   assert(ai.vector('b'))
 })

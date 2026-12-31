@@ -65,6 +65,7 @@ export type AiState = {
   connecting: boolean
   failure: { code: AiFailure; message: string } | null
   paused: boolean
+  preparation: { photos: number; recommended: number; memoryGb: number; options: number[] }
   running: { task: AiTask; root: string | null } | null
   features: AiFeature[]
 }
@@ -80,6 +81,7 @@ export const aiApi = {
   /** 同一项可一次改多个图库 */
   setSwitch: (task: AiTask, roots: (string | null)[], enabled: boolean) => send('PUT', 'switch', { task, roots, enabled }),
   setPaused: (paused: boolean) => send('PUT', 'paused', { paused }),
+  setPreparation: (photos: number) => send('PUT', 'preparation', { photos }),
   /** 对所有图库生效 */
   chooseModel: ({ task, modelName, revision }: ModelId) => send('PUT', 'model', { task, modelName, revision }),
   /** 只重新识别失败的照片，不写 roots 为全部图库 */

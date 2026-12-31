@@ -1,4 +1,8 @@
 export const aiText = {
+  '同时处理': 'Process at once',
+  '建议值': 'Recommended',
+  '约占 {0} GB 内存': 'About {0} GB of memory',
+  '同时处理的照片越多，通常识别越快，占用的内存也越多。': 'Processing more photos at once usually speeds up recognition and uses more memory.',
   '兼容连接': 'Compatibility',
   '已安装模型': 'Installed models',
   '确认服务可信，已离线安装所选模型': 'I trust this service and have installed the selected models offline',
