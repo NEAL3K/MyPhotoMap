@@ -305,6 +305,48 @@ describe('删除', () => {
     assert.deepEqual([files(), errors()], [['c.heic', 'd.mov', 'e.mov'], []])
   })
 
+  it('前面的 HEIC 坏了没入库、编号仍相同：视频归它，JPG 单独删掉', async () => {
+    await put('a.jpg', A, 9); await put('a.mov'); await put('a.heic')
+    // 编号在文件开头，截掉后面的画面后还读得出来
+    fs.truncateSync(at('a.heic'), fs.readFileSync(at('a.heic')).indexOf(Buffer.from(A)) + A.length + 100)
+    await scan()
+    assert.deepEqual([row('a.heic'), video('a.jpg')], [undefined, null])
+    await addToTrash({ ids: [id('a.jpg')] })
+    assert.equal((await runDelete()).status, 'done')
+    assert.deepEqual([files(), binned(), errors()], [['a.heic', 'a.mov'], ['a.jpg'], []])
+  })
+
+  it('旁边有漏掉的视频、前面的 HEIC 读不到或只在云端：JPG 不删，原因指向 HEIC', async () => {
+    for (const n of ['a', 'b', 'c']) await put(n + '.jpg')
+    await scan()
+    await addToTrash({ ids: ['a.jpg', 'b.jpg', 'c.jpg'].map(id) })
+    for (const n of ['a', 'b', 'c']) { await put(n + '.heic', B); await put(n + '.mov') }
+    const before = files()
+    const free = await lock('a.heic')
+    try {
+      await runDelete(fakeBin({}, undefined, { 'b.heic': 'cloud-only' }))
+    } finally {
+      await free()
+    }
+    // c 的 HEIC 读得到、编号不同：视频是 JPG 漏掉的
+    assert.deepEqual(errors(), ['无法读取另一张同名照片', '文件只在云端，请先下载到本机', '旁边有这张照片的实况视频，请恢复照片并重新扫描'])
+    assert.deepEqual([files(), binned()], [before, []])
+  })
+
+  it('照片里没有编号：旁边的 MOV 读不到或只在云端，照片照常删，MOV 留下', async () => {
+    await put('a.jpg', null); await put('b.jpg', null)
+    await scan()
+    await addToTrash({ ids: [id('a.jpg'), id('b.jpg')] })
+    await put('a.mov'); await put('b.mov')
+    const free = await lock('a.mov')
+    try {
+      assert.equal((await runDelete(fakeBin({}, undefined, { 'b.mov': 'cloud-only' }))).status, 'done')
+    } finally {
+      await free()
+    }
+    assert.deepEqual([files(), binned(), errors()], [['a.mov', 'b.mov'], ['a.jpg', 'b.jpg'], []])
+  })
+
   it('旁边的视频或同名照片只在云端：不打开它，照片不删', async (t) => {
     await put('a.jpg')
     await put('b.jpg'); await put('b.mov')

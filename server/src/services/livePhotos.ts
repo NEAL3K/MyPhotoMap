@@ -161,17 +161,26 @@ export async function liveProblem(
 
   if (!video) {
     const owner = getDB().prepare('SELECT 1 FROM photos WHERE livePhotoVideoKey = ? COLLATE NOCASE')
-    const ids: string[] = []
-    for (const file of group.videos) {
-      // 已经归另一张照片的，不是漏掉的
-      if (owner.get(file)) continue
-      const { id, problem } = await read(file, 'video-unreadable')
-      if (problem) return problem
-      if (id) ids.push(id)
-    }
-    if (!ids.length) return null
+    // 已经归另一张照片的，不是漏掉的
+    const strays = group.videos.filter((file) => !owner.get(file))
+    if (!strays.length) return null
+    // 照片里没有编号就不可能是实况照片，旁边的视频读不读得到都和它无关
     const { id, problem } = await read(photo, 'photo-unreadable')
-    return problem ?? (id && ids.includes(id) ? 'video-new' : null)
+    if (problem || !id) return problem ?? null
+    let found = false
+    for (const file of strays) {
+      const clip = await read(file, 'video-unreadable')
+      if (clip.problem) return clip.problem
+      found ||= clip.id === id
+    }
+    if (!found) return null
+    // 排在前面的同名照片编号也相同时，视频归它，哪怕它坏了、没能入库。这张可以单独删
+    for (const file of group.photos.slice(0, own)) {
+      const other = await read(file, 'other-unreadable')
+      if (other.problem) return other.problem
+      if (other.id === id) return null
+    }
+    return 'video-new'
   }
 
   const mine = await read(photo, 'photo-unreadable')
