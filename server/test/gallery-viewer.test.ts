@@ -7,7 +7,7 @@ import { awaitingReconnect } from '../../web/src/composables/appEvents'
 import { addToAlbum, albumPhotoGuard, createAlbum } from '../../web/src/utils/albumsApi'
 import { placeWriteSignal, viewerPlaceEditor } from '../../web/src/components/gallery/place/placeWrites'
 import { fillPlaces, restoreFill, restoreName } from '../../web/src/utils/placesApi'
-import { RATING_KEYS, getAction, ignoreViewerKey, useShortcuts } from '../../web/src/composables/shortcuts'
+import { SCOPES, RATING_KEYS, getAction, ignoreViewerKey, useShortcuts } from '../../web/src/composables/shortcuts'
 import { englishLabel } from '../../web/src/composables/uiText'
 import { usePhotosStore, type Photo } from '../../web/src/stores/photos'
 import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
@@ -23,6 +23,15 @@ function photo(id: string, dateTaken?: string, seqIndex?: number) {
 }
 
 describe('画廊大图的翻看范围', () => {
+  it('两侧箭头翻页，空白处与 H 同步切换两栏，双击照片缩放', () => {
+    const rows = SCOPES.find(scope => scope.id === 'viewer')!.rows
+    const mouse = new Map(rows.filter(row => row.type === 'mouse').map(row => [row.keys, row.label]))
+    assert.equal(mouse.get('点击两侧箭头'), '上一张 / 下一张')
+    assert.equal(mouse.get('点击空白处'), getAction('viewer.full').label)
+    assert.match(mouse.get('双击图片')!, /100%/)
+    for (const key of mouse.keys()) assert.notEqual(englishLabel(key), key)
+  })
+
   it('范围快捷键的名称、适用条件和冲突提示都能在英文界面显示', () => {
     const action = getAction('viewer.scope')
     assert.equal(englishLabel(action.label), 'Switch between filtered results and the entire gallery')

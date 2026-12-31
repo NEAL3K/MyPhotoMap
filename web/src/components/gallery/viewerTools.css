@@ -31,36 +31,38 @@
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
 }
 
-/* 顶部阴影只在整个窗口看图时使用，横向随照片，纵向由 PhotoView 抵消缩放。 */
+/* 顶部阴影只在整个窗口看图时使用，位置和高度由 PhotoView 按照片算。 */
 .viewer .photo-shade {
   position: absolute;
   inset: 0 0 auto;
-  height: min(64px, calc(100% * var(--photo-scale)));
-  background: linear-gradient(rgb(0 0 0 / 44%), transparent);
+  background: linear-gradient(rgb(0 0 0 / 44%), transparent) 0 0 / 100% 68px no-repeat;
   transform-origin: top;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
 }
+.viewer .photo-shade.on { opacity: 1; }
 
 .photo-view.viewer .top-actions {
   z-index: 4;
   gap: 8px;
-  right: calc(var(--v-card-gap) - 7px);
+  right: calc(var(--v-card-gap) - 8px);
 }
 .viewer .source-icons { display: contents; }
 .viewer .viewer-back {
   position: absolute;
   z-index: 3;
   top: var(--v-top-gap);
-  left: calc(var(--v-card-gap) - 2px);
+  left: calc(var(--v-card-gap) - 6px);
 }
 .viewer .top-actions .icon-btn > svg,
 .viewer .viewer-back svg {
   filter: drop-shadow(0 0 .6px #000) drop-shadow(0 0 1.5px #000b) drop-shadow(0 1px 5px #0007);
 }
 .viewer .raw-btn span {
-  padding: 4px;
-  border-radius: 5px;
-  font: 700 12px/1 'Segoe UI', system-ui, sans-serif;
+  padding: 5px 5px 4.5px;
+  border-radius: 6px;
+  font: 700 15px/1 'Segoe UI', system-ui, sans-serif;
   letter-spacing: .02em;
   text-shadow: 0 0 2px #000d, 0 0 3px #000b, 0 1px 7px #0008;
 }
@@ -122,7 +124,7 @@
   stroke: none;
 }
 
-.photo-view :is(.top-actions .icon-btn, .scope-btn).active:not(.pin-btn, .live-play) svg > :is(circle, rect, .icon-face, .pick-face) {
+.photo-view :is(.top-actions .icon-btn, .scope-btn).active:not(.live-play) svg > :is(circle, rect, .icon-face, .pick-face) {
   fill: currentColor;
 }
 
@@ -138,9 +140,13 @@ html[data-motion='low'] .photo-view :is(.top-actions .icon-btn, .source-seg > bu
   transition: none;
 }
 
+.photo-view.viewer :is(.top-actions .icon-btn, .scope-btn) > svg {
+  width: 26px;
+  height: 26px;
+}
 .photo-view.viewer .viewer-back svg {
-  width: 24px;
-  height: 24px;
+  width: 29px;
+  height: 29px;
   stroke-width: 1.8;
 }
 .photo-view.viewer .more-btn.icon-btn svg {
@@ -171,12 +177,12 @@ html[data-motion='low'] .photo-view :is(.top-actions .icon-btn, .source-seg > bu
   inset: auto auto 0 0;
   display: grid;
   place-items: center;
-  width: 56px;
+  width: 62px;
   height: var(--v-film-h);
   background: var(--c-surface);
   box-shadow: var(--v-row-line);
 }
-.viewer .scope-anchor + .filmstrip { margin-left: 56px; }
+.viewer .scope-anchor + .filmstrip { margin-left: 62px; }
 .viewer .viewer-menu {
   position: absolute;
   z-index: 5;

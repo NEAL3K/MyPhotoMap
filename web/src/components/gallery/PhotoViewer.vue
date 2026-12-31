@@ -2,12 +2,14 @@
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
             <PhotoView v-if="photo" ref="viewRef" class="viewer" tabindex="-1" @focusin="nestedKeys.remember"
-                :class="{ nested, pinned, 'bar-open': pinned || tools.shown.value, 'full-still': tools.still.value, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }"
-                full-window @back="close" role="dialog" aria-modal="true"
+                :class="{ nested, 'tools-on': toolsOn, 'top-on': topShown, 'bar-open': tools.bar.value, 'full-still': tools.still.value, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }"
+                full-window :top-shown="topShown" @back="close" role="dialog" aria-modal="true"
                 :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="viewKey(photo)" :thumb-tip="pick ? pickTip : undefined" :group-sequences="groupSequences" :open-from="openFrom"
                 :gallery-scope="galleryScope"
-                @pointerdown.capture="guardScopeClick" @compare="openComparison" :inert="!!comparison" @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
+                @pointerdown.capture="onViewerPointerDown" :panel-open="panelOpen" @toggle-tools="tools.toggle" @compare="openComparison" :inert="!!comparison" @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #frame-overlay="{ raw }">
+                    <!-- 和对照里的小图一样：放进垃圾桶的照片变灰变暗，中间印着垃圾桶 -->
+                    <TrashIcon v-if="inTrash && !review" class="trash-mark" />
                     <TextBoxes v-if="textOn && textPanel && !raw" :lines="textPanel.lines" :selected="textPanel.selected" @pick="textPanel.pick" />
                     <FaceBoxes v-if="people.data.value && !raw" :faces="people.data.value.faces" :active="people.active.value" @pick="people.active.value = $event" />
                 </template>
@@ -61,14 +63,6 @@
                             <span v-if="canFiles !== 'both'" class="can-files" aria-hidden="true">{{ canFiles.toUpperCase() }}</span>
                         </button>
                     </TrashModePicker>
-                    <button class="icon-btn pin-btn" :class="{ active: pinned }" :aria-pressed="pinned"
-                        v-tooltip.bottom.dark="pinLabel" :aria-label="pinLabel" @click="togglePinned">
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <path v-if="pinned" fill="currentColor" stroke="none" d="M5 15h4.2v3H6a1 1 0 0 1-1-1zM10 15h4v3h-4zM14.8 15H19v2a1 1 0 0 1-1 1h-3.2z" />
-                            <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
-                            <path v-if="!pinned" d="M3 13.5h18M9 13.5v6M15 13.5v6" />
-                        </svg>
-                    </button>
                     <button class="icon-btn" :class="{ active: showingInfo }"
                         :aria-label="ui('照片信息')" :aria-pressed="showingInfo" @click="toggleInfo">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -105,6 +99,12 @@
                             {{ ui('人物') }}
                         </button>
                         <hr v-if="findSimilar || canText || people.available.value">
+                        <button role="menuitemcheckbox" :aria-checked="toolsOn" :aria-label="ui('固定顶栏和底栏')" @click="chooseMore(tools.toggle)">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M3 8.6h18M3 15.4h18" />
+                            </svg>
+                            {{ ui('固定顶栏和底栏') }}
+                        </button>
                         <button role="menuitem" :aria-label="ui('快捷键')" @click="chooseMore(toggleShortcuts)">
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 <rect x="2.5" y="6" width="19" height="12" rx="2" />
@@ -143,7 +143,7 @@
                 </template>
                 <div class="confirm-host">
                     <ConfirmDialog v-if="askingTrash" :title="ui('把这张照片放进垃圾桶？')" :message="laterText(askedFiles) || undefined" :confirm-label="ui('放进垃圾桶')" danger skip-id="trash.put"
-                        @confirm="putInTrash(true, $event)" @cancel="askingTrash = false" />
+                        @confirm="tools.peek('top'); putInTrash(true, $event)" @cancel="askingTrash = false" />
                     <PersonPick v-if="picking" :title="picking.face ? ui('移到') : ui('添加人物')" :people="people.people.value ?? []" :exclude="people.pickExclude.value" :like="picking.face ? { refs: [picking.face.ref] } : undefined" create
                         :busy="people.busy.value" :error="people.pickError.value" @pick="people.pick" @close="people.picking.value = null" />
                 </div>
@@ -378,7 +378,7 @@ import { filesLabel, laterText, onlyFile } from '../../utils/trashFiles'
 import { useViewerTrash } from '../trash/useViewerTrash'
 import StarRow from '../rating/StarRow.vue'
 import StarIcon from '../rating/StarIcon.vue'
-import { escapeLayer, useFullTools, useFullView } from './useFullView'
+import { escapeLayer, useFullView, useViewerTools } from './useFullView'
 import PhotoTags from '../tags/PhotoTags.vue'
 import { useViewerRating } from '../rating/useViewerRating'
 import { useMotion } from '../../composables/motion'
@@ -551,7 +551,7 @@ onUnmounted(() => {
 
 // 窄窗口每次打开都收起，不覆盖宽窗口的偏好。
 const narrowQuery = window.matchMedia('(max-width: 900px)')
-const { pinned, setPinned, savedInfo, setInfo } = useFullView()
+const { toolsOn, setTools, savedInfo, setInfo } = useFullView()
 const infoWanted = ref(false)
 watch(() => !!photo.value, open => {
     if (open) infoWanted.value = !narrowQuery.matches && savedInfo.value
@@ -623,30 +623,34 @@ function close() {
     })
 }
 
-// ---- 底栏和菜单 ----
+// ---- 上下的工具和菜单 ----
 const tagsOpen = ref(false)
 const menu = ref<'more' | 'scope' | null>(null)
 const moreBtn = ref<HTMLButtonElement | null>(null)
 const scopeBtn = ref<HTMLButtonElement | null>(null)
 const menuRef = ref<HTMLElement | null>(null)
 const trashBar = ref<HTMLElement | null>(null)
-const tools = useFullTools({
-    open: () => !!photo.value && !comparison.value,
-    bar: () => viewRef.value?.bottomRef ?? null,
-    dragging: () => draggingPhoto.value || !!viewRef.value?.isDragging,
-    hold: () => menu.value === 'scope' || !!trashBar.value?.querySelector('[aria-expanded="true"]'),
+const tools = useViewerTools({
+    root: () => viewRef.value?.$el ?? null,
+    open: () => !!photo.value && !comparison.value && !askingTrash.value && !picking.value,
+    hold: {
+        top: () => menu.value === 'more' || albumPickerOpen.value,
+        bar: () => menu.value === 'scope' || !!trashBar.value?.querySelector('[aria-expanded="true"]'),
+    },
 })
-const pinLabel = computed(() => pinned.value ? ui('收起底栏') : ui('固定底栏'))
-function togglePinned() {
-    void viewRef.value?.animateLayout()
-    setPinned(!pinned.value)
+const panelOpen = () => !!menu.value || shortcutsOpen.value || copyMenuOpen.value || albumPickerOpen.value || tagsOpen.value || !!trashBar.value?.querySelector('[aria-expanded="true"]')
+const topShown = computed(() => tools.top.value || draggingPhoto.value)
+function onViewerPointerDown(e: PointerEvent) {
+    guardScopeClick(e)
+    tools.onPointerDown(e)
 }
+// 顶栏和底栏一起固定，照片让出位置；再来一次一起收起。照片信息不跟着变
+watch(toolsOn, () => { void viewRef.value?.animateLayout(true) })
 
 async function toggleMenu(which: 'more' | 'scope') {
     modePicker.value?.close()
     menu.value = menu.value === which ? null : which
     if (!menu.value) return
-    if (which === 'scope' && !pinned.value) tools.show()
     await nextTick()
     menuRef.value?.querySelector('button')?.focus({ preventScroll: true })
 }
@@ -666,13 +670,12 @@ const scopes = ['results', 'all'] as const
 const scopeLabel = (scope: GalleryScope) => scope === 'results' ? ui('筛选结果') : ui('整个画廊')
 function chooseScope(scope: GalleryScope) {
     closeMenu()
-    if (!pinned.value) tools.keep()
     if (scope !== props.galleryScope) afterText(() => emit('gallery-scope', scope))
 }
 watch(() => props.galleryScope, scope => {
     if (!scope && menu.value === 'scope') menu.value = null
-    // 切回筛选结果可能要等查询完成，胶片实际换好后再开始计时。
-    if (scope && tools.shown.value) tools.keep()
+    // 只看照片时按 G 换了范围，露一下底部的小图
+    if (scope) tools.peek('bar', 2000)
 })
 
 const starFlash = ref<{ key: number; n: number } | null>(null)
@@ -804,8 +807,8 @@ watch(photo, (p) => {
 })
 
 // 面板打开时，点击面板以外的地方先收起面板（捕获阶段处理）。
-// 点在图片、空白处或左右点击热区只收起面板，不翻页、不退出放大；
-// 点在按钮上（翻页按钮、胶片条、顶栏）照常生效。
+// 点在图片或空白处只收起面板，不放大、不还原；
+// 点在按钮上（胶片条、顶栏）或翻页箭头附近照常生效。
 // 复制路径的小菜单同样处理。
 function guardScopeClick(e: PointerEvent) {
     // 在胶片外按下只准备关菜单，不启动照片拖动、实况长按或下层按钮的操作。
@@ -821,7 +824,7 @@ function onViewerClickCapture(e: MouseEvent) {
         if (menuRef.value?.contains(target) || trigger.value?.contains(target)) return
         const scope = menu.value === 'scope'
         menu.value = null
-        if (scope) {
+        if (scope || !target?.closest('button, .nav-zone')) {
             e.stopPropagation()
             return
         }
@@ -831,7 +834,7 @@ function onViewerClickCapture(e: MouseEvent) {
     if (!inShortcuts) shortcutsOpen.value = false
     if (!inCopyMenu) copyMenuOpen.value = false
     if (inShortcuts && inCopyMenu) return
-    if (!target?.closest('button') || target.closest('.nav-zone')) e.stopPropagation()
+    if (!target?.closest('button, .nav-zone')) e.stopPropagation()
 }
 
 // 快捷键面板：从统一清单读取，显示当前实际生效的按键（设置里改键后立即同步）
@@ -907,11 +910,13 @@ function onKeydown(e: KeyboardEvent) {
     // matches 已排除带 Ctrl / Meta / Alt 的按键（如 Ctrl+P 打印不拦截）
     else if (!props.review && matches(e, 'viewer.pick')) {
         if (albumPickerOpen.value || e.repeat) return
+        tools.peek('top')
         void addToPicks()
     }
     else if (matches(e, 'viewer.portfolio')) {
         // 相册选择器打开时不响应；按住不放不重复切换
         if (albumPickerOpen.value || e.repeat) return
+        tools.peek('top')
         togglePortfolio()
     }
     else if (!props.review && RATING_KEYS.some((id) => matches(e, id))) {
@@ -931,7 +936,7 @@ function onKeydown(e: KeyboardEvent) {
     }
     else if (matches(e, 'viewer.full')) {
         if (albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || e.repeat) return
-        togglePinned()
+        tools.toggle()
     }
     else if (matches(e, 'viewer.compare')) {
         if (albumPickerOpen.value || e.repeat) return
@@ -949,11 +954,13 @@ function onKeydown(e: KeyboardEvent) {
     else if (!props.review && matches(e, 'viewer.trash')) {
         if (albumPickerOpen.value || e.repeat) return
         modePicker.value?.close()
+        tools.peek('top')
         askTrash()
     }
     else if (!props.review && (matches(e, 'viewer.trashJpg') || matches(e, 'viewer.trashRaw'))) {
         // J、W 只换之后放进去的默认选项，不改桶内已有的记录。
         if (albumPickerOpen.value || e.repeat || props.readOnly || inTrash.value) return
+        tools.peek('top', 1700)
         void switchTo(matches(e, 'viewer.trashJpg') ? 'jpg' : 'raw')
         modePicker.value?.flash()
     }
@@ -966,6 +973,7 @@ function onKeydown(e: KeyboardEvent) {
         }, notify)
     }
     else if (!viewRef.value?.handleKey(e)) return
+    else if (matches(e, 'viewer.source')) tools.peek('top')
     e.preventDefault()
 }
 
@@ -1387,9 +1395,6 @@ const postProcess = computed(() => {
     z-index: 1020;
 }
 
-.viewer.info-open {
-    --v-stage-reserve: calc(var(--v-card-w) + 2 * var(--v-card-gap));
-}
 .album-anchor {
     position: relative;
 }
@@ -1477,13 +1482,23 @@ const postProcess = computed(() => {
 html[data-motion='low'] .rate :deep(.star-row button:hover svg) { transform: none; }
 
 /* ---- 垃圾桶 ---- */
-/* 垃圾桶里的照片变暗；从图标里出来的动画放完之前先不显示 */
-.viewer :deep(.frame .zoom-layer) {
-    transition: opacity 0.2s ease;
+/* 垃圾桶里的照片变灰变暗，中间印着图标（和对照里的小图一样）；从图标里出来的动画放完之前先不显示 */
+.viewer.in-trash :deep(:is(.img, .tile-layer, .live-video)) {
+    filter: grayscale(1) brightness(0.45);
 }
 
-.viewer.in-trash :deep(.zoom-layer) {
-    opacity: 0.35;
+.trash-mark {
+    position: absolute;
+    inset: 0;
+    width: 104px;
+    height: 104px;
+    margin: auto;
+    color: #fff;
+    stroke-width: 1.3;
+    /* 跟着照片移动，大小不跟着放大 */
+    transform: scale(calc(1 / var(--photo-scale)));
+    filter: drop-shadow(0 2px 12px #0009);
+    pointer-events: none;
 }
 
 .viewer.returning :deep(.frame) {
@@ -1503,7 +1518,12 @@ html[data-motion='low'] .rate :deep(.star-row button:hover svg) { transform: non
     max-width: calc(100% - 2 * var(--v-card-gap));
     gap: 6px;
     translate: 0 calc(-1 * var(--bar-visible-h));
-    transition: translate var(--full-ease), transform var(--v-sidebar-dur) var(--v-sidebar-ease);
+    transition: translate var(--full-ease), transform var(--v-sidebar-dur) var(--v-sidebar-ease), opacity var(--full-ease);
+}
+.viewer:not(.bar-open) .trash-bar {
+    opacity: 0;
+    translate: 0 24px;
+    pointer-events: none;
 }
 @media (min-width: 760px) {
     .viewer.info-open .trash-bar {
@@ -1514,13 +1534,13 @@ html[data-motion='low'] .rate :deep(.star-row button:hover svg) { transform: non
 
 .can-files {
     position: absolute;
-    right: -4px;
-    bottom: 2px;
+    right: -3px;
+    bottom: 3px;
     padding: 0 3px;
     border-radius: 4px;
     background: #f7ec9a;
     color: var(--tool-inverse);
-    font: 700 9px/12px 'Segoe UI', system-ui, sans-serif;
+    font: 700 10px/13px 'Segoe UI', system-ui, sans-serif;
     pointer-events: none;
 }
 
@@ -1658,6 +1678,7 @@ html[data-motion='low'] .rate :deep(.star-row button:hover svg) { transform: non
     transition:
         transform var(--v-sidebar-dur) var(--v-sidebar-ease),
         opacity var(--v-sidebar-dur) ease-out,
+        max-height var(--full-ease),
         visibility 0s linear 0s;
 }
 

@@ -12,7 +12,7 @@ const ZOOM_TAU_MS = 60
 const EASE_MS = 80 // 平移量单独在动（倍数已到位）时的一阶逼近
 const WHEEL_STEP = 0.0015
 const WHEEL_STEP_CTRL = 0.01
-const DRAG_THRESHOLD = 4
+export const DRAG_THRESHOLD = 4
 const VELOCITY_WINDOW_MS = 80
 const INERTIA_START = 0.3
 const INERTIA_STOP = 0.02
@@ -30,6 +30,8 @@ interface Options {
     isLow: Ref<boolean>
     // 传入画框宽度（px），返回最大缩放比
     maxScale: (frameWidth: number) => number
+    // 开始缩放之前调用
+    beforeZoom?: () => void
 }
 
 export function usePanZoom(opts: Options) {
@@ -205,7 +207,10 @@ export function usePanZoom(opts: Options) {
     // ---- 对外操作 ----
     function reset(animated = true) {
         focusView.value = false
-        if (animated) animateTo({ k: 1, tx: 0, ty: 0 })
+        if (animated) {
+            opts.beforeZoom?.()
+            animateTo({ k: 1, tx: 0, ty: 0 })
+        }
         else {
             cancelInertia()
             applyInstant({ k: 1, tx: 0, ty: 0 })
@@ -214,6 +219,7 @@ export function usePanZoom(opts: Options) {
 
     // 放大到归一化区域：左上角 (L, T)，边长为整图的 s 倍
     function zoomToRegion(L: number, T: number, s: number) {
+        opts.beforeZoom?.()
         const { W, H } = frameSize()
         const k = 1 / s
         focusView.value = true
@@ -237,6 +243,7 @@ export function usePanZoom(opts: Options) {
     function zoomAt(k: number, clientX: number, clientY: number) {
         const f = frameRef.value
         if (!f) return
+        opts.beforeZoom?.()
         const k2 = Math.min(Math.max(k, MIN_SCALE), opts.maxScale(f.offsetWidth))
         const fr = f.getBoundingClientRect()
         const cx = clientX - fr.left
@@ -278,7 +285,7 @@ export function usePanZoom(opts: Options) {
             isDragging.value = true
             syncMoving()
             focusView.value = false
-            // 确认是拖动后才捕获指针：按下即捕获会让单击的 click 落到 .stage 上，触发"点空白关闭"
+            // 确认是拖动后才捕获指针：按下即捕获会让单击的 click 落到 .stage 上，误触空白处的操作
             try {
                 stageRef.value?.setPointerCapture(e.pointerId)
             } catch {
@@ -382,6 +389,39 @@ export function usePanZoom(opts: Options) {
         }
     }
 
+    /** 舞台大小要变之前调用，返回的函数在变完以后调用：放大着的照片留在屏幕上原来的位置，大小也不变 */
+    function holdOnScreen() {
+        const before = frameRef.value?.getBoundingClientRect()
+        cancelInertia()
+        return () => {
+            const after = frameRef.value?.getBoundingClientRect()
+            if (!before?.width || !after?.width) return
+            const wasFocus = focusView.value
+            applyInstant({
+                k: target.k * before.width / after.width,
+                tx: target.tx + before.left - after.left,
+                ty: target.ty + before.top - after.top,
+            })
+            focusView.value = wasFocus
+            // 画框尺寸已经在这里算过，不再按比例缩放一次
+            const { W, H } = frameSize()
+            oldW = W
+            oldH = H
+            frameWidth.value = W
+        }
+    }
+
+    /** 画框还在做位移动画时开始缩放：停掉动画，从屏幕上看到的位置和大小接着动 */
+    function takeOver(cancel: () => void) {
+        const seen = frameRef.value?.getBoundingClientRect()
+        cancel()
+        const rest = frameRef.value?.getBoundingClientRect()
+        if (!seen?.width || !rest?.width) return
+        const s = seen.width / rest.width
+        setView(current, { k: current.k * s, tx: seen.left - rest.left + current.tx * s, ty: seen.top - rest.top + current.ty * s })
+        publish()
+    }
+
     // ---- 元素出现 / 消失时挂载与卸载监听 ----
     function detach(stage: HTMLElement | null, frame: HTMLElement | null) {
         if (stage) {
@@ -444,6 +484,8 @@ export function usePanZoom(opts: Options) {
         frameWidth,
         zoomAt,
         zoomToRegion,
+        holdOnScreen,
+        takeOver,
         reset,
     }
 }
