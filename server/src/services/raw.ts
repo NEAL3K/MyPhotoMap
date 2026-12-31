@@ -371,18 +371,23 @@ export type PhotoFiles = {
   jpg: FileInfo | null
   /** small：自带预览图明显小于照片；preview 为 null 是没有自带预览图；readable 为 false 是文件不在或读不了 */
   raw: (FileInfo & { readable: boolean; preview: Size | null; small: boolean }) | null
+  /** 实况照片的视频 */
+  video: FileInfo | null
 }
 
 /** 查看器「文件」一组：现查文件大小和自带预览图尺寸 */
-export async function photoFiles(row: RawRow & { fileSize?: number | null }): Promise<PhotoFiles> {
+export async function photoFiles(row: RawRow & { fileSize?: number | null; livePhotoVideoKey?: string | null }): Promise<PhotoFiles> {
   const file = row.rawKey ?? (isRawPath(row.storageKey) ? row.storageKey! : null)
   const jpg = file && !row.rawKey ? null : { name: fileNameOf(row.storageKey), size: row.fileSize ?? null }
-  if (!file) return { jpg, raw: null }
-  const size = await fsp.stat(file).then((s) => s.size, () => null)
+  const sizeOf = (f: string) => fsp.stat(f).then((s) => s.size, () => null)
+  const video = row.livePhotoVideoKey ? { name: fileNameOf(row.livePhotoVideoKey), size: await sizeOf(row.livePhotoVideoKey) } : null
+  if (!file) return { jpg, raw: null, video }
+  const size = await sizeOf(file)
   const image = await loadRawImage(file).catch(() => null)
   const preview = image?.preview ? { width: image.preview.width, height: image.preview.height } : null
   return {
     jpg,
+    video,
     raw: { name: fileNameOf(file), size, readable: !!image, preview, small: !!(preview && image?.photo && isSmallPreview(preview, image.photo)) },
   }
 }

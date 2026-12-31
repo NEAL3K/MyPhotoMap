@@ -7,6 +7,7 @@ import { buildEditSignals, buildExif, buildSequenceSignals, extractExifData, det
 import { isUnrelatedFile } from '../utils/rawFile'
 import { pickStamp } from './pickWindows'
 import { applyPickMoves, planPickMoves, pickScanFilter } from './picks'
+import { liveGroups, liveStateOf, sameLiveState, type LiveGroup, type LiveState } from './livePhotos'
 import { displaySize, isRawPath, listRawPictures, pairRawFiles, RAW_MIME, rawPlaceholder, type RawPicture } from './raw'
 import { readCaptureTime } from './captureTime'
 import { refreshCaptureTime } from './captureTimeUpgrade'
@@ -25,7 +26,7 @@ import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos } from './places'
-import { applyDeletedMarks, deletedPhotoOf, finishRestores, isDeletedPhotoId, keepDeletedPhoto, moveTrashPaths, purgeDeletedPhotos, stampOf, type FileStamp } from './deletedPhotos'
+import { applyDeletedMarks, deletedPhotoOf, filesOf, finishRestores, isDeletedPhotoId, keepDeletedPhoto, moveTrashPaths, purgeDeletedPhotos, stampOf, type FileStamp } from './deletedPhotos'
 import { classifyScanError, recordScanErrors, type ScanErrorReason } from './scanErrors'
 import sharp from 'sharp'
 import { performance } from 'node:perf_hooks';
@@ -116,6 +117,7 @@ type CleanupRow = {
   miniThumbnailKey: string | null
   previewKey: string | null
   rawKey: string | null
+  livePhotoVideoKey: string | null
 }
 
 /** 按目录边界查询指定目录下的所有照片记录（LIKE 先做粗筛，精确边界由 isUnderDir 复核） */
@@ -124,7 +126,7 @@ function queryPhotosUnderDir(baseNorm: string): CleanupRow[] {
   const likePattern = `${escapeLike(dirPrefix(baseNorm))}%`
   return db
     .prepare(
-      "SELECT id, storageKey, fileSize, lastModified, mimeType, originalUrl, scanRoot, thumbnailKey, miniThumbnailKey, previewKey, rawKey FROM photos WHERE storageKey LIKE ? ESCAPE '\\'",
+      "SELECT id, storageKey, fileSize, lastModified, mimeType, originalUrl, scanRoot, thumbnailKey, miniThumbnailKey, previewKey, rawKey, livePhotoVideoKey FROM photos WHERE storageKey LIKE ? ESCAPE '\\'",
     )
     .all(likePattern) as CleanupRow[]
 }
@@ -229,6 +231,7 @@ function movePairKey(fileName: string, fileSize: number, lastModified: string): 
  * 在第一遍收集后、第二遍处理前检测图库内挪动位置的照片：
  * - 配对键：文件名（区分大小写）+ 文件大小 + 修改时间（stat.mtime.toISOString()）
  * - 严格一对一：同一键在消失侧与新出现侧均恰好 1 个才配对
+ * - 实况照片的视频不参与识别，确实跟着照片搬走了才改路径，还算不算一对由第二遍核对
  * - 同名 RAW 不参与识别，跟着新位置重新配对（rawPairs）；只有 RAW 的照片与普通照片一样识别
  * - 全部更新放在同一个事务中；任何一条失败整体回滚，按未配对继续扫描
  */
@@ -321,15 +324,22 @@ async function detectAndApplyMoves(
       storageKey = @storageKey,
       originalUrl = @originalUrl,
       scanRoot = @scanRoot,
-      rawKey = @rawKey
+      rawKey = @rawKey,
+      livePhotoVideoKey = @video
       WHERE id = @id`)
+    const present = new Set(allFiles.map((f) => normalizeKey(f)))
+    const movedVideo = (row: CleanupRow, storageKey: string) => {
+      const old = row.livePhotoVideoKey
+      const next = old && normalizeKey(path.join(path.dirname(storageKey), path.basename(old)))
+      return next && present.has(next) && checkPhotoFileStatus(path.normalize(old)) === 'deleted' ? next : old
+    }
     const saved = db.transaction(() => {
       for (const { row, storageKey } of pairs) {
         const originalUrl = row.originalUrl?.startsWith('/preview/')
           ? row.originalUrl
           : `/local-image/${encodeURIComponent(storageKey)}`
         const nextScanRoot = pickOuterRoot(row.scanRoot, scanRoot)
-        updateMoved.run({ id: row.id, storageKey, originalUrl, scanRoot: nextScanRoot, rawKey: rawPairs.get(storageKey) ?? null })
+        updateMoved.run({ id: row.id, storageKey, originalUrl, scanRoot: nextScanRoot, rawKey: rawPairs.get(storageKey) ?? null, video: movedVideo(row, storageKey) })
       }
       const moves = new Map(pairs.map((p) => [p.row.id, p]))
       moveTrashPaths((id, file, retained) => {
@@ -337,6 +347,7 @@ async function detectAndApplyMoves(
         if (!match) return null
         const { row, storageKey } = match
         if (file === row.storageKey) return storageKey
+        if (file === row.livePhotoVideoKey) return movedVideo(row, storageKey)
         // 已删的另一份文件跟随同一张照片换目录。新配上的 RAW 不能继承旧文件的删除授权。
         if (path.dirname(file) !== path.dirname(row.storageKey)) return null
         const next = normalizeKey(path.join(path.dirname(storageKey), path.basename(file)))
@@ -474,6 +485,8 @@ interface ProcessFileResult {
   oldPreviewKey?: string | null
   // 文件没变的照片，同名 RAW 有变化时的新值
   rawKeyChange?: string | null
+  // 文件没变的照片，实况视频的配对或核对记录有变化时的新值
+  liveChange?: LiveState
   // 配对的 JPEG 读不了时，额外把 RAW 单独入库的结果（不计入进度）
   extra?: boolean
   error?: string
@@ -483,7 +496,7 @@ interface ProcessFileResult {
 type ExistingRow = {
   id: string, storageKey: string, fileSize: number, lastModified: string, thumbnailKey?: string, mimeType?: string | null, scanRoot?: string | null,
   previewKey?: string | null, previewUrl?: string | null, previewSize?: number | null, previewLastViewedAt?: string | null, timePending?: number | null, rawKey?: string | null
-}
+} & LiveState
 
 /**
  * 找这个文件已有的记录。先按路径找（图库「重新指定位置」后照片 id 不再等于 sha1(新路径)，不能靠 id 反查）；
@@ -492,7 +505,7 @@ type ExistingRow = {
  */
 function findExisting(storageKey: string, pairedRaw: string | null): { row?: ExistingRow; switched?: boolean; held?: boolean } {
   const select = (column: 'storageKey' | 'rawKey', key: string) =>
-    getDB().prepare(`SELECT id, storageKey, fileSize, lastModified, thumbnailKey, mimeType, scanRoot, previewKey, previewUrl, previewSize, previewLastViewedAt, timePending, rawKey FROM photos WHERE ${column} = ?`).all(key) as ExistingRow[]
+    getDB().prepare(`SELECT id, storageKey, fileSize, lastModified, thumbnailKey, mimeType, scanRoot, previewKey, previewUrl, previewSize, previewLastViewedAt, timePending, rawKey, isLivePhoto, livePhotoVideoKey, liveCheck FROM photos WHERE ${column} = ?`).all(key) as ExistingRow[]
   const [own] = select('storageKey', storageKey)
   if (own) return { row: own }
   const raw = pairedRaw ?? (isRawPath(storageKey) ? storageKey : null)
@@ -508,8 +521,11 @@ function findExisting(storageKey: string, pairedRaw: string | null): { row?: Exi
 /** 照片这次应记的同名 RAW：这次没有配到时，只有确认原来的 RAW 不在旁边了才清掉，读不到的保留 */
 function nextRawKey(pairedRaw: string | null, old: string | null | undefined, listed: Set<string>): string | null {
   if (pairedRaw || !old) return pairedRaw
-  return !listed.has(old) && checkPhotoFileStatus(path.normalize(old)) === 'unreadable' ? old : null
+  return isUnreadable(old, listed) ? old : null
 }
+
+/** 这次没有列出来，但也不能确认已经没了 */
+const isUnreadable = (file: string, listed: Set<string>) => !listed.has(file) && checkPhotoFileStatus(path.normalize(file)) === 'unreadable'
 
 /** RAW 的小图只用于加速。读取或解析图头失败时，仍可用最大画面。 */
 async function readSmallRawPreview(small: RawPicture) {
@@ -577,7 +593,7 @@ function scanGates(threads: number): ScanGates {
 }
 
 /** 处理单个照片文件 */
-async function processPhotoFile(file: string, base: string, previewMode: PreviewMode, disabled: DisabledFeaturesMap, pairs: Map<string, string>, listed: Set<string>, gates: ScanGates, claimed: Set<string>): Promise<ProcessFileResult> {
+async function processPhotoFile(file: string, base: string, previewMode: PreviewMode, disabled: DisabledFeaturesMap, pairs: Map<string, string>, listed: Set<string>, gates: ScanGates, claimed: Set<string>, live: Map<string, LiveGroup>): Promise<ProcessFileResult> {
   // 储存时间记录字典，用于记录每个阶段处理时间
   const timers: Record<string, number> = {};
   const start = performance.now();
@@ -604,6 +620,8 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     const { row: existing, switched, held } = findExisting(storageKey, pairedRaw)
     if (held) return { file, fileName, status: 'existing' }
     const rawKey = nextRawKey(pairedRaw, existing?.rawKey, listed)
+    // 旁边没有同名 MOV、原来也没有配过的，不多做任何读取
+    const liveOf = (contentId?: string | null) => liveStateOf(storageKey, live.get(storageKey), existing, (f) => isUnreadable(f, listed), contentId)
     const stamps: ProcessFileResult['stamps'] = [pickStamp(stat), pairedRaw
       ? await fsp.stat(pairedRaw, { bigint: true }).then(pickStamp, () => null) : null]
     // 如数据库已存在且文件未变更，且缩略图仍存在 => 跳过
@@ -627,7 +645,8 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     if (existing && sameMeta && hasThumb && hasPreview) {
       // 升级时硬盘没连上、还没从原图补读拍摄时间的，这次补上
       const timeRefreshed = !!existing.timePending && !!(await refreshCaptureTime(existing.id, file))
-      return { file, fileName, id, stamps, status: 'existing', timeRefreshed, rawKeyChange: rawKey !== (existing.rawKey ?? null) ? rawKey : undefined }
+      const now = await liveOf()
+      return { file, fileName, id, stamps, status: 'existing', timeRefreshed, liveChange: sameLiveState(now, existing) ? undefined : now, rawKeyChange: rawKey !== (existing.rawKey ?? null) ? rawKey : undefined }
     }
 
     timers.exifStart = performance.now();
@@ -743,9 +762,9 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
       exif: JSON.stringify(exif || {} satisfies NeededExif),
       latitude: exif?.GPSLatitude,
       longitude: exif?.GPSLongitude,
-      isLivePhoto: 0,
       livePhotoVideoUrl: null,
-      livePhotoVideoKey: null,
+      // 照片里的编号刚才已经和拍摄信息一起读到了
+      ...(await liveOf(tags ? tags.ContentIdentifier ?? null : undefined)),
       mimeType,
       scanRoot: pickOuterRoot(existing?.scanRoot, base),
       rawKey,
@@ -817,7 +836,7 @@ async function writeProcessed(result: ProcessFileResult): Promise<void> {
         originalUrl=@originalUrl, thumbnailUrl=@thumbnailUrl, thumbnailHash=@thumbnailHash, thumbhash=@thumbhash,
         miniThumbnailKey=@miniThumbnailKey, miniThumbnailUrl=@miniThumbnailUrl,
         tags=@tags, exif=@exif, latitude=@latitude, longitude=@longitude,
-        isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey,
+        isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey, liveCheck=@liveCheck,
         mimeType=@mimeType, scanRoot=@scanRoot, rawKey=@rawKey, rawNoPreview=@rawNoPreview,
         previewKey=@previewKey, previewUrl=@previewUrl, previewSize=@previewSize, previewLastViewedAt=@previewLastViewedAt,
         software=@software, creatorTool=@creatorTool, modifyDate=@modifyDate,
@@ -848,10 +867,11 @@ export async function switchToRaw(id: string, deferRead = false): Promise<boolea
   const row = getDB().prepare('SELECT rawKey, scanRoot FROM photos WHERE id = ?').get(id) as { rawKey: string | null; scanRoot: string | null } | undefined
   if (!row?.rawKey) return false
   const root = row.scanRoot ?? path.posix.dirname(row.rawKey)
-  const result = deferRead ? null : await processPhotoFile(path.normalize(row.rawKey), root, getPreviewMode(root), getDisabledFeatures(root), new Map(), new Set([row.rawKey]), scanGates(1), new Set())
+  const result = deferRead ? null : await processPhotoFile(path.normalize(row.rawKey), root, getPreviewMode(root), getDisabledFeatures(root), new Map(), new Set([row.rawKey]), scanGates(1), new Set(), new Map())
   if (result?.status !== 'updated' || result.photoData?.id !== id) {
     // JPG 已确认回收，不能继续显示或再次尝试删除它。留空文件属性使下次扫描重新读取 RAW。
     getDB().prepare(`UPDATE photos SET storageKey = rawKey, rawKey = NULL, fileSize = NULL, lastModified = NULL,
+      isLivePhoto = 0, livePhotoVideoKey = NULL, liveCheck = NULL,
       mimeType = ?, originalUrl = ?, rawNoPreview = 1 WHERE id = ? AND rawKey = ?
       AND NOT EXISTS (SELECT 1 FROM photos WHERE storageKey = ?)`)
       .run(RAW_MIME, '/local-image/' + encodeURIComponent(row.rawKey), id, row.rawKey, row.rawKey)
@@ -970,7 +990,10 @@ export async function scanOnce(
   const listed = new Set(allFiles.map((f) => normalizeKey(f)))
   const pairs = combinedPairs ?? pairRawFiles([...listed])
   const pairedRaws = new Set(pairs.values())
-  const files = allFiles.filter((f) => !pairedRaws.has(normalizeKey(f)))
+  const live = liveGroups([...listed])
+  // 和照片同名的 MOV 跟着照片核对，不算进要处理的文件数
+  const liveVideos = new Set([...live.values()].flatMap((g) => g.videos))
+  const files = allFiles.filter((f) => !pairedRaws.has(normalizeKey(f)) && !liveVideos.has(normalizeKey(f)))
 
   const totalFiles = files.length
   let processedFiles = 0
@@ -1004,7 +1027,7 @@ export async function scanOnce(
   const uncertain = new Set(getDB().prepare("SELECT photoId FROM trash WHERE error LIKE 'unconfirmed:%'").pluck().all() as string[])
   const reviewed = new Set<string>()
   const claimed = new Set<string>()
-  const processOne = (file: string) => processPhotoFile(file, base, previewMode, disabledFeatures, pairs, listed, gates, claimed)
+  const processOne = (file: string) => processPhotoFile(file, base, previewMode, disabledFeatures, pairs, listed, gates, claimed, live)
   const processEntry = async (file: string): Promise<ProcessFileResult[]> => {
     const result = await processOne(file)
     const raw = pairs.get(normalizeKey(file))
@@ -1034,6 +1057,12 @@ export async function scanOnce(
         existingPhotos++
         if (result.timeRefreshed) changedQuietly = true
         if (result.id && result.rawKeyChange !== undefined) rawKeyChanges.push({ id: result.id, rawKey: result.rawKeyChange })
+        if (result.id && result.liveChange) {
+          const c = result.liveChange
+          const paired = db.prepare('SELECT livePhotoVideoKey FROM photos WHERE id = ?').pluck().get(result.id) as string | null
+          db.prepare('UPDATE photos SET isLivePhoto = @isLivePhoto, livePhotoVideoKey = @livePhotoVideoKey, liveCheck = @liveCheck WHERE id = @id').run({ ...c, id: result.id })
+          if (paired !== c.livePhotoVideoKey) changedQuietly = true
+        }
         existingFiles.push(result.fileName)
         if (result.id) existingIds.push(result.id)
       } else if (result.status === 'error') {
@@ -1126,11 +1155,11 @@ export async function scanOnce(
       } else {
         // 只解除本轮确实读到且仍与放入时一致的照片。扫描失败、取消、文件配对改变时保留警告。
         for (const id of reviewed) {
-          const row = db.prepare(`SELECT p.storageKey, p.rawKey, t.filesAtAdd, t.error FROM photos p JOIN trash t ON t.photoId = p.id
-            WHERE p.id = ? AND t.error LIKE 'unconfirmed:%'`).get(id) as { storageKey: string; rawKey: string | null; filesAtAdd: string; error: string } | undefined
+          const row = db.prepare(`SELECT p.storageKey, p.rawKey, p.livePhotoVideoKey, t.filesAtAdd, t.error FROM photos p JOIN trash t ON t.photoId = p.id
+            WHERE p.id = ? AND t.error LIKE 'unconfirmed:%'`).get(id) as { storageKey: string; rawKey: string | null; livePhotoVideoKey: string | null; filesAtAdd: string; error: string } | undefined
           if (!row?.filesAtAdd) continue
           const saved: FileStamp[] = JSON.parse(row.filesAtAdd)
-          const paths = row.rawKey ? [row.storageKey, row.rawKey] : [row.storageKey]
+          const paths = filesOf(row)
           if (paths.length !== saved.length || !paths.every((file) => listed.has(file))) continue
           const current = await Promise.all(paths.map(stampOf))
           if (!current.every((f) => !f.failure && saved.some((s) => s.path === f.path && s.fileSize === f.fileSize && s.lastModified === f.lastModified))) continue

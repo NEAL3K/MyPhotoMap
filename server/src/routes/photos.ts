@@ -36,7 +36,8 @@ function editedIdsByOriginal(): Map<string, string[]> {
 function withEditedIds<T extends { id: string }>(rows: T[]): (T & { editedPhotoIds: string[] })[] {
   const map = editedIdsByOriginal()
   return rows.map((r) => {
-    const { mainStamp, rawStamp, ...photo } = r as any
+    // 界面只看 isLivePhoto。视频的路径和核对记录不随整库照片发出去
+    const { mainStamp, rawStamp, livePhotoVideoUrl, livePhotoVideoKey, liveCheck, ...photo } = r as any
     return {
       ...withPreviewUrl(photo), ...photoLabels(photo), ...rawLabels(photo),
       timeMayBeFromName: timeMayBeFromName(photo), pickVersion: pickVersion(r as any), editedPhotoIds: map.get(r.id) ?? [],
@@ -170,11 +171,11 @@ photosRouter.get(
   }),
 )
 
-// 照片的 JPG、RAW 两个文件各自的名称、大小，和 RAW 自带预览图的尺寸
+// 照片的 JPG、RAW 和实况视频各自的名称、大小，和 RAW 自带预览图的尺寸
 photosRouter.get(
   '/:id/files',
   route(async (req, res) => {
-    const row = getDB().prepare('SELECT storageKey, rawKey, fileSize FROM photos WHERE id = ?').get(req.params.id) as { storageKey: string; rawKey: string | null; fileSize: number } | undefined
+    const row = getDB().prepare('SELECT storageKey, rawKey, livePhotoVideoKey, fileSize FROM photos WHERE id = ?').get(req.params.id) as { storageKey: string; rawKey: string | null; livePhotoVideoKey: string | null; fileSize: number } | undefined
     if (!row) throw new ApiError(404, '照片不存在')
     res.setHeader('Cache-Control', 'no-store')
     res.json(await photoFiles(row))

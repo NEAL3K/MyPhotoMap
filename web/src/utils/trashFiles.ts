@@ -1,9 +1,13 @@
 import { ui, isEnglish } from '../composables/uiText'
 
-/** 要删的文件：整张 / 只删 JPG / 只删 RAW */
+/** 要删的文件：整张 / 只删 JPG（实况视频跟着它走）/ 只删 RAW */
 export type TrashFiles = 'both' | 'jpg' | 'raw'
-export type FileKind = 'jpg' | 'raw' | 'other'
+const KINDS = ['jpg', 'heic', 'raw', 'other', 'mov'] as const
+/** mov 是实况照片的视频 */
+export type FileKind = typeof KINDS[number]
 export type FileCounts = Record<FileKind, number>
+export const fileCounts = (of: (kind: FileKind) => number): FileCounts => Object.fromEntries(KINDS.map((k) => [k, of(k)])) as FileCounts
+export const totalFiles = (counts: FileCounts) => KINDS.reduce((n, k) => n + counts[k], 0)
 /** 可选的三项，按面板里从上到下的顺序 */
 export const FILE_CHOICES = ['both', 'jpg', 'raw'] as const
 /** 垃圾桶页和确认框里分组的先后 */
@@ -11,7 +15,8 @@ const GROUP_ORDER = ['both', 'raw', 'jpg'] as const
 
 /** 照片同时有 JPG 和 RAW，才能只删其中一个。HEIC、PNG 等不和 RAW 配成一张 */
 export const isPair = (photo: { fileKind?: string | null } | null | undefined) => photo?.fileKind === 'jpg+raw'
-export const isPairItem = (item: { kinds: FileKind[] }) => item.kinds.length > 1
+/** 实况视频是照片的一部分，不算另一种文件 */
+export const isPairItem = (item: { kinds: FileKind[] }) => item.kinds.filter((k) => k !== 'mov').length > 1
 /** 快捷键：换成只删这一种，已经是了就回到删 JPG + RAW */
 export const switchFiles = (current: TrashFiles, key: 'jpg' | 'raw'): TrashFiles => current === key ? 'both' : key
 
@@ -54,7 +59,7 @@ export function groupByFiles<T>(list: T[], of: (entry: T) => TrashFiles): { file
 /** 这几张一共会删哪些文件。每张删什么由服务端给出（remove），这里只数个数 */
 export function deletion(items: { id: string; files: TrashFiles; remove: FileKind[] }[]) {
   const count = (list: typeof items) => {
-    const counts: FileCounts = { jpg: 0, raw: 0, other: 0 }
+    const counts = fileCounts(() => 0)
     for (const item of list) for (const k of item.remove) counts[k]++
     return counts
   }
@@ -66,13 +71,19 @@ export function deletion(items: { id: string; files: TrashFiles; remove: FileKin
   }
 }
 
-/** 有几个 JPG、几个 RAW、几个其他格式 */
+/** 有几个 JPG、HEIC、RAW、其他格式和实况视频 */
 export function countsText(counts: FileCounts): string {
-  return [counts.jpg && ui('{0} 个 JPG', counts.jpg), counts.raw && ui('{0} 个 RAW', counts.raw), counts.other && ui('{0} 个其他格式文件', counts.other)]
+  return [
+    counts.jpg && ui('{0} 个 JPG', counts.jpg),
+    counts.heic && ui('{0} 个 HEIC', counts.heic),
+    counts.raw && ui('{0} 个 RAW', counts.raw),
+    counts.other && ui('{0} 个其他格式文件', counts.other),
+    counts.mov && ui('{0} 个实况视频', counts.mov),
+  ]
     .filter(Boolean).join(isEnglish.value ? ', ' : '、')
 }
 /** 确认和完成删除时共用 */
 export function filesText(counts: FileCounts, verb: '将' | '已' = '将'): string {
   if (isEnglish.value) return `${verb === '将' ? 'Move' : 'Moved'} ${countsText(counts)} to the Windows Recycle Bin`
-  return `${countsText(counts)}${counts.other ? '' : ' '}${verb}放入 Windows 回收站`
+  return `${countsText(counts)}${counts.other || counts.mov ? '' : ' '}${verb}放入 Windows 回收站`
 }
