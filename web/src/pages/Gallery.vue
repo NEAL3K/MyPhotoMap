@@ -226,7 +226,7 @@
     <!-- 页内照片查看器 -->
     <ComparePick v-if="comparison" :order="comparison" :read-only="readOnly" @close="comparison = null" />
     <PhotoViewer ref="viewer" v-model:photo-id="viewerPhotoId" :photos="viewerPhotos" :group-sequences="!undated"
-      :find-similar="canFindSimilar" @similar="findSimilar($event)"
+      :restoring-viewer="restoringViewer" :find-similar="canFindSimilar" @similar="findSimilar($event)"
       :text-query="viewerText"
       @scenes-changed="scenes.load"
       :gallery-scope="galleryScope" :read-only="readOnly" :read-notice="readNotice" @gallery-scope="setGalleryScope" @exit="rememberExit" />
@@ -267,7 +267,7 @@ import TrashModePicker from '../components/trash/TrashModePicker.vue'
 import { filesLabel, isPair, laterText, putTail, type TrashFiles } from '../utils/trashFiles'
 import { groupPhotosByDate } from '../utils/groupPhotosByDate'
 import { transientReadError } from '../utils/photoSync'
-import { galleryReturn, galleryViewerOrder, resultPhotoId, type GalleryScope } from '../utils/galleryViewer'
+import { galleryReturn, galleryViewerOrder, restoreSearchView, resultPhotoId, type GalleryScope } from '../utils/galleryViewer'
 import TopBar from '../components/nav/TopBar.vue'
 import SearchBox from '../components/nav/SearchBox.vue'
 import { searchKind, type SearchKind } from '../components/nav/searchBox'
@@ -428,6 +428,7 @@ const scopePhotos = computed(() => {
 const viewerPhotoId = ref<string | null>(null)
 const origin = ref<string | null>(null)
 const visited = new Set<string>()
+const restoringViewer = ref(false)
 const finder = useFindPhotos({
   database: () => store.databaseId,
   filter: () => cleanFilter(activeFilter.value),
@@ -446,6 +447,13 @@ const finder = useFindPhotos({
     viewerPhotoId.value = null
     reviewing.value = null
     picker.value = null
+  },
+  transition(frame, update) {
+    return restoreSearchView(frame.viewer, isLow.value, async () => {
+      restoringViewer.value = !!frame.viewer
+      try { await update() }
+      finally { restoringViewer.value = false }
+    })
   },
   async restore(frame) {
     const revision = frame.scene.libraryRevision

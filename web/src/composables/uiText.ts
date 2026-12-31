@@ -150,6 +150,7 @@ export const translations = {
   '复制失败，请手动选取': 'Copy failed. Select the text manually.',
   '照片范围': 'Photo scope',
   '关闭': 'Close',
+  '关闭面板': 'Close panel',
   '地名或城市': 'Place or city',
   '搜索照片组': 'Search photo groups',
   '仅看手动修改过的照片': 'Manual edits only',

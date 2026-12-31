@@ -14,6 +14,7 @@ type Context<T> = {
   photos: () => Photo[]
   filteredResults: () => Photo[]
   save: () => T
+  transition: (state: T, update: () => Promise<void>) => Promise<void>
   restore: (state: T) => Promise<void>
   leave: () => void
   version: () => number
@@ -60,6 +61,7 @@ export function useFindPhotos<T>(gallery: Context<T>) {
   let search: AbortController | undefined
   let timer: number | undefined
   let restoring = false
+  let resetVersion = 0
   let dirty = false
   let failedSource: Source | undefined
 
@@ -75,6 +77,7 @@ export function useFindPhotos<T>(gallery: Context<T>) {
   }
 
   function reset() {
+    resetVersion++
     cancel()
     layer.value = null
     stack.length = 0
@@ -159,15 +162,21 @@ export function useFindPhotos<T>(gallery: Context<T>) {
     if (restoring) return
     const frame = stack.pop()
     if (!frame) return
-    cancel()
+    const version = resetVersion
     restoring = true
-    layer.value = frame.layer
-    draft.value = frame.draft
-    error.value = frame.error
-    failedSource = frame.failedSource
-    preview.value = frame.preview
-    try { await gallery.restore(frame.state) }
-    finally { restoring = false }
+    try {
+      await gallery.transition(frame.state, async () => {
+        // 等浏览器抓取旧画面期间可能换库或退出搜索。
+        if (version !== resetVersion) return
+        cancel()
+        layer.value = frame.layer
+        draft.value = frame.draft
+        error.value = frame.error
+        failedSource = frame.failedSource
+        preview.value = frame.preview
+        await gallery.restore(frame.state)
+      })
+    } finally { restoring = false }
     if (layer.value && (!error.value || layer.value.result)) changed()
   }
 

@@ -4,7 +4,6 @@ export const ocrText = {
   '保存并留下': 'Save and stay',
   '取文字': 'Extract text',
   '图中文字': 'Photo text',
-  '收起文字面板': 'Close text panel',
   '原识别结果': 'Original recognition',
   '订正文字': 'Correct text',
   '恢复识别结果': 'Restore original',

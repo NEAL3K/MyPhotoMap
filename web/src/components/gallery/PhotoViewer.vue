@@ -1,6 +1,8 @@
 <template>
     <Teleport to="body">
-        <Transition name="viewer" @after-leave="releaseScrollLock">
+        <!-- 筛选范围需要异步重读时也不露出底下的画廊。 -->
+        <div v-if="restoringViewer && !photo" class="viewer photo-view restore-background" aria-hidden="true"></div>
+        <Transition name="viewer" :css="!restoringViewer" @after-leave="releaseScrollLock">
             <PhotoView v-if="photo" ref="viewRef" class="viewer" tabindex="-1" @focusin="nestedKeys.remember"
                 :class="{ nested, 'tools-on': toolsOn, 'top-on': topShown, 'bar-open': tools.bar.value, 'full-still': tools.still.value, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }"
                 full-window :top-shown="topShown" @back="close" role="dialog" aria-modal="true"
@@ -175,12 +177,15 @@
                      内容超出时内部滚动，上下边缘用渐隐遮罩避免文字被硬切 -->
                 <aside class="sidebar"
                     :class="{ closed: !infoOpen, 'fade-top': scrollFadeTop, 'fade-bottom': scrollFadeBottom }"
-                    :inert="!infoOpen" :aria-label="textOn ? ui('图中文字') : peopleOn ? ui('人物') : ui('照片信息')">
+                    :inert="!infoOpen" :aria-label="panelName">
+                    <div class="sidebar-head">
+                        <h2 class="sidebar-title" v-tooltip.overflow.dark="panelTitle">{{ panelTitle }}</h2>
+                        <button type="button" class="panel-close" :aria-label="ui('关闭面板')" @click="closePanel">×</button>
+                    </div>
                     <PhotoText v-if="textOn" :key="photo.id" ref="textPanel" :photo-id="photo.id" :query="textQuery"
                         :auto-extract="extractId === photo.id" :read-only="readOnly" @close="toggleText" />
                     <PhotoPeople v-else-if="peopleOn" :people="people" />
                     <div v-show="!peopleOn && !textOn" ref="sidebarScrollRef" class="sidebar-scroll" @scroll.passive="updateScrollFade">
-                        <h2 class="sidebar-title">{{ heading }}</h2>
                         <div v-if="!review" class="mark-bar">
                             <div class="rate">
                                 <StarRow :value="rating" :disabled="readOnly" @pick="n => rate(n === rating ? 0 : n)" />
@@ -332,7 +337,7 @@ import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } fr
 import { dialogKeys } from '../../composables/dialogKeys'
 import PhotoView from './PhotoView.vue'
 import type { Photo } from '../../stores/photos'
-import type { GalleryScope } from '../../utils/galleryViewer'
+import { switchedGalleryScope, type GalleryScope } from '../../utils/galleryViewer'
 import PlaceView from './PlaceView.vue'
 import { provideViewerPlaceWrites } from './place/placeWrites'
 import { isFilled, isUnplaced, photoPoint } from '../../utils/photoPoint'
@@ -407,6 +412,7 @@ const props = defineProps<{
     groupSequences?: boolean
     // 仅从带筛选条件的画廊打开时提供
     galleryScope?: GalleryScope
+    restoringViewer?: boolean
     findSimilar?: boolean
     readOnly?: boolean
     readNotice?: Notice | null
@@ -425,7 +431,7 @@ const emit = defineEmits<{
     (e: 'update:photoId', id: string | null): void
     (e: 'gallery-scope', scope: GalleryScope): void
     (e: 'similar', id: string): void
-    // 退出查看器（Esc / 点空白 / 关闭按钮）：带上最后停留的那张，在 update:photoId 置空之前发出，供使用方定位
+    // 退出查看器（Esc / 返回按钮）：带上最后停留的那张，在 update:photoId 置空之前发出，供使用方定位
     (e: 'exit', lastId: string): void
 }>()
 
@@ -565,6 +571,13 @@ const textOn = ref(false)
 const canText = computed(() => !props.review && !inTrash.value)
 const infoOpen = computed(() => infoWanted.value || peopleOn.value || textOn.value)
 const showingInfo = computed(() => infoOpen.value && !peopleOn.value && !textOn.value)
+const panelName = computed(() => textOn.value ? ui('图中文字') : peopleOn.value ? ui('人物') : ui('照片信息'))
+const panelTitle = computed(() => textOn.value || peopleOn.value ? panelName.value : heading.value || panelName.value)
+function closePanel() {
+    if (textOn.value) toggleText()
+    else if (peopleOn.value) togglePeople()
+    else toggleInfo()
+}
 const photoScenes = usePhotoScenes({
     photoId: () => (!props.review && showingInfo.value ? photo.value?.id ?? null : null),
     readOnly: () => !!props.readOnly,
@@ -672,10 +685,10 @@ function chooseScope(scope: GalleryScope) {
     closeMenu()
     if (scope !== props.galleryScope) afterText(() => emit('gallery-scope', scope))
 }
-watch(() => props.galleryScope, scope => {
-    if (!scope && menu.value === 'scope') menu.value = null
-    // 只看照片时按 G 换了范围，露一下底部的小图
-    if (scope) tools.peek('bar', 2000)
+watch([() => props.galleryScope, () => !!photo.value], (current, previous) => {
+    if (!current[0] && menu.value === 'scope') menu.value = null
+    // 从找相似返回时会重新传入范围，只有看图期间切换范围才临时显示底栏。
+    if (switchedGalleryScope(previous, current)) tools.peek('bar', 2000)
 })
 
 const starFlash = ref<{ key: number; n: number } | null>(null)
@@ -1391,6 +1404,8 @@ const postProcess = computed(() => {
     outline: none;
 }
 
+.restore-background { background: var(--v-bg); }
+
 .viewer.nested {
     z-index: 1020;
 }
@@ -1682,7 +1697,7 @@ html[data-motion='low'] .rate :deep(.star-row button:hover svg) { transform: non
         visibility 0s linear 0s;
 }
 
-.sidebar::before,
+.sidebar-head::after,
 .sidebar::after {
     content: '';
     position: absolute;
@@ -1694,8 +1709,8 @@ html[data-motion='low'] .rate :deep(.star-row button:hover svg) { transform: non
     transition: opacity 0.16s ease;
 }
 
-.sidebar::before {
-    top: 0;
+.sidebar-head::after {
+    top: 100%;
     height: 24px;
     background: linear-gradient(to bottom, var(--c-surface), transparent);
 }
@@ -1706,7 +1721,7 @@ html[data-motion='low'] .rate :deep(.star-row button:hover svg) { transform: non
     background: linear-gradient(to top, var(--c-surface), color-mix(in srgb, var(--c-surface) 84%, transparent) 36%, transparent);
 }
 
-.sidebar.fade-top::before,
+.sidebar.fade-top .sidebar-head::after,
 .sidebar.fade-bottom::after {
     opacity: 1;
 }
@@ -1729,7 +1744,7 @@ html[data-motion='low'] .rate :deep(.star-row button:hover svg) { transform: non
     overflow-y: auto;
     scrollbar-gutter: stable;
     overscroll-behavior: contain;
-    padding: 20px 22px 26px;
+    padding: 0 22px 26px;
     scrollbar-width: thin;
     scrollbar-color: var(--c-scroll) transparent;
 }
@@ -1738,16 +1753,44 @@ html[data-motion='low'] .rate :deep(.star-row button:hover svg) { transform: non
     scrollbar-color: var(--c-scroll-hover) transparent;
 }
 
-/* 标题（文件名）与画廊卡片上的文件名同用霞鹜文楷，点开照片前后保持一致 */
+/* 三种卡片共用头部，滚动内容时关闭按钮留在原位。 */
+.sidebar-head {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 8px;
+    padding: 18px 14px 10px 22px;
+}
+
+.panel-close {
+    flex: 0 0 32px;
+    height: 32px;
+    padding: 0;
+    color: inherit;
+    font: 22px/1 sans-serif;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    cursor: pointer;
+}
+
+.panel-close:hover { background: var(--c-link-hover); }
+.panel-close:focus-visible { outline: 2px solid var(--v-accent); }
+
 .sidebar-title {
-    margin: 0 0 9px;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-family: var(--font-kaiti);
     font-size: 19px;
     font-weight: 600;
     line-height: 1.35;
     letter-spacing: 0.01em;
     color: var(--c-title);
-    overflow-wrap: anywhere;
 }
 
 .info-group + .info-group {
@@ -2083,7 +2126,11 @@ html[data-motion='low'] .copy-btn,
 
 @media (max-width: 900px) {
     .sidebar-scroll {
-        padding: 16px 18px 24px;
+        padding: 0 18px 24px;
+    }
+
+    .sidebar-head {
+        padding: 14px 10px 10px 18px;
     }
 
     .sidebar-title {
@@ -2115,7 +2162,7 @@ html[data-motion='low'] .copy-btn,
 :global(html[data-motion='low'] .viewer.viewer-leave-active),
 :global(html[data-motion='low'] .viewer .shortcuts-panel),
 :global(html[data-motion='low'] .viewer .sidebar),
-:global(html[data-motion='low'] .viewer .sidebar::before),
+:global(html[data-motion='low'] .viewer .sidebar-head::after),
 :global(html[data-motion='low'] .viewer .sidebar::after) {
     transition: none;
 }

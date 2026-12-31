@@ -11,7 +11,7 @@ import { SCOPES, RATING_KEYS, getAction, ignoreViewerKey, useShortcuts } from '.
 import { englishLabel } from '../../web/src/composables/uiText'
 import { usePhotosStore, type Photo } from '../../web/src/stores/photos'
 import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
-import { galleryReturn, galleryViewerOrder, resultPhotoId } from '../../web/src/utils/galleryViewer'
+import { galleryReturn, galleryViewerOrder, restoreSearchView, resultPhotoId, switchedGalleryScope } from '../../web/src/utils/galleryViewer'
 import { transientReadError } from '../../web/src/utils/photoSync'
 import { queryPhotoIds } from '../../web/src/utils/suggestionsApi'
 
@@ -22,7 +22,56 @@ function photo(id: string, dateTaken?: string, seqIndex?: number) {
   } as Photo
 }
 
+describe('从找相似返回', () => {
+  it('只在返回大图时截取旧画面，恢复完成就能操作，不等动画结束', async () => {
+    const events: string[] = []
+    const doc = {
+      startViewTransition(update: () => Promise<void>) {
+        events.push('capture')
+        const updateCallbackDone = update()
+        return { updateCallbackDone, ready: updateCallbackDone, finished: new Promise(() => {}) }
+      },
+      documentElement: { animate: () => events.push('fade') },
+    } as unknown as Document
+    const update = async () => { events.push('update') }
+    await restoreSearchView(null, false, update, doc)
+    await restoreSearchView('a', true, update, doc)
+    await restoreSearchView('a', false, update, {} as Document)
+    assert.deepEqual(events, ['update', 'update', 'update'])
+    events.length = 0
+    for (const id of ['b', 'a']) await restoreSearchView(id, false, update, doc)
+    assert.deepEqual(events, ['capture', 'update', 'fade', 'capture', 'update', 'fade'])
+  })
+
+  it('浏览器跳过过渡或拒绝启动时，大图仍只恢复一次', async () => {
+    let calls = 0
+    const update = async () => { calls++ }
+    const skipped = {
+      startViewTransition(run: () => Promise<void>) {
+        const updateCallbackDone = Promise.resolve().then(run)
+        return { ready: Promise.reject(new Error('skipped')), finished: updateCallbackDone, updateCallbackDone }
+      },
+    } as unknown as Document
+    await restoreSearchView('a', false, update, skipped)
+    assert.equal(calls, 1)
+    await restoreSearchView('a', false, update, {
+      startViewTransition() { throw new Error('unavailable') },
+    } as unknown as Document)
+    assert.equal(calls, 2)
+  })
+})
+
 describe('画廊大图的翻看范围', () => {
+  it('只在大图已打开且切换了范围时提示底栏，恢复范围或重新打开不提示', () => {
+    assert.ok(switchedGalleryScope(['all', true], ['results', true]))
+    assert.ok(switchedGalleryScope(['results', true], ['all', true]))
+    assert.ok(!switchedGalleryScope([undefined, true], ['results', true]))
+    assert.ok(!switchedGalleryScope([undefined, false], ['results', true]))
+    assert.ok(!switchedGalleryScope(['all', false], ['results', true]))
+    assert.ok(!switchedGalleryScope(['all', true], ['results', false]))
+    assert.ok(!switchedGalleryScope(['results', true], ['results', true]))
+  })
+
   it('两侧箭头翻页，空白处与 H 同步切换两栏，双击照片缩放', () => {
     const rows = SCOPES.find(scope => scope.id === 'viewer')!.rows
     const mouse = new Map(rows.filter(row => row.type === 'mouse').map(row => [row.keys, row.label]))

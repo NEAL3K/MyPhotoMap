@@ -1,6 +1,5 @@
 <template>
   <div class="photo-people">
-    <h2>{{ ui('人物') }}</h2>
     <p v-if="p.error.value && !data" class="muted" role="alert">{{ p.error.value }}</p>
     <template v-else-if="data">
       <ul class="rows">
@@ -68,18 +67,11 @@ const busy = computed(() => p.busy.value)
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 20px 14px 18px;
+  padding: 0 14px 18px;
   scrollbar-width: thin;
   scrollbar-gutter: stable;
   scrollbar-color: var(--c-scroll) transparent;
   font-family: var(--font-kaiti);
-}
-
-h2 {
-  margin: 0 8px 12px;
-  color: var(--c-title);
-  font-size: 19px;
-  font-weight: 600;
 }
 
 .muted {
