@@ -48,11 +48,44 @@ function insert(hits: Hit[], id: string, score: number) {
   if (hits.length > LIMIT) hits.pop()
 }
 
+/** candidates 里内容相同的几份（groupOf 相同）只用一份去比。识别结果无效、已被清除的跳过，usable 是其余的 */
 export async function updatePictures(
-  source: NonNullable<ReturnType<typeof pictureSource>>, rows: ReturnType<typeof pictureRows>,
-  previous: Graph | undefined, ctx: TaskContext,
+  source: NonNullable<ReturnType<typeof pictureSource>>, candidates: ReturnType<typeof pictureRows>,
+  groupOf: (id: string) => string, previous: Graph | undefined, ctx: TaskContext,
 ) {
   const old = previous?.model === source.key ? previous.nodes : {}
+  // 按块取出向量，计算时不占用数据库读事务，也不把整个图库的向量常驻内存。
+  const read = getDB().prepare('SELECT payload FROM ai_results WHERE rowid=? AND photoId=? AND model=? AND fingerprint=?').pluck()
+  const key = modelKey(source.model)
+  function vector(r: typeof candidates[number]) {
+    const blob = read.get(r.row, r.id, key, r.version) as Buffer | undefined
+    if (blob?.length !== source.dimension * 4) return
+    const v = new Float32Array(Uint8Array.from(blob).buffer)
+    let norm = 0
+    for (const x of v) norm += x*x
+    if (!Number.isFinite(norm) || norm <= 0) return
+    norm = Math.sqrt(norm)
+    for (let i = 0; i < v.length; i++) v[i] /= norm
+    return v
+  }
+  let since = performance.now()
+  const rest = async () => {
+    await new Promise(resolve => setImmediate(resolve))
+    ctx.signal.throwIfAborted()
+    since = performance.now()
+  }
+  const usable = new Set<string>()
+  const represented = new Set<string>()
+  const rows: typeof candidates = []
+  for (const r of candidates) {
+    if (performance.now() - since >= 8) await rest()
+    if (old[r.id]?.version !== r.row + ':' + r.version && !vector(r)) continue
+    usable.add(r.id)
+    const group = groupOf(r.id)
+    if (represented.has(group)) continue
+    represented.add(group)
+    rows.push(r)
+  }
   const nodes: Record<string, Node> = Object.create(null)
   const changed = new Set<string>()
   for (const r of rows) {
@@ -69,34 +102,29 @@ export async function updatePictures(
     else nodes[id].hits = kept
   }
 
-  // 按块取出向量，计算时不占用数据库读事务，也不把整个图库的向量常驻内存。
-  const read = getDB().prepare('SELECT payload FROM ai_results WHERE rowid=? AND photoId=? AND model=? AND fingerprint=?').pluck()
-  const key = modelKey(source.model)
-  function vector(r: typeof rows[number]) {
-    const blob = read.get(r.row, r.id, key, r.version) as Buffer | undefined
-    if (!blob || blob.length !== source.dimension * 4) throw new Error('画面分析结果已变化')
-    const v = new Float32Array(Uint8Array.from(blob).buffer)
-    let norm = 0
-    for (const x of v) norm += x*x
-    if (!Number.isFinite(norm) || norm <= 0) throw new Error('画面分析结果无效')
-    norm = Math.sqrt(norm)
-    for (let i = 0; i < v.length; i++) v[i] /= norm
-    return v
-  }
   const work = rows.filter(r => refresh.has(r.id))
-  let since = performance.now()
+  // 计算途中识别结果被清除或重写。别的照片的近邻里留着它，下次更新时才知道要补齐空位。
+  const gone = (id: string) => {
+    usable.delete(id)
+    delete nodes[id]
+  }
   for (let start = 0; start < work.length; start += 128) {
-    const batch = work.slice(start, start + 128).map(r => ({ id: r.id, v: vector(r) }))
+    const batch = work.slice(start, start + 128).flatMap(r => {
+      const v = vector(r)
+      if (v) return [{ id: r.id, v }]
+      gone(r.id)
+      return []
+    })
     for (let j = 0; j < rows.length; j++) {
       if (performance.now() - since >= 8) {
         ctx.report(work.length * rows.length + start * rows.length + j * batch.length, 2 * work.length * rows.length)
-        await new Promise(resolve => setImmediate(resolve))
-        ctx.signal.throwIfAborted()
-        since = performance.now()
+        await rest()
       }
       const row = rows[j]
-      const b = vector(row)
+      const b = nodes[row.id] && vector(row)
+      if (!b) { gone(row.id); continue }
       for (const { id, v } of batch) {
+        if (!nodes[id]) continue
         if (id === row.id || (refresh.has(row.id) && id > row.id)) continue
         let score = 0
         for (let k = 0; k < v.length; k++) score += b[k] * v[k]
@@ -107,7 +135,7 @@ export async function updatePictures(
       }
     }
   }
-  const edges = Object.entries(nodes).flatMap(([id, n]) => n.hits.map(([other, score]) => ({ id, other, score })))
+  const edges = Object.entries(nodes).flatMap(([id, n]) => n.hits.flatMap(([other, score]) => nodes[other] ? [{ id, other, score }] : []))
   edges.sort((a, b) => b.score - a.score)
-  return { graph: { model: source.key, nodes }, groups: similarGroups(edges.map(e => [e.id, e.other])) }
+  return { graph: { model: source.key, nodes }, groups: similarGroups(edges.map(e => [e.id, e.other])), usable }
 }

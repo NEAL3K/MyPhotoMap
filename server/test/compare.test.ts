@@ -15,7 +15,7 @@ const { pace, pauseComparison, watchComparison } = await import('../src/services
 const { findIdentical, sameBytes, digestOf } = await import('../src/services/fileContent')
 const { similarGroups } = await import('../src/services/similarPairs')
 const { loadFeature, photo, removeResults, saveFeature, saveSwitches, writeResult } = await import('../src/services/ai/store')
-const { listTasks, onTaskChange } = await import('../src/services/tasks')
+const { cancelTask, listTasks, onTaskChange } = await import('../src/services/tasks')
 const { broadcastEvent } = await import('../src/services/websocket')
 const { purgeDeletedPhotos } = await import('../src/services/deletedPhotos')
 
@@ -54,7 +54,7 @@ function add(id: string, data: string, angle?: number, name = `${id}.jpg`, libra
 }
 
 /** 等这次变化引起的分组更新做完 */
-async function update(event: AppEvent = { type: 'libraries-changed' }) {
+async function update(event: AppEvent = { type: 'libraries-changed' }, status: TaskInfo['status'] = 'done') {
   const done = new Promise<TaskInfo>((resolve) => {
     const off = onTaskChange((t) => {
       if (t.kind !== 'compare' || !t.finishedAt) return
@@ -63,8 +63,22 @@ async function update(event: AppEvent = { type: 'libraries-changed' }) {
     })
   })
   broadcastEvent(event)
-  assert.equal((await done).status, 'done')
+  assert.equal((await done).status, status)
 }
+/** 分组更新执行到这条查询时，先做 act，只做一次 */
+function when(sql: string, act: () => void) {
+  const db = getDB()
+  const prepare = db.prepare
+  db.prepare = ((text: string) => {
+    if (text.startsWith(sql)) {
+      db.prepare = prepare
+      act()
+    }
+    return prepare.call(db, text)
+  }) as typeof prepare
+}
+const READ_VECTOR = 'SELECT payload FROM ai_results'
+const FILES_CHECKED = 'SELECT 1 FROM photos p'
 const sorted = (groups: string[][]) => groups.map((g) => [...g].sort()).sort()
 const run = () => compareView().run!
 // 用可选成员和已忽略关系还原测试中明确列出的可选项，实际界面无需枚举。
@@ -232,6 +246,17 @@ describe('后台分组', () => {
     assert.deepEqual([sorted(r.exact), r.unchecked, r.checked, r.total], [[['a', 'b']], [{ id: 'c', reason: 'unreadable' }], 2, 3])
   })
 
+  it('有配套 RAW 的照片只比较 JPG：JPG 相同就归一组，不管 RAW 有没有另一份', async () => {
+    add('a', 'jpg')
+    add('b', 'jpg', undefined, 'backup/b.jpg')
+    put('a.cr3', 'the only raw')
+    getDB().prepare("UPDATE photos SET rawKey = ? WHERE id = 'a'").run(file('a.cr3'))
+    await update()
+    assert.deepEqual([sorted(run().exact), run().checked, run().total], [[['a', 'b']], 2, 2])
+    assert.equal(run().files.a.digest, sha('jpg'))
+    assert.deepEqual(getDB().prepare('SELECT path FROM file_digests ORDER BY path').pluck().all(), [file('a.jpg'), file('backup/b.jpg')])
+  })
+
   it('超过 40 份的相同文件也能选择末尾两份', async () => {
     for (let i = 0; i < 42; i++) add(String(i), 'pixels')
     await update()
@@ -242,6 +267,143 @@ describe('后台分组', () => {
   it('相近照片只归入一个组，链式命中不能推断两端也相近', () => {
     assert.deepEqual(similarGroups([['a', 'b'], ['b', 'c'], ['c', 'd']]), [['a', 'b'], ['c', 'd']])
     assert.deepEqual(similarGroups([['a', 'b'], ['b', 'c'], ['a', 'c'], ['x', 'y']]), [['a', 'b', 'c'], ['x', 'y']])
+  })
+})
+
+describe('更新中途出问题', () => {
+  /** a、b 相同且已经分好组，又扫描到相同的 c */
+  async function seed() {
+    add('a', 'same', 0)
+    add('b', 'same', 0)
+    add('near', 'near', 0.1)
+    await update()
+    add('c', 'same', 0)
+  }
+  const all = [['a', 'b', 'c']]
+
+  it('无效的识别结果只跳过那一张，不算已核对，新文件照常查重；重新识别后补上', async () => {
+    await seed()
+    add('d', 'zero')
+    add('e', 'not a number')
+    for (const [id, x] of [['d', 0], ['e', NaN]] as const) writeResult(model, photo(id)!, Buffer.from(new Float32Array([x, 0]).buffer), null)
+    await update({ type: 'photos-changed' })
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual([sorted(run().exact), sorted(run().similar)], [all, [['a', 'b', 'c', 'near']]])
+      assert.deepEqual([run().checked, run().analysed, run().total], [6, 4, 6])
+      see('c', 0)
+      await update({ type: 'ai-changed' })
+    }
+    see('d', 0.05)
+    await update({ type: 'ai-changed' })
+    assert.deepEqual([sorted(run().similar), run().analysed], [[['a', 'b', 'c', 'd', 'near']], 5])
+  })
+
+  it('几份相同的文件里，一份的识别结果无效时用另一份的', async () => {
+    add('a', 'same')
+    writeResult(model, photo('a')!, Buffer.alloc(8), null)
+    add('b', 'same', 0)
+    add('near', 'near', 0.1)
+    await update()
+    assert.deepEqual([sorted(run().similar), run().analysed, run().total], [[['a', 'b', 'near']], 2, 3])
+  })
+
+  it('算到一半识别结果被清除：不报错，新文件照常查重，画面分组不留旧的', async () => {
+    await seed()
+    when(READ_VECTOR, () => removeResults('clip', ['a', 'b', 'c', 'near']))
+    await update({ type: 'photos-changed' })
+    assert.deepEqual(sorted(run().exact), all)
+    await update({ type: 'ai-changed' })
+    assert.deepEqual([sorted(run().exact), run().similar, run().analysed], [all, [], 0])
+    for (const id of ['a', 'near']) see(id, 0)
+    await update({ type: 'ai-changed' })
+    assert.deepEqual([sorted(run().similar), run().analysed], [[['a', 'b', 'c', 'near']], 2])
+  })
+
+  it('算到一半换了模型：新文件照常查重，不混入旧模型的分组，下次更新按新模型分', async () => {
+    await seed()
+    const next = { ...model, modelName: 'next' }
+    when(READ_VECTOR, () => use(next))
+    await update({ type: 'photos-changed' })
+    assert.deepEqual([sorted(run().exact), run().similar, run().analysed], [all, [], 0])
+    see('a', 0, next)
+    see('near', 1.2, next)
+    await update({ type: 'ai-changed' })
+    assert.deepEqual([sorted(run().exact), run().similar, run().analysed], [all, [], 2])
+  })
+
+  it('画面比较失败：新文件照常查重，原来的画面分组还在；不自己重试，下次更新补上', async () => {
+    await seed()
+    when(READ_VECTOR, () => { throw new Error('test') })
+    await update({ type: 'photos-changed' }, 'failed')
+    assert.deepEqual([sorted(run().exact), sorted(run().similar)], [all, [['a', 'b', 'near']]])
+    const tasks = listTasks().length
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(listTasks().length, tasks)
+    await update({ type: 'ai-changed' })
+    assert.deepEqual([sorted(run().similar), run().analysed], [[['a', 'b', 'c', 'near']], 4])
+  })
+
+  it('还没存下就失败或停止的，识别结果没变化也会在下次更新时补上', async () => {
+    await seed()
+    when(FILES_CHECKED, () => { throw new Error('test') })
+    await update({ type: 'photos-changed' }, 'failed')
+    assert.deepEqual(sorted(run().exact), [['a', 'b']])
+    const off = onTaskChange((t) => {
+      if (t.kind !== 'compare' || t.status !== 'running') return
+      off()
+      cancelTask(t.id)
+    })
+    await update({ type: 'ai-changed' }, 'cancelled')
+    assert.deepEqual(sorted(run().exact), [['a', 'b']])
+    await update({ type: 'ai-changed' })
+    assert.deepEqual([sorted(run().exact), run().analysed], [all, 4])
+  })
+
+  it('核对后又被改动的文件只算一份未核对，反复更新张数不变；重新扫描后恢复', async () => {
+    add('a', 'a', 0)
+    add('b', 'b')
+    fs.linkSync(file('b.jpg'), file('link.jpg'))
+    addPhoto('link', 'link.jpg')
+    add('c', 'c', 1.4)
+    await update()
+    assert.deepEqual([run().checked, run().total], [3, 3])
+    fs.writeFileSync(file('b.jpg'), 'overwritten')
+    see('b', 0.1)
+    for (let i = 0; i < 3; i++) {
+      await update({ type: 'ai-changed' })
+      assert.deepEqual([run().checked, run().total, run().analysed, run().unchecked], [2, 3, 2, [{ id: 'b', reason: 'changed' }]])
+      assert.deepEqual(run().similar, [])
+      see('c', 1.4)
+    }
+    await update()
+    assert.deepEqual([run().checked, run().total, run().unchecked, sorted(run().similar)], [3, 3, [], [['a', 'b']]])
+  })
+
+  it('未核对的照片不在图库里以后，不再占张数', async () => {
+    add('a', 'a', 0)
+    add('b', 'b')
+    await update()
+    fs.writeFileSync(file('b.jpg'), 'overwritten')
+    see('b', 0.1)
+    await update({ type: 'ai-changed' })
+    assert.deepEqual([run().checked, run().total], [1, 2])
+    getDB().prepare("INSERT INTO trash (photoId, addedAt) VALUES ('b', '')").run()
+    see('a', 0)
+    await update({ type: 'ai-changed' })
+    assert.deepEqual([run().checked, run().total, run().unchecked], [1, 1, []])
+  })
+
+  it('同一个文件的几条路径都读不到，只算一份未核对', async () => {
+    add('a', 'a')
+    add('b', 'b')
+    fs.linkSync(file('b.jpg'), file('link.jpg'))
+    addPhoto('link', 'link.jpg')
+    await update()
+    for (const name of ['b.jpg', 'link.jpg']) fs.rmSync(file(name))
+    for (let i = 0; i < 2; i++) {
+      await update()
+      assert.deepEqual([run().checked, run().total, run().unchecked], [1, 2, [{ id: 'b', reason: 'unreadable' }]])
+    }
   })
 })
 
