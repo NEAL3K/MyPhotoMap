@@ -8,6 +8,8 @@ export const aiText = {
   '确认服务可信，已离线安装所选模型': 'I trust this service and have installed the selected models offline',
   '重新检测': 'Check again',
   '搜图': 'Photo search',
+  '{0}未开启': '{0} is off',
+  '部分图库未开启{0}': '{0} is off for some libraries',
   '文本识别': 'Text recognition',
   '高性能': 'High performance',
   '轻量': 'Lightweight',

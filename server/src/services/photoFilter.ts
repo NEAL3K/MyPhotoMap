@@ -4,6 +4,8 @@ import {
   FOCAL_BAND_KEYS,
   LIGHT_SLOT_KEYS,
   ORIENTATION_KEYS,
+  tagKey,
+  uniqueTags,
   type FocalBandKey,
   type LightSlotKey,
   type OrientationKey,
@@ -311,7 +313,7 @@ export function validateFilter(input: unknown): PhotoFilter {
   }
 
   const tags = textList('tags', raw.tags)
-  if (tags) f.tags = tags
+  if (tags) f.tags = uniqueTags(tags)
 
   const cameraBrands = textList('cameraBrands', raw.cameraBrands)
   if (cameraBrands) f.cameraBrands = cameraBrands
@@ -480,8 +482,8 @@ export function filterClauses(filter: PhotoFilter | null | undefined, alias = 'p
   end('rating')
 
   if (f.tags?.length) {
-    conds.push(`EXISTS (SELECT 1 FROM json_each(${alias}.userTags) WHERE value IN (${f.tags.map(() => '?').join(',')}))`)
-    params.push(...f.tags)
+    conds.push(`EXISTS (SELECT 1 FROM json_each(${alias}.userTags) WHERE tag_key(value) IN (${f.tags.map(() => '?').join(',')}))`)
+    params.push(...f.tags.map(tagKey))
   }
   end('tag')
 

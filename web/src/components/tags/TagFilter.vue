@@ -2,7 +2,7 @@
   <div v-if="names.length" class="tag-filter" role="group" :aria-label="ui('标签')">
     <span v-if="!bare" aria-hidden="true">{{ ui('标签') }}</span>
     <div class="tf-row">
-      <button v-for="name in names" :key="name" type="button" :aria-pressed="value.includes(name)" @click="toggle(name)">
+      <button v-for="name in names" :key="name" type="button" :aria-pressed="selected.has(tagKey(name))" @click="toggle(name)">
         <span v-tooltip.overflow="name">{{ name }}</span>
       </button>
     </div>
@@ -14,19 +14,22 @@
 import { computed } from 'vue'
 import { ui } from '../../composables/uiText'
 import { usePhotosStore } from '../../stores/photos'
+import { tagKey, uniqueTags } from '../../utils/photoTags'
 
 const props = defineProps<{ value: string[]; /** 不写标题，用在已经写明是标签的浮层里 */ bare?: boolean }>()
 const emit = defineEmits<{ choose: [value: string[] | undefined] }>()
 
 const store = usePhotosStore()
+const selected = computed(() => new Set(props.value.map(tagKey)))
 /** 选着的已经没有照片在用时也列出来，才能去掉 */
 const names = computed(() => {
   const used = store.tags.map((t) => t.name)
-  return [...used, ...props.value.filter((v) => !used.includes(v))]
+  return uniqueTags([...used, ...props.value])
 })
 
 function toggle(name: string) {
-  const next = props.value.includes(name) ? props.value.filter((v) => v !== name) : [...props.value, name]
+  const key = tagKey(name)
+  const next = selected.value.has(key) ? props.value.filter(v => tagKey(v) !== key) : [...props.value, name]
   emit('choose', next.length ? next : undefined)
 }
 </script>

@@ -241,12 +241,21 @@ describe('文件变化后保留照片', () => {
     await scan()
     const [jpg, raw] = rows()
     const save = getDB().prepare('UPDATE photos SET userTags = ? WHERE id = ?')
-    save.run('["日落","海边"]', jpg.id)
-    save.run('["海边","夜景"]', raw.id)
+    save.run('["日落","海边","Print"]', jpg.id)
+    save.run('["海边","夜景","P rint","Share"]', raw.id)
+    const db = getDB()
+    db.exec(`CREATE TEMP TABLE tag_writes(id TEXT);
+      CREATE TEMP TRIGGER count_tag_writes AFTER UPDATE OF userTags ON photos
+      BEGIN INSERT INTO tag_writes VALUES (NEW.id); END`)
     fs.renameSync(at('r', 'a.arw'), at('j', 'a.arw'))
-    await scan()
+    try {
+      await scan()
+      assert.deepEqual(db.prepare('SELECT id FROM tag_writes').pluck().all(), [jpg.id])
+    } finally {
+      db.exec('DROP TRIGGER count_tag_writes; DROP TABLE tag_writes')
+    }
     assert.equal(one().id, jpg.id)
-    assert.deepEqual(JSON.parse(one().userTags), ['日落', '海边', '夜景'])
+    assert.deepEqual(JSON.parse(one().userTags), ['日落', '海边', 'Print', '夜景', 'Share'])
   })
 
   it('合成一张时，选过的图库封面并过来；JPG 已经选在另一格的不动', async () => {

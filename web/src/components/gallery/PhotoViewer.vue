@@ -1,7 +1,8 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
-            <PhotoView v-if="photo" ref="viewRef" class="viewer" :class="{ nested, full, 'full-low': full && tools.shown.low, 'full-top': full && tools.shown.top, 'full-still': tools.still.value, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }"
+            <PhotoView v-if="photo" ref="viewRef" class="viewer" :tabindex="nested ? -1 : undefined" @focusin="nestedKeys.remember"
+                :class="{ nested, full, 'full-low': full && tools.shown.low, 'full-top': full && tools.shown.top, 'full-still': tools.still.value, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }"
                 :style="{ '--v-trash-w': `${trashWidth}px` }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="viewKey(photo)" :thumb-tip="pick ? pickTip : undefined" :group-sequences="groupSequences" :open-from="openFrom"
                 :gallery-scope="galleryScope" @gallery-scope="scope => afterText(() => emit('gallery-scope', scope))"
@@ -45,6 +46,9 @@
                     </button>
                 </template>
                 <template #icons-after>
+                    <button v-if="!nested && !review && !inTrash" ref="compareButton" class="icon-btn" v-tooltip.bottom.dark="ui('查看重复与相似分组')" :aria-label="ui('查看重复与相似分组')" @click="findSame">
+                        <CompareIcon />
+                    </button>
                     <button v-if="!review" :disabled="readOnly" class="icon-btn" :class="{ active: inPicks }" v-tooltip.bottom.dark="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')"
                         :aria-label="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')" :aria-busy="addingPicks.has(photo.id)" @click="addToPicks">
                         <PickIcon :added="inPicks" />
@@ -295,6 +299,7 @@
 <script setup lang="ts">
 import { ui, isEnglish, uiLabel } from '../../composables/uiText'
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { dialogKeys } from '../../composables/dialogKeys'
 import PhotoView from './PhotoView.vue'
 import type { Photo } from '../../stores/photos'
 import type { GalleryScope } from '../../utils/galleryViewer'
@@ -316,10 +321,10 @@ import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
 import { usePhotosStore } from '../../stores/photos'
-import { personWindow, settingsOpen } from '../../composables/settingsControl'
+import { compareWindow, personWindow, settingsOpen } from '../../composables/settingsControl'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
 import { formatPhotoFileSize } from '../../utils/fileSize'
-import { instantWallTime, localWallTime, takenMs } from '../../utils/localDay'
+import { instantWallTime, localWallTime, takenMs, formatDateTime } from '../../utils/localDay'
 import { RATING_KEYS, SCOPES, getAction, ignoreViewerKey, keyLabel, keyOf, matches } from '../../composables/shortcuts'
 import {
     formatCreativeStyle,
@@ -335,6 +340,7 @@ import {
 
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import TrashIcon from '../trash/TrashIcon.vue'
+import CompareIcon from '../compare/CompareIcon.vue'
 import UndoIcon from '../trash/UndoIcon.vue'
 import TrashModePicker from '../trash/TrashModePicker.vue'
 import TrashFileMenu from '../trash/TrashFileMenu.vue'
@@ -379,7 +385,7 @@ const props = defineProps<{
     // 打开时标出这张脸（从人物窗口打开）
     faceRef?: string | null
     textQuery?: string
-    // 从人物窗口里打开的：盖在那个窗口上面，按键不传给下面的窗口和页面
+    // 从人物或对照窗口里打开的：盖在那个窗口上面，按键不传给下面的窗口和页面
     nested?: boolean
 }>()
 
@@ -617,6 +623,16 @@ function flashStars(n: number) {
 }
 onUnmounted(() => clearTimeout(flashTimer))
 
+// 从这张照片查找相同和相似的
+const compareButton = ref<HTMLButtonElement>()
+function findSame() {
+    const id = props.photoId
+    if (!id || props.review || inTrash.value) return
+    if (props.nested) return
+    compareButton.value?.focus({ preventScroll: true })
+    compareWindow.value = id
+}
+
 // 宽度变化时照片平滑移到新位置；极窄屏卡片盖在图片上，照片不动
 watch(infoOpen, () => {
     if (!overlayQuery.matches) void viewRef.value?.animateLayout()
@@ -738,6 +754,7 @@ const shortcutRows = computed(() => {
             if (props.review && ['viewer.pick', ...RATING_KEYS, 'viewer.trash', 'viewer.trashJpg', 'viewer.trashRaw', 'viewer.undoTrash'].includes(r.id)) return []
             if (r.id === 'viewer.source' && pick.value && !(pick.value.jpg && pick.value.raw)) return []
             if (r.id === 'viewer.scope' && !props.galleryScope) return []
+            if (r.id === 'viewer.compare' && props.nested) return []
             if (r.id === 'viewer.similar' && !props.findSimilar) return []
             const a = getAction(r.id)
             const desc = isEnglish.value
@@ -750,16 +767,29 @@ const shortcutRows = computed(() => {
     })
 })
 
+// 嵌套查看时，Tab 留在大图，收起后焦点还给对照窗口。Esc 仍由查看器逐层处理。
+const nestedKeys = dialogKeys(() => viewRef.value?.$el, close)
+watch(viewRef, (view, _, cleanup) => {
+    if (!props.nested || !view) return
+    nestedKeys.open()
+    view.$el.focus({ preventScroll: true })
+    cleanup(nestedKeys.close)
+}, { flush: 'post' })
+
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
-    if (props.nested) e.stopPropagation()
-    // 人物窗口盖在这张大图上面，按键归它
-    else if (personWindow.value !== null) return
+    if (props.nested) {
+        e.stopPropagation()
+        if (e.key === 'Tab') return nestedKeys.onKey(e)
+    }
+    // 人物、重复与相似盖在这张大图上面，按键归它们
+    else if (personWindow.value !== null || compareWindow.value !== null) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
     if (textPanel.value?.modal || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value || tagsOpen.value) return
     if (ignoreViewerKey(e)) return
     if (e.key === 'Escape') {
+        if (e.repeat || e.isComposing) return
         const layer = escapeLayer({
             copyMenu: copyMenuOpen.value,
             shortcuts: shortcutsOpen.value,
@@ -807,6 +837,10 @@ function onKeydown(e: KeyboardEvent) {
     else if (matches(e, 'viewer.full')) {
         if (albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || e.repeat) return
         toggleFull()
+    }
+    else if (matches(e, 'viewer.compare')) {
+        if (albumPickerOpen.value || e.repeat) return
+        findSame()
     }
     else if (albumPickerOpen.value && matches(e, 'viewer.source')) return
     else if (matches(e, 'viewer.scope')) {
@@ -898,13 +932,6 @@ const ownTitle = computed(() => {
 // 选片夹里只放照片，不带实况视频
 const manyFiles = computed(() => photo.value?.fileKind === 'jpg+raw' || (!!photo.value?.isLivePhoto && !pick.value))
 const heading = computed(() => pick.value ? pickName(pick.value) : ownTitle.value || (manyFiles.value ? fileStem.value : fileName.value))
-
-// t 是 localDay.ts 给出的钟点；认不出时显示原文
-function formatDateTime(t: Date | null, raw?: string | null) {
-    if (!t) return raw ?? ''
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `${t.getUTCFullYear()}/${pad(t.getUTCMonth() + 1)}/${pad(t.getUTCDate())} ${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}`
-}
 
 // 十进制度数加南北 / 东西半球，如 31.4740°N；保留 4 位小数，精度约 10 米
 function toDeg(value: number, pos: string, neg: string) {
@@ -1260,9 +1287,9 @@ const postProcess = computed(() => {
     z-index: 1000;
 }
 
-/* 高于人物窗口（1010），低于设置和确认框 */
 .viewer.nested {
     z-index: 1020;
+    outline: none;
 }
 
 .viewer.info-open:not(.full) {

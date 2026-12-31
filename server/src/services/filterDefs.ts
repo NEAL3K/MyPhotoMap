@@ -1,5 +1,19 @@
 import { hourOf } from './days'
 
+/** 标签写入、筛选和合并共用。界面即时筛选见 web/src/utils/photoTags.ts，两端由 tags.test.ts 比对。 */
+export const tagKey = (tag: string) => tag.normalize('NFC').replace(/\s+/g, '').toLowerCase()
+
+/** 按原顺序保留第一次出现的写法。 */
+export function uniqueTags(tags: string[]) {
+  const seen = new Set<string>()
+  return tags.filter(tag => {
+    const key = tagKey(tag)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 /**
  * 照片分类与名称的唯一规则：焦段区间、光线时段、构图、相机/镜头显示名。
  * 界面读接口给出的结果（photoLabels、分面）；区间的中文名称另有两份：web/src/utils/albumFilter.ts、server/cli/lib/format.mjs。
