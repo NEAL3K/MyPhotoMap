@@ -78,19 +78,26 @@
                             <button v-if="canUndo" type="button" class="can-btn" v-tooltip.top.dark="ui('撤销')" :aria-label="ui('撤销放进垃圾桶')" @click="undoTrash">
                                 <UndoIcon />
                             </button>
-                            <button v-if="inTrash" type="button" class="restore-btn" @click="toggleTrash">{{ ui('恢复') }}</button>
-                            <button v-else ref="canRef" type="button" class="can-btn can" :class="{ 'drag-to': draggingPhoto, over: overCan }"
-                                v-tooltip.top.dark="ui('放进垃圾桶')" :aria-label="ui('放进垃圾桶')" @click="toggleTrash">
-                                <TrashIcon />
-                                <span v-if="trash.count" class="can-count" aria-hidden="true">{{ trash.count }}</span>
-                            </button>
+                            <template v-if="inTrash">
+                                <TrashFileMenu v-if="pair || trashItem?.files !== 'both'" :key="photo.id" :files="trashItem?.files" :disabled="!pair" dark align="right" @pick="changeFiles" />
+                                <button type="button" class="restore-btn" @click="toggleTrash">{{ ui('恢复') }}</button>
+                            </template>
+                            <!-- 停上去展开三项，点一项只换选项；点图标才放进去 -->
+                            <TrashModePicker v-else ref="modePicker" dark align="right" :active="!draggingPhoto" :only="onlyFile(photo)">
+                                <span v-if="trashFiles !== 'both'" class="can-files">{{ filesLabel(trashFiles) }}</span>
+                                <button ref="canRef" type="button" class="can-btn can" :class="{ 'drag-to': draggingPhoto, over: overCan }"
+                                    :aria-label="ui('放进垃圾桶') + (trashFiles === 'both' ? '' : ` · ${filesLabel(trashFiles)}`)" @click="onCanClick">
+                                    <TrashIcon />
+                                    <span v-if="trash.count" class="can-count" aria-hidden="true">{{ trash.count }}</span>
+                                </button>
+                            </TrashModePicker>
                         </template>
                     </div>
                     <div v-if="ghost" class="drag-ghost" :class="{ over: overCan, dropped: ghost.dropped }" aria-hidden="true"
                         :style="{ left: `${ghost.x}px`, top: `${ghost.y}px` }"><img :src="ghost.src" alt="" draggable="false" /></div>
                 </template>
                 <div class="confirm-host">
-                    <ConfirmDialog v-if="askingTrash" :title="ui('把这张照片放进垃圾桶？')" :confirm-label="ui('放进垃圾桶')" danger skip-id="trash.put"
+                    <ConfirmDialog v-if="askingTrash" :title="ui('把这张照片放进垃圾桶？')" :message="laterText(askedFiles) || undefined" :confirm-label="ui('放进垃圾桶')" danger skip-id="trash.put"
                         @confirm="putInTrash(true, $event)" @cancel="askingTrash = false" />
                     <PersonPick v-if="picking" :title="picking.face ? ui('移到') : ui('添加人物')" :people="people.people.value ?? []" :exclude="people.pickExclude.value" :like="picking.face ? { refs: [picking.face.ref] } : undefined" create
                         :busy="people.busy.value" :error="people.pickError.value" @pick="people.pick" @close="people.picking.value = null" />
@@ -193,7 +200,7 @@
                             </template>
                         </section>
 
-                        <!-- JPG、RAW 都有的照片：两个文件各自的名称和大小 -->
+                        <!-- 不止一个文件的照片（JPG + RAW、实况）：每个文件的名称和大小 -->
                         <section v-if="fileRows.length" class="info-group">
                             <h3 class="group-title">{{ ui('文件') }}</h3>
                             <div v-for="row in fileRows" :key="row.name" class="info-row">
@@ -309,6 +316,9 @@ import ConfirmDialog from '../album/ConfirmDialog.vue'
 import TrashIcon from '../trash/TrashIcon.vue'
 import CompareIcon from '../compare/CompareIcon.vue'
 import UndoIcon from '../trash/UndoIcon.vue'
+import TrashModePicker from '../trash/TrashModePicker.vue'
+import TrashFileMenu from '../trash/TrashFileMenu.vue'
+import { filesLabel, laterText, onlyFile } from '../../utils/trashFiles'
 import { useViewerTrash } from '../trash/useViewerTrash'
 import { useMotion } from '../../composables/motion'
 import TextBoxes from '../ocr/TextBoxes.vue'
@@ -391,9 +401,15 @@ const frameRef = computed(() => viewRef.value?.frameRef ?? null)
 const isZoomed = computed(() => !!viewRef.value?.isZoomed)
 // ---- 垃圾桶 ----
 const {
-    trash, canRef, inTrash, asking: askingTrash, returning, canUndo, dragging: draggingPhoto, over: overCan, ghost,
+    trash, files: trashFiles, item: trashItem, pair, switchTo, changeFiles, askedFiles, canRef, inTrash, asking: askingTrash, returning, canUndo, dragging: draggingPhoto, over: overCan, ghost,
     toggle: toggleTrash, ask: askTrash, put: putInTrash, undo: undoTrash, onPointerDown: onPhotoPointerDown,
- } = useViewerTrash({ readOnly: () => !!props.readOnly || !!textPanel.value?.editing, photo, photos: () => props.photos, index, review: () => !!props.review, isLow, isZoomed, frameRef, select, notify })
+ } = useViewerTrash({ readOnly: () => !!props.readOnly || !!textPanel.value?.editing, photo, photos: () => props.photos, index, review: () => !!props.review, isLow, isZoomed, frameRef, select, notify, notice, clearNotice })
+const modePicker = ref<InstanceType<typeof TrashModePicker> | null>(null)
+function onCanClick() {
+    modePicker.value?.close()
+    toggleTrash()
+}
+watch(draggingPhoto, () => modePicker.value?.close())
 
 // ---- 选片夹：只加入当前这一张，和画廊里勾选的照片无关；再点一次不会移除 ----
 if (!props.review) usePicked()
@@ -646,7 +662,7 @@ const shortcutRows = computed(() => {
     const scope = SCOPES.find((x) => x.id === 'viewer')!
     return scope.rows.flatMap((r, i) => {
         if (r.type === 'action') {
-            if (props.review && ['viewer.pick', 'viewer.trash', 'viewer.undoTrash'].includes(r.id)) return []
+            if (props.review && ['viewer.pick', 'viewer.trash', 'viewer.trashJpg', 'viewer.trashRaw', 'viewer.undoTrash'].includes(r.id)) return []
             if (r.id === 'viewer.source' && pick.value && !(pick.value.jpg && pick.value.raw)) return []
             if (r.id === 'viewer.scope' && !props.galleryScope) return []
             if (r.id === 'viewer.compare' && props.nested) return []
@@ -728,7 +744,14 @@ function onKeydown(e: KeyboardEvent) {
     }
     else if (!props.review && matches(e, 'viewer.trash')) {
         if (albumPickerOpen.value || e.repeat) return
+        modePicker.value?.close()
         askTrash()
+    }
+    else if (!props.review && (matches(e, 'viewer.trashJpg') || matches(e, 'viewer.trashRaw'))) {
+        // 这张已经在垃圾桶里时，右下角没有垃圾桶图标，也不换
+        if (albumPickerOpen.value || e.repeat || props.readOnly || inTrash.value) return
+        void switchTo(matches(e, 'viewer.trashJpg') ? 'jpg' : 'raw')
+        modePicker.value?.flash()
     }
     else if (!props.review && matches(e, 'viewer.undoTrash')) {
         if (albumPickerOpen.value || e.repeat || !canUndo.value) return
@@ -789,14 +812,16 @@ const fileName = computed(() => {
     return key ? key.split('/').pop() || key : photo.value?.title || ''
 })
 
-// 标题写文件名：一个文件的带后缀；JPG、RAW 都有的不带，后缀在「文件」一组里写。
+// 标题写文件名：一个文件的带后缀；JPG + RAW 和实况照片不带，后缀在「文件」一组里写。
 // 照片标题和文件名不同时标题写照片标题，文件名另起一行
 const fileStem = computed(() => fileName.value.replace(/\.[^.]+$/, ''))
 const ownTitle = computed(() => {
     const t = photo.value?.title
     return t && t !== fileName.value && t !== fileStem.value ? t : ''
 })
-const heading = computed(() => pick.value ? pickName(pick.value) : ownTitle.value || (photo.value?.fileKind === 'jpg+raw' ? fileStem.value : fileName.value))
+// 选片夹里只放照片，不带实况视频
+const manyFiles = computed(() => photo.value?.fileKind === 'jpg+raw' || (!!photo.value?.isLivePhoto && !pick.value))
+const heading = computed(() => pick.value ? pickName(pick.value) : ownTitle.value || (manyFiles.value ? fileStem.value : fileName.value))
 
 // 十进制度数加南北 / 东西半球，如 31.4740°N；保留 4 位小数，精度约 10 米
 function toDeg(value: number, pos: string, neg: string) {
@@ -830,9 +855,9 @@ const basicRows = computed<InfoRow[]>(() => {
         // 旧记录没有扫描根目录，不显示这一行
         ['图库', !pick.value && p.scanRoot ? libraryName(p.scanRoot) : ''],
         ['路径', folderPath.value],
-        // JPG、RAW 都有的照片在「文件」一组里分别列出
-        ['文件名', !pick.value && ownTitle.value && p.fileKind !== 'jpg+raw' ? fileName.value : ''],
-        ['文件大小', p.fileKind === 'jpg+raw' ? '' : formatPhotoFileSize(p.fileSize)],
+        // 不止一个文件的照片在「文件」一组里分别列出
+        ['文件名', !pick.value && ownTitle.value && !manyFiles.value ? fileName.value : ''],
+        ['文件大小', manyFiles.value ? '' : formatPhotoFileSize(p.fileSize)],
         ['分辨率', w && h ? `${w} × ${h}` : ''],
         ['像素', w && h ? `${((w * h) / 1e6).toFixed(2)} MP` : ''],
         ['拍摄时间', formatDateTime(localWallTime(p.dateTaken), p.dateTaken)],
@@ -853,13 +878,14 @@ const rawFileNote = computed(() => {
     return raw.preview ? `${ui('自带预览图')} ${raw.preview.width} × ${raw.preview.height}` : ui('没有自带预览图')
 })
 
-// JPG、RAW 都有的照片：每个文件一行，RAW 另写自带预览图的尺寸
+// 不止一个文件的照片：每个文件一行，RAW 另写自带预览图的尺寸
 const fileRows = computed(() => {
     const f = files.value
-    if (photo.value?.fileKind !== 'jpg+raw' || !f) return []
+    if (!manyFiles.value || !f) return []
     const rows: { name: string; size: string; note: string }[] = []
     if (f.jpg && (!pick.value || pick.value.jpg)) rows.push({ name: f.jpg.name, size: formatPhotoFileSize(f.jpg.size ?? undefined), note: '' })
     if (f.raw && (!pick.value || pick.value.raw)) rows.push({ name: f.raw.name, size: formatPhotoFileSize(f.raw.size ?? undefined), note: rawFileNote.value })
+    if (f.video && !pick.value) rows.push({ name: f.video.name, size: formatPhotoFileSize(f.video.size ?? undefined), note: '' })
     return rows
 })
 
@@ -1230,6 +1256,7 @@ const postProcess = computed(() => {
     right: var(--v-card-gap);
     bottom: calc(var(--v-film-h) + var(--v-seq-h) + 4px);
     display: flex;
+    align-items: center;
     gap: 6px;
     transition: transform var(--v-sidebar-dur) var(--v-sidebar-ease);
 }
@@ -1297,6 +1324,16 @@ const postProcess = computed(() => {
     line-height: 16px;
     text-align: center;
     font-variant-numeric: tabular-nums;
+}
+
+/* 不是整张删除时，图标旁边一直写着 */
+.can-files {
+    padding-left: 10px;
+    color: #f7ec9a;
+    font: 16px/42px var(--font-kaiti);
+    white-space: nowrap;
+    text-shadow: 0 0 4px #000c;
+    cursor: default;
 }
 
 .drag-ghost {

@@ -251,6 +251,7 @@ const CASES: Record<string, Case> = {
   'POST /api/ai/models/cancel': aiChange('models/cancel', aiModel),
   'PUT /api/ai/switch': aiChange('switch', { task: 'clip', roots: [root], enabled: false }),
   'PUT /api/ai/paused': aiChange('paused', { paused: true }),
+  'PUT /api/ai/preparation': aiChange('preparation', { photos: 4 }),
   'PUT /api/ai/model': { ...aiChange('model', aiModel), ok: async () => { await relink(); return { url: '/api/ai/model', body: aiModel } } },
   'POST /api/ai/retry': aiChange('retry', { task: 'clip' }),
   'POST /api/ai/clear': aiChange('clear', { task: 'clip', roots: [root], confirm: true }),
@@ -390,6 +391,14 @@ const CASES: Record<string, Case> = {
 
   'POST /api/trash': { sends: ['trash-changed'], ok: post('/api/trash', { ids: [PHOTO] }), bad: post('/api/trash', { ids: ['none'] }) },
   'POST /api/trash/restore': { sends: ['trash-changed'], ok: post('/api/trash/restore', { ids: [PHOTO] }), bad: post('/api/trash/restore', {}) },
+  'PUT /api/trash/files': {
+    sends: ['trash-changed'],
+    ok: () => {
+      getDB().prepare("INSERT OR IGNORE INTO trash (photoId, addedAt) VALUES (?, 'now')").run(PHOTO)
+      return { url: '/api/trash/files', body: { ids: [PHOTO], files: 'both' } }
+    },
+    bad: post('/api/trash/files', { ids: [PHOTO], files: 'x' }),
+  },
   'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
 
   'POST /api/compare/ignored': { sends: ['compare-changed'], ok: comparePair, bad: post('/api/compare/ignored', { a: PHOTO, b: 'none' }) },
@@ -515,6 +524,8 @@ const CASES: Record<string, Case> = {
 /** 两张内容相同的照片，文件真的在硬盘上 */
 function comparePair() {
   const [a, b] = [PHOTO, 'expo-1']
+  // 前面垃圾桶的用例把它放进去过
+  getDB().prepare('DELETE FROM trash WHERE photoId IN (?, ?)').run(a, b)
   fs.mkdirSync(root, { recursive: true })
   for (const id of [a, b]) fs.writeFileSync(`${root}/${id}.jpg`, 'x')
   const digest = crypto.createHash('sha256').update('x').digest('hex')

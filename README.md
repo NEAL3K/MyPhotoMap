@@ -21,7 +21,7 @@
 - **连拍与包围曝光叠放**：自动将连续拍下的一串照片合为一叠，点开再逐张挑选（目前已支持索尼、iPhone 及佳能部分模式，更多品牌持续适配中）。
 - **选片夹**：在画廊批量勾选或在大图里按 T，把选中的照片放进原图旁的 `MyPhotoMap_picked` 或同一磁盘的指定文件夹，默认优先 RAW。用硬链接，不多占空间，再按存放目录集中核对，见 [docs/picks.md](docs/picks.md)。
 - **重复与相似**：在后台把不同文件夹里完全相同的文件、裁切或调色过的相近照片分好组，按月份翻看，两张并排或用滑块对比，见 [docs/duplicates.md](docs/duplicates.md)。
-- **先标记、后删除**：挑片时把废片放进软件的垃圾桶，文件不动、随时可恢复；核对后再选择删 JPG、RAW 或两者，放进 Windows 回收站。
+- **先标记、后删除**：挑片时把废片放进软件的垃圾桶，当场选好删 JPG、RAW 还是两者，文件不动、随时可恢复；核对后再放进 Windows 回收站。
 - **一个搜索框**：按文件名、文件夹名和照片里的文字一起找；连接本机识别服务后，还能用一句话描述画面，或拿一张图片找相似的。
 - **年度画册**：每年一本，把这一年的拍摄时间、地点、器材和成片编成可以翻看的小册子，见 [docs/year-book.md](docs/year-book.md)。
 - **摄影级条件筛选**：按日期、地点、文件夹、相机、镜头、焦段、早晚时段、横竖构图、成片状态、有没有 RAW 组合筛选，结果可直接存为相册。
@@ -76,6 +76,7 @@
 - **原图留在原地**：一个文件夹即一个图库，浏览、扫描和整理时只读原图，不修改、不搬动。加入选片夹只给原图新建硬链接，不改动已有文件。只有在垃圾桶页主动执行删除，才会把文件放进 Windows 回收站，放不进回收站时不会改为彻底删除，见 [docs/trash.md](docs/trash.md)。
 - **离线可逛，搬家可重连**：外接硬盘断开后仍可浏览缩略图和相册；硬盘换盘符或文件夹移动后重新指定位置即可，相册、封面与手动改过的地名和地点全部保留。
 - **相机 RAW**：显示 RAW 里相机自带的预览图（不解码 RAW）；同名的 JPG 和 RAW 合成一张照片，看大图时可以切换。支持的后缀见 [docs/raw-photos.md](docs/raw-photos.md)。
+- **iPhone 实况照片**：照片和它的视频算一张照片，鼠标停上去或在大图里就能播放；删除时一起放进 Windows 回收站；核对苹果写在文件里的编号，不会错删同名的其他视频，见 [docs/live-photos.md](docs/live-photos.md)。
 - **格式与外观**：支持 JPEG、PNG、WebP、GIF、BMP、HEIC / HEIF，以及佳能、尼康、索尼、富士等相机的 RAW；内置日间 / 夜间两套配色（默认跟随系统）、自定义快捷键与低动效模式。
 
 ---
@@ -158,7 +159,8 @@
 
 ### 远期愿景
 
-- [ ] 视频与实况照片（Live Photo）支持
+- [x] iPhone 实况照片（Live Photo）：显示、播放和删除（[docs/live-photos.md](docs/live-photos.md)）
+- [ ] 普通视频支持
 - [ ] macOS / Linux 跨平台支持
 - [ ] 多语言支持（完善英文界面）
 
@@ -229,6 +231,7 @@ cd server && pnpm add -g link:.
 - [docs/place-names.md](docs/place-names.md) — 地点命名：地点组、高德 / Mapbox / Google 数据源、API 限额、地点页、无 GPS 照片补地点、常用地点、地图纠偏与回填命令
 - [docs/photo-sequences.md](docs/photo-sequences.md) — 连拍与包围曝光：各相机品牌判定规则与查看器内切换
 - [docs/raw-photos.md](docs/raw-photos.md) — 相机 RAW：支持的格式、同名 JPG 和 RAW 的配对、预览图的显示与搜索
+- [docs/live-photos.md](docs/live-photos.md) — 实况照片：怎样认出一对照片和视频、显示与播放、放不了时怎么办、删除时各删哪些文件
 - [docs/shooting-info.md](docs/shooting-info.md) — 拍摄参数：EXIF / MakerNote 提取与展示规则
 - [docs/globe-intro.md](docs/globe-intro.md) / [docs/globe-layers.md](docs/globe-layers.md) — 足迹页入场动画、底图（含气泡预览、夜景灯光与光圈选片）与 3D 地形
 - [docs/settings.md](docs/settings.md) — 设置中心：通用（含确认弹窗）、外观、快捷键、图库配置、智能识别、API 密钥与额度

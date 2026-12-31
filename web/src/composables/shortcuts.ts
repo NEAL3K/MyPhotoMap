@@ -22,9 +22,12 @@ export type ShortcutId =
   | 'viewer.info'
   | 'viewer.confirmPlace'
   | 'viewer.source'
+  | 'viewer.live'
   | 'viewer.scope'
   | 'viewer.similar'
   | 'viewer.trash'
+  | 'viewer.trashJpg'
+  | 'viewer.trashRaw'
   | 'viewer.undoTrash'
   | 'viewer.compare'
   | 'compare.prev'
@@ -59,9 +62,12 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
   { id: 'viewer.confirmPlace', scope: 'viewer', label: '确认推荐的地点', hint: '仅限有推荐地点的照片', defaultKey: 'l' },
   { id: 'viewer.source', scope: 'viewer', label: '切换 JPG / RAW', hint: '仅限两个文件都有的照片', defaultKey: 'r' },
+  { id: 'viewer.live', scope: 'viewer', label: '播放 / 停止实况', hint: '仅限实况照片', defaultKey: 'v' },
   { id: 'viewer.scope', scope: 'viewer', label: '切换筛选结果 / 整个画廊', hint: '仅限从画廊筛选结果打开时', defaultKey: 'g' },
   { id: 'viewer.similar', scope: 'viewer', label: '找相似', hint: '仅限画廊大图', defaultKey: 's' },
   { id: 'viewer.trash', scope: 'viewer', label: '放进垃圾桶', defaultKey: 'Delete' },
+  { id: 'viewer.trashJpg', scope: 'viewer', label: '垃圾桶换成只删 JPG', hint: '再按一次回到删 JPG + RAW', defaultKey: 'j' },
+  { id: 'viewer.trashRaw', scope: 'viewer', label: '垃圾桶换成只删 RAW', hint: '再按一次回到删 JPG + RAW', defaultKey: 'w' },
   { id: 'viewer.undoTrash', scope: 'viewer', label: '撤销放进垃圾桶', defaultKey: 'z' },
   { id: 'viewer.compare', scope: 'viewer', label: '查看重复与相似分组', defaultKey: 'c' },
   { id: 'compare.prev', scope: 'compare', label: '查看左图', hint: '单张时切换照片，放大后平移', defaultKey: 'ArrowLeft' },
@@ -109,11 +115,17 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'action', id: 'viewer.confirmPlace' },
       { type: 'action', id: 'viewer.source' },
       { type: 'action', id: 'viewer.compare' },
+      { type: 'action', id: 'viewer.live' },
       { type: 'action', id: 'viewer.scope' },
       { type: 'action', id: 'viewer.similar' },
+      { type: 'action', id: 'viewer.trash' },
+      { type: 'action', id: 'viewer.trashJpg' },
+      { type: 'action', id: 'viewer.trashRaw' },
+      { type: 'action', id: 'viewer.undoTrash' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭快捷键面板、照片信息（仅窄屏）、还原缩放、关闭查看器' },
       { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
+      { type: 'mouse', keys: '按住图片', label: '播放实况，松开停止' },
       { type: 'mouse', keys: '双击图片', label: '放大到 100%（原图像素）/ 还原' },
       { type: 'mouse', keys: '胶片条上滚轮', label: '横向滚动胶片，点缩略图切换' },
     ],
@@ -239,12 +251,13 @@ type Overrides = Partial<Record<ShortcutId, string>>
 function effective(overrides: Overrides): Record<ShortcutId, string> {
   const out = {} as Record<ShortcutId, string>
   for (const a of ACTIONS) out[a.id] = overrides[a.id] ?? a.defaultKey
-  // 旧版可能已把 G 分配给其他看图操作。保留原改键，范围切换临时用一个空闲键。
-  if (!overrides['viewer.scope']) {
-    const used = new Set(ACTIONS.filter((a) => a.scope === 'viewer' && a.id !== 'viewer.scope').map((a) => out[a.id]))
-    if (used.has(out['viewer.scope'])) {
+  // 旧版可能已把 G、J、W、V、C 分配给其他看图操作。保留原改键，后来新增的这几个临时用一个空闲键。
+  for (const id of ['viewer.scope', 'viewer.trashJpg', 'viewer.trashRaw', 'viewer.live', 'viewer.compare'] as const) {
+    if (overrides[id]) continue
+    const used = new Set(ACTIONS.filter((a) => a.scope === 'viewer' && a.id !== id).map((a) => out[a.id]))
+    if (used.has(out[id])) {
       const available = [...'abcdefghijklmnopqrstuvwxyz'].find((key) => !used.has(key))
-      if (available) out['viewer.scope'] = available
+      if (available) out[id] = available
     }
   }
   return out

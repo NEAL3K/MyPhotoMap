@@ -47,6 +47,31 @@ describe('画廊大图的翻看范围', () => {
     assert.ok(keys.matches({ key: 'X' } as KeyboardEvent, 'viewer.scope'))
   })
 
+  it('旧改键占用 J、W 时保留它，换要删的文件改用空闲键', (t) => {
+    const keys = useShortcuts()
+    t.after(() => keys.resetAll())
+    assert.deepEqual([keys.keyOf('viewer.trashJpg'), keys.keyOf('viewer.trashRaw')], ['j', 'w'])
+    for (const id of ['viewer.trashJpg', 'viewer.trashRaw'] as const) assert.ok(keys.rebind(id, id === 'viewer.trashJpg' ? '1' : '2').ok)
+    assert.ok(keys.rebind('viewer.info', 'j').ok)
+    assert.ok(keys.rebind('viewer.pick', 'w').ok)
+    keys.reset('viewer.trashJpg')
+    keys.reset('viewer.trashRaw')
+    assert.deepEqual([keys.keyOf('viewer.info'), keys.keyOf('viewer.pick')], ['j', 'w'])
+    const used = ['viewer.trashJpg', 'viewer.trashRaw', 'viewer.info', 'viewer.pick'].map((id) => keys.keyOf(id as 'viewer.info'))
+    assert.equal(new Set(used).size, 4)
+  })
+
+  it('旧改键占用 C 时保留它，查看重复与相似改用空闲键', (t) => {
+    const keys = useShortcuts()
+    t.after(() => keys.resetAll())
+    assert.equal(keys.keyOf('viewer.compare'), 'c')
+    assert.ok(keys.rebind('viewer.compare', '1').ok)
+    assert.ok(keys.rebind('viewer.info', 'c').ok)
+    keys.reset('viewer.compare')
+    assert.equal(keys.keyOf('viewer.info'), 'c')
+    assert.equal(keys.matches({ key: 'c' } as KeyboardEvent, 'viewer.compare'), false)
+  })
+
   it('所有入口共用 Esc 保护，输入、组合输入及上层已处理的按键不会落到大图，方向键可连按', () => {
     const ignore = (extra: object) => ignoreViewerKey({ key: 'Escape', ...extra } as KeyboardEvent)
     assert.equal(ignore({}), false)

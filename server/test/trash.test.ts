@@ -17,7 +17,7 @@ const { PATHS } = await import('../src/config')
 const { scanOnce, normalizeKey } = await import('../src/services/scan')
 const { applyRelocate } = await import('../src/services/libraryRelocate')
 const { KEEP_DAYS, moveTrashPaths, purgeDeletedPhotos } = await import('../src/services/deletedPhotos')
-const { addToTrash, putBack, setDefaultFiles, startDelete, trashState } = await import('../src/services/trash')
+const { addToTrash, putBack, setDefaultFiles, setTrashFiles, startDelete, trashState } = await import('../src/services/trash')
 const { fillPlaces } = await import('../src/services/placeFill')
 const { setPlaceName } = await import('../src/services/places')
 const { createFavorite, deleteFavorite } = await import('../src/services/favoritePlaces')
@@ -58,12 +58,25 @@ function fakeBin(fail: Record<string, RecycleOutcome> = {}, onFile?: (name: stri
   }
 }
 
-async function deleteAll(bin: Recycler = fakeBin(), kinds = ['jpg', 'raw', 'other'], ids = inTrash()) {
-  const { task } = startDelete({ rev: trashState().rev, kinds, ids }, () => bin)
+/** 界面点删除时交的内容：看到的清单版本、这几张、确认框里写的各类文件个数 */
+function request(ids: string[]) {
+  const { rev, items } = trashState()
+  const counts = { jpg: 0, heic: 0, raw: 0, other: 0, mov: 0 }
+  for (const i of items) if (ids.includes(i.id)) for (const k of i.remove) counts[k]++
+  return { rev, ids, counts }
+}
+
+/** files：先把这几张改成要删的文件，再删 */
+async function deleteAll(bin: Recycler = fakeBin(), files?: 'both' | 'jpg' | 'raw', ids = inTrash()) {
+  if (files) setTrashFiles({ ids, files })
+  const { task } = startDelete(request(ids), () => bin)
   while (['queued', 'running'].includes(getTask(task.id)!.status)) await new Promise((r) => setTimeout(r, 5))
   const done = getTask(task.id)!
   assert.notEqual(done.status, 'failed', done.error)
-  return done.result as { jpg: number; raw: number; other: number; deleted: number; failed: number }
+  // 这里没有 HEIC 和实况视频，在 live-photos.test.ts 里测
+  const { heic, mov, ...result } = done.result as Record<'jpg' | 'heic' | 'raw' | 'other' | 'mov' | 'deleted' | 'failed', number>
+  assert.deepEqual([heic, mov], [0, 0])
+  return result
 }
 
 /** 主人手动做的数据：放进相册并当封面、有移动记录、标成片、单张地名、整组地名 */
@@ -116,7 +129,7 @@ describe('搬家后的垃圾桶和还原记录', () => {
     const a = id('a.jpg'), b = id('b.jpg')
     mark(a)
     await addToTrash({ ids: [a, b] })
-    await deleteAll(fakeBin(), ['jpg'], [a])
+    await deleteAll(fakeBin(), 'jpg', [a])
     age(15)
     const deletedAt = getDB().prepare('SELECT deletedAt FROM deleted_files').pluck().get()
     const next = path.join(home.dir, 'relocated')
@@ -161,7 +174,7 @@ describe('搬家后的垃圾桶和还原记录', () => {
     const a = id('a.jpg')
     mark(a)
     await addToTrash({ ids: [a] })
-    await deleteAll(fakeBin(), ['raw'])
+    await deleteAll(fakeBin(), 'raw')
     await addToTrash({ ids: [a] })
     fs.mkdirSync(at('next'))
     fs.renameSync(at('a.jpg'), at('next/a.jpg'))
@@ -182,7 +195,7 @@ describe('搬家后的垃圾桶和还原记录', () => {
     for (const name of ['a.jpg', 'a.arw', 'b.jpg']) fs.renameSync(at(name), at('next/' + name))
     await put('next/b.arw')
     await scan()
-    assert.deepEqual(await deleteAll(fakeBin(), ['raw']), { jpg: 0, raw: 1, other: 0, deleted: 1, failed: 1, cancelled: false })
+    assert.deepEqual(await deleteAll(fakeBin(), 'raw'), { jpg: 0, raw: 1, other: 0, deleted: 1, failed: 1, cancelled: false })
     assert.ok(!exists('next/a.arw') && exists('next/b.arw') && exists('b.arw'))
     assert.deepEqual(inTrash(), [b])
   })
@@ -195,7 +208,7 @@ describe('垃圾桶', () => {
     await scan()
     const a = id('a.jpg')
     await addToTrash({ ids: [a, 'none'] })
-    assert.deepEqual(trashState().items, [{ id: a, kinds: ['jpg', 'raw'], error: null }])
+    assert.deepEqual(trashState().items, [{ id: a, kinds: ['jpg', 'raw'], files: 'both', remove: ['jpg', 'raw'], error: null }])
     const { undo } = putBack({ ids: [a] })
     assert.deepEqual(inTrash(), [])
     await addToTrash(undo)
@@ -223,21 +236,95 @@ describe('垃圾桶', () => {
     prepareDB()
     prepareDB()
     assert.deepEqual(inTrash(), [a])
+    // 最早的预览版也记过一列类型，那不是现在这种选择，没记过的一律按整张
+    assert.equal(trashState().items[0].files, 'both')
     assert.deepEqual(putBack({ ids: [a] }).undo.ids, [a])
     assert.ok(exists('a.jpg'))
   })
 
-  it('只删除选中范围内勾选的文件，未命中的照片留在垃圾桶', async () => {
+  it('一次删除里每张照片按自己记下的删，改默认选项不影响已经放进来的', async () => {
+    for (const n of ['a.jpg', 'a.arw', 'b.jpg', 'b.arw', 'c.jpg', 'c.arw', 'd.arw', 'e.jpg', 'e.arw']) await put(n)
+    await scan()
+    const [a, b, c, d, e] = ['a.jpg', 'b.jpg', 'c.jpg', 'd.arw', 'e.jpg'].map(id)
+    await addToTrash({ ids: [a, d], files: 'both' })
+    await addToTrash({ ids: [b, e], files: 'jpg' })
+    await addToTrash({ ids: [c], files: 'raw' })
+    setDefaultFiles({ files: 'raw' })
+    assert.deepEqual(trashState().items.map((i) => [i.id, i.files]), [[a, 'both'], [d, 'both'], [b, 'jpg'], [e, 'jpg'], [c, 'raw']])
+    // 只处理选中的，e 留着
+    assert.deepEqual(await deleteAll(fakeBin(), undefined, [a, b, c, d]), { jpg: 2, raw: 3, other: 0, deleted: 4, failed: 0, cancelled: false })
+    assert.deepEqual(fs.readdirSync(lib).sort(), ['b.arw', 'c.jpg', 'e.arw', 'e.jpg'])
+    assert.deepEqual(inTrash(), [e])
+  })
+
+  it('只删一种时，只有一种文件的照片不放进来；不写要删的文件时用当前选项', async () => {
     for (const n of ['a.jpg', 'a.arw', 'b.jpg', 'c.arw']) await put(n)
     await scan()
     const [a, b, c] = [id('a.jpg'), id('b.jpg'), id('c.arw')]
-    await addToTrash({ ids: [a, b, c] })
-    setDefaultFiles({ files: 'none' })
-    assert.equal(trashState().defaultFiles, 'none')
-    assert.throws(() => startDelete({ rev: trashState().rev, ids: [c], kinds: ['jpg'] }), /没有可删除/)
-    await deleteAll(fakeBin(), ['jpg'], [a, c])
-    assert.deepEqual(inTrash(), [b, c])
-    assert.ok(!exists('a.jpg') && exists('a.arw') && exists('b.jpg') && exists('c.arw'))
+    for (const files of ['raw', 'jpg'] as const) {
+      const r = await addToTrash({ ids: [a, b, c], files })
+      assert.deepEqual([r.added, r.skipped], [[a], [b, c]])
+      assert.deepEqual(trashState().items.map((i) => [i.id, i.files]), [[a, files]])
+      putBack({ ids: [a] })
+    }
+    assert.deepEqual((await addToTrash({ ids: [b, c], files: 'raw' })).items, [])
+    setDefaultFiles({ files: 'raw' })
+    assert.deepEqual((await addToTrash({ ids: [a, b] })).skipped, [b])
+    assert.equal(trashState().items[0].files, 'raw')
+    await assert.rejects(() => addToTrash({ ids: [b], files: 'none' }), /files 必须是/)
+    // 以前存的「都不删」按整张
+    getDB().prepare("UPDATE settings SET value = 'none' WHERE key = 'trashFiles'").run()
+    assert.equal(trashState().defaultFiles, 'both')
+    assert.throws(() => setDefaultFiles({ files: 'none' }), /files 必须是/)
+  })
+
+  it('恢复后清掉记下的；撤销恢复时连同原来记下的一起回来', async () => {
+    for (const n of ['a.jpg', 'a.arw', 'b.jpg', 'b.arw', 'c.jpg']) await put(n)
+    await scan()
+    const [a, b, c] = ['a.jpg', 'b.jpg', 'c.jpg'].map(id)
+    await addToTrash({ ids: [a], files: 'raw' })
+    await addToTrash({ ids: [b], files: 'jpg' })
+    await addToTrash({ ids: [c], files: 'both' })
+    const { undo } = putBack({ ids: [a, b, c] })
+    await addToTrash(undo)
+    assert.deepEqual(trashState().items.map((i) => [i.id, i.files]), [[a, 'raw'], [b, 'jpg'], [c, 'both']])
+    putBack({ ids: [a] })
+    await addToTrash({ ids: [a], files: 'both' })
+    assert.equal(trashState().items.find((i) => i.id === a)!.files, 'both')
+  })
+
+  it('改要删的文件：只有一种文件的不变；改过以后，之前确认的清单作废', async () => {
+    for (const n of ['a.jpg', 'a.arw', 'b.jpg']) await put(n)
+    await scan()
+    const [a, b] = [id('a.jpg'), id('b.jpg')]
+    await addToTrash({ ids: [a, b], files: 'both' })
+    const before = request([a, b])
+    const r = setTrashFiles({ ids: [a, b], files: 'raw' })
+    assert.deepEqual([r.changed, r.skipped], [[a], [b]])
+    assert.deepEqual(r.items.map((i) => [i.files, i.remove]), [['raw', ['raw']], ['both', ['jpg']]])
+    assert.throws(() => startDelete(before, () => fakeBin()), /有变化/)
+    // 清单是新的，但确认框里的个数和要删的对不上，或者没有交个数（旧网页），都不删
+    const now = request([a, b])
+    for (const counts of [before.counts, undefined, { jpg: 1, raw: 0, other: 0 }]) {
+      assert.throws(() => startDelete({ ...now, counts }, () => fakeBin()), /不一致/)
+    }
+    assert.throws(() => setTrashFiles({ ids: ['none'], files: 'raw' }), /不在垃圾桶里/)
+    assert.deepEqual(fs.readdirSync(binDir), [])
+    assert.ok(exists('a.jpg') && exists('a.arw') && exists('b.jpg'))
+  })
+
+  it('排队后又改了要删的文件，这张跳过，不按旧的删', async () => {
+    for (const n of ['a.jpg', 'b.jpg', 'b.arw']) await put(n)
+    await scan()
+    const [a, b] = [id('a.jpg'), id('b.jpg')]
+    await addToTrash({ ids: [a, b], files: 'both' })
+    const r = await deleteAll(fakeBin({}, () => {
+      setTrashFiles({ ids: [b], files: 'raw' })
+      assert.throws(() => setTrashFiles({ ids: [a], files: 'raw' }), /正在删除/)
+    }))
+    assert.deepEqual([r.jpg, r.raw, r.deleted], [1, 0, 1])
+    assert.ok(exists('b.jpg') && exists('b.arw'))
+    assert.deepEqual(inTrash(), [b])
   })
 
   it('清单和确认时看到的不一样就不删；确认后恢复的那张不删', async () => {
@@ -273,7 +360,7 @@ describe('垃圾桶', () => {
 })
 
 describe('删除', () => {
-  for (const [kind, keep] of [['jpg', 'arw'], ['raw', 'jpg']]) {
+  for (const [kind, keep] of [['jpg', 'arw'], ['raw', 'jpg']] as const) {
     it(`只删 ${kind} 时，保留文件不在或有变化，整张跳过`, async () => {
       for (const name of ['a.jpg', 'a.arw', 'b.jpg', 'b.arw']) await put(name)
       await scan()
@@ -281,7 +368,7 @@ describe('删除', () => {
       await addToTrash({ ids })
       fs.unlinkSync(at('a.' + keep))
       fs.appendFileSync(at('b.' + keep), 'changed')
-      assert.equal((await deleteAll(fakeBin(), [kind])).failed, 2)
+      assert.equal((await deleteAll(fakeBin(), kind)).failed, 2)
       assert.deepEqual(fs.readdirSync(binDir), [])
       assert.deepEqual(inTrash(), ids)
       assert.deepEqual(trashState().items.map((i) => i.error), ['找不到要保留的文件', '要保留的文件有变化'])
@@ -293,7 +380,7 @@ describe('删除', () => {
     await put('a.arw')
     await scan()
     await addToTrash({ ids: [id('a.jpg')] })
-    for (const kinds of [['jpg'], ['raw'], ['jpg', 'raw']]) {
+    for (const kinds of ['jpg', 'raw', 'both'] as const) {
       const bin: Recycler = {
         inspect: async file => file.endsWith('.arw') ? 'cloud-only' : null,
         recycle: async () => assert.fail('不应调用回收站'),
@@ -317,12 +404,44 @@ describe('删除', () => {
     assert.ok(exists('a.arw'))
   })
 
+  it('只删 RAW 的照片，JPG 在软件外没了、重扫后只剩 RAW：一个都不删，并写明原因', async () => {
+    await put('a.jpg')
+    await put('a.arw')
+    await scan()
+    const a = id('a.jpg')
+    await addToTrash({ ids: [a], files: 'raw' })
+    fs.renameSync(at('a.jpg'), path.join(binDir, 'outside.jpg'))
+    await scan()
+    const [item] = trashState().items
+    assert.deepEqual([item.id, item.kinds, item.files, item.remove], [a, ['raw'], 'raw', []])
+    assert.equal(item.error, '文件配对有变化，请先恢复照片，再放进垃圾桶')
+    assert.throws(() => startDelete(request([a]), () => fakeBin()), /没有可删除/)
+    assert.deepEqual(setTrashFiles({ ids: [a], files: 'both' }).skipped, [a])
+    // 撤销恢复也不会变成能删
+    await addToTrash(putBack({ ids: [a] }).undo)
+    assert.deepEqual(trashState().items[0].remove, [])
+    assert.ok(exists('a.arw'))
+  })
+
+  it('整张删除的 JPG 后来配上了 RAW：两个都不删', async () => {
+    await put('a.jpg')
+    await scan()
+    const a = id('a.jpg')
+    await addToTrash({ ids: [a] })
+    await put('a.arw')
+    await scan()
+    assert.deepEqual(trashState().items[0].kinds, ['jpg', 'raw'])
+    assert.equal((await deleteAll()).failed, 1)
+    assert.equal(trashState().items[0].error, '文件配对有变化，请先恢复照片，再放进垃圾桶')
+    assert.ok(exists('a.jpg') && exists('a.arw'))
+  })
+
   it('停止时按文件数报告已成功的部分，恢复后可以重新放入', async () => {
     for (const name of ['a.jpg', 'a.arw', 'b.jpg']) await put(name)
     await scan()
     const ids = [id('a.jpg'), id('b.jpg')]
     await addToTrash({ ids })
-    const { task } = startDelete({ rev: trashState().rev, ids, kinds: ['jpg', 'raw'] }, () => fakeBin({ 'b.jpg': 'unconfirmed' }))
+    const { task } = startDelete(request(ids), () => fakeBin({ 'b.jpg': 'unconfirmed' }))
     while (['queued', 'running'].includes(getTask(task.id)!.status)) await new Promise((r) => setTimeout(r, 5))
     assert.match(getTask(task.id)!.error!, /已放入回收站 2 个文件/)
     putBack({ ids: [ids[1]] })
@@ -369,12 +488,12 @@ describe('删除', () => {
     await put('b.arw')
     await scan()
     fs.unlinkSync(at('c.jpg'))
-    const r = await deleteAll(fakeBin(), ['raw', 'jpg'], [ids[0], ids[2]])
+    const r = await deleteAll(fakeBin(), 'both', [ids[0], ids[2]])
     assert.equal(r.failed, 2)
-    assert.equal((await deleteAll(fakeBin(), ['raw'], [ids[1]])).failed, 1)
+    assert.equal((await deleteAll(fakeBin(), 'raw', [ids[1]])).failed, 1)
     assert.ok(exists('a.jpg') && exists('a.arw') && exists('b.arw'))
     assert.deepEqual(inTrash(), ids)
-    assert.deepEqual(trashState().items.map((i) => i.error), ['文件有变化，请恢复照片并重新扫描', '文件有变化，请恢复照片并重新扫描', '找不到文件'])
+    assert.deepEqual(trashState().items.map((i) => i.error), ['文件有变化，请恢复照片并重新扫描', '文件配对有变化，请先恢复照片，再放进垃圾桶', '找不到文件'])
   })
 
   it('重复提交只执行一次，正在送入回收站的照片不能同时恢复', async () => {
@@ -382,7 +501,7 @@ describe('删除', () => {
     await scan()
     const ids = [id('a.jpg')]
     await addToTrash({ ids })
-    const input = { ids, kinds: ['jpg'], rev: trashState().rev }
+    const input = request(ids)
     let calls = 0
     const done = deleteAll(fakeBin({}, () => {
       calls++
@@ -413,7 +532,7 @@ describe('删除', () => {
     const a = id('a.jpg')
     mark(a)
     await addToTrash({ ids: [a] })
-    await deleteAll(fakeBin(), ['jpg'])
+    await deleteAll(fakeBin(), 'jpg')
     assert.deepEqual(fs.readFileSync(at('a.arw')), raw)
     assert.equal(exists('a.jpg'), false)
     assertMarked('a.arw', a)
@@ -434,7 +553,7 @@ describe('删除', () => {
     const before = row('a.jpg')
     const bytes = fs.readFileSync(at('a.jpg'))
     await addToTrash({ ids: [before.id] })
-    assert.deepEqual(await deleteAll(fakeBin(), ['raw']), { jpg: 0, raw: 1, other: 0, deleted: 1, failed: 0, cancelled: false })
+    assert.deepEqual(await deleteAll(fakeBin(), 'raw'), { jpg: 0, raw: 1, other: 0, deleted: 1, failed: 0, cancelled: false })
     assert.deepEqual(fs.readFileSync(at('a.jpg')), bytes)
     assert.equal(exists('a.arw'), false)
     assert.deepEqual(row('a.jpg'), { ...before, rawKey: null })
@@ -449,7 +568,7 @@ describe('删除', () => {
     assert.deepEqual(await deleteAll(fakeBin({ 'a.jpg': 'no-bin' })), { jpg: 0, raw: 0, other: 0, deleted: 0, failed: 1, cancelled: false })
     assert.ok(exists('a.jpg'))
     assert.deepEqual(row('a.jpg'), before)
-    assert.deepEqual(trashState().items, [{ id: before.id, kinds: ['jpg'], error: '所在位置不支持 Windows 回收站' }])
+    assert.deepEqual(trashState().items, [{ id: before.id, kinds: ['jpg'], files: 'both', remove: ['jpg'], error: '所在位置不支持 Windows 回收站' }])
     assert.equal(count('deleted_photos') as number + (count('deleted_files') as number), 0)
   })
 
@@ -476,7 +595,7 @@ describe('删除', () => {
       const ids = ['a.jpg', 'b.jpg', 'c.jpg'].map(id)
       await addToTrash({ ids })
       const calls: string[] = []
-      const { task } = startDelete({ rev: trashState().rev, ids, kinds: ['jpg', 'raw'] }, () => ({
+      const { task } = startDelete(request(ids), () => ({
         async recycle(file) {
           calls.push(path.basename(file))
           fs.renameSync(file, path.join(binDir, 'unknown'))
@@ -497,9 +616,9 @@ describe('删除', () => {
       assert.match(done.error!, /已放入回收站 0 个文件/)
       assert.ok(exists('a.arw') && exists('b.jpg') && exists('c.jpg'))
       assert.equal(count('deleted_files'), 0)
-      const retry = { rev: trashState().rev, ids: [ids[0]], kinds: ['jpg', 'raw'] }
+      const retry = request([ids[0]])
       assert.throws(() => startDelete(retry, () => fakeBin()), /没有可删除/)
-      assert.equal((await deleteAll(fakeBin(), ['jpg', 'raw'], ids.slice(0, 2))).jpg, 1)
+      assert.equal((await deleteAll(fakeBin(), 'both', ids.slice(0, 2))).jpg, 1)
       assert.equal((await deleteAll()).jpg, 1)
       assert.deepEqual(trashState().items, [warning])
       assert.ok(exists('a.arw'))
@@ -531,7 +650,7 @@ describe('删除', () => {
     assert.deepEqual(result, { jpg: 1, raw: 0, other: 0, deleted: 0, failed: 1, cancelled: false })
     assert.ok(!exists('a.jpg') && exists('a.arw'))
     assert.equal(id('a.arw'), a)
-    assert.deepEqual(trashState().items, [{ id: a, kinds: ['raw'], error: '放入 Windows 回收站失败' }])
+    assert.deepEqual(trashState().items, [{ id: a, kinds: ['raw'], files: 'both', remove: ['raw'], error: '放入 Windows 回收站失败' }])
   })
 
   it('同名的两个文件只删成一个：另一个还在，照片留在垃圾桶里', async () => {
@@ -672,7 +791,7 @@ describe('从回收站还原', () => {
     const a = id('a.jpg')
     mark(a)
     await addToTrash({ ids: [a] })
-    await deleteAll(fakeBin(), ['jpg'])
+    await deleteAll(fakeBin(), 'jpg')
     await addToTrash({ ids: [a] })
     await deleteAll()
     fromBin('a.jpg')
@@ -712,7 +831,7 @@ describe('从回收站还原', () => {
     const a = id('a.jpg')
     mark(a)
     await addToTrash({ ids: [a] })
-    await deleteAll(fakeBin(), ['jpg'])
+    await deleteAll(fakeBin(), 'jpg')
     age(KEEP_DAYS)
     await addToTrash({ ids: [a] })
     await deleteAll()
@@ -794,8 +913,8 @@ describe('从回收站还原', () => {
     await scan()
     const a = id('photomap-test-real.jpg')
     await sharp(at('photomap-test-real.jpg')).toBuffer()
-    await addToTrash({ ids: [a] })
-    assert.deepEqual(await deleteAll(openRecycler(), ['jpg']), { jpg: 1, raw: 0, other: 0, deleted: 1, failed: 0, cancelled: false })
+    await addToTrash({ ids: [a], files: 'jpg' })
+    assert.deepEqual(await deleteAll(openRecycler()), { jpg: 1, raw: 0, other: 0, deleted: 1, failed: 0, cancelled: false })
     assert.ok(!exists('photomap-test-real.jpg') && exists('photomap-test-real.arw'))
     await addToTrash({ ids: [a] })
     assert.deepEqual(await deleteAll(openRecycler()), { jpg: 0, raw: 1, other: 0, deleted: 1, failed: 0, cancelled: false })

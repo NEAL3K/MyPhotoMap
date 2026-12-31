@@ -26,7 +26,7 @@
         </div>
       </div>
       <!-- 照片：平铺在世界层，按照片 id 做 key，排布变化时同一张照片是同一个元素，位移才接得上 -->
-      <div v-for="c in cells" :key="c.id" class="cell" :class="{ picked: selecting && selected.has(c.id) }" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
+      <div v-for="c in cells" :key="c.id" class="cell" :class="{ picked: selecting && selected.has(c.id), trashed: trash.byId.has(c.id) }" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
         :style="[
           {
             transform: `translate(${c.x}px, ${c.y}px)`,
@@ -37,6 +37,8 @@
         ]">
         <img v-if="camReady && c.p.thumbnailUrl" :src="initialThumbSrc(c.p)" alt="" loading="lazy" decoding="async"
           draggable="false" @load="onImgLoad" @error="onImgError($event, c.p)" @vue:mounted="onImgMounted" />
+        <span v-if="c.p.isLivePhoto" class="live" role="img" :aria-label="ui('实况照片')" @vue:mounted="onTagMounted"><LiveIcon /></span>
+        <TrashTag v-if="trash.byId.has(c.id)" :files="trash.byId.get(c.id)?.files" @vue:mounted="onTagMounted" />
       </div>
     </div>
 
@@ -65,10 +67,15 @@ export type { AlbumCluster } from './types'
 
 <script setup lang="ts">
 import { ui } from '../../composables/uiText'
-import { onMounted, onUnmounted, shallowRef, watch, nextTick, ref } from 'vue'
+import { onMounted, onUnmounted, shallowRef, watch, nextTick, ref, type VNode } from 'vue'
+import LiveIcon from '../gallery/LiveIcon.vue'
 import type { Photo } from '../../stores/photos'
 import type { AlbumCluster } from './types'
+import { useTrashStore } from '../../stores/trash'
+import TrashTag from '../trash/TrashTag.vue'
 import { decodeThumbHash, getCachedThumbHash, parseAvgColor } from '../../utils/thumbhash'
+
+const trash = useTrashStore()
 
 // ---- 迷你缩略图档选档（按世界层 transform 后的屏幕像素边长，不用 srcset/sizes） ----
 // 升档阈值 160px，回差下限 140px，避免在档位边界来回切；只做「先小后大」，大图 decode() 完成后再替换
@@ -522,6 +529,14 @@ function schedule() {
   })
 }
 
+// 垃圾桶标记和实况图标跟着照片缩放，放大后不超过画廊里的大小。和标签一样直接写在各元素上，不用继承变量
+const TAG_SCALE = 0.6
+let tagScale = TAG_SCALE
+const tagTransform = () => (tagScale === TAG_SCALE ? '' : `scale(${tagScale})`)
+function onTagMounted(vnode: VNode) {
+  ;(vnode.el as HTMLElement).style.transform = tagTransform()
+}
+
 function applyNow() {
   const w = worldEl.value
   if (!w) return
@@ -533,6 +548,11 @@ function applyNow() {
     lastInv = inv
     const v = inv === 1 ? '' : `scale(${inv})`
     for (const el of labels) el.style.transform = v
+  }
+  const ts = Math.min(TAG_SCALE, 1 / cam.k)
+  if (ts !== tagScale) {
+    tagScale = ts
+    for (const el of w.querySelectorAll<HTMLElement>('.trash-tag, .live')) el.style.transform = tagTransform()
   }
   // 交互中只改 transform；收窄标签宽度要重排文字，几百个标签每帧做会超出帧预算，等停下来再做
   if (!interacting) syncLabelWidths()
@@ -1037,6 +1057,20 @@ watch(
   contain: layout paint; /* 照片平铺后几百个元素同层，各自独立绘制，位移时互不牵连 */
 }
 
+/* 在垃圾桶里的照片变淡后不透出占位色（占位写在行内样式里）。
+   标记按格子的大小缩小，最宽不超出格子；放大后的大小见 tagTransform */
+.cell.trashed {
+  background: color-mix(in srgb, var(--p-muted) 16%, var(--p-bg)) !important;
+}
+
+.cell .trash-tag {
+  right: 3px;
+  bottom: 3px;
+  max-width: 100px;
+  transform: scale(0.6);
+  transform-origin: right bottom;
+}
+
 /* 排布变化：团标签与照片的位置过渡，曲线与 animateTo 的 cubic-out 一致；被筛掉的照片原地淡出。
    只在位移动画进行时（.morph）开启，平移缩放和首次排版都是瞬间的 */
 .world.morph .cluster,
@@ -1071,6 +1105,22 @@ watch(
   opacity: 0;
   transition: opacity 180ms ease-out;
 }
+
+.cell .live {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #0009;
+  color: #fff;
+  transform: scale(0.6);
+  transform-origin: left top;
+}
+.cell .live svg { width: 16px; height: 16px; stroke-width: 1.9; }
 
 .cell img.is-loaded {
   opacity: 1;
@@ -1170,7 +1220,7 @@ watch(
       no-repeat right 4px top 4px / 16px 16px;
 }
 
-.has-picks .cell:not(.picked) img.is-loaded {
+.has-picks .cell:not(.picked):not(.trashed) img.is-loaded {
   opacity: 0.55;
 }
 
@@ -1304,7 +1354,7 @@ html[data-motion='low'] .cell img {
   transition: none;
 }
 
-html[data-motion='low'] .has-picks .cell:not(.picked) img {
+html[data-motion='low'] .has-picks .cell:not(.picked):not(.trashed) img {
   opacity: 0.55;
 }
 
@@ -1346,3 +1396,4 @@ html[data-motion='low'] .cell.pulse::after {
   }
 }
 </style>
+<style scoped src="../trash/trashMark.css"></style>

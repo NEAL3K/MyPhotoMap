@@ -1,83 +1,106 @@
 <template>
-  <div ref="root" class="layout-menu" @focusout="onFocusOut">
-    <button ref="trigger" type="button" class="tool-btn" :aria-expanded="open" :disabled="disabled"
-      @click="open = !open" @keydown.down.prevent="focusCheck(0)" @keydown.up.prevent="focusCheck(-1)">
-      <span class="sel-fixed">
-        <span v-for="label in labels" :key="label" class="sel-ghost" aria-hidden="true">{{ label }}</span>
-        <span>{{ labels[choice] }}</span>
-      </span>
-      <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>
-    </button>
-    <div v-if="open" class="menu" role="group" :aria-label="ui('删除的文件类型')"
-      @keydown.down.prevent="focusCheck(1)" @keydown.up.prevent="focusCheck(-1)">
-      <FileChecks :choice="choice" :jpg-label="jpgLabel" :disabled="disabled" @toggle="emit('toggle', $event)" />
+  <div ref="root" class="file-menu">
+    <slot :open="open" :toggle="toggle">
+      <button type="button" class="kind" :class="{ dark, partial: files !== 'both' }" :disabled="disabled" :aria-expanded="open"
+        :aria-label="ui('要删的文件：{0}', filesLabel(files ?? 'both'))" @click="toggle">
+        {{ filesLabel(files ?? 'both') }}
+        <svg v-if="!disabled" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>
+      </button>
+    </slot>
+    <div v-if="open" ref="drop" class="drop" :class="[up ? 'up' : 'down', align]">
+      <FileOptions :current="files" :dark="dark" @pick="pick" />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ui } from '../../composables/uiText'
+/** 改已经在垃圾桶里的照片要删的文件：点开三选一，选完就收起。默认插槽可换成别的按钮 */
 import { computed, nextTick, ref } from 'vue'
+import FileOptions from './FileOptions.vue'
+import { ui } from '../../composables/uiText'
 import { usePopoverDismiss } from '../../composables/popoverDismiss'
-import type { FileKey, TrashFiles } from '../../utils/trashFiles'
-import FileChecks from './FileChecks.vue'
+import { filesLabel, type TrashFiles } from '../../utils/trashFiles'
 
-const props = defineProps<{ choice: TrashFiles; jpgLabel: string; disabled: boolean }>()
-const emit = defineEmits<{ toggle: [key: FileKey] }>()
-const labels = computed<Record<TrashFiles, string>>(() => ({
-  both: ui('删 {0} + RAW', props.jpgLabel),
-  jpg: ui('只删 {0}', props.jpgLabel),
-  raw: ui('只删 RAW'),
-  none: ui('都不删'),
-}))
+withDefaults(defineProps<{
+  files?: TrashFiles | null
+  disabled?: boolean
+  dark?: boolean
+  align?: 'left' | 'right'
+}>(), { files: null, align: 'left' })
+const emit = defineEmits<{ pick: [files: TrashFiles] }>()
 
 const root = ref<HTMLElement | null>(null)
-const trigger = ref<HTMLButtonElement | null>(null)
+const drop = ref<HTMLElement | null>(null)
+const trigger = computed<HTMLElement | null>(() => root.value?.querySelector('button') ?? null)
 const open = ref(false)
+const up = ref(false)
 usePopoverDismiss(open, root, trigger)
 
-function onFocusOut(event: FocusEvent) {
-  if (event.relatedTarget && !root.value?.contains(event.relatedTarget as Node)) open.value = false
-}
-
-async function focusCheck(step: number) {
-  open.value = true
+async function toggle() {
+  open.value = !open.value
+  if (!open.value) return
+  up.value = (root.value?.getBoundingClientRect().top ?? 0) > window.innerHeight / 2
   await nextTick()
-  const inputs = Array.from(root.value?.querySelectorAll('input') ?? [])
-  const index = inputs.findIndex((input) => input === document.activeElement)
-  const next = index < 0 ? (step < 0 ? inputs.length - 1 : 0) : (index + step + inputs.length) % inputs.length
-  inputs[next]?.focus()
+  const box = drop.value
+  ;(box?.querySelector<HTMLElement>('[aria-checked="true"]') ?? box?.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true })
+}
+function pick(files: TrashFiles) {
+  open.value = false
+  trigger.value?.focus({ preventScroll: true })
+  emit('pick', files)
 }
 </script>
 
-<style scoped src="../toolbarMenu.css"></style>
-<style scoped src="../gallery/selectionWidth.css"></style>
 <style scoped>
-.tool-btn {
-  height: 34px;
-  font-family: inherit;
-  font-size: 15px;
+.file-menu { position: relative; }
+.drop {
+  position: absolute;
+  z-index: 20;
+  width: max-content;
 }
-.menu {
+.down { top: calc(100% + 6px); }
+.up { bottom: calc(100% + 8px); }
+.left { left: 0; }
+.right { right: 0; }
+
+.kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
   box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 99px;
+  background: #000a;
+  color: #fff;
+  font: 14px/1 var(--font-kaiti);
+  white-space: nowrap;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
 }
-.checks {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-  font-size: 15px;
+.kind:hover:not(:disabled),
+.kind[aria-expanded='true'] { border-color: #fffa; }
+.kind:disabled { cursor: default; }
+.kind:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.kind.partial { color: #f7ec9a; }
+.kind svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.8;
 }
-.checks :deep(label) {
-  padding: 8px;
-  border-radius: 6px;
-}
-.checks :deep(label:hover),
-.checks :deep(label:focus-within) {
-  background: var(--g-float-hover);
-}
-@media (max-width: 740px) {
-  .tool-btn { padding-inline: 7px; font-size: 14px; }
+/* 大图右下角，和旁边的「恢复」一样高 */
+.kind.dark {
+  height: 40px;
+  padding: 0 14px;
+  border-color: #fff4;
+  background: #181818cc;
+  color: #fff;
+  font-size: 16px;
 }
 </style>

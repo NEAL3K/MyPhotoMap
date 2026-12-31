@@ -195,13 +195,17 @@
         <button v-if="scenes.current" class="pill" :disabled="scenes.blocked || !pickedInScene.length"
           @click="scenes.askChange(pickedInScene)">{{ scenes.action }}</button>
         <button v-if="similarId" class="pill" @click="findSimilar(similarId, finder.active.value ? 'results' : 'grid')">{{ ui('找相似') }}</button>
-        <button class="pill" :disabled="readOnly || !selectedPhotoIds.length || moving" @click="moveSelection">
-          {{ restoring ? ui('恢复') : ui('放进垃圾桶') }}
-        </button>
+        <!-- 停上去展开三项，点一项只换选项；点按钮才放进去 -->
+        <TrashModePicker ref="modePicker" align="center" :active="!readOnly && !moving && toPut.length > 0" :count="putCount">
+          <button class="pill" :disabled="readOnly || !selectedPhotoIds.length || moving" @click="moveSelection">
+            {{ restoring ? ui('恢复') : ui('放进垃圾桶') }}
+            <span v-if="!restoring && trash.defaultFiles !== 'both'" class="pill-files">· {{ filesLabel(trash.defaultFiles) }}</span>
+          </button>
+        </TrashModePicker>
     </SelectionBar>
-    <ConfirmDialog v-if="pendingIds" :title="ui('把 {0} 张照片放进垃圾桶？', pendingIds.length)" :confirm-label="ui('放进垃圾桶')"
-      :message="pendingOutside ? ui('其中 {0} 张不在当前结果中。', pendingOutside) : undefined"
-      danger :skip-id="pendingOutside ? undefined : 'trash.put'" @confirm="movePhotos(pendingIds, false, $event)" @cancel="pendingIds = null" />
+    <ConfirmDialog v-if="pendingPut" :title="ui('把 {0} 张照片放进垃圾桶？', pendingPut.ids.length)" :confirm-label="ui('放进垃圾桶')"
+      :message="pendingText"
+      danger :skip-id="pendingOutside ? undefined : 'trash.put'" @confirm="putPhotos(pendingPut, $event)" @cancel="pendingPut = null" />
     <AlbumToast v-if="!viewer?.placeDialogOpen" :notice="readNotice ?? notice" :variant="viewerPhotoId ? 'viewer' : 'gallery'" :style="!viewerPhotoId && selectionHeight ? { bottom: selectionHeight + 36 + 'px' } : undefined" />
 
     <!-- 卡片右键菜单，以及从菜单里打开的选相册浮层 -->
@@ -235,7 +239,7 @@
 </template>
 
 <script setup lang="ts">
-import { photoCountText, ui, uiLabel, trashLabel } from '../composables/uiText'
+import { isEnglish, photoCountText, ui, uiLabel, trashLabel } from '../composables/uiText'
 import { onMounted, onUnmounted, computed, ref, shallowRef, watch, nextTick } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../stores/photos'
@@ -246,6 +250,8 @@ import { useGalleryText } from '../components/ocr/useGalleryText'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
 import { isSkipped, rememberConfirm, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
 import TrashIcon from '../components/trash/TrashIcon.vue'
+import TrashModePicker from '../components/trash/TrashModePicker.vue'
+import { filesLabel, isPair, laterText, putTail, type TrashFiles } from '../utils/trashFiles'
 import { groupPhotosByDate } from '../utils/groupPhotosByDate'
 import { transientReadError } from '../utils/photoSync'
 import { galleryReturn, galleryViewerOrder, resultPhotoId, type GalleryScope } from '../utils/galleryViewer'
@@ -918,40 +924,71 @@ const picked = shallowRef<ReadonlySet<string>>(new Set())
 /** 批量操作作用在全部已选照片上，包括不在当前结果中的 */
 const selectedPhotoIds = computed(() => [...picked.value])
 const picker = ref<'add' | 'remove' | null>(null)
-const pendingIds = ref<string[] | null>(null)
-const pendingOutside = computed(() => pendingIds.value?.filter((id) => outside.value.has(id)).length ?? 0)
+type PutPlan = { ids: string[]; files: TrashFiles; skipped: number }
+const pendingPut = ref<PutPlan | null>(null)
+const pendingOutside = computed(() => pendingPut.value?.ids.filter((id) => outside.value.has(id)).length ?? 0)
+const pendingText = computed(() => {
+  const plan = pendingPut.value
+  return plan ? [
+    pendingOutside.value && ui('其中 {0} 张不在当前结果中。', pendingOutside.value),
+    laterText(plan.files),
+    plan.skipped && ui('另外 {0} 张只有一种文件，不放进去。', plan.skipped),
+  ].filter(Boolean).join(isEnglish.value ? ' ' : '') || undefined : undefined
+})
 const moving = ref(false)
 const restoring = computed(() => selectedPhotoIds.value.length > 0 && selectedPhotoIds.value.every((id) => trash.has(id)))
-function moveSelection() {
-  if (readOnly.value || moving.value || pendingIds.value || !selectedPhotoIds.value.length) return
-  const ids = selectedPhotoIds.value.filter((id) => trash.has(id) === restoring.value)
-  // 有看不到的照片时总要确认，不受「以后不再显示」影响
-  const skip = isSkipped('trash.put') && !ids.some((id) => outside.value.has(id))
-  if (!restoring.value && skip && repeatedClick('trash.put')) return
-  picker.value = null
-  if (restoring.value || skip) void movePhotos(ids, restoring.value)
-  else pendingIds.value = ids
+// ---- 放进垃圾桶时要删的文件：和大图用同一个选项。只删一种时，只有一种文件的照片跳过 ----
+const modePicker = ref<InstanceType<typeof TrashModePicker> | null>(null)
+const pairIds = computed(() => new Set(store.items.filter(isPair).map((p) => p.id)))
+const toPut = computed(() => selectedPhotoIds.value.filter((id) => !trash.has(id)))
+function putPlan(files: TrashFiles): PutPlan {
+  const ids = files === 'both' ? toPut.value : toPut.value.filter((id) => pairIds.value.has(id))
+  return { ids, files, skipped: toPut.value.length - ids.length }
+}
+function putCount(files: TrashFiles) {
+  const { ids, skipped } = putPlan(files)
+  return { n: ids.length, skipped }
 }
 
-async function movePhotos(ids: string[], restore: boolean, remember?: ConfirmChoice) {
-  pendingIds.value = null
+function moveSelection() {
+  if (readOnly.value || moving.value || pendingPut.value || !selectedPhotoIds.value.length) return
+  modePicker.value?.close()
+  picker.value = null
+  if (restoring.value) return void restorePhotos(selectedPhotoIds.value)
+  const plan = putPlan(trash.defaultFiles)
+  if (!plan.ids.length) return notify(ui('选中的 {0} 张只有一种文件，没有放进垃圾桶', plan.skipped))
+  // 有看不到的照片时总要确认，不受「以后不再显示」影响
+  if (!isSkipped('trash.put') || plan.ids.some((id) => outside.value.has(id))) pendingPut.value = plan
+  else if (!repeatedClick('trash.put')) void putPhotos(plan)
+}
+
+const restorePhotos = (ids: string[]) => movePhotos(async () => {
+  const undo = await trash.putBack(ids)
+  return { text: ui('已恢复 {0} 张', undo.ids.length), undo: () => trash.add(undo) }
+})
+const putPhotos = (plan: PutPlan, remember?: ConfirmChoice) => movePhotos(async () => {
+  // 网页里的照片信息可能旧了，放进去几张、跳过几张以服务端为准
+  const { added, skipped } = await trash.add({ ids: plan.ids, files: plan.files })
+  void rememberConfirm(remember)
+  const missed = plan.skipped + skipped.length
+  if (!added.length && skipped.length) return { text: ui('选中的 {0} 张只有一种文件，没有放进垃圾桶', missed) }
+  return { text: ui('已放进垃圾桶 {0} 张', added.length) + putTail(plan.files, missed), undo: added.length ? () => trash.putBack(added) : undefined }
+})
+
+async function movePhotos(run: () => Promise<{ text: string; undo?: () => Promise<unknown> }>) {
+  pendingPut.value = null
   if (readOnly.value) return
   moving.value = true
   try {
-    const undo = restore ? await trash.putBack(ids) : null
-    if (!restore) {
-      await trash.add({ ids })
-      void rememberConfirm(remember)
-    }
+    const { text, undo } = await run()
     exitSelectMode()
-    notify(ui(restore ? '已恢复 {0} 张' : '已放进垃圾桶 {0} 张', ids.length), false, {
+    notify(text, false, undo && {
       label: ui('撤销'),
       run: async () => {
         clearNotice()
         if (readOnly.value) return
         try {
-          if (undo) await trash.add(undo)
-          else await trash.putBack(ids)
+          await undo()
         } catch (e) {
           notify(ui('撤销失败：{0}', (e as Error).message), true)
         }
@@ -1143,7 +1180,7 @@ async function togglePortfolio(photo: Photo) {
 watch(readOnly, (blocked) => {
   if (!blocked) return
   picker.value = null
-  pendingIds.value = null
+  pendingPut.value = null
   pointPicker.value = null
   cardMenu.value = null
   clearNotice()
@@ -1665,6 +1702,9 @@ html[data-motion='low'] .sizes :deep(.seg-thumb.is-anim) {
   color: var(--g-text-muted);
   font-variant-numeric: tabular-nums;
 }
+
+.pill-files { color: #8a6a14; }
+html.dark .pill-files { color: #f0e68c; }
 
 .pill.ghost {
   border-color: transparent;
