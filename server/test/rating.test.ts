@@ -175,4 +175,13 @@ describe('打星', () => {
     assert.equal(again.updated, 1)
     assert.equal(rating(id), 4)
   })
+
+  // 三种角标共用 trashMark.css，它排在卡片自己的样式后面。只写一个类名会被它盖掉，角标从左拉到右，挡住垃圾桶标记
+  it('卡片左下角的角标不被共用的垃圾桶标记样式盖掉', () => {
+    const card = fs.readFileSync(new URL('../../web/src/components/gallery/GalleryCard.vue', import.meta.url), 'utf8')
+    for (const tag of ['star-tag', 'picked-tag']) {
+      assert.match(card, new RegExp(`^\\.trash-tag\\.${tag} \\{[^}]*left: 8px;\\s*right: auto;`, 'm'))
+      assert.doesNotMatch(card, new RegExp(`^\\.${tag} \\{`, 'm'))
+    }
+  })
 })

@@ -438,7 +438,7 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
 }
 
 /* 星级在左下角，已加入选片夹时排在那个标记右边 */
-.star-tag {
+.trash-tag.star-tag {
     left: 8px;
     right: auto;
     gap: 3px;
