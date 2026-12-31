@@ -17,6 +17,7 @@ import { mapInOrder } from '../utils/concurrency'
 import { checkFaceService, detectFaces, FaceServiceError, getFaceService, hasFaceAddress, type DetectedFace, type FaceService } from './faceClient'
 import { fingerprint } from './ai/schema'
 import type { Clause, AiLibraryStatus } from './ai/contracts'
+import { RecognitionTiming } from './ai/timing'
 import { eligible, enabledRoots, inRoots, isPaused, loadFeature, ROOT, rootOf, switches } from './ai/store'
 import { publishFaces, saveFaces, staged, stageFaces, type FoundFace } from './faceResults'
 export { saveFaces, type FoundFace } from './faceResults'
@@ -100,6 +101,7 @@ export function peopleStatus(): PeopleStatus {
 
 /** 正在识别的图库，和上次停下的原因 */
 let runningRoot: string | null = null
+let timing = new RecognitionTiming()
 let lastError = ''
 /** 正在使用的结果，按图库计数 */
 export function faceCounts() {
@@ -116,13 +118,14 @@ export function mtLibraries() {
   const counts = faceCounts()
   const connected = !!getFaceService()
   const task = findActiveTask('faces')
-  const libraries = [...switches(faceTaskId)].map(([root, enabled]): AiLibraryStatus => {
+  const libraries = [...switches(faceTaskId)].map(([root, enabled]): AiLibraryStatus & { pending: number } => {
     const { total = 0, analysed = 0, failed = 0, usable = 0 } = counts.get(root) ?? {}
-    const state = !enabled ? 'off' : total <= analysed + failed && !(task && runningRoot === root) ? 'done' : isPaused() ? 'paused'
+    const pending = Math.max(0, total - analysed - failed)
+    const state = !enabled ? 'off' : !pending && !(task && runningRoot === root) ? 'done' : isPaused() ? 'paused'
       : !task || !connected ? 'waiting' : runningRoot === root ? 'running' : 'queued'
-    return { root: rootOf(root), enabled, saved: enabled, state, total, analysed, failed, usable }
+    return { root: rootOf(root), enabled, saved: enabled, state, total, analysed, failed, pending, usable }
   })
-  return { ready: connected, error: lastError ? { code: null, message: lastError } : null, libraries }
+  return { ready: connected, error: lastError ? { code: null, message: lastError } : null, ...timing.progress(libraries) }
 }
 
 // ---------- 画面 ----------
@@ -221,6 +224,7 @@ export function startFaceTask(rebuild = false): TaskInfo | null {
   }).task
 
   async function run(ctx: TaskContext) {
+    timing = new RecognitionTiming()
     const { model } = await checkFaceService(service!)
     const db = getDB()
     if (ctx.cancelled() || !isPeopleEnabled()) return
@@ -276,6 +280,7 @@ export function startFaceTask(rebuild = false): TaskInfo | null {
       } else {
         result.failed++
       }
+      timing.record(rootOf(o.photo.root))
       ctx.report(++result.processed, photos.length)
       if (!replace && result.processed % GROUP_EVERY === 0) await group()
     }
