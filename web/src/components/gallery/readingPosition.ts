@@ -35,16 +35,30 @@ export function lastAtOrAbove(count: number, topOf: (i: number) => number, line:
     return lo - 1
 }
 
+/** 照片区里 top 处对应时间轴上的 at（0 是最上面，1 是最下面） */
+export interface DotStop {
+    top: number
+    at: number
+}
+
+/** 照片区里 y 处对应时间轴的哪里：相邻两个标签之间按距离算，滚动时连续移动 */
+function dotAlong(stops: DotStop[], y: number): number {
+    const i = lastAtOrAbove(stops.length, (k) => stops[k].top, y)
+    const from = stops[Math.max(0, i)]
+    const to = stops[i + 1]
+    if (i < 0 || !to) return from.at
+    return from.at + (to.at - from.at) * Math.max(0, (y - from.top) / (to.top - from.top))
+}
+
 /**
- * 读到哪里的那条线（屏幕上的 y）。平时在 line。剩下的滚动距离不够让最后一排滚到 line 时，
- * 随剩余距离往下移，滚到最底正好落在照片区末尾，最后几天也都读得到。
- * end 是照片区末尾现在的位置，scrolled 是已经滚了多远，left 是还能滚多远。页面不能滚动时不移。
+ * 时间轴的圆点在哪里。y 是照片区里露出来的第一处，left 是还能往下滚多远，range 是一共能滚多远，screen 是一屏高。
+ * 滚到最底时，最后几天还在屏幕中间，圆点到不了头。差的这一段从离底部一屏起补，越往下补得越快，到底正好是 1。
  */
-export function readingLine(line: number, end: number, scrolled: number, left: number): number {
-    const drop = end - left - line
-    const span = Math.min(drop, scrolled + left)
-    if (span <= 0 || left >= span) return line
-    return line + drop * (1 - left / span)
+export function timelineDot(stops: DotStop[], y: number, left: number, range: number, screen: number): number {
+    const at = dotAlong(stops, y)
+    const span = Math.min(screen, range)
+    if (left >= span) return at
+    return at + (1 - dotAlong(stops, y + left)) * (1 - left / span) ** 2
 }
 
 /** 日期键所在的月份："2026-11-01" → "2026-11" */

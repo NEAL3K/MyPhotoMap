@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { lastAtOrAbove, monthOfDay, readingAt, readingLine } from '../../web/src/components/gallery/readingPosition'
+import { lastAtOrAbove, monthOfDay, readingAt, timelineDot } from '../../web/src/components/gallery/readingPosition'
 import { withPlace } from '../../web/src/utils/dayPlaceLabel'
 
 test('一天的标签还看得见时只写年月，滚过它才写那一天', () => {
@@ -16,22 +16,30 @@ test('停在折叠的月上时只写年月，停在折叠的年上时只写年�
   }
 })
 
-test('读到哪里的线：离底部还远时在顶部栏下面，往下滚时逐渐下移，到最底落在照片区末尾', () => {
-  // 照片区高 3000，从 60 开始，窗口高 1000，最下面留 48：一共能滚 2108
-  const max = 60 + 3000 + 48 - 1000
-  const at = (scrolled: number) => readingLine(60, 60 + 3000 - scrolled, scrolled, max - scrolled)
-  assert.equal(at(0), 60)
-  assert.equal(at(max - 900), 60)
-  assert.equal(at(max), 1000 - 48)
-  // 在照片区里读到的位置只会跟着往下，不会倒退
-  for (let s = 10; s <= max; s += 10) assert.ok(at(s) + s > at(s - 10) + s - 10)
+// 三天：第一天 0–2000，第二天 2000–2900，最后一天 2900–3000。窗口高 1000，一共能滚 2100
+const stops = [{ top: 0, at: 0 }, { top: 2000, at: 0.4 }, { top: 2900, at: 1 }, { top: 3000, at: 1 }]
+const dotAt = (scrolled: number, range = 2100) => timelineDot(stops, scrolled, range - scrolled, range, 1000)
+
+test('圆点：最顶时在最上面，最底时在最下面，离底部还远时按读到的那一处算', () => {
+  assert.equal(dotAt(0), 0)
+  assert.equal(dotAt(1000), 0.2)
+  assert.equal(dotAt(2100), 1)
 })
 
-test('读到哪里的线：只能滚一点时从顶部栏下面开始，到底也落在末尾；不能滚动时不动', () => {
-  const at = (scrolled: number) => readingLine(60, 1052 - scrolled, scrolled, 100 - scrolled)
-  assert.equal(at(0), 60)
-  assert.equal(at(100), 952)
-  assert.equal(readingLine(60, 700, 0, 0), 60)
+test('圆点：最后一屏逐渐加快，每滚一点都往下走，不跳', () => {
+  let before = 0
+  for (let y = 10; y <= 2100; y += 10) {
+    const step = dotAt(y) - dotAt(y - 10)
+    assert.ok(step > 0 && step < 0.03, `${y}: ${step}`)
+    if (y > 1110 && y <= 2000) assert.ok(step > before)
+    before = step
+  }
+})
+
+test('圆点：只能滚一点时也从最上面走到最下面，不能滚动时停在最上面', () => {
+  assert.equal(dotAt(0, 100), 0)
+  assert.equal(dotAt(100, 100), 1)
+  assert.equal(dotAt(0, 0), 0)
 })
 
 test('边界：亚像素误差、二分查找、月份键、日期标签', () => {
