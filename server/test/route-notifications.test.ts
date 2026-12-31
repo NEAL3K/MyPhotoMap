@@ -249,6 +249,7 @@ const CASES: Record<string, Case> = {
   'POST /api/ai/models/cancel': aiChange('models/cancel', aiModel),
   'PUT /api/ai/switch': aiChange('switch', { task: 'clip', roots: [root], enabled: false }),
   'PUT /api/ai/paused': aiChange('paused', { paused: true }),
+  'PUT /api/ai/preparation': aiChange('preparation', { photos: 4 }),
   'PUT /api/ai/model': { ...aiChange('model', aiModel), ok: async () => { await relink(); return { url: '/api/ai/model', body: aiModel } } },
   'POST /api/ai/retry': aiChange('retry', { task: 'clip' }),
   'POST /api/ai/clear': aiChange('clear', { task: 'clip', roots: [root], confirm: true }),

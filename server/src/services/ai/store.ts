@@ -201,9 +201,19 @@ export function dropUnselected(f: Feature) {
   const keep = [f.model, f.active].filter(m => m !== null).map(modelKey)
   if (keep.length) getDB().prepare('DELETE FROM ai_results WHERE task=? AND model NOT IN (?,?)').run(f.task, keep[0], keep[1] ?? keep[0])
 }
-export function completed(model: AiModel, photoId: string): boolean {
-  return !!getDB().prepare('SELECT 1 FROM ai_results WHERE task=? AND model=? AND photoId=? AND error IS NULL')
+/** 后台只处理无记录的照片。单张主动识别可以覆盖失败或已清除的记录。 */
+export function hasResult(model: AiModel, photoId: string, successfulOnly = false): boolean {
+  return !!getDB().prepare('SELECT 1 FROM ai_results WHERE task=? AND model=? AND photoId=?' + (successfulOnly ? ' AND error IS NULL' : ''))
     .get(model.task, modelKey(model), photoId)
+}
+/** 准备期间可能关闭图库，或单独识别、清除这张的文字。后台只补当前仍缺结果的照片。 */
+export function plannedPhoto(model: AiModel, id: string) {
+  return hasResult(model, id) ? undefined : photo(id, plan(loadFeature(model.task)))
+}
+/** 即使画面版本相同，也不能沿用换路径之前准备的图。 */
+export function samePhoto(p: Photo, planned?: AiModel) {
+  const current = planned ? plannedPhoto(planned, p.id) : photo(p.id)
+  return current?.fingerprint === p.fingerprint && current.storageKey === p.storageKey
 }
 /** 这些图库里的照片重新识别。failedOnly 只去掉失败记录 */
 export function invalidate(f: Feature, roots: string[], failedOnly: boolean) {

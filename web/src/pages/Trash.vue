@@ -39,7 +39,10 @@
               <img :src="photo.thumbnailUrl" alt="" loading="lazy" decoding="async" />
               <SelectionMark v-if="selectMode" :selected="selected.has(photo.id)" />
             </button>
-            <TrashFileMenu v-if="!selectMode && isPairItem(item)" class="card-files" :files="item.files" :disabled="busy" @pick="changeFiles([item.id], $event)" />
+            <div v-if="!selectMode" class="card-top">
+              <span v-if="photo.isLivePhoto" class="live" role="img" :aria-label="ui('实况照片')"><LiveIcon /></span>
+              <TrashFileMenu v-if="isPairItem(item)" class="card-files" :files="item.files" :disabled="busy" @pick="changeFiles([item.id], $event)" />
+            </div>
             <p v-if="item.error" class="why" :title="displayError(item.error)">{{ item.uncertain ? displayError(shortWarning(item.error)) : ui('未删除：{0}', displayError(item.error)) }}</p>
           </li>
         </ul>
@@ -99,6 +102,7 @@ import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
 import AlbumToast from '../components/album/AlbumToast.vue'
 import TrashFileMenu from '../components/trash/TrashFileMenu.vue'
+import LiveIcon from '../components/gallery/LiveIcon.vue'
 import SelectionMark from '../components/gallery/SelectionMark.vue'
 import SelectionBar from '../components/gallery/SelectionBar.vue'
 import { useToolbarAway } from '../components/gallery/useToolbarAway'
@@ -108,7 +112,7 @@ import { isSkipped, repeatedClick, type ConfirmChoice } from '../composables/con
 import { isActive, trackConfirmedTasks, useTasks } from '../composables/tasks'
 import { usePhotosStore } from '../stores/photos'
 import { useTrashStore, type TrashInput } from '../stores/trash'
-import { countsText, deletion, filesLabel, filesText, groupByFiles, groupLabel, isPairItem, type TrashFiles } from '../utils/trashFiles'
+import { countsText, deletion, totalFiles, filesLabel, filesText, groupByFiles, groupLabel, isPairItem, type TrashFiles } from '../utils/trashFiles'
 
 const router = useRouter()
 const photos = usePhotosStore()
@@ -230,7 +234,7 @@ const confirmTitle = computed(() => {
   const plan = confirming.value
   if (!plan) return ''
   if (onlyWhole(plan)) return ui('删除 {0} 张照片？', plan.ids.length)
-  return ui('把 {0} 个文件放进 Windows 回收站？', plan.counts.jpg + plan.counts.raw + plan.counts.other)
+  return ui('把 {0} 个文件放进 Windows 回收站？', totalFiles(plan.counts))
 })
 const starting = ref(false)
 const busy = computed(() => starting.value || deleting.value)
@@ -405,17 +409,34 @@ html.dark .trash-page {
   position: relative;
 }
 
-/* 卡片左上角：要删的文件。鼠标停在卡片上才出现 */
-.card-files {
+/* 卡片左上角：实况标记，后面是要删的文件（鼠标停在卡片上才出现） */
+.card-top {
   position: absolute;
   top: 8px;
   left: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.card-top:has([aria-expanded='true']) { z-index: 3; }
+.live {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #0009;
+  color: #fff;
+}
+.live svg { width: 18px; height: 18px; }
+.card-files {
+  pointer-events: auto;
   opacity: 0;
   transition: opacity 0.15s ease;
 }
 .card:hover .card-files,
 .card-files:has(:focus-visible, [aria-expanded='true']) { opacity: 1; }
-.card-files:has([aria-expanded='true']) { z-index: 3; }
 @media (hover: none) {
   .card-files { opacity: 1; }
 }

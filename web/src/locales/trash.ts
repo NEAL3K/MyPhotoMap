@@ -157,6 +157,8 @@ export const trashText = {
   '删除 {0} 张照片？': 'Delete {0} {0:photo|photos}?',
   '回收结果未确认的照片已跳过。': 'Photos with unconfirmed Recycle Bin status were skipped.',
   '{0} 个 JPG': '{0} JPG {0:file|files}',
+  '{0} 个 HEIC': '{0} HEIC {0:file|files}',
   '{0} 个 RAW': '{0} RAW {0:file|files}',
   '{0} 个其他格式文件': '{0} other {0:file|files}',
+  '{0} 个实况视频': '{0} Live Photo {0:video|videos}',
 }

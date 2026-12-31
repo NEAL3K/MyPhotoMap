@@ -81,6 +81,8 @@ export interface Photo {
   fileSize?: number
   // 有哪些文件：'jpg+raw' JPG 和同名 RAW 都有，'raw' 只有 RAW；普通照片为空（服务端 raw.ts 的 rawLabels）
   fileKind?: 'jpg+raw' | 'raw' | null
+  // 1 = 实况照片，旁边有配好的 MOV（服务端 livePhotos.ts）
+  isLivePhoto?: number
   // 只有 RAW 时照片本身的尺寸；此时 width / height 是自带预览图的
   shotWidth?: number | null
   shotHeight?: number | null

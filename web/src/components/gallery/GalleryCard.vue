@@ -7,7 +7,7 @@
         :aria-label="pick ? pickCaption(pick) : undefined"
         @keydown="onKey"
         rel="noreferrer" @click="onClick" @auxclick="onAuxClick"
-        @mouseenter="onEnter" @mouseleave="gifHover = false"
+        @mouseenter="onEnter" @mouseleave="onLeave"
         @mousedown="onMouseDown" @contextmenu.prevent="emit('menu', p, $event)">
         <div :key="p.thumbnailUrl" class="card-inner" :class="{ ready: thumb.ready, seen: thumb.seen, failed: thumb.failed, 'has-ph': !!placeholder }">
             <div class="img-container" :class="{ long }" :style="box ? undefined : { aspectRatio: photoRatio(p) }">
@@ -19,8 +19,12 @@
                 <img v-if="isGif && gifHover" :src="p.originalUrl" alt=""
                     class="lazy-img gif-live" :class="{ ready: gifReady }"
                     @load="gifReady = true" />
-                <!-- 角标：左边是动图和连拍 / 包围曝光（一组只占一张卡片，写明类型与张数），右边是格式和长图。窄照片一行放不下时右边的换到下一行 -->
+                <!-- 实况照片：停留一会儿才取视频，静音循环；离开即卸载，中断下载 -->
+                <LiveVideo v-if="liveOn" :src="liveVideoUrl(p.id)" muted loop class="lazy-img gif-live" :class="{ ready: liveReady }"
+                    @playing="liveReady = true" @fail="stopLive" />
+                <!-- 角标：左边是实况（只有图标）、动图和连拍 / 包围曝光（一组只占一张卡片，写明类型与张数），右边是格式和长图。窄照片一行放不下时右边的换到下一行 -->
                 <div class="badges">
+                    <span v-if="p.isLivePhoto && !pick" class="badge live" role="img" :aria-label="ui('实况照片')"><LiveIcon /></span>
                     <span v-if="isGif" class="badge">GIF</span>
                     <span v-if="seq" class="badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
                     <span v-if="format || long" class="badges-end">
@@ -85,10 +89,13 @@ import { useTrashStore } from '../../stores/trash'
 import type { PhotoCard } from '../../utils/groupPhotosByDate'
 import type { ViewPhoto } from '../../utils/pickFolders'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
+import { liveVideoUrl } from '../../utils/liveVideo'
 import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
 import { noteThumbReady } from '../../composables/irisTransition'
 import { picked, pickedLabel, pickName, pickFormat, pickCaption } from '../../composables/picks'
 import TrashTag from '../trash/TrashTag.vue'
+import LiveIcon from './LiveIcon.vue'
+import LiveVideo from './LiveVideo.vue'
 import PickIcon from './PickIcon.vue'
 import StarIcon from '../rating/StarIcon.vue'
 import SelectionMark from './SelectionMark.vue'
@@ -149,6 +156,7 @@ function onClick(e: MouseEvent) {
 
 // 选择模式下 Shift+点击是选范围，不让浏览器顺带选中页面文字
 function onMouseDown(e: MouseEvent) {
+    stopLive()
     if (props.selectMode && e.shiftKey) e.preventDefault()
 }
 
@@ -162,10 +170,35 @@ const isGif = computed(() => p.value.mimeType === 'image/gif')
 const gifHover = ref(false)
 const gifReady = ref(false)
 function onEnter() {
+    if (hasLive.value) return waitLive()
     if (!isGif.value) return
     gifReady.value = false
     gifHover.value = true
 }
+function onLeave() {
+    gifHover.value = false
+    stopLive()
+}
+
+// 实况照片悬浮播放。鼠标扫过一排照片时不取视频，停留这么久才开始
+const LIVE_HOVER_MS = 180
+// 选片夹里只有照片，没有视频，不播放
+const hasLive = computed(() => !!p.value.isLivePhoto && !props.selectMode && !pick.value)
+const liveOn = ref(false)
+const liveReady = ref(false)
+let liveTimer = 0
+function waitLive() {
+    stopLive()
+    window.addEventListener('blur', stopLive)
+    liveTimer = window.setTimeout(() => { liveOn.value = true }, LIVE_HOVER_MS)
+}
+function stopLive() {
+    clearTimeout(liveTimer)
+    window.removeEventListener('blur', stopLive)
+    liveOn.value = liveReady.value = false
+}
+watch([hasLive, () => p.value.id], stopLive)
+onBeforeUnmount(stopLive)
 
 // ready：缩略图已解码，可以盖住占位；seen：这张之前显示过，一开始就可见，不再淡入
 function freshThumb() {
@@ -321,6 +354,7 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
     z-index: 1;
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 4px;
     pointer-events: none;
 }
@@ -344,6 +378,22 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
     color: #fff;
     background: rgba(0, 0, 0, 0.55);
     backdrop-filter: blur(4px);
+}
+
+/* 只有图标：正圆 */
+.badge.live {
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+}
+
+.badge.live svg {
+    width: 16px;
+    height: 16px;
+    stroke-width: 1.9;
 }
 
 /* 叠放卡片：组里的第 2、3 张压暗后向右下斜向错开，叠在封面后面。整叠都在自己的格子里：封面和后层一样大，
@@ -502,7 +552,7 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
     display: none;
 }
 
-/* GIF 原图叠在静态缩略图上，加载完成且悬浮时才显示 */
+/* GIF 原图、实况视频叠在静态缩略图上，加载完成且悬浮时才显示 */
 .gif-live {
     opacity: 0;
     transition: transform 0.4s ease;
