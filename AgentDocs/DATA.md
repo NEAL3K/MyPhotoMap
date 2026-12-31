@@ -270,7 +270,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 手动地名（整组） | `place_groups.overrideName` | 组里照片全没了，空组被 `assignPlaceGroups` 删掉（由软件删除的照片在 `deleted_photos.groupName` 留一份）；重置数据库 |
 | 自定义预设、改过参数的内置预设 | `album_presets` | 删自定义预设；「恢复默认」；重置数据库（内置预设已存在时 `prepareDB` 不覆盖） |
 | 被忽略的建议 | `dismissed_suggestions` | 在界面里取消忽略；重置数据库 |
-| 成片文件夹、常驻地、相册墙背景参数、扫描线程数、HEIC 同时解码张数、高像素预览缓存上限、垃圾桶默认删哪类文件 | `settings`：`editedFolders`、`residenceCities`、`albumBackdropTuning`、`scanThreadCount`、`heicDecodeCount`、`previewCacheLimitBytes`、`trashFiles`（`both` / `jpg` / `raw`，没有或无效时按 `both`，旧版存下的 `none` 也按 `both`） | 重置数据库 |
+| 成片文件夹、常驻地、相册墙背景参数、扫描线程数、智能识别同时处理张数、HEIC 同时解码张数、高像素预览缓存上限、垃圾桶默认删哪类文件 | `settings`：`editedFolders`、`residenceCities`、`albumBackdropTuning`、`scanThreadCount`、`aiPreparationCount`、`heicDecodeCount`、`previewCacheLimitBytes`、`trashFiles`（`both` / `jpg` / `raw`，没有或无效时按 `both`，旧版存下的 `none` 也按 `both`） | 重置数据库 |
 | 软件垃圾桶里的照片 | `trash` | 恢复、删除完成；照片行被删（扫描清理、移除图库）；重置数据库 |
 | 照片文字的手动订正 | `ocr_corrections` | 恢复该行原文、删除保留期届满或重置主库。清除自动结果、换模型和关闭识别不删 |
 | 人物的名字、合并、隐藏，移动、拆分和移出过的脸 | `people`、`face_marks`、`face_exclusions`、`people_ops`、`people_op_links`、`people_op_faces`、`people_op_crops`、`people_steps`、`people_undone_marks` | 人物页右上角菜单里的「清除人物」；重置数据库。「重新识别」「清除识别结果」、换模型、移除图库都不会删。没整理过的自动人物不算在内，可以重算 |
