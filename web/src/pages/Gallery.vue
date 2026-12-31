@@ -386,8 +386,10 @@ const sceneText = computed(() => !scenes.selected ? '' : scenes.excluded ? `${ui
 const matchedIds = shallowRef<Set<string> | null>(null)
 const filterError = ref('')
 const filterLoading = ref(false)
-const readOnly = computed(() => store.writesInvalid || store.refreshing || filterLoading.value ||
-  !!filterError.value || (hasActiveFilter.value && matchedIds.value === null))
+// 改标签会让筛选结果重新查询，这段时间仍可以接着给选中的照片加标签
+const tagsBlocked = computed(() => store.writesInvalid || store.refreshing || !!filterError.value ||
+  (hasActiveFilter.value && matchedIds.value === null))
+const readOnly = computed(() => tagsBlocked.value || filterLoading.value)
 const readNotice = computed(() => {
   if (!(error.value || filterError.value) || (!displayPhotos.value.length && !viewerPhotoId.value)) return null
   const text = store.loadFailed ? ui('未能更新照片，暂时只能浏览') : ui('未能更新筛选结果，暂时只能浏览')
@@ -984,10 +986,10 @@ const putPhotos = (plan: PutPlan, remember?: ConfirmChoice) => changePhotos(asyn
   return { text: ui('已放进垃圾桶 {0} 张', added.length) + putTail(plan.files, missed), undo: added.length ? () => trash.putBack(added) : undefined }
 })
 
-/** 一次改选中的照片，改完给出结果和「撤销」。keep：改完还选着，可以接着改。run 没有返回结果时不提示 */
+/** 一次改选中的照片，改完给出结果和「撤销」。keep：改完还选着，可以接着改，等筛选结果更新时也能改。run 没有返回结果时不提示 */
 async function changePhotos(run: () => Promise<{ text: string; undo?: () => Promise<unknown> } | undefined>, keep = false) {
   pendingPut.value = null
-  if (readOnly.value) return
+  if (keep ? tagsBlocked.value : readOnly.value) return
   moving.value = true
   try {
     const done = await run()
@@ -1045,7 +1047,7 @@ const pickedPhotos = computed(() => {
   return store.items.filter((p) => ids.has(p.id))
 })
 function tagPicked(tag: string, on: boolean) {
-  if (readOnly.value || !selectedPhotoIds.value.length) return
+  if (tagsBlocked.value || !selectedPhotoIds.value.length) return
   const ids = selectedPhotoIds.value
   void changePhotos(async () => {
     const previous = await store.setTag(ids, tag, on)
@@ -1234,9 +1236,12 @@ async function togglePortfolio(photo: Photo) {
   }
 }
 
+watch(tagsBlocked, (blocked) => {
+  if (blocked) picker.value = null
+})
 watch(readOnly, (blocked) => {
   if (!blocked) return
-  picker.value = null
+  if (picker.value !== 'tags') picker.value = null
   pendingPut.value = null
   pointPicker.value = null
   cardMenu.value = null
