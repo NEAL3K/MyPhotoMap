@@ -4,11 +4,13 @@
  * 编号不一样、有一边读不到，都不配对，那个 MOV 当作没看见。
  */
 import path from 'node:path'
-import { open } from 'node:fs/promises'
+import { open, readdir } from 'node:fs/promises'
 import { exiftool } from 'exiftool-vendored'
 import { getDB } from '../db'
 import { stampOf, type FileStamp } from './deletedPhotos'
 import { stemKey } from './raw'
+import type { RecycleOutcome } from './recycleBin'
+import { pathCompareKey } from '../utils/folderPath'
 
 const VIDEO = /\.mov$/i
 const STILL = /\.(heic|jpe?g)$/i
@@ -123,19 +125,65 @@ export function liveVideoStamp(row: Pick<LiveState, 'livePhotoVideoKey' | 'liveC
   return { path: row.livePhotoVideoKey, fileSize, lastModified }
 }
 
-/** 没配上视频的照片，旁边是不是放着它的视频：扫描之后才放进来，或升级后还没重新扫描过。已经归另一张照片的不算 */
-export async function hasStrayVideo(photo: string): Promise<boolean> {
-  if (!STILL.test(photo)) return false
-  for (const ext of ['.MOV', '.mov']) {
-    const video = photo.replace(/\.[^./]+$/, ext)
-    if ((await stampOf(video)).failure || !(await isLivePair(photo, video))) continue
-    return !getDB().prepare('SELECT 1 FROM photos WHERE livePhotoVideoKey = ? COLLATE NOCASE').get(video)
-  }
-  return false
-}
+export type LiveProblem = 'cloud-only' | 'missing' | 'video-changed' | 'video-new' | 'video-taken' | 'video-unreadable' | 'photo-unreadable' | 'other-unreadable'
 
-/** 删除前再读一次两个文件里的编号，确认视频还是这张照片的 */
-export async function isLivePair(photo: string, video: string): Promise<boolean> {
-  const [a, b] = await Promise.all([readContentId(photo), readContentId(video)])
-  return !!a && a === b
+/**
+ * 删除照片前核对视频归谁，可以删时返回 null。video 是库里配好、要一起删的视频；null 是没有配对，这时看旁边有没有漏掉的视频。
+ * 重新列一次文件夹，按扫描的规则（liveGroups）判断。「读不到」不等于「不一样」：读不到就不删。
+ * inspect 先查文件是不是只在云端，不能为了读编号去下载它
+ */
+export async function liveProblem(
+  photo: string,
+  video: string | null,
+  inspect?: (file: string) => Promise<RecycleOutcome>,
+): Promise<LiveProblem | null> {
+  if (!STILL.test(photo)) return null
+  let files: string[]
+  try {
+    const entries = await readdir(path.normalize(beside(photo, '')), { withFileTypes: true })
+    files = entries.filter((e) => !e.isDirectory()).map((e) => beside(photo, e.name)).filter((f) => stemKey(f) === stemKey(photo))
+  } catch (error) {
+    return !video && (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'video-unreadable'
+  }
+  const group = [...liveGroups(files).values()][0]
+  const own = group ? group.photos.findIndex((p) => pathCompareKey(p) === pathCompareKey(photo)) : -1
+  // 照片或视频刚刚不见了。没有配对的照片由后面逐个删除时报「找不到文件」
+  if (own < 0) return video ? 'missing' : null
+
+  type Read = { id: string | null; problem?: undefined } | { id?: undefined; problem: LiveProblem }
+  const read = async (file: string, unreadable: LiveProblem): Promise<Read> => {
+    const state = await inspect?.(file)
+    if (state === 'missing') return { id: null }
+    if (state) return { problem: state === 'cloud-only' ? state : unreadable }
+    const id = await readContentId(file)
+    return id === undefined ? { problem: unreadable } : { id }
+  }
+
+  if (!video) {
+    const owner = getDB().prepare('SELECT 1 FROM photos WHERE livePhotoVideoKey = ? COLLATE NOCASE')
+    const ids: string[] = []
+    for (const file of group.videos) {
+      // 已经归另一张照片的，不是漏掉的
+      if (owner.get(file)) continue
+      const { id, problem } = await read(file, 'video-unreadable')
+      if (problem) return problem
+      if (id) ids.push(id)
+    }
+    if (!ids.length) return null
+    const { id, problem } = await read(photo, 'photo-unreadable')
+    return problem ?? (id && ids.includes(id) ? 'video-new' : null)
+  }
+
+  const mine = await read(photo, 'photo-unreadable')
+  if (mine.problem) return mine.problem
+  const clip = await read(video, 'video-unreadable')
+  if (clip.problem) return clip.problem
+  if (!mine.id || mine.id !== clip.id) return 'video-changed'
+  // 排在前面的同名照片编号也相同时，重新扫描后视频归它。排在后面的不影响
+  for (const file of group.photos.slice(0, own)) {
+    const other = await read(file, 'other-unreadable')
+    if (other.problem) return other.problem
+    if (other.id === mine.id) return 'video-taken'
+  }
+  return null
 }
