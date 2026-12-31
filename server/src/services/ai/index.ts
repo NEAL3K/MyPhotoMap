@@ -12,6 +12,7 @@ import { background, check, encode, inferPhoto, serial, signalFor, stop } from '
 import { forgetModels, linkStatus, onLinkChange, refreshLink, relink, watchLink } from './link'
 import { canRun, external, moduleOf } from './modules'
 import { preparePage } from './prepare'
+import { RecognitionTiming } from './timing'
 import { count, countByRoot, dropUnselected, enabledRoots, hasResult, hasResults, invalidate, isPaused, libraryRoots, loadFeature, losesPrevious,
   markCleared, ocrOf, pending, photo, photosIn, plannedPhoto, removeResults, rootOf, rootsOf, samePhoto, saveFeature, savePaused, saveSwitches, selection, switches, switching,
   taskOf, vectors, writeResult, type Feature, type Photo } from './store'
@@ -43,6 +44,7 @@ let badInRow = 0
 /** 文件夹找不到的图库，例如移动硬盘没接上。先跳过，不把里面的照片记成失败 */
 const away = new Set<string>()
 let running: { task: AiTask; root: string | null } | undefined
+let timing = new RecognitionTiming()
 let suspended = false
 let progressTimer: NodeJS.Timeout | undefined
 let refreshTimer: NodeJS.Timeout | undefined
@@ -137,11 +139,11 @@ function featureState(task: AiTask): AiFeature {
     const state: AiLibraryState = none ? 'missing' : !enabled ? 'off' : !pending && f.model ? 'done' : isPaused() ? 'paused'
       : !link.connected || !f.model || code ? 'waiting' : away.has(root) ? 'away'
       : running?.task === task && running.root === rootOf(root) ? 'running' : 'queued'
-    return { root: rootOf(root), enabled, saved: on, state, total, analysed, failed, usable: usable ? usable.get(root) ?? 0 : analysed }
+    return { root: rootOf(root), enabled, saved: on, state, total, analysed, failed, pending, usable: usable ? usable.get(root) ?? 0 : analysed }
   })
   return { task, provider: connectionStatus().immich.installedModels ? 'immich' : 'ai', ready: !none && !!f.model,
     model: chosen && { modelName: chosen.modelName, revision: chosen.revision }, options, active: f.active && hasResults(task, f.active) ? f.active.modelName : null,
-    switching: switching(f), error: code ? failure(code) : null, libraries }
+    switching: switching(f), error: code ? failure(code) : null, ...timing.progress(libraries) }
 }
 /** 正在用别的服务识别时，它的进度在 external 里 */
 function runningNow() {
@@ -287,6 +289,7 @@ async function infer(task: AiTask, model: AiModel, p: Photo, picture: AiPicture 
   const { id } = p
   try {
     await inferPhoto(task, model, p, signal, { prepared: picture, first })
+    timing.record(rootOf(root))
     clearTimeout(retries.get(task)?.timer)
     retries.delete(task)
     stuck = { id: '', times: 0 }
@@ -303,7 +306,10 @@ async function infer(task: AiTask, model: AiModel, p: Photo, picture: AiPicture 
     const skip = stuck.id === id && stuck.times >= STUCK_TIMES
     // 核对服务时就不对，是服务的问题，与照片无关，等重新连上
     const bad = code === 'protocol' && linkStatus().connected
-    if (code === 'image' || bad || skip) writeResult(model, p, null, code)
+    if (code === 'image' || bad || skip) {
+      writeResult(model, p, null, code)
+      timing.record(rootOf(root))
+    }
     if (bad && ++badInRow < BAD_IN_ROW) return aiChanged(true)
     if (code === 'protocol' && !bad) throw new AiError('offline')
     if (code !== 'image' && !skip) throw e
@@ -319,6 +325,7 @@ async function drain() {
     if (!task || suspended || hasActiveTask(libraryWork)) return
     queued.delete(task)
     running = { task, root: null }
+    timing = new RecognitionTiming()
     const signal = signalFor(task)
     try {
       await batch(task, signal)
