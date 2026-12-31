@@ -623,7 +623,8 @@ html.dark .sf-sentence.is-dialog {
   padding: 0 12px;
   font-size: 15px;
   font-weight: 600;
-  color: var(--sg-accent);
+  /* 金色字直接放在浅金底上看不清，掺一些正文色 */
+  color: color-mix(in srgb, var(--sg-accent) 60%, var(--p-text));
   background: var(--sg-accent-soft);
   border: none;
   border-radius: 999px;
