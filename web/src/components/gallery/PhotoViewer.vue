@@ -1295,6 +1295,7 @@ const postProcess = computed(() => {
 <style scoped>
 /* 尺寸、配色变量（--v-*）在 PhotoView.vue */
 .viewer {
+    --star-dim: 0.5;
     position: fixed;
     inset: 0;
     z-index: 1000;
@@ -1444,12 +1445,13 @@ const postProcess = computed(() => {
     border-radius: 50%;
     background: transparent;
     color: var(--v-text);
-    opacity: 0.5;
+    opacity: var(--star-dim);
     cursor: pointer;
     transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease, scale 0.2s ease;
 }
 
-.can-btn.can {
+/* 占满时垃圾桶和星星共用标记栏底色，只有悬停、键盘聚焦和拖入时点亮。 */
+:where(.viewer:not(.full)) .can-btn.can {
     border-radius: 12px;
     background: var(--c-surface);
     box-shadow: var(--tool-shadow);

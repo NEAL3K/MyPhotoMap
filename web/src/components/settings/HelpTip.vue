@@ -4,7 +4,8 @@
     @mouseenter="!clickOnly && onEnter()" @mouseleave="!clickOnly && hide()" @focus="!clickOnly && show()" @blur="hide"
     @pointerdown="shownBefore = visible" @click.prevent="toggle">?</button>
   <Teleport to="body" :disabled="inline">
-    <div v-if="visible" :id="id" ref="tipRef" class="help-tip-bubble app-tooltip is-on" :class="[pageText, { rich: $slots.default }]" role="tooltip" :style="styles">
+    <div v-if="visible" :id="id" ref="tipRef" class="help-tip-bubble app-tooltip is-on"
+      :class="[pageText, { rich: $slots.default, 'tooltip-dark': localDarkTip(btnRef) }]" role="tooltip" :style="styles">
       <slot><p v-for="(line, i) in lines" :key="i">{{ line }}</p></slot>
     </div>
   </Teleport>
@@ -14,6 +15,7 @@
 import { ui } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, ref, useSlots, watch } from 'vue'
 import { usePageText } from '../page/pageText'
+import { localDarkTip } from '../../directives/tooltip'
 import { computePosition, flip, shift, offset, autoUpdate } from '@floating-ui/dom'
 
 /**

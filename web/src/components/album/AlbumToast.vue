@@ -86,7 +86,8 @@ defineProps<{ notice: Notice | null; variant: 'gallery' | 'viewer' | 'album' }>(
   border-color: #b4472c;
 }
 
-html.dark .v-album.error {
+html.dark .v-album.error,
+body:has(.viewer) .operation-results .v-album.error {
   color: #ff9a9d;
   border-color: #ff9a9d;
 }
@@ -113,7 +114,7 @@ html.dark .v-album.error {
   color: #ff9a9d;
 }
 
-html.dark .v-gallery.error {
+.dark .v-gallery.error {
   color: #ff9a9d;
 }
 
