@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { getDB } from '../../db'
 import { ApiError } from '../../utils/apiError'
+import { getAiPreparation, setAiPreparation } from '../librarySettings'
 import { hasActiveTask, onTaskChange, type TaskKind } from '../tasks'
 import { broadcastEvent, onAppEvent } from '../websocket'
 import { connectionStatus } from './connection'
@@ -455,7 +456,13 @@ export const aiLibrary: AiLibrary = {
   state() {
     assertAiAvailable()
     const { connected, connecting, failure: code } = linkStatus()
-    return { ...connectionStatus(), connected, connecting, failure: code && failure(code), paused: isPaused(), running: runningNow(), features: order.map(featureState) }
+    return { ...connectionStatus(), connected, connecting, failure: code && failure(code), paused: isPaused(),
+      preparation: getAiPreparation(), running: runningNow(), features: order.map(featureState) }
+  },
+  setPreparation(photos) {
+    assertAiAvailable()
+    setAiPreparation(photos)
+    aiChanged()
   },
   setSwitch(input, roots, enabled) {
     const task = taskOf(input)

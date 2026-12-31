@@ -19,8 +19,8 @@ const { relink } = await import('../src/services/ai/link')
 const { broadcastEvent } = await import('../src/services/websocket')
 const { removeLibrary } = await import('../src/services/libraries')
 const { changeAiRoot } = await import('../src/services/ai/schema')
-const { decodedPixels, preparationLimits, pixelBudget } = await import('../src/services/ai/prepare')
-const { setScanThreads } = await import('../src/services/librarySettings')
+const { decodedPixels, preparationLimits, pixelBudget, preparePage } = await import('../src/services/ai/prepare')
+const { recommendedAiPhotos, setAiPreparation, setScanThreads } = await import('../src/services/librarySettings')
 const { cancelTask, enqueueTask, getTask } = await import('../src/services/tasks')
 const { background, serial } = await import('../src/services/ai/inference')
 
@@ -129,7 +129,7 @@ test.beforeEach(async () => {
   suspendAi()()
   files = []
   await connect()
-  getDB().exec("DELETE FROM photos; DELETE FROM ai_features; DELETE FROM ai_switches; DELETE FROM settings WHERE key='aiPaused'")
+  getDB().exec("DELETE FROM photos; DELETE FROM ai_features; DELETE FROM ai_switches; DELETE FROM settings WHERE key IN ('aiPaused','aiPreparationCount','scanThreadCount')")
   calls.length = 0
   checks = 0
   closeAfterPhoto = false
@@ -316,24 +316,61 @@ test('推理还在进行时换模型，重排后核对新模型，不写入旧�
   } finally { release() }
 })
 
-test('准备张数和解码预算同时看核数、内存，调低扫描线程只进一步限制张数', () => {
-  const tier = (cores: number, gib: number, threads = 16) => preparationLimits(cores, gib * 1024 ** 3, threads)
-  const low = { photos: 2, pixels: 24_000_000 }
-  const medium = { photos: 4, pixels: 48_000_000 }
-  const high = { photos: 8, pixels: 96_000_000 }
-  assert.deepEqual(tier(3, 32), low)
-  assert.deepEqual(tier(8, 7.49), low)
-  assert.deepEqual(tier(4, 7.5), medium)
-  assert.deepEqual(tier(4, 8), medium)
-  assert.deepEqual(tier(7, 16), medium)
-  assert.deepEqual(tier(8, 14.99), medium)
-  assert.deepEqual(tier(8, 15), high)
-  assert.deepEqual(tier(8, 16), high)
-  assert.deepEqual(tier(16, 64, 3), { photos: 3, pixels: high.pixels })
-  try {
-    setScanThreads(1)
-    assert.equal(preparationLimits().photos, 1)
-  } finally { getDB().prepare("DELETE FROM settings WHERE key='scanThreadCount'").run() }
+test('识别建议张数同时看核数和内存，给硬件保留的内存留余量', () => {
+  const tier = (cores: number, gib: number) => recommendedAiPhotos(cores, gib * 1024 ** 3)
+  assert.equal(tier(3, 32), 2)
+  assert.equal(tier(8, 7.49), 2)
+  assert.equal(tier(4, 7.5), 4)
+  assert.equal(tier(4, 8), 4)
+  assert.equal(tier(7, 16), 4)
+  assert.equal(tier(8, 14.99), 4)
+  assert.equal(tier(8, 15), 8)
+  assert.equal(tier(8, 16), 8)
+})
+
+test('未选择时按建议准备，手选后重启保留，扫描线程不影响识别', t => {
+  t.mock.method(os, 'totalmem', () => 4 * 1024 ** 3)
+  setScanThreads(1)
+  assert.deepEqual(ai.state().preparation, { photos: 2, recommended: 2, memoryGb: 0.4, options: [2, 4, 8] })
+  assert.deepEqual(preparationLimits(), { photos: 2, pixels: 24_000_000 })
+  ai.setPreparation(4)
+  assert.equal(ai.state().preparation.memoryGb, 0.5)
+  assert.deepEqual(preparationLimits(), { photos: 4, pixels: 48_000_000 })
+  ai.setPreparation(8)
+  restart()
+  assert.deepEqual(ai.state().preparation, { photos: 8, recommended: 2, memoryGb: 0.7, options: [2, 4, 8] })
+  assert.deepEqual(preparationLimits(), { photos: 8, pixels: 96_000_000 })
+})
+
+test('拒绝无效张数，保留上一次选择', () => {
+  ai.setPreparation(4)
+  for (const value of [undefined, null, '2', true, 0, 1, 3, 4.1, 12, NaN]) {
+    assert.throws(() => setAiPreparation(value), { status: 400 })
+  }
+  assert.equal(ai.state().preparation.photos, 4)
+})
+
+test('识别中调整张数，先交出已准备的照片，下一批按新上限补位，不遗漏不重做', async () => {
+  const { photo } = await import('../src/services/ai/store')
+  const ids = Array.from({ length: 16 }, (_, i) => 'photo-' + i)
+  for (const id of ids) insert(id)
+  ai.setPreparation(2)
+  const started: string[] = [], received: string[] = []
+  for await (const item of preparePage(ids, id => {
+    started.push(id)
+    return photo(id)
+  }, new AbortController().signal)) {
+    assert.ok(item?.picture)
+    received.push(item.p.id)
+    if (received.length === 1) {
+      await until(() => started.length === 3)
+      ai.setPreparation(8)
+    }
+    if (received.length === 3) assert.equal(started.length, 3)
+    if (received.length === 4) await until(() => started.length === 12)
+  }
+  assert.deepEqual(started, ids)
+  assert.deepEqual(received, ids)
 })
 
 test('解码预算按输入图计算，JPEG 的长边、临界值和非整除尺寸都考虑在内', () => {
