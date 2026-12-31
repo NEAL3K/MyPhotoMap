@@ -28,58 +28,49 @@
         </button>
       </template>
 
-      <div class="content">
-        <div ref="scroll" class="scroll" tabindex="-1" @scroll.passive="spy">
-          <p v-if="error" class="empty" role="alert">{{ error }}</p>
-          <template v-else-if="ready">
-            <!-- 已忽略 -->
-            <section v-if="mode === 'ignored'" ref="listRef">
-              <ul v-if="ignoredShown.length" class="ignored">
-                <li v-for="p in ignoredShown" :key="pairKey(p.ids)">
-                  <button type="button" class="peek" :aria-label="`${ui('重新核对')} ${p.ids.map(pathOf).join(' · ')}`" @click="openPair(p.exact ? 'exact' : 'similar', p.ids)">
-                    <span v-for="id in p.ids" :key="id" class="mini"><img :src="photoById.get(id)!.thumbnailUrl" alt="" loading="lazy" decoding="async" /></span>
-                  </button>
-                  <div class="about">
-                    <p class="sub">{{ kindName(p.exact ? 'exact' : 'similar') }}</p>
-                    <p v-for="id in p.ids" :key="id">{{ fileNameOf(photoById.get(id)!) }}<span class="sub">{{ folderLabel(photoById.get(id)!) }}</span></p>
-                  </div>
-                  <button type="button" class="act-btn" data-next @click="restore(p.ids, $event)">{{ ui('找回') }}</button>
-                </li>
-              </ul>
-              <p v-else-if="ignoredList" class="empty">{{ ui('没有已忽略的照片对') }}</p>
-            </section>
-
-            <!-- 按月看缩略图 -->
-            <template v-else>
-              <p v-if="anchorNote" class="note">{{ anchorNote }}</p>
-              <section v-for="month in months" :key="month.key" class="month" :data-month="month.key">
-                <h3>{{ monthName(month.key) }}<span>{{ ui('{0} 组', month.groups.length) }}</span></h3>
-                <div class="cards">
-                  <article v-for="g in month.groups" :key="g.key" class="card" :class="{ found: found === g.key }" :data-group="g.key" @click="openGroup(g)">
-                    <p>{{ g.date }}<span>{{ photoCountText(g.ids.length) }}</span></p>
-                    <div class="pics">
-                      <button v-for="id in g.ids" :key="id" type="button" :style="{ aspectRatio: ratioOf(id) }" :aria-label="`${ui('对比')} ${g.date} ${pathOf(id)}`" @click.stop="openGroup(g, id)">
-                        <img :src="photoById.get(id)!.thumbnailUrl" alt="" loading="lazy" decoding="async" draggable="false" />
-                        <span v-if="photoById.get(id)!.fileKind === 'jpg+raw'" class="raw">JPG + RAW</span>
-                        <span v-if="g.kind === 'exact'" class="where">{{ g.apart ? folderLabel(photoById.get(id)!) : fileNameOf(photoById.get(id)!) }}</span>
-                      </button>
-                    </div>
-                  </article>
+      <div ref="scroll" class="scroll" tabindex="-1" @scroll.passive="spy">
+        <p v-if="error" class="empty" role="alert">{{ error }}</p>
+        <template v-else-if="ready">
+          <!-- 已忽略 -->
+          <section v-if="mode === 'ignored'" ref="listRef">
+            <ul v-if="ignoredShown.length" class="ignored">
+              <li v-for="p in ignoredShown" :key="pairKey(p.ids)">
+                <button type="button" class="peek" :aria-label="`${ui('重新核对')} ${p.ids.map(pathOf).join(' · ')}`" @click="openPair(p.exact ? 'exact' : 'similar', p.ids)">
+                  <span v-for="id in p.ids" :key="id" class="mini"><img :src="photoById.get(id)!.thumbnailUrl" alt="" loading="lazy" decoding="async" /></span>
+                </button>
+                <div class="about">
+                  <p class="sub">{{ kindName(p.exact ? 'exact' : 'similar') }}</p>
+                  <p v-for="id in p.ids" :key="id">{{ fileNameOf(photoById.get(id)!) }}<span class="sub">{{ folderLabel(photoById.get(id)!) }}</span></p>
                 </div>
-              </section>
-              <p v-if="!months.length" class="empty">{{ task ? ui('正在准备分组') : ui('暂无待核对的分组') }}</p>
-              <UncheckedList :items="uncheckedShown" />
-            </template>
+                <button type="button" class="act-btn" data-next @click="restore(p.ids, $event)">{{ ui('找回') }}</button>
+              </li>
+            </ul>
+            <p v-else-if="ignoredList" class="empty">{{ ui('没有已忽略的照片对') }}</p>
+          </section>
+
+          <!-- 按月看缩略图 -->
+          <template v-else>
+            <p v-if="anchorNote" class="note">{{ anchorNote }}</p>
+            <section v-for="month in months" :key="month.key" class="month" :data-month="month.key">
+              <MonthTitle :ref="(c) => setTitle(month.key, c)" :month="month.key" :name="monthName(month.key)" :count="month.groups.length" :years="years"
+                :pinned="here === month.key" :marked="landed === month.key" @jump="jump" />
+              <div class="cards">
+                <article v-for="g in month.groups" :key="g.key" class="card" :class="{ found: found === g.key }" :data-group="g.key" @click="openGroup(g)">
+                  <p>{{ g.date }}<span>{{ photoCountText(g.ids.length) }}</span></p>
+                  <div class="pics">
+                    <button v-for="id in g.ids" :key="id" type="button" :style="{ aspectRatio: ratioOf(id) }" :aria-label="`${ui('对比')} ${g.date} ${pathOf(id)}`" @click.stop="openGroup(g, id)">
+                      <img :src="photoById.get(id)!.thumbnailUrl" alt="" loading="lazy" decoding="async" draggable="false" />
+                      <span v-if="photoById.get(id)!.fileKind === 'jpg+raw'" class="raw">JPG + RAW</span>
+                      <span v-if="g.kind === 'exact'" class="where">{{ g.apart ? folderLabel(photoById.get(id)!) : fileNameOf(photoById.get(id)!) }}</span>
+                    </button>
+                  </div>
+                </article>
+              </div>
+            </section>
+            <p v-if="!months.length" class="empty">{{ task ? ui('正在准备分组') : ui('暂无待核对的分组') }}</p>
+            <UncheckedList :items="uncheckedShown" />
           </template>
-        </div>
-        <nav v-if="mode === 'browse' && ready && months.length > 1" class="years" :aria-label="ui('按月跳转')">
-          <template v-for="y in years" :key="y.key">
-            <button type="button" :aria-current="y.key === here.slice(0, 4) ? 'true' : undefined" @click="jump(y.months[0])">{{ y.key ? ui('{0} 年', y.key) : ui('无拍摄日期') }}</button>
-            <template v-if="y.key && y.key === here.slice(0, 4)">
-              <button v-for="m in y.months" :key="m" type="button" class="m" :aria-current="m === here ? 'true' : undefined" @click="jump(m)">{{ monthText(Number(m.slice(5))) }}</button>
-            </template>
-          </template>
-        </nav>
+        </template>
       </div>
     </ToolPage>
 
@@ -93,12 +84,13 @@
 
 <script setup lang="ts">
 /** 重复与相似：按月看各组缩略图，进组后整页对比。平时是整页，从大图里打开时（windowed）盖在照片上，返回后还是这张照片 */
-import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { dialogKeys } from '../../composables/dialogKeys'
 import AlbumToast from '../album/AlbumToast.vue'
 import CompareViewer from './CompareViewer.vue'
+import MonthTitle from './MonthTitle.vue'
 import HelpTip from '../settings/HelpTip.vue'
 import BarButton from '../page/BarButton.vue'
 import PageTabs from '../page/PageTabs.vue'
@@ -109,7 +101,7 @@ import { subscribeCompareEvents } from '../../composables/appEvents'
 import { askCancel, onTaskFinished, percentOf, progressText, useTasks } from '../../composables/tasks'
 import { isEnglish, photoCountText, ui } from '../../composables/uiText'
 import { monthTitle } from '../gallery/place/placeText'
-import { dayText, monthText } from '../../utils/yearBook'
+import { dayText } from '../../utils/yearBook'
 import { useNotice } from '../../composables/useNotice'
 import { usePhotosStore, type Photo } from '../../stores/photos'
 import { useTrashStore } from '../../stores/trash'
@@ -261,12 +253,13 @@ async function showKind(next: CompareKind) {
   if (next === kind.value) return
   tops[kind.value] = scroll.value?.scrollTop ?? 0
   kind.value = next
+  landed.value = undefined
   await nextTick()
   if (scroll.value) scroll.value.scrollTop = tops[next]
   spy()
 }
 
-// ---- 右侧按月跳转 ----
+// ---- 点月份标题跳到别的月份：只滚动，不筛选 ----
 const years = computed(() => {
   const out: { key: string; months: string[] }[] = []
   for (const { key } of months.value) {
@@ -276,20 +269,37 @@ const years = computed(() => {
   }
   return out
 })
-const here = ref('')
+/** 停在顶上的月份 */
+const here = ref<string>()
+/** 刚跳到的月份在最后、下面不够长时到不了顶上，把它的标题标出来，滚开后恢复 */
+const landed = ref<string>()
+let landedTop = 0
+type Title = InstanceType<typeof MonthTitle>
+const titles = new Map<string, Title>()
+function setTitle(key: string, c: Element | ComponentPublicInstance | null) {
+  if (c) titles.set(key, c as Title)
+  else titles.delete(key)
+}
 const monthEls = () => [...(scroll.value?.querySelectorAll<HTMLElement>('[data-month]') ?? [])]
 function spy() {
   const box = scroll.value
   if (!box || mode.value !== 'browse') return
-  const line = box.getBoundingClientRect().top + 60
+  const line = box.getBoundingClientRect().top + 1
   const list = monthEls()
   const now = list.filter((el) => el.getBoundingClientRect().top <= line).at(-1) ?? list[0]
-  here.value = now?.dataset.month ?? ''
+  here.value = now?.dataset.month
+  if (Math.abs(box.scrollTop - landedTop) > 8) landed.value = undefined
 }
 function jump(key: string) {
   const box = scroll.value
   const el = monthEls().find((x) => x.dataset.month === key)
-  if (box && el) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top
+  if (!box || !el) return
+  const offset = () => el.getBoundingClientRect().top - box.getBoundingClientRect().top
+  box.scrollTop += offset()
+  landedTop = box.scrollTop
+  landed.value = offset() > 1 ? key : undefined
+  spy()
+  titles.get(key)?.focus()
 }
 watch(months, () => void nextTick(spy))
 
@@ -582,37 +592,24 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .coverage button:hover { background: var(--gray-hover); color: var(--p-text); }
 .coverage svg { width: 16px; height: 16px; }
 
-.content { display: flex; height: 100%; }
 .scroll {
-  flex: 1;
-  min-width: 0;
+  box-sizing: border-box;
+  height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
-  padding: 0 24px 40px;
+  /* 最后一行下面和两个月之间一样宽 */
+  padding: 0 24px 14px;
   color: var(--p-text);
   outline: none;
 }
 button:focus-visible { outline: 2px solid var(--sg-accent); outline-offset: 2px; }
 
 /* ---- 按月看缩略图 ---- */
-.month h3 {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin: 0 -10px;
-  padding: 14px 10px 8px;
-  background: var(--gray-bg);
-  font-size: var(--pf-main, 20px);
-  font-weight: 600;
-}
-.month h3 span, .card p span { color: var(--p-muted); font-size: var(--pf-sub, 14px); font-weight: 400; font-variant-numeric: tabular-nums; }
+.card p span { color: var(--p-muted); font-size: var(--pf-sub, 14px); font-weight: 400; font-variant-numeric: tabular-nums; }
 .cards { display: flex; flex-wrap: wrap; gap: 18px 30px; padding-bottom: 26px; }
-.card { max-width: 100%; box-sizing: border-box; margin: 0 -8px; padding: 6px 8px 8px; border-radius: 9px; cursor: pointer; transition: background-color 0.2s ease; }
+.card { scroll-margin: 56px 0 14px; max-width: 100%; box-sizing: border-box; margin: 0 -8px; padding: 6px 8px 8px; border-radius: 9px; cursor: pointer; transition: background-color 0.2s ease; }
 .card:hover { background: color-mix(in srgb, var(--p-text) 5%, transparent); }
 .card.found { background: var(--sg-accent-soft); }
 .card p { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px 1px; font-size: var(--pf-btn, 16px); line-height: 1.4; font-variant-numeric: tabular-nums; }
@@ -622,11 +619,6 @@ button:focus-visible { outline: 2px solid var(--sg-accent); outline-offset: 2px;
 .pics button:hover img { filter: brightness(1.07); }
 .raw { position: absolute; top: 7px; right: 7px; padding: 2px 8px; border-radius: 99px; background: #0009; color: #fff; font-size: var(--pf-badge, 12px); }
 .where { position: absolute; inset: auto 0 0; box-sizing: border-box; padding: 20px 9px 6px; background: linear-gradient(#0000, #000c); color: #fff; font-size: var(--pf-badge, 13px); line-height: 1.3; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.years { flex: none; width: 112px; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding: 16px 14px 16px 0; overflow-y: auto; scrollbar-width: none; }
-.years button { flex: none; height: 32px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--p-muted); font: inherit; font-size: var(--pf-sub, 14px); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
-.years button:hover { background: var(--gray-hover); color: var(--p-text); }
-.years [aria-current] { color: var(--gold); }
 
 .sub { color: var(--p-muted); font-size: var(--sd-fs-body); }
 .note { margin: 12px 0 0; color: var(--p-muted); font-size: var(--sd-fs-body); line-height: 1.6; }
@@ -640,7 +632,7 @@ ol { margin: 0; padding: 0; list-style: none; }
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr));
   gap: 22px 32px;
-  padding-top: 20px;
+  padding: 20px 0 26px;
 }
 
 .ignored li { display: flex; align-items: center; gap: 14px; }
@@ -675,7 +667,6 @@ ol { margin: 0; padding: 0; list-style: none; }
 
 @media (min-width: 1700px) {
   .month { --tile: 190px; }
-  .years { width: 128px; }
 }
 
 @media (max-width: 1100px) {
@@ -684,7 +675,6 @@ ol { margin: 0; padding: 0; list-style: none; }
 
 @media (max-width: 740px) {
   .scroll { padding-inline: 14px; }
-  .years { display: none; }
   .month { --tile: 104px; }
   .ignored li { display: grid; grid-template-columns: 40% 1fr; gap: 8px 12px; }
   .ignored .act-btn { grid-column: 2; justify-self: start; }
