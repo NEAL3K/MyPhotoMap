@@ -233,6 +233,11 @@ watch(() => route.path, () => {
   pointer-events: none;
 }
 
+body:has(.cv.tool-page) .operation-results {
+  top: calc(var(--bar-h) + 12px);
+  bottom: auto;
+}
+
 .result-list {
   display: grid;
   justify-items: center;

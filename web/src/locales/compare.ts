@@ -39,6 +39,11 @@ export const compareText = {
   '文件无法读取': 'File could not be read',
 
   // 对照查看
+  '照片已更改或移出图库': 'Photo changed or removed from the library.',
+  '对照': 'Compare',
+  '选中的照片': 'Selected photos',
+  '都看完了，留下了这一张': 'All reviewed. This is the one you kept.',
+  '撤销失败，照片已更改或移出图库': 'Could not undo. The photo changed or was removed from the library.',
   '查看方式': 'View',
   '并排': 'Side by side',
   '滑块': 'Slider',
@@ -66,7 +71,7 @@ export const compareText = {
   '放大 / 还原': 'Zoom in / reset',
   '忽略这一对 / 找回': 'Dismiss pair / move back',
   '单张时切换照片，放大后平移': 'switches photos in single view, pans when zoomed',
-  '放大 / 缩小 / 还原': 'Zoom in / out / reset',
+  '放大 / 缩小': 'Zoom in / out',
   '方向键': 'Arrow keys',
   '平移，按住 Shift 微移': 'Pan; hold Shift for small steps',
   '放大后': 'when zoomed',

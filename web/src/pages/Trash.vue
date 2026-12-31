@@ -64,11 +64,11 @@
     </SelectionBar>
 
     <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" review :review-busy="!!confirming">
-      <template #review-actions>
+      <template #review-actions="{ record }">
         <p v-if="viewerError" class="why viewer-error" role="alert" :title="displayError(viewerError)">{{ displayError(shortWarning(viewerError)) }}</p>
         <TrashFileMenu v-if="viewerItem && isPairItem(viewerItem)" :key="viewerItem.id" :files="viewerItem.files" :disabled="busy" dark align="right"
           @pick="changeFiles([viewerItem.id], $event)" />
-        <button class="pill review" :disabled="busy" @click="viewerId && putBack([viewerId])">{{ ui('恢复') }}</button>
+        <button class="pill review" :disabled="busy" @click="viewerId && putBack([viewerId], record)">{{ ui('恢复') }}</button>
         <button class="pill review danger" :disabled="busy || !onePlan.ids.length" @click="askDelete(onePlan)">{{ ui('删除') }}</button>
       </template>
     </PhotoViewer>
@@ -101,6 +101,8 @@ import '../components/gallery/galleryTheme.css'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
 import AlbumToast from '../components/album/AlbumToast.vue'
+import type { RecordEdit } from '../components/gallery/viewerHistory'
+import { recordRestore } from '../components/trash/useViewerTrash'
 import TrashFileMenu from '../components/trash/TrashFileMenu.vue'
 import LiveIcon from '../components/gallery/LiveIcon.vue'
 import SelectionMark from '../components/gallery/SelectionMark.vue'
@@ -190,19 +192,22 @@ onMounted(async () => {
 })
 
 // ---- 放回 ----
-async function putBack(ids: string[]) {
+async function putBack(ids: string[], record?: RecordEdit) {
   try {
-    const undo = await trash.putBack(ids)
+    const saving = trash.putBack(ids)
+    const forget = record && recordRestore(record, ids[0], saving)
+    const undo = await saving
     exitSelection()
-    notify(ui('已恢复 {0} 张', undo.ids.length), false, { label: ui('撤销'), run: () => void putIn(undo) })
+    notify(ui('已恢复 {0} 张', undo.ids.length), false, { label: ui('撤销'), run: () => void putIn(undo, forget) })
   } catch (e) {
     notify(ui('恢复失败：{0}', (e as Error).message), true)
   }
 }
-async function putIn(undo: TrashInput) {
+async function putIn(undo: TrashInput, forget?: () => void) {
   clear()
   try {
     await trash.add(undo)
+    forget?.()
   } catch (e) {
     notify(ui('撤销失败：{0}', (e as Error).message), true)
   }

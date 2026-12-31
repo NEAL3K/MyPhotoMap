@@ -21,9 +21,10 @@
 import { computed, watch } from 'vue'
 import { ui } from '../../composables/uiText'
 import { usePhotosStore } from '../../stores/photos'
+import type { RecordEdit } from '../gallery/viewerHistory'
 import TagPicker from './TagPicker.vue'
 
-const props = defineProps<{ photo: { id: string; userTags?: string[] }; readOnly?: boolean }>()
+const props = defineProps<{ photo: { id: string; userTags?: string[] }; readOnly?: boolean; record: RecordEdit; photoKey: string }>()
 const emit = defineEmits<{ fail: [text: string] }>()
 /** 加标签的小窗口开着：大图的快捷键要停用 */
 const open = defineModel<boolean>('open', { required: true })
@@ -40,7 +41,10 @@ watch(() => [props.photo.id, props.readOnly], () => { open.value = false })
 async function set(tag: string, on: boolean) {
   if (props.readOnly) return
   try {
-    await store.setTag([props.photo.id], tag, on)
+    const saving = store.setTag([props.photo.id], tag, on)
+    props.record({ key: props.photoKey }, saving, previous =>
+      previous.length ? async () => !!(await store.restoreTags(previous)).length : null)
+    await saving
   } catch (e) {
     console.error('修改标签失败', e)
     emit('fail', ui('修改标签失败'))

@@ -1,5 +1,5 @@
 <template>
-  <ToolPage ref="pageRef" class="cv" tabindex="-1" :label="ui('照片对比')" @focusin="keys.remember">
+  <ToolPage ref="pageRef" class="cv dark" :class="{ direct }" tabindex="-1" :label="ui('照片对比')" @focusin="keys.remember">
     <template #start>
       <BarButton icon="back" :aria-label="ui('返回')" @click="emit('close')" />
       <h2>{{ title }}</h2>
@@ -12,19 +12,24 @@
     </template>
     <template #end>
       <template v-if="dual">
-        <BarButton :icon="state.sync ? 'link' : 'unlink'" v-tooltip.bottom="ui('同步缩放与移动')" :aria-label="ui('同步缩放与移动')" :aria-pressed="state.sync" @click="state.sync = !state.sync" />
-        <BarButton icon="swap" v-tooltip.bottom="ui('交换左右')" :aria-label="ui('交换左右')" @click="swap" />
+        <BarButton :icon="state.sync ? 'link' : 'unlink'" v-tooltip.bottom.dark="ui('同步缩放与移动')" :aria-label="ui('同步缩放与移动')" :aria-pressed="state.sync" @click="state.sync = !state.sync" />
+        <BarButton icon="swap" v-tooltip.bottom.dark="ui('交换左右')" :aria-label="ui('交换左右')" @click="swap" />
       </template>
-      <BarButton :icon="large ? 'zoomOut' : 'zoomIn'" v-tooltip.bottom="zoomLabel" :aria-label="zoomLabel" :aria-pressed="large" @click="toggleZoom()" />
-      <BarButton icon="info" v-tooltip.bottom="ui('照片信息')" :aria-label="ui('照片信息')" :aria-expanded="infoOpen" @click="infoOpen = !infoOpen" />
-      <button type="button" class="act-btn" :aria-disabled="busy" @click="decide">{{ ignored ? ui('找回') : ui('忽略这一对') }}</button>
-      <button v-if="!ignored" type="button" class="act-btn next" :class="{ gone: !hasNext }" @click="emit('next')">{{ ui('下一组') }}</button>
+      <BarButton :icon="large ? 'zoomOut' : 'zoomIn'" v-tooltip.bottom.dark="zoomLabel" :aria-label="zoomLabel" :aria-pressed="large" @click="toggleZoom()" />
+      <BarButton icon="info" v-tooltip.bottom.dark="ui('照片信息')" :aria-label="ui('照片信息')" :aria-expanded="infoOpen" @click="infoOpen = !infoOpen" />
+      <button v-if="!direct" type="button" class="act-btn" :aria-disabled="busy || end !== null" @click="decide">{{ ignored ? ui('找回') : ui('忽略这一对') }}</button>
+      <button v-if="!direct && !ignored" type="button" class="act-btn next" :class="{ gone: !hasNext }" @click="emit('next')">{{ ui('下一组') }}</button>
     </template>
 
     <div class="view">
       <div class="body" :class="layout" :style="{ '--cut': `${state.cut}%`, '--ratio': ratio }">
-        <div v-for="s in shown" :key="s.photo.id" class="stage" :class="`side-${s.side}`">
-          <CompareFrame :ref="(c) => setFrame(s.side, c)" :photo="s.photo" :frame="frames[s.side]" :ratio="ratio" :eased="eased" :badge="layout === 'pair' ? badge(s.side) : ''"
+        <div v-for="s in shown" :key="s.photo.id" class="stage" :class="[`side-${s.side}`, { trashed: trash.has(s.photo.id), ended: end === s.side }]"
+          @pointerenter="hover(s.side)" @pointermove="hover(s.side)">
+          <div v-if="end === s.side" class="finished">
+            <p>{{ ui('都看完了，留下了这一张') }}</p>
+            <button type="button" :aria-label="ui('完成')" @click="emit('close')">{{ ui('完成') }}</button>
+          </div>
+          <CompareFrame :ref="(c) => setFrame(s.side, c)" :photo="s.photo" :preload="preload" :frame="frames[s.side]" :ratio="ratio" :eased="eased" :badge="layout === 'pair' ? badge(s.side) : ''"
             :class="{ active: independent && active === s.side }" role="img" tabindex="0" :aria-label="frameLabel(s.side)"
             @focus="active = s.side" @dblclick="onDouble(s.side, $event)" @wheel="onWheel(s.side, $event)"
             @pointerdown="onDown(s.side, $event)" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp" @lostpointercapture="onUp" />
@@ -42,14 +47,18 @@
         </div>
         <div v-if="!dual" class="turns">
           <button v-for="p in 2" :key="p" type="button" class="thumb" :aria-pressed="single === p - 1" :aria-label="fileNameOf(sides[p - 1])" @click="single = p - 1">
-            <img :src="sides[p - 1].thumbnailUrl" alt="" draggable="false" />
+            <CompareThumb :photo="sides[p - 1]" />
           </button>
         </div>
       </div>
 
       <div class="captions" :class="{ one: !dual }">
-        <div v-for="s in shown" :key="s.side" class="caption">
-          <p class="name"><span class="file">{{ fileNameOf(s.photo) }}</span><span class="folder">{{ folderLabel(s.photo) }}</span><span v-if="layout === 'wipe' && badge(s.side)" class="mag">{{ badge(s.side) }}</span></p>
+        <div v-for="s in shown" :key="s.side" class="caption" :class="{ ended: end === s.side }" @pointerenter="hover(s.side)" @focusin="hover(s.side)">
+          <div class="caption-line">
+            <p class="name"><span class="file" v-tooltip.overflow.dark="fileNameOf(s.photo)">{{ fileNameOf(s.photo) }}</span><span class="folder" v-tooltip.overflow.dark="folderLabel(s.photo)">{{ folderLabel(s.photo) }}</span><span v-if="layout === 'wipe' && badge(s.side)" class="mag">{{ badge(s.side) }}</span></p>
+            <CompareActions :ref="c => setActions(s.side, c)" :photo="s.photo" :active="active === s.side"
+              :read-only="locked || end === s.side" :record="records[s.side]" :messages="messages" @advance="advance(s.side, $event)" />
+          </div>
           <p class="nums"><template v-for="(fact, i) in facts[s.side]" :key="i"><template v-if="i"> · </template><span :class="{ differs: !facts[1 - s.side].includes(fact) }">{{ fact }}</span></template></p>
           <p v-for="a in aliasesOf(s.photo.id)" :key="a.id" class="alias">{{ ui('同一文件的另一条路径') }} <span>{{ `${folderLabel(a)} / ${fileNameOf(a)}` }}</span></p>
           <dl v-if="infoOpen" class="info">
@@ -58,15 +67,13 @@
         </div>
       </div>
 
-      <!-- 三张以上时左右各一排，点哪边就换哪边 -->
-      <div v-if="members.length > 2" class="strips" :class="{ one: !dual }">
-        <div v-for="s in shown" :key="s.side" class="strip" role="group" :aria-label="s.side ? ui('换右图') : ui('换左图')">
-          <button v-for="p in members" :key="p.id" type="button" :aria-label="`${folderLabel(p)} / ${fileNameOf(p)}`" :aria-pressed="p.id === s.photo.id"
-            :disabled="blocked(p.id, sides[1 - s.side].id)" @click="choose(s.side, p.id)">
-            <img :src="p.thumbnailUrl" alt="" loading="lazy" draggable="false" />
-          </button>
-        </div>
+      <!-- 只有两张也保留两条胶片，最后放进去的仍能从原处取回。 -->
+      <div class="strips" :class="{ one: !dual }">
+        <CompareStrip v-for="s in shown" :key="s.side" :members="members" :current="s.photo.id" :ended="end === s.side"
+          :other="sides[1 - s.side].id" :blocked="blocked" :aria-label="s.side ? ui('换右图') : ui('换左图')"
+          @pointerenter="hover(s.side)" @focusin="hover(s.side)" @choose="choose(s.side, $event)" />
       </div>
+      <AlbumToast class="feedback" :notice="locked && messages.notice.value?.action ? null : messages.notice.value" variant="viewer" />
     </div>
   </ToolPage>
 </template>
@@ -74,46 +81,62 @@
 <script setup lang="ts">
 /**
  * 对照两张照片：并排、滑块、单张三种看法，同步或各自缩放移动。
- * 盖住下面那一页的内容，左侧导航照常能点；换图、换组由外面决定，这里只负责看。
+ * 直接挑片和重复与相似共用。组的来源、顺序、离开后回哪里由打开它的页面管理。
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue'
 import { dialogKeys } from '../../composables/dialogKeys'
-import { matches } from '../../composables/shortcuts'
+import { ignoreViewerKey, matches, matchesUndo } from '../../composables/shortcuts'
 import { photoCountText, ui } from '../../composables/uiText'
-import type { Photo } from '../../stores/photos'
-import type { CompareKind } from '../../utils/compareApi'
+import { usePhotosStore, type Photo } from '../../stores/photos'
+import { useTrashStore } from '../../stores/trash'
+import { usePicked } from '../../composables/picks'
+import { useNotice } from '../../composables/useNotice'
+import { settingsOpen } from '../../composables/settingsControl'
+import AlbumToast from '../album/AlbumToast.vue'
+import { viewerHistory, type RecordEdit, type ViewerHistory, type Side } from '../gallery/viewerHistory'
+import { screenSource, useImagePreload } from '../gallery/useImagePreload'
+import { nextMember } from './compareSelection'
+import CompareActions from './CompareActions.vue'
+import CompareThumb from './CompareThumb.vue'
+import CompareStrip from './CompareStrip.vue'
+import type { CompareKind, PairIds } from '../../utils/compareApi'
 import { compareFacts, fileNameOf, folderLabel } from '../../utils/compareApi'
 import { formatDateTime, localWallTime } from '../../utils/localDay'
 import HelpTip from '../settings/HelpTip.vue'
 import BarButton from '../page/BarButton.vue'
 import PageTabs from '../page/PageTabs.vue'
 import ToolPage from '../page/ToolPage.vue'
+import '../gallery/viewerTools.css'
 import CompareFrame from './CompareFrame.vue'
 import { FIT, moveFrames, TOGGLE_ZOOM, zoomStep, type Frame, type Move } from './compareFrames'
 
 type Layout = 'pair' | 'wipe' | 'single'
-type Side = 0 | 1
+
 
 const props = defineProps<{
   photos: [Photo, Photo]
-  kind: CompareKind
+  kind?: CompareKind
+  direct?: boolean
+  session?: number
+  history?: ViewerHistory
+  readOnly?: boolean
   /** 这一组的日期 */
   title: string
   /** 这一组的全部照片，左右都从这里选 */
   members: Photo[]
-  blocked: (a: string, b: string) => boolean
+  blocked?: (a: string, b: string) => boolean
   dayOf: (id: string) => string
-  hasNext: boolean
+  hasNext?: boolean
   /** 相近的一组里，这两张其实是同一份文件 */
-  copies: boolean
+  copies?: boolean
   /** 从「已忽略」里打开的 */
-  ignored: boolean
-  busy: boolean
-  aliases: (id: string) => Photo[]
+  ignored?: boolean
+  busy?: boolean
+  aliases?: (id: string) => Photo[]
   /** 从大图里打开的，盖在照片上 */
   windowed?: boolean
 }>()
-const emit = defineEmits<{ close: []; change: [side: Side, id?: string]; decide: []; next: [] }>()
+const emit = defineEmits<{ close: [target?: string]; restorePair: [ids: PairIds]; change: [side: Side, id?: string]; decide: []; next: [] }>()
 
 const LAYOUTS = [
   { id: 'pair', label: '并排' },
@@ -121,40 +144,116 @@ const LAYOUTS = [
   { id: 'single', label: '单张' },
 ] as const
 
-const layout = ref<Layout>('pair')
+const chosenLayout = ref<Layout>('pair')
+const trash = useTrashStore()
+const end = ref<Side | null>(props.direct && trash.has(props.photos[1].id) && !trash.has(props.photos[0].id) ? 1 : null)
+// 滑块时两张重叠，结束提示需要自己的半边画面。
+const layout = computed(() => end.value !== null && chosenLayout.value === 'wipe' ? 'pair' : chosenLayout.value)
 const infoOpen = ref(false)
 const active = ref<Side>(0)
 const single = ref(0)
 const singleFrame = ref<Frame>(FIT)
 const eased = ref(false)
 const dual = computed(() => layout.value !== 'single')
-const aliasesOf = (id: string) => props.aliases(id)
+const aliasesOf = (id: string) => props.aliases?.(id) ?? []
 
 const SIDES = [0, 1] as const
 const sides = computed(() => props.photos)
 const state = ref<{ frames: Frame[]; cut: number; sync: boolean }>({ frames: [FIT, FIT], cut: 50, sync: true })
-// 只换一边时跟上另一边正在看的位置；两边都换了（换组）从头看起
-watch(() => sides.value.map((p) => p.id), (now, old) => {
-  const kept = SIDES.filter((i) => now[i] === old[i])
-  if (kept.length === 2 || (now[0] === old[1] && now[1] === old[0])) return
-  singleFrame.value = FIT
-  drag = null
-  railDrag.value = null
-  if (kept.length) {
-    const side = kept[0] ? 0 : 1
-    state.value.frames[side] = state.value.sync ? state.value.frames[1 - side] : FIT
-  } else {
-    state.value.frames = [FIT, FIT]
-    state.value.cut = 50
-    single.value = active.value = 0
-  }
-})
+const store = usePhotosStore()
+const locked = computed(() => !!props.readOnly || !!props.busy || store.writesInvalid || store.refreshing)
+const messages = useNotice(undefined, undefined, () => locked.value)
+const history = props.history ?? viewerHistory()
+const actions: (InstanceType<typeof CompareActions> | null)[] = [null, null]
+function setActions(side: Side, child: Element | ComponentPublicInstance | null) {
+  actions[side] = child as InstanceType<typeof CompareActions> | null
+}
+usePicked()
+const order = computed(() => props.members.map(p => p.id))
+const pairIds = (): PairIds => [sides.value[0].id, sides.value[1].id]
+const records = SIDES.map((side): RecordEdit => (at, request, inverse) =>
+  history.record({ ...at, comparison: { pair: pairIds(), end: end.value, side } }, request, inverse))
+
+function hover(side: Side) {
+  if (!drag && !railDrag.value) active.value = side
+}
 function choose(side: Side, id: string) {
-  if (props.busy || id === sides.value[side].id) return
-  if (id === sides.value[1 - side].id) exchange()
-  else emit('change', side, id)
+  if (props.busy || id === sides.value[1 - side].id) return
+  if (end.value === side) end.value = null
+  if (id !== sides.value[side].id) emit('change', side, id)
   active.value = side
 }
+function nextFor(side: Side) {
+  const other = sides.value[1 - side].id
+  return nextMember(order.value, sides.value[side].id,
+    id => id === other || trash.has(id) || !!props.blocked?.(id, other))
+}
+function advance(side: Side, id: string) {
+  if (id !== sides.value[side].id) return
+  const next = nextFor(side)
+  if (next) choose(side, next)
+  else end.value = trash.has(sides.value[1 - side].id) ? null : side
+}
+// 恢复或写入失败时，不再遮住那一张。
+watch(() => end.value !== null && trash.has(sides.value[end.value].id), gone => {
+  if (!gone) end.value = null
+})
+// 原图可能不允许浏览器缓存，和大图一样只保留当前两张及下一张的预解码结果。
+const preload = useImagePreload()
+watch(() => [nextFor(0), nextFor(1), ...pairIds()], ids => {
+  const wanted = new Set(ids)
+  const keep: string[] = []
+  for (const p of props.members) {
+    if (!wanted.has(p.id)) continue
+    const src = screenSource(p)
+    if (src) {
+      keep.push(src)
+      void preload.load(src)
+    }
+    if (p.thumbnailUrl) {
+      const thumb = new Image()
+      thumb.src = p.thumbnailUrl
+    }
+  }
+  preload.keep(keep)
+}, { immediate: true, flush: 'post' })
+onUnmounted(preload.clear)
+
+function undoBlocked() {
+  return locked.value || !!document.querySelector('.help-tip-bubble') || !keys.isTop() || settingsOpen.value || actions.some(a => a?.asking || a?.menu || a?.fileMenu())
+}
+function undo() {
+  void history.undo(undoBlocked, ({ key, comparison }) => {
+    if (comparison && comparison.pair.every(id => order.value.includes(id))) {
+      emit('restorePair', comparison.pair)
+      end.value = comparison.end
+      active.value = comparison.side
+      if (!dual.value) single.value = comparison.side
+    } else if (order.value.includes(key)) {
+      // 在大图做的上一步没有左右两张，保留另一边。
+      const shownAt = pairIds().indexOf(key)
+      const side = shownAt < 0 ? active.value : shownAt as Side
+      choose(side, key)
+      if (!dual.value) single.value = side
+    } else if (props.history) emit('close', key)
+  }, messages.notify)
+}
+
+// 换片时保留每一边的倍数和位置。换组才重新适配。
+watch(() => props.session, () => {
+  history.clear()
+  messages.clear()
+  end.value = null
+  state.value.frames = [FIT, FIT]
+  state.value.cut = 50
+  singleFrame.value = FIT
+  single.value = active.value = 0
+})
+watch(pairIds, () => {
+  drag = null
+  railDrag.value = null
+  eased.value = false
+})
 const shown = computed<{ photo: Photo; side: Side }[]>(() =>
   dual.value ? [{ photo: sides.value[0], side: 0 }, { photo: sides.value[1], side: 1 }] : [{ photo: sides.value[single.value], side: single.value as Side }])
 const frames = computed<Frame[]>(() => (dual.value ? state.value.frames : [singleFrame.value, singleFrame.value]))
@@ -178,7 +277,7 @@ function setLayout(next: Layout) {
   if (next === layout.value) return
   if (next === 'single') single.value = active.value
   singleFrame.value = FIT
-  layout.value = next
+  chosenLayout.value = next
 }
 function exchange() {
   const s = state.value
@@ -187,6 +286,7 @@ function exchange() {
 }
 function swap() {
   if (!dual.value || props.busy) return
+  if (end.value !== null) end.value = end.value ? 0 : 1
   exchange()
   active.value = active.value ? 0 : 1
 }
@@ -345,7 +445,7 @@ const infoOf = (p: Photo): [string, string][] => [
 // 双击和键盘长按不重复提交
 let decidedAt = -Infinity
 function decide(e?: MouseEvent) {
-  if (props.busy || (e && e.detail > 1) || performance.now() - decidedAt < 650) return
+  if (props.direct || end.value !== null || props.busy || (e && e.detail > 1) || performance.now() - decidedAt < 650) return
   decidedAt = performance.now()
   emit('decide')
 }
@@ -359,18 +459,28 @@ const keys = dialogKeys(root, () => {
   else emit('close')
 })
 function onKey(e: KeyboardEvent) {
+  if (!keys.isTop() || settingsOpen.value || actions.some(a => a?.asking || a?.fileMenu())) return
   // 整页时设置、确认框可能盖在上面；Tab 照常走到左侧导航
   if (!props.windowed && document.querySelector('[aria-modal="true"]')) return
   e.stopPropagation()
   if (props.windowed || e.key !== 'Tab') keys.onKey(e)
-  if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
+  if (ignoreViewerKey(e)) return
+  if (matchesUndo(e)) {
+    if (!e.repeat && !undoBlocked()) undo()
+    e.preventDefault()
+    return
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (!e.repeat && !locked.value && end.value !== active.value && actions[active.value]?.handleKey(e)) {
+    e.preventDefault()
+    return
+  }
   const zoomed = frames.value.some((f) => f.z > 1)
   const pan = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]
   const held = !!drag || !!railDrag.value
   if (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_') {
     if (!held) move({ factor: step(e.key === '-' || e.key === '_' ? -1 : 1) })
-  } else if (e.key === '0') resetZoom()
-  else if (zoomed && pan) {
+  } else if (zoomed && pan) {
     const px = e.shiftKey ? 1 : 40
     const rect = views[active.value]!.el!.getBoundingClientRect()
     if (!held) move({ dx: (pan[0] * px) / rect.width, dy: (pan[1] * px) / rect.height })
@@ -393,6 +503,7 @@ onMounted(async () => {
   root()?.focus({ preventScroll: true })
 })
 onUnmounted(() => {
+  if (!props.history) history.clear()
   document.removeEventListener('keydown', onKey)
   keys.close()
 })
@@ -407,6 +518,45 @@ onUnmounted(() => {
   height: auto;
   margin-left: 0;
   outline: none;
+  --p-stage: var(--v-bg);
+  --p-muted: var(--gray-muted);
+  --p-text: var(--tool-ink);
+  --ui-text: var(--tool-ink);
+  --ui-text-highlighted: var(--tool-ink);
+  --ui-text-muted: var(--gray-muted);
+  --ui-border-accented: #ffffff32;
+  --ui-bg-accented: #ffffff14;
+  --gold: #e1bf79;
+  color-scheme: dark;
+  background: var(--v-bg);
+}
+.cv.tool-page.settings-dialog.direct {
+  inset: 0;
+  z-index: 1010;
+}
+.cv :deep(.page-bar) { background: var(--c-surface); border-color: #ffffff12; }
+.cv .feedback { top: calc(var(--bar-h) + 12px); bottom: auto; }
+.stage.trashed .frame { opacity: .35; }
+.stage.ended .frame, .caption.ended { visibility: hidden; }
+.finished {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  justify-items: center;
+  place-content: center;
+  text-align: center;
+  font-size: var(--pf-main, 18px);
+  gap: 16px;
+}
+.finished p { margin: 0; }
+.view .finished button {
+  border: none;
+  border-radius: 10px;
+  min-height: 38px;
+  padding: 0 20px;
+  background: var(--tool-ink);
+  color: var(--tool-inverse);
+  font-size: var(--pf-btn, 16px);
 }
 
 .view { display: flex; flex-direction: column; height: 100%; color: var(--p-text); }
@@ -455,6 +605,7 @@ h2 { margin: 0; overflow: hidden; color: var(--p-text); font-size: var(--pf-main
 .body.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 .stage {
+  position: relative;
   container-type: size;
   min-width: 0;
   min-height: 0;
@@ -525,6 +676,7 @@ h2 { margin: 0; overflow: hidden; color: var(--p-text); font-size: var(--pf-main
 .turns { display: flex; justify-content: center; gap: 8px; padding: 2px 0 10px; }
 
 .thumb {
+  position: relative;
   width: 72px;
   height: 48px;
   padding: 0;
@@ -541,7 +693,6 @@ h2 { margin: 0; overflow: hidden; color: var(--p-text); font-size: var(--pf-main
   outline-offset: 1px;
 }
 
-.thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
 /* ---- 说明与换图 ---- */
 .captions,
@@ -550,10 +701,14 @@ h2 { margin: 0; overflow: hidden; color: var(--p-text); font-size: var(--pf-main
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
-  margin: 10px 24px 0;
+  padding: 10px 24px;
+  box-shadow: var(--v-row-line);
 }
 
-.captions { padding-bottom: 14px; }
+.captions { margin-top: 10px; background: var(--v-upper); }
+.caption-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.caption-line .name { min-width: 0; flex: 1; }
+.captions:not(.one) .caption:first-child { padding-right: 14px; }
 .captions.one,
 .strips.one { grid-template-columns: minmax(0, 1fr); }
 
@@ -583,47 +738,37 @@ h2 { margin: 0; overflow: hidden; color: var(--p-text); font-size: var(--pf-main
 .info dt { color: var(--p-muted); }
 .info dd { margin: 0; font-variant-numeric: tabular-nums; }
 
-.strips { margin-top: 0; padding-bottom: 12px; }
-.strip {
-  display: flex;
-  gap: 6px;
-  min-width: 0;
-  padding: 3px;
-  overflow-x: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+.strips { background: var(--c-surface); padding-bottom: 12px; }
+@media (max-width: 1230px) {
+  .captions:not(.one) .caption-line { flex-direction: column; align-items: stretch; gap: 2px; }
+  .caption-line .name { flex: auto; }
+  .caption-line :deep(.actions) { justify-content: flex-start; }
 }
-.strip button {
-  flex: none;
-  width: 92px;
-  height: 58px;
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  overflow: hidden;
-  background: var(--p-stage);
-  opacity: 0.62;
+@media (max-width: 620px) {
+  .caption-line { flex-direction: column; align-items: stretch; gap: 2px; }
 }
-.strip img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.strip button:hover { opacity: 1; }
-.strip button[aria-pressed='true'] { opacity: 1; box-shadow: 0 0 0 2.5px var(--sg-accent); }
-.strip button:disabled { opacity: 0.18; cursor: default; }
-
-@media (min-width: 1700px) {
-  .strip button { width: 122px; height: 76px; }
-}
-
 /* 放不下时操作单独一行 */
+@media (max-width: 1240px) {
+  .cv:not(.direct) { --bar-h: 100px; }
+  .cv:not(.direct) :deep(.page-bar) { grid-template: 40px 40px / minmax(0, 1fr) auto; align-content: center; gap: 4px; }
+  .cv:not(.direct) :deep(.center) { grid-area: 2 / 1 / 3 / 3; justify-self: center; }
+}
 @media (max-width: 800px) {
-  .cv { --bar-h: 142px; }
-  .cv :deep(.page-bar) { grid-template: 40px 40px 44px / minmax(0, 1fr); }
+  .cv.tool-page.settings-dialog { --bar-h: 142px; }
+  .cv.tool-page :deep(.page-bar) { grid-template: 40px 40px 44px / minmax(0, 1fr); }
+  .cv.tool-page :deep(.center) { grid-area: 2 / 1; }
   .cv :deep(.end) { grid-area: 3 / 1; justify-content: center; gap: 2px; }
+  .cv :deep(.start) { overflow: hidden; }
+}
+@media (max-width: 490px) {
+  .cv.tool-page.settings-dialog:not(.direct) { --bar-h: 182px; }
+  .cv.tool-page:not(.direct) :deep(.page-bar) { grid-template-rows: 40px 40px 84px; }
+  .cv :deep(.end) { flex-wrap: wrap; }
 }
 
 @media (max-width: 620px) {
-  .body,
-  .captions,
-  .strips { margin-inline: 12px; }
+  .body { margin-inline: 12px; }
+  .captions, .strips { padding-inline: 12px; }
   .name { display: block; font-size: 14px; }
   .name span { display: block; }
   .folder, .nums, .alias, .info { font-size: 13px; }
@@ -633,6 +778,6 @@ h2 { margin: 0; overflow: hidden; color: var(--p-text); font-size: var(--pf-main
 @media (max-height: 540px) and (orientation: landscape) {
   .captions { padding-bottom: 6px; margin-top: 4px; }
   .nums, .alias { display: none; }
-  .strip button { width: 64px; height: 40px; }
+  .strips { padding-block: 2px; }
 }
 </style>

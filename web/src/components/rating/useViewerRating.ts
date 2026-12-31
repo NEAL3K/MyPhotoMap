@@ -1,6 +1,7 @@
 import { computed, onUnmounted, ref, shallowReactive, watch, type Ref } from 'vue'
 import { ui } from '../../composables/uiText'
 import { usePhotosStore } from '../../stores/photos'
+import type { RecordEdit } from '../gallery/viewerHistory'
 import { viewKey, type ViewPhoto } from '../../utils/pickFolders'
 
 /** 打完停这么久再翻，看得到打了几星 */
@@ -20,12 +21,11 @@ function toggleNextAfter() {
 /** 大图里打星，和「打完翻到下一张」 */
 export function useViewerRating(o: {
   photo: Ref<ViewPhoto | null>
-  photos: () => ViewPhoto[]
-  index: Ref<number>
+  record: RecordEdit
   readOnly: () => boolean
   /** 有确认框或弹层开着，它对着当前这张，不能翻走 */
   busy: () => boolean
-  select: (key: string) => void
+  advance?: () => void
   notify: (text: string, error?: boolean) => void
 }) {
   const store = usePhotosStore()
@@ -50,11 +50,10 @@ export function useViewerRating(o: {
     const p = o.photo.value
     if (!p || o.readOnly()) return
     stay()
-    if (n && nextAfter.value) {
+    if (n && nextAfter.value && o.advance) {
       timer = window.setTimeout(() => {
         timer = 0
-        const next = o.photos()[o.index.value + 1]
-        if (next && !o.busy()) o.select(viewKey(next))
+        if (!o.busy()) o.advance?.()
       }, NEXT_DELAY)
     }
     if (n === rating.value) return
@@ -62,7 +61,10 @@ export function useViewerRating(o: {
     const entry = { n }
     saving.set(p.id, entry)
     try {
-      await store.setRating(p.id, n)
+      const savingRating = store.setRating(p.id, n)
+      o.record({ key: viewKey(p) }, savingRating, previous =>
+        previous.length ? async () => !!(await store.setRatings(previous)).length : null)
+      await savingRating
     } catch (e) {
       console.error('打星失败', e)
       if (mine === timer) stay()
@@ -72,5 +74,5 @@ export function useViewerRating(o: {
     }
   }
 
-  return { rating, rate, nextAfter, toggleNextAfter }
+  return { rating, rate, stay, nextAfter, toggleNextAfter }
 }

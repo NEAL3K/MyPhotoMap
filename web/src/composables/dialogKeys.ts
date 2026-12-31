@@ -51,7 +51,7 @@ export function dialogKeys(panel: () => HTMLElement | null | undefined, dismiss:
     }
   }
 
-  return { open, close, remember, onKey }
+  return { open, close, remember, onKey, isTop: () => layers[layers.length - 1] === layer }
 }
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'

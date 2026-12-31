@@ -20,6 +20,7 @@ export type TrashState = {
   rev: string
 }
 /** files 是要删的文件；撤销恢复时按编号给出原来记下的 */
+export type TrashAdded = TrashState & { added: string[]; skipped: string[]; addedAt: Record<string, string> }
 export type TrashInput = { ids: string[]; files: TrashFiles | Record<string, TrashFiles>; addedAt?: Record<string, string> }
 
 let syncing = false
@@ -82,22 +83,22 @@ export const useTrashStore = defineStore('trash', {
       }
     },
     /** added 是真正放进去的，skipped 是只有一种文件、没有放进去的 */
-    add(input: TrashInput) {
+    add(input: TrashInput): Promise<TrashAdded> {
       const of = (id: string) => typeof input.files === 'string' ? input.files : input.files[id]
       return this.optimistic(
         () => (this.items = [...this.items, ...input.ids.filter((id) => !this.has(id)).map((id) => ({ id, kinds: [], files: of(id), remove: [], error: null }))]),
-        () => mutate<TrashState & { added: string[]; skipped: string[] }>('POST', '/api/trash', input),
+        () => mutate<TrashAdded>('POST', '/api/trash', input),
       )
     },
     /** 改已经在垃圾桶里的照片要删的文件。skipped 是只有一种文件、没有变的 */
     setFiles(ids: string[], files: TrashFiles) {
       return this.run(() => mutate<TrashState & { changed: string[]; skipped: string[] }>('PUT', '/api/trash/files', { ids, files }))
     },
-    async putBack(ids: string[]): Promise<TrashInput> {
+    async putBack(ids: string[], expected?: { addedAt: string; files: TrashFiles }): Promise<TrashInput> {
       const gone = new Set(ids)
       const r = await this.optimistic(
         () => (this.items = this.items.filter((i) => !gone.has(i.id))),
-        () => mutate<TrashState & { undo: TrashInput }>('POST', '/api/trash/restore', { ids }),
+        () => mutate<TrashState & { undo: TrashInput }>('POST', '/api/trash/restore', { ids, expected }),
       )
       return r.undo
     },

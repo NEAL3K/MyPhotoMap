@@ -178,6 +178,7 @@
     <!-- 选择模式的批量操作条 -->
     <SelectionBar :select-mode="selectMode" :total="displayPhotos.length" :count="selectedPhotoIds.length" :disabled="readOnly"
       :all-selected="allSelected" :outside="resultsReady ? outside.size : 0" :reviewing="!!reviewing" @review="toggleReview" @all="toggleSelectAll" @exit="exitSelectMode">
+        <button class="pill" :disabled="readOnly || selectedPhotoIds.length < 2" :aria-label="ui('对照')" @click="comparePicked">{{ ui('对照') }}</button>
         <StarRow class="sel-stars" :value="pickedStars" :label="sayStars" tips :disabled="readOnly || !selectedPhotoIds.length" @pick="ratePicked" />
         <div class="sel-anchor">
           <button class="pill" :class="{ active: picker === 'tags' }" :disabled="readOnly || !selectedPhotoIds.length"
@@ -223,6 +224,7 @@
     <PhotoPeek :host="rows.host.value" :items="() => peekItems(rows.layout.value)" :reveal="revealPeek" :blocked="modePicker?.open" />
 
     <!-- 页内照片查看器 -->
+    <ComparePick v-if="comparison" :order="comparison" :read-only="readOnly" @close="comparison = null" />
     <PhotoViewer ref="viewer" v-model:photo-id="viewerPhotoId" :photos="viewerPhotos" :group-sequences="!undated"
       :find-similar="canFindSimilar" @similar="findSimilar($event)"
       :text-query="viewerText"
@@ -291,6 +293,7 @@ import { findPhotoCard, peekItems, type PeekItem } from '../components/gallery/p
 import type { PhotoSize } from '../components/gallery/galleryRows'
 import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
+import ComparePick from '../components/compare/ComparePick.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import { openPicks as goPicks, openRecognition } from '../composables/settingsControl'
 import PickDialog from '../components/gallery/PickDialog.vue'
@@ -1083,6 +1086,19 @@ function tagPicked(tag: string, on: boolean) {
 }
 // ---- 加入选片夹 ----
 const pickOpen = ref(false)
+const comparison = shallowRef<string[] | null>(null)
+function comparePicked() {
+  if (readOnly.value || moving.value) return
+  picker.value = null
+  const order = mixing.value ? partPhotos.value.flatMap(part => part.photos) : gridOrder.value
+  const ids = [...new Set(order.filter(p => picked.value.has(p.id)).map(p => p.id))]
+  // 跨筛选勾选时，当前结果以外的照片按整个画廊的顺序接在后面。
+  if (ids.length < picked.value.size) {
+    const shown = new Set(ids)
+    for (const p of pickPhotos.value) if (!shown.has(p.id)) ids.push(p.id)
+  }
+  if (ids.length >= 2) comparison.value = ids
+}
 const pickPhotos = computed(() => wholeOrder.value.filter((p) => picked.value.has(p.id)))
 watch(readOnly, blocked => { if (blocked) pickOpen.value = false })
 function openPicks() {

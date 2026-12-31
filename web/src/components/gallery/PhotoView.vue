@@ -127,7 +127,9 @@
                             <div ref="seqStripRef" class="seq-strip" @wheel="seqSmooth.onWheel" @scroll.passive="seqSmooth.onScroll"
                                 @pointerdown.passive="seqSmooth.cancel" @touchstart.passive="seqSmooth.cancel">
                                 <template v-if="shownRun">
-                                    <span class="seq-label">{{ SEQ_LABELS[shownRun.kind] }} · {{ shownPos }} / {{ shownRun.end - shownRun.start + 1 }}</span>
+                                    <span class="seq-label">{{ SEQ_LABELS[shownRun.kind] }} · {{ shownPos }} / {{ shownRun.end - shownRun.start + 1 }}
+                                        <button type="button" class="compare-run" :aria-label="ui('对照')" @click="emit('compare', shownMembers)">{{ ui('对照') }}</button>
+                                    </span>
                                     <button v-for="m in shownMembers" :key="m.id" class="seq-thumb" :class="{ active: m.id === photoId }"
                                         :data-active="m.id === photoId || undefined" v-tooltip.top.dark="m.title" @click="select(m.id)">
                                         <img :src="m.thumbnailUrl" alt="" loading="lazy" />
@@ -205,6 +207,7 @@ const props = defineProps<{
 const emit = defineEmits<{
     (e: 'frame-pointer-down', event: PointerEvent): void
     (e: 'select', id: string): void
+    (e: 'compare', members: Photo[]): void
     (e: 'gallery-scope', scope: GalleryScope): void
     (e: 'notice', text: string, error: boolean): void
 }>()
@@ -1372,6 +1375,21 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
 }
+
+.compare-run {
+    margin-left: 8px;
+    height: 32px;
+    padding: 0 13px;
+    border: 0;
+    border-radius: 99px;
+    background: #ffffff1a;
+    color: var(--v-text);
+    box-shadow: inset 0 0 0 1px #ffffff40;
+    font-size: 14px;
+    cursor: pointer;
+}
+.compare-run:hover { background: var(--tool-ink); color: var(--tool-inverse); }
+.compare-run:focus-visible { outline: 2px solid var(--v-text); }
 
 .seq-thumb {
     flex: none;

@@ -11,11 +11,20 @@ import { computed, ref } from 'vue'
  * - 只把改过的项存进 localStorage，读取时校验，无效值回退默认。
  */
 
+const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+
+export function matchesUndo(e: KeyboardEvent) {
+  return !e.altKey && !e.shiftKey && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)
+    && normalizeKey(e.key) === 'z'
+}
+
 export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album' | 'places' | 'compare'
 
 type RatingKeyId = `viewer.star${0 | 1 | 2 | 3 | 4 | 5}`
 /** 下标就是星级，0 是清除 */
 export const RATING_KEYS: RatingKeyId[] = ['viewer.star0', 'viewer.star1', 'viewer.star2', 'viewer.star3', 'viewer.star4', 'viewer.star5']
+
+const shared = new Set<ShortcutId>([...RATING_KEYS, 'viewer.pick', 'viewer.trash', 'viewer.trashJpg', 'viewer.trashRaw'])
 
 export type ShortcutId =
   | 'viewer.prev'
@@ -34,7 +43,6 @@ export type ShortcutId =
   | 'viewer.trash'
   | 'viewer.trashJpg'
   | 'viewer.trashRaw'
-  | 'viewer.undoTrash'
   | 'viewer.compare'
   | 'compare.prev'
   | 'compare.next'
@@ -82,7 +90,6 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.trash', scope: 'viewer', label: '放进垃圾桶', defaultKey: 'Delete' },
   { id: 'viewer.trashJpg', scope: 'viewer', label: '垃圾桶换成只删 JPG', hint: '再按一次回到删 JPG + RAW', defaultKey: 'j' },
   { id: 'viewer.trashRaw', scope: 'viewer', label: '垃圾桶换成只删 RAW', hint: '再按一次回到删 JPG + RAW', defaultKey: 'w' },
-  { id: 'viewer.undoTrash', scope: 'viewer', label: '撤销放进垃圾桶', defaultKey: 'z' },
   { id: 'viewer.compare', scope: 'viewer', label: '查看重复与相似分组', defaultKey: 'c' },
   { id: 'compare.prev', scope: 'compare', label: '查看左图', hint: '单张时切换照片，放大后平移', defaultKey: 'ArrowLeft' },
   { id: 'compare.next', scope: 'compare', label: '查看右图', hint: '单张时切换照片，放大后平移', defaultKey: 'ArrowRight' },
@@ -143,7 +150,7 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'action', id: 'viewer.trash' },
       { type: 'action', id: 'viewer.trashJpg' },
       { type: 'action', id: 'viewer.trashRaw' },
-      { type: 'action', id: 'viewer.undoTrash' },
+      { type: 'fixed', keys: mac ? 'Cmd+Z' : 'Ctrl+Z', label: '撤销' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭快捷键面板、照片信息（仅窄屏）、还原缩放、退出占满、关闭查看器' },
       { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
@@ -162,7 +169,7 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'action', id: 'compare.swap' },
       { type: 'action', id: 'compare.info' },
       { type: 'action', id: 'compare.ignore' },
-      { type: 'fixed', keys: '+ / − / 0', label: '放大 / 缩小 / 还原' },
+      { type: 'fixed', keys: '+ / −', label: '放大 / 缩小' },
       { type: 'fixed', keys: '方向键', label: '平移，按住 Shift 微移', hint: '放大后' },
       { type: 'fixed', keys: '方向键', label: '移动分割线，按住 Shift 加快', hint: '焦点在分割线上时' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次还原缩放、关闭对照、返回' },
@@ -245,6 +252,7 @@ export const peekStep = (key: string) => key === 'ArrowLeft' ? -1 : key === 'Arr
 
 /** 这个按键能否分配给该操作。放大和收回共用一个键，不能占用放大时的翻看键。 */
 export function checkKey(scope: ShortcutScope, key: string, id?: ShortcutId): KeyCheck {
+  if ((scope === 'compare' || (id && shared.has(id))) && ['+', '=', '-', '_'].includes(key)) return 'reserved'
   if (key === ' ') return id === 'gallery.peek' ? 'ok' : 'reserved'
   if (id === 'gallery.peek' && peekStep(key)) return 'reserved'
   if (RESERVED.has(key)) return 'reserved'
@@ -286,6 +294,17 @@ function effective(overrides: Overrides): Record<ShortcutId, string> {
     if (used.has(out[id])) {
       const available = [...'abcdefghijklmnopqrstuvwxyz'].find((key) => !used.has(key))
       if (available) out[id] = available
+    }
+  }
+  // 两套旧设置可能撞键。保留大图的改键，给对照原有操作找一个空位。
+  const common = new Set([...shared].map(id => out[id]))
+  const used = new Set([...common, ...ACTIONS.filter(a => a.scope === 'compare').map(a => out[a.id])])
+  for (const a of ACTIONS) {
+    if (a.scope !== 'compare' || !common.has(out[a.id])) continue
+    const key = [a.defaultKey, ...'abcdefghijklmnopqrstuvwxy'].find(k => !used.has(k))
+    if (key) {
+      out[a.id] = key
+      used.add(key)
     }
   }
   return out
@@ -377,7 +396,9 @@ function rebind(id: ShortcutId, rawKey: string): RebindResult {
   const key = normalizeKey(rawKey)
   const check = checkKey(action.scope, key, id)
   if (check !== 'ok') return { ok: false, reason: check }
-  const clash = ACTIONS.find((a) => a.scope === action.scope && a.id !== id && keys.value[a.id] === key)
+  const clash = ACTIONS.find((a) => a.id !== id && keys.value[a.id] === key && (
+    a.scope === action.scope || (a.scope === 'compare' && shared.has(id)) || (action.scope === 'compare' && shared.has(a.id))
+  ))
   if (clash) return { ok: false, reason: 'conflict', by: clash.label }
   const next = { ...overrides.value }
   if (key === action.defaultKey) delete next[id]

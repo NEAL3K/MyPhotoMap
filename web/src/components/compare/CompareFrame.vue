@@ -4,7 +4,7 @@
     <div ref="pictureRef" class="picture" :style="pictureStyle">
       <div class="layer" :class="{ eased }" :style="{ transform }">
         <img v-if="photo.thumbnailUrl" class="img" :src="photo.thumbnailUrl" alt="" draggable="false" />
-        <img v-if="baseSrc && !failed" class="img base" :class="{ loaded }" :src="baseSrc" alt="" draggable="false" @load="onLoad" @error="onError" />
+        <img v-if="baseSrc && !failed" class="img base" decoding="async" :class="{ loaded }" :src="baseSrc" alt="" draggable="false" @load="onLoad" @error="onError" />
         <img v-if="fullSrc" class="img" :src="fullSrc" alt="" draggable="false" />
         <div v-if="tiles.length" class="tiles">
           <img v-for="t in tiles" :key="t.key" class="tile" :src="t.src" :style="t.style" alt="" draggable="false" />
@@ -21,11 +21,13 @@
 import { computed, onMounted, onUnmounted, ref, toRef, watch } from 'vue'
 import { ui } from '../../composables/uiText'
 import type { Photo } from '../../stores/photos'
+import { screenSource, type useImagePreload } from '../gallery/useImagePreload'
 import { useTileLayer } from '../gallery/useTileLayer'
 import { MIN_MAX_ZOOM, type Frame } from './compareFrames'
 
 const props = defineProps<{
   photo: Photo
+  preload: ReturnType<typeof useImagePreload>
   frame: Frame
   /** 画框的宽高比 */
   ratio: number
@@ -74,7 +76,15 @@ const brokenPreview = ref(false)
 const loaded = ref(false)
 const failed = ref(false)
 const baseWidth = ref(0)
-const baseSrc = computed(() => (!brokenPreview.value && props.photo.previewUrl) || props.photo.originalUrl || null)
+const baseSrc = ref('')
+watch(() => screenSource(props.photo, brokenPreview.value), (url, _, cleanup) => {
+  let active = true
+  cleanup(() => { active = false })
+  baseSrc.value = url && props.preload.ready(url) || ''
+  if (!baseSrc.value && url) void props.preload.load(url).then(src => {
+    if (active) baseSrc.value = src
+  })
+}, { immediate: true })
 function onLoad(e: Event) {
   baseWidth.value = (e.target as HTMLImageElement).naturalWidth
   loaded.value = true
@@ -118,7 +128,7 @@ defineExpose({ el: boxRef, maxZoom })
   width: min(100cqw, 100cqh * var(--ratio));
   aspect-ratio: var(--ratio);
   overflow: hidden;
-  background: #0006;
+  background: var(--v-bg);
   cursor: zoom-in;
   touch-action: none;
   user-select: none;

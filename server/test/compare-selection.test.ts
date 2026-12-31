@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { compareDetails, type PairIds } from '../../web/src/utils/compareApi'
-import { firstPair, replaceSide } from '../../web/src/components/compare/compareSelection'
+import { viewerHistory } from '../../web/src/components/gallery/viewerHistory'
+import { firstPair, initialPair, nextMember, replaceSide } from '../../web/src/components/compare/compareSelection'
 import type { Photo } from '../../web/src/stores/photos'
 
 test('缩略图和双图共用大小标注，配套文件只标 JPG 的大小', () => {
@@ -24,4 +25,37 @@ test('进组时点的那张放左边，跳过已忽略的照片对，全部忽�
 test('换左、换右只替换那一侧', () => {
   assert.deepEqual(replaceSide(['b', 'c'], 0, 'a'), ['a', 'c'])
   assert.deepEqual(replaceSide(['b', 'c'], 1, 'a'), ['b', 'a'])
+})
+
+test('从当前照片往后再往前，跳过另一侧和垃圾桶里的照片', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e']
+  const gone = new Set(['d'])
+  assert.deepEqual(initialPair(ids, id => gone.has(id), 'e'), ['e', 'c'])
+  assert.deepEqual(initialPair(ids, id => gone.has(id), 'c'), ['c', 'e'])
+  const next = () => nextMember(ids, 'c', id => id === 'e' || gone.has(id))
+  assert.equal(next(), 'b')
+  gone.add('b').add('a')
+  assert.equal(next(), undefined)
+})
+
+test('撤销按点击顺序逐步回到原照片和左右位置，未改动的不算，关闭后清空', async () => {
+  const history = viewerHistory()
+  const shown: unknown[] = []
+  const undo = () => history.undo(() => false, at => shown.push(at), () => {})
+  const at = { key: 'b', comparison: { pair: ['a', 'b'] as PairIds, end: null, side: 1 as const } }
+  let finish!: () => void
+  const first = new Promise<void>(resolve => { finish = resolve })
+  const back = () => async () => true
+  history.record({ key: 'a' }, first, back)
+  history.record(at, Promise.resolve(), back)
+  history.record({ key: 'c' }, Promise.resolve(), () => null)
+  finish()
+  await undo()
+  assert.deepEqual(shown, [at])
+  await undo()
+  assert.deepEqual(shown, [at, { key: 'a' }])
+  history.record(at, Promise.resolve(), back)
+  history.clear()
+  await undo()
+  assert.equal(shown.length, 2)
 })

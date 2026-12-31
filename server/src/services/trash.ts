@@ -136,7 +136,7 @@ const readRaw = createLimiter(4)
  * files 是要删的文件，不写用当前选项。只删一种、照片却没有另一份可留时不放进来，编号列在 skipped 里。
  * 撤销恢复时 files 按编号给出原来记下的，原样放回，不跳过
  */
-export async function addToTrash(input: { ids?: unknown; addedAt?: unknown; files?: unknown }): Promise<TrashState & { added: string[]; skipped: string[] }> {
+export async function addToTrash(input: { ids?: unknown; addedAt?: unknown; files?: unknown }): Promise<TrashState & { added: string[]; skipped: string[]; addedAt: Record<string, string> }> {
   const ids = checkIds(input.ids)
   const back = input.files && typeof input.files === 'object' ? input.files as Record<string, unknown> : null
   const one = back ? null : input.files === undefined ? getDefaultFiles() : checkFiles(input.files)
@@ -146,6 +146,7 @@ export async function addToTrash(input: { ids?: unknown; addedAt?: unknown; file
   const photo = db.prepare('SELECT storageKey, rawKey, livePhotoVideoKey, liveCheck, fileSize, lastModified FROM photos WHERE id = ?')
   const add = db.prepare('INSERT OR IGNORE INTO trash (photoId, addedAt, filesAtAdd, deleteKind) VALUES (?, ?, ?, ?)')
   const added: string[] = []
+  const inserted = new Map<string, string>()
   const skipped: string[] = []
   const pending: { id: string; addedAt: string; known: FileStamp[]; raw: string }[] = []
   db.transaction(() => {
@@ -165,6 +166,7 @@ export async function addToTrash(input: { ids?: unknown; addedAt?: unknown; file
       const known = video ? [scannedFile(p), video] : [scannedFile(p)]
       if (!add.run(id, addedAt, JSON.stringify(known), files).changes) continue
       added.push(id)
+      inserted.set(id, addedAt)
       if (p.rawKey) pending.push({ id, addedAt, known, raw: p.rawKey })
     }
     if (!found) throw new ApiError(404, '照片不存在')
@@ -175,7 +177,7 @@ export async function addToTrash(input: { ids?: unknown; addedAt?: unknown; file
     const save = db.prepare('UPDATE trash SET filesAtAdd = ? WHERE photoId = ? AND addedAt = ? AND filesAtAdd = ?')
     db.transaction(() => pending.forEach((p, i) => save.run(JSON.stringify([...p.known, stamps[i]]), p.id, p.addedAt, JSON.stringify(p.known))))()
   }
-  return { ...(added.length ? changed() : trashState()), added, skipped }
+  return { ...(added.length ? changed() : trashState()), added, skipped, addedAt: Object.fromEntries(inserted) }
 }
 
 /** 改垃圾桶里这些照片要删的文件。只有一种文件的不变，编号列在 skipped 里 */
@@ -207,7 +209,7 @@ export function setTrashFiles(input: { ids?: unknown; files?: unknown }): TrashS
 // Windows 已接手的这一张不能再向界面报告恢复成功。尚未轮到的照片仍可恢复。
 let recyclingId: string | null = null
 
-export function putBack(input: { ids?: unknown }): TrashState & { undo: { ids: string[]; addedAt: Record<string, string>; files: Record<string, TrashFiles> } } {
+export function putBack(input: { ids?: unknown; expected?: { addedAt: string; files: TrashFiles } }): TrashState & { undo: { ids: string[]; addedAt: Record<string, string>; files: Record<string, TrashFiles> } } {
   const ids = checkIds(input.ids)
   if (recyclingId && ids.includes(recyclingId)) throw new ApiError(409, '正在删除这张照片，请等删除结束后再恢复')
   const get = getDB().prepare('SELECT addedAt, deleteKind FROM trash WHERE photoId = ?')
@@ -217,6 +219,9 @@ export function putBack(input: { ids?: unknown }): TrashState & { undo: { ids: s
     for (const id of ids) {
       const row = get.get(id) as Pick<Row, 'addedAt' | 'deleteKind'> | undefined
       if (!row) continue
+      // 撤销只收回当时放进去的那一项，不能覆盖别处重新放入或换过的选项。
+      const expected = input.expected
+      if (expected !== undefined && (row.addedAt !== expected?.addedAt || chosen(row) !== expected.files)) continue
       undo.ids.push(id)
       undo.addedAt[id] = row.addedAt
       undo.files[id] = chosen(row)
