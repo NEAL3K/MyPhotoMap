@@ -349,7 +349,8 @@ const comparisonKind = computed(() => {
 })
 let opener: HTMLElement | null = null
 function openPair(kind: CompareKind, ids: PairIds, members: string[] = ids) {
-  if (!current.value) opener = document.activeElement as HTMLElement
+  // 刷新后直接进到这一对时没有点开的地方，返回时去找这一组
+  if (!current.value) opener = document.activeElement === document.body ? null : document.activeElement as HTMLElement
   current.value = { kind, ids, members }
 }
 /** 点哪张，哪张先放左边 */
@@ -578,13 +579,12 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 
 .coverage {
   position: relative;
-  flex: 0 1 320px;
-  min-width: 0;
+  flex: 0 1 auto;
+  min-width: min(288px, 100%);
   box-sizing: border-box;
   display: grid;
   gap: 5px;
   margin-left: 10px;
-  padding-right: 32px;
   color: var(--p-muted);
   font-size: var(--pf-sub, 14px);
   line-height: 1.3;
@@ -592,6 +592,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 }
 .coverage .gap { width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .coverage .gap:hover { color: var(--p-text); text-decoration: underline; text-underline-offset: 3px; }
+.coverage:has(.stop) { padding-right: 32px; }
 .coverage span, .coverage .gap { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .coverage progress { appearance: none; display: block; width: 100%; height: 4px; border: 0; border-radius: 9px; overflow: hidden; background: color-mix(in srgb, var(--p-text) 14%, transparent); }
 .coverage progress::-webkit-progress-bar { background: none; }
@@ -678,7 +679,7 @@ ol { margin: 0; padding: 0; list-style: none; }
 }
 
 @media (max-width: 1100px) {
-  .coverage { flex-basis: 220px; }
+  .coverage { min-width: 0; }
 }
 
 @media (max-width: 740px) {

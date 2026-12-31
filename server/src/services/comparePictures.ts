@@ -13,11 +13,21 @@ type Node = { version: string; hits: Hit[] }
 export type Graph = { model: string; nodes: Record<string, Node> }
 const LIMIT = 8
 
+/**
+ * 分数到这条线才列为画面相近，各模型的分数不能通用。只用来决定列不列出来，不代表是同一张照片。
+ * EmbeddingGemma 2 用 54 张公开照片在 FP16 · 70 上量过：重新压缩、裁到八成、调色、调暗的版本全部在 0.90 以上，
+ * 缩到三分之一、裁到六成的约 95%，黑白的有 76%；1,431 对不同的照片只有 4 对到线，都是同一题材。另外几款还没有这样量过
+ */
+function lineOf(modelName: string) {
+  const name = modelName.toLowerCase()
+  return name.startsWith('embeddinggemma') ? 0.9 : name.includes('siglip2') ? 0.94 : 0.96
+}
+
+/** 正在提供搜图结果的模型。模型或分数线变了就重算近邻 */
 export function pictureSource() {
   const model = loadFeature('clip').active
   if (!model?.dimension || model.normalization !== 'l2') return null
-  // CLIP 的候选线与旧的本机模型无关。模型、预处理、版本或候选线变化时重建近邻。
-  const min = model.modelName.includes('SigLIP2') ? 0.94 : 0.96
+  const min = lineOf(model.modelName)
   const identity = modelKey(model)
   return { model, dimension: model.dimension, min, key: JSON.stringify([identity, min, LIMIT]) }
 }
