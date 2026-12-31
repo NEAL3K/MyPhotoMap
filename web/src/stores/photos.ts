@@ -261,7 +261,7 @@ let missed = false
 let reloadSoon: (() => void) | null = null
 let syncing = false
 /** 要改成同一个星级的照片，0 是没打星 */
-export type RatingGroup = { rating: number; ids: string[] }
+export type RatingGroup = { rating: number; ids: string[]; expected?: number }
 let ratingQueue: Promise<unknown> = Promise.resolve()
 // 已经处理过的改地名编号：自己发起的改动，接口返回和推送通知只处理先到的那一次
 const seenRevs = new Set<string>()
