@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -42,8 +44,9 @@ const files = () => (fs.readdirSync(lib, { recursive: true }) as string[]).filte
 const binned = () => fs.readdirSync(binDir).sort()
 const count = () => getDB().prepare('SELECT COUNT(*) FROM photos').pluck().get()
 
-function fakeBin(fail: Record<string, RecycleOutcome> = {}, onFile?: (name: string) => void): Recycler {
+function fakeBin(fail: Record<string, RecycleOutcome> = {}, onFile?: (name: string) => void, inspect: Record<string, RecycleOutcome> = {}): Recycler {
   return {
+    inspect: async (file) => inspect[path.basename(file)] ?? null,
     async recycle(file) {
       const name = path.basename(file)
       onFile?.(name)
@@ -63,6 +66,22 @@ async function runDelete(bin: Recycler = fakeBin()) {
   return { ...getTask(task.id)!, counts }
 }
 const errors = () => trashState().items.map((i) => i.error)
+/** 让别的程序占着这个文件，读不了内容，仍能看到大小和修改时间。返回放开它的函数 */
+async function lock(name: string): Promise<() => Promise<unknown>> {
+  if (process.platform !== 'win32') {
+    fs.chmodSync(at(name), 0)
+    return async () => fs.chmodSync(at(name), 0o644)
+  }
+  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    "$f = [IO.File]::Open($env:LOCK_FILE, 'Open', 'Read', 'None'); [Console]::Out.WriteLine('ready'); [void][Console]::In.ReadLine(); $f.Close()"],
+    { env: { ...process.env, LOCK_FILE: at(name) }, stdio: ['pipe', 'pipe', 'inherit'] })
+  assert.match(String((await once(child.stdout, 'data'))[0]), /ready/)
+  return () => {
+    const closed = once(child, 'exit')
+    child.stdin.end('\n')
+    return closed
+  }
+}
 
 before(async () => {
   prepareDB()
@@ -227,6 +246,77 @@ describe('删除', () => {
     assert.deepEqual((await runDelete()).result, { jpg: 0, heic: 0, raw: 0, other: 0, mov: 0, deleted: 0, failed: 5, cancelled: false })
     const changed = '实况视频有变化，请恢复照片并重新扫描'
     assert.deepEqual(errors(), ['找不到实况视频', changed, changed, changed, '旁边有这张照片的实况视频，请恢复照片并重新扫描'])
+    assert.deepEqual([files(), binned()], [before, []])
+  })
+
+  it('放进垃圾桶后来了编号相同的 HEIC：视频该归它，JPG 不删；重新扫描后各删各的', async () => {
+    const setup = async () => {
+      await put('a.jpg', A, 9); await put('a.mov')
+      await scan()
+      await addToTrash({ ids: [id('a.jpg')] })
+      await put('a.heic')
+    }
+    await setup()
+    await runDelete()
+    assert.deepEqual(errors(), ['实况视频属于另一张同名照片，请恢复照片并重新扫描'])
+    assert.deepEqual([files(), binned()], [['a.heic', 'a.jpg', 'a.mov'], []])
+    // 扫描后视频归 HEIC，JPG 是普通照片，只删它自己
+    putBack({ ids: [id('a.jpg')] })
+    await scan()
+    assert.deepEqual([video('a.heic'), video('a.jpg')], [key('a.mov'), null])
+    await addToTrash({ ids: [id('a.jpg')] })
+    assert.equal((await runDelete()).status, 'done')
+    assert.deepEqual([files(), binned(), video('a.heic')], [['a.heic', 'a.mov'], ['a.jpg'], key('a.mov')])
+    // 换成删 HEIC：视频跟着走，JPG 留下
+    await put('a.jpg', A, 9)
+    await scan()
+    await addToTrash({ ids: [id('a.heic')] })
+    assert.equal((await runDelete()).status, 'done')
+    assert.deepEqual([files(), errors()], [['a.jpg'], []])
+  })
+
+  it('同名的 HEIC 编号不同时，不影响删 JPG 和它的视频', async () => {
+    await put('a.jpg'); await put('a.mov')
+    await scan()
+    await addToTrash({ ids: [id('a.jpg')] })
+    await put('a.heic', B)
+    assert.equal((await runDelete()).status, 'done')
+    assert.deepEqual([files(), errors()], [['a.heic'], []])
+  })
+
+  it('编号读不到不等于不是一对：照片和视频都不删，放开以后可以再删', async () => {
+    // a、b、c 已配对，读不了的分别是视频、照片自己、后来的同名 HEIC；d、e 没配对，读不了的是视频、照片
+    for (const n of ['a', 'b', 'c']) { await put(n + '.jpg'); await put(n + '.mov') }
+    await put('d.jpg'); await put('e.jpg')
+    await scan()
+    await addToTrash({ ids: ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg', 'e.jpg'].map(id) })
+    await put('c.heic', B); await put('d.mov', B); await put('e.mov', B)
+    const before = files()
+    const locks = await Promise.all(['a.mov', 'b.jpg', 'c.heic', 'd.mov', 'e.jpg'].map(lock))
+    try {
+      await runDelete()
+    } finally {
+      await Promise.all(locks.map((free) => free()))
+    }
+    assert.deepEqual(errors(), ['无法读取同名的视频', '无法读取这张照片', '无法读取另一张同名照片', '无法读取同名的视频', '无法读取这张照片'])
+    assert.deepEqual([files(), binned()], [before, []])
+    // 都能读了：配对的视频跟着走，编号不同的留下
+    assert.equal((await runDelete()).status, 'done')
+    assert.deepEqual([files(), errors()], [['c.heic', 'd.mov', 'e.mov'], []])
+  })
+
+  it('旁边的视频或同名照片只在云端：不打开它，照片不删', async (t) => {
+    await put('a.jpg')
+    await put('b.jpg'); await put('b.mov')
+    await scan()
+    await addToTrash({ ids: [id('a.jpg'), id('b.jpg')] })
+    await put('a.mov'); await put('b.heic')
+    const before = files()
+    const read = t.mock.method(exiftool, 'readRaw')
+    await runDelete(fakeBin({}, undefined, { 'a.mov': 'cloud-only', 'b.heic': 'cloud-only' }))
+    assert.deepEqual(errors(), ['文件只在云端，请先下载到本机', '文件只在云端，请先下载到本机'])
+    const opened = read.mock.calls.map((c) => path.basename(c.arguments[0] as string))
+    assert.deepEqual(opened.filter((n) => n === 'a.mov' || n === 'b.heic'), [])
     assert.deepEqual([files(), binned()], [before, []])
   })
 

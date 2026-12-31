@@ -15,7 +15,7 @@ import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos } from './places'
 import { filesOf, keepDeletedFile, keepDeletedPhoto, stampOf, type FileStamp } from './deletedPhotos'
 import { invalidateLibraryStorage } from './libraryStorage'
-import { hasStrayVideo, isLivePair, isLiveVideoPath, liveVideoStamp } from './livePhotos'
+import { isLiveVideoPath, liveProblem, liveVideoStamp, type LiveProblem } from './livePhotos'
 import { openRecycler, type Recycler, type RecycleFailure } from './recycleBin'
 import { removePhotoRecord, switchToRaw } from './scan'
 import { enqueueTask, hasActiveTask, type TaskInfo } from './tasks'
@@ -33,7 +33,7 @@ const getDefaultFiles = (): TrashFiles => {
   return isTrashFiles(v) ? v : 'both'
 }
 
-type DeleteFailure = RecycleFailure | 'pair-changed' | 'keep-missing' | 'keep-changed' | 'keep-unreadable' | 'video-missing' | 'video-changed' | 'video-new'
+type DeleteFailure = RecycleFailure | 'pair-changed' | 'keep-missing' | 'keep-changed' | 'keep-unreadable' | 'video-missing' | LiveProblem
 const FAILURE_TEXT: Record<DeleteFailure, string> = {
   'not-file': '无法确认是普通文件',
   folder: '不能删除文件夹',
@@ -51,6 +51,10 @@ const FAILURE_TEXT: Record<DeleteFailure, string> = {
   'video-missing': '找不到实况视频',
   'video-changed': '实况视频有变化，请恢复照片并重新扫描',
   'video-new': '旁边有这张照片的实况视频，请恢复照片并重新扫描',
+  'video-taken': '实况视频属于另一张同名照片，请恢复照片并重新扫描',
+  'video-unreadable': '无法读取同名的视频',
+  'photo-unreadable': '无法读取这张照片',
+  'other-unreadable': '无法读取另一张同名照片',
   changed: '文件有变化，请恢复照片并重新扫描',
   'no-bin': '所在位置不支持 Windows 回收站',
   missing: '找不到文件',
@@ -299,7 +303,10 @@ async function deleteOne(row: Row, files: string[], bin: Recycler, counts: Count
     }
   }
   // 照片进了回收站，它的视频不能不声不响留在文件夹里
-  if (!row.livePhotoVideoKey && files.includes(row.storageKey) && (await hasStrayVideo(row.storageKey))) return 'video-new'
+  if (!row.livePhotoVideoKey && files.includes(row.storageKey)) {
+    const problem = await liveProblem(row.storageKey, null, bin.inspect)
+    if (problem) return problem
+  }
   // 视频和照片要一起进回收站。先把每个文件都核对一遍，有一个对不上就整张不动
   const video = row.livePhotoVideoKey && files.includes(row.livePhotoVideoKey) ? row.livePhotoVideoKey : null
   if (video) {
@@ -309,7 +316,9 @@ async function deleteOne(row: Row, files: string[], bin: Recycler, counts: Count
       if (stamp.failure) return file === video && stamp.failure === 'missing' ? 'video-missing' : stamp.failure
       if (expected?.fileSize !== stamp.fileSize || expected?.lastModified !== stamp.lastModified) return file === video ? 'video-changed' : 'changed'
     }
-    if (!(await isLivePair(row.storageKey, video))) return 'video-changed'
+    // 视频还是这张照片的，也没有该归另一张同名照片
+    const problem = await liveProblem(row.storageKey, video, bin.inspect)
+    if (problem) return problem
     // 视频先放。放不进去时照片还在，不会只剩一段没人认领的视频
     files = [video, ...files.filter((f) => f !== video)]
   }
