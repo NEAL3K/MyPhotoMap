@@ -7,7 +7,7 @@ import type { OrientationKey } from './suggestionsApi'
 
 /**
  * 相册内页的精细筛选：只在前端对已加载的照片做，不改相册成员。
- * 各个维度（相机、镜头、焦段、地点、日期、光线时段、构图、有没有 RAW）之间取交集，同一维度内多选取并集；
+ * 各个维度（相机、镜头、焦段、地点、日期、光线时段、构图、星级、有没有 RAW）之间取交集，同一维度内多选取并集；
  * 候选项全部从本相册的照片汇总，只列出实际出现的。
  */
 
@@ -66,7 +66,7 @@ const dayOf = (p: Photo) => photoDayKey(p) ?? UNKNOWN_DAY
 // ---------- 筛选条件 ----------
 
 export function emptyFilter(): AlbumFilter {
-  return { cameras: [], lenses: [], focalBands: [], focalMin: null, focalMax: null, places: [], days: [], slots: [], orientations: [], hasRaw: false, onlyEdited: false }
+  return { cameras: [], lenses: [], focalBands: [], focalMin: null, focalMax: null, places: [], days: [], slots: [], orientations: [], rating: null, hasRaw: false, onlyEdited: false }
 }
 
 const hasFocalRange = (f: AlbumFilter) => !!f.focalRanges?.length || f.focalMin != null || f.focalMax != null
@@ -81,6 +81,7 @@ export function activeCount(f: AlbumFilter): number {
     (f.days.length ? 1 : 0) +
     (f.slots.length ? 1 : 0) +
     (f.orientations.length ? 1 : 0) +
+    (f.rating != null ? 1 : 0) +
     (f.hasRaw ? 1 : 0) +
     (f.onlyEdited ? 1 : 0)
   )
@@ -127,6 +128,7 @@ export function matchesFilter(p: Photo, f: AlbumFilter): boolean {
   if (f.orientations.length) {
     if (!p.orientation || !f.orientations.includes(p.orientation)) return false
   }
+  if (f.rating != null && (f.rating === 0 ? !!p.rating : (p.rating ?? 0) < f.rating)) return false
   if (f.hasRaw && !p.fileKind) return false
   return true
 }

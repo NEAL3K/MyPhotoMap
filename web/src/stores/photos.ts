@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import type { PhotoPlacePatch } from '../composables/appEvents'
+import type { PhotoMark, PhotoPlacePatch } from '../composables/appEvents'
 import { awaitingReconnect, subscribeAppEvents } from '../composables/appEvents'
 import { coalesce, isFullChange, mergePhotos, patchPhotos, transientReadError } from '../utils/photoSync'
 import type { FocalBandKey, LightSlotKey, OrientationKey } from '../utils/suggestionsApi'
@@ -127,6 +127,8 @@ export interface Photo {
   editedPhotoIds?: string[]
   // 作品集手动挑选：1 手动加入 / -1 手动排除 / null 自动
   portfolioPick?: number | null
+  // 星级 1～5，没打星为空
+  rating?: number | null
   // 所属地点组（无 GPS 为空）与单张手动地名（空 = 跟随组）
   placeGroupId?: number | null
   placeOverride?: string | null
@@ -258,6 +260,9 @@ let inFlight = 0
 let missed = false
 let reloadSoon: (() => void) | null = null
 let syncing = false
+/** 要改成同一个星级的照片，0 是没打星 */
+export type RatingGroup = { rating: number; ids: string[]; expected?: number }
+let ratingQueue: Promise<unknown> = Promise.resolve()
 // 已经处理过的改地名编号：自己发起的改动，接口返回和推送通知只处理先到的那一次
 const seenRevs = new Set<string>()
 // 整批通知先到时，在下一次读取发出前仍可直接应用接口返回的照片。
@@ -315,7 +320,7 @@ export const usePhotosStore = defineStore('photos', {
     mustVerify: false,
     databaseId: null as string | null, // 整库重读成功后才更新，失效和暂时断线期间留作比较
     libraryRevision: 0, // 清库、移除图库、访问失效时，连同在途的筛选请求一起作废
-    version: 0, // 照片数据变过几次（重新读取、成片标记、地名）；按条件筛选的结果据此重新查询
+    version: 0, // 照片数据变过几次（重新读取、成片标记、星级、地名）；按条件筛选的结果据此重新查询
   }),
   getters: {
     writesInvalid: (s) => s.loadFailed || s.mustVerify || awaitingReconnect.value,
@@ -330,7 +335,7 @@ export const usePhotosStore = defineStore('photos', {
       syncing = true
       subscribeAppEvents((e) => {
         if (e.type === 'albums-changed') {
-          if (e.photo) this.applyMark(e.photo)
+          if (e.photos) this.applyMarks(e.photos)
         } else if (e.type === 'photos-changed' && e.invalidated) {
           if (!this.items.length && !this.version && !this.refreshing && !this.loadFailed) return
           this.invalidateLibrary()
@@ -413,10 +418,10 @@ export const usePhotosStore = defineStore('photos', {
         }
       }
     },
-    /** 把服务端返回或广播的成片标记结果写到已读进来的照片上 */
-    applyMark(mark: { id: string; portfolioPick: number | null; isFinal: number }) {
+    /** 把服务端返回或广播的成片标记、星级写到已读进来的照片上 */
+    applyMarks(marks: PhotoMark[]) {
       if (inFlight) missed = true
-      if (patchPhotos(this.items, [mark])) this.version++
+      if (patchPhotos(this.items, marks)) this.version++
     },
     /** 改地名的结果写到已读进来的照片上；rev 相同的只处理一次 */
     applyPlaces(rev: string, photos?: PhotoPlacePatch[]) {
@@ -444,7 +449,28 @@ export const usePhotosStore = defineStore('photos', {
       })
       if (!res.ok) throw new Error(await res.text())
       const mark = await res.json()
-      if (revision === this.libraryRevision) this.applyMark(mark)
+      if (revision === this.libraryRevision) this.applyMarks([mark])
+    },
+    /** 打星，0 清除。按先后一个个发，连着改时以最后一次为准 */
+    async setRating(id: string, rating: number): Promise<void> {
+      await this.setRatings([{ rating, ids: [id] }])
+    },
+    /** 一次给很多张打星，全部成功或全部不改。返回改了的照片各自原来的星级，再传进来就是撤销 */
+    setRatings(groups: RatingGroup[]): Promise<RatingGroup[]> {
+      const revision = this.libraryRevision
+      const sent = ratingQueue.then(async () => {
+        const res = await fetch('/api/photos/ratings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ groups }),
+        })
+        if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || String(res.status))
+        const { changed, previous } = await res.json() as { changed: PhotoMark[]; previous: RatingGroup[] }
+        if (revision === this.libraryRevision) this.applyMarks(changed)
+        return previous
+      })
+      ratingQueue = sent.catch(() => {})
+      return sent
     },
     /**
      * 读取全部地点组的轻量信息（不含候选和照片）

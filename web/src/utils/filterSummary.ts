@@ -7,9 +7,9 @@ import { normalizeLegacyGear } from './gearSelection'
 import type { AlbumFacetsResult, DateRange, FacetDimKey, PhotoFilter } from './suggestionsApi'
 
 /** 一句话条件块的维度（器材合成一个块，含相机与镜头两列） */
-export type SentenceDim = 'folder' | 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'raw' | 'name' | 'path'
+export type SentenceDim = 'folder' | 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'rating' | 'raw' | 'name' | 'path'
 
-export const DIM_ORDER: SentenceDim[] = ['folder', 'date', 'place', 'gear', 'focal', 'slot', 'orientation', 'edited', 'raw', 'name', 'path']
+export const DIM_ORDER: SentenceDim[] = ['folder', 'date', 'place', 'gear', 'focal', 'slot', 'orientation', 'edited', 'rating', 'raw', 'name', 'path']
 
 export const DIM_LABELS: Record<SentenceDim, string> = {
   get folder() { return ui('文件夹') },
@@ -20,6 +20,7 @@ export const DIM_LABELS: Record<SentenceDim, string> = {
   get slot() { return ui('时段') },
   get orientation() { return ui('构图') },
   get edited() { return ui('成片') },
+  get rating() { return ui('星级') },
   raw: 'RAW',
   get name() { return ui('文件名') },
   get path() { return ui('文件名和文件夹') },
@@ -86,6 +87,7 @@ export function cleanFilter(f: PhotoFilter | null | undefined, options?: { prune
   if (f.orientations?.length) out.orientations = [...f.orientations]
   if (f.folders?.length) out.folders = [...f.folders]
   if (f.edited === true || f.edited === false) out.edited = f.edited
+  if (f.rating != null) out.rating = f.rating
   if (f.hasRaw) out.hasRaw = true
   if (f.fileNames?.length) out.fileNames = [...f.fileNames]
   if (f.pathNames?.length) out.pathNames = [...f.pathNames]
@@ -143,6 +145,8 @@ export function hasDim(f: PhotoFilter, dim: SentenceDim): boolean {
       return !!f.orientations?.length
     case 'edited':
       return f.edited === true
+    case 'rating':
+      return f.rating != null
     case 'raw':
       return !!f.hasRaw
     case 'name':
@@ -182,6 +186,8 @@ export function removeDim(f: PhotoFilter, dim: SentenceDim | FacetDimKey): Photo
     delete next.orientations
   } else if (dim === 'edited') {
     delete next.edited
+  } else if (dim === 'rating') {
+    delete next.rating
   } else if (dim === 'raw') {
     delete next.hasRaw
   } else if (dim === 'name') {
@@ -364,6 +370,9 @@ export function formatOrientationChip(f: PhotoFilter): string {
   if (!f.orientations?.length) return ui('选择构图')
   return f.orientations.map((k) => ORIENTATION_LABELS[k] ?? k).join(isEnglish.value ? ', ' : '、')
 }
+
+/** 星级条件的说法，0 是没打星 */
+export const ratingLabel = (n: number): string => n === 0 ? ui('没打星') : n === 5 ? ui('{0} 星', n) : ui('{0} 星及以上', n)
 
 /** 一个文件名条件的说法；条件块、0 张建议等共用 */
 export function formatNameChip(name: string): string {

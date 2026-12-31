@@ -4,7 +4,7 @@ import type { TaskInfo } from './tasks'
 
 /**
  * 全局事件通道（/ws/events）：数据被改动后通知所有已打开的界面刷新，不管改动来自界面还是命令行。
- * - albums-changed：相册被创建、修改、删除，或成员被手动调整（确认 / 合并建议也会新建相册），或某张照片改了成片标记（带 photo）；
+ * - albums-changed：相册被创建、修改、删除，或成员被手动调整（确认 / 合并建议也会新建相册），或有照片改了成片标记、星级（带 photos）；
  * - photos-changed：照片的地名、成片判定、高像素预览地址等变了（改地名、重新获取或清除地名、改成片文件夹、改预览方式），
  *   或照片本身变了（移除图库、更改图库位置、重置数据库）。
  *   改地名、填地点、改常用地点时带上改后的值（photos；改动的照片很多时不带）和编号 rev，发起的窗口已经用接口返回值更新过，按编号认出来不再处理；不带 photos 的要整体重新读取；
@@ -18,8 +18,8 @@ import type { TaskInfo } from './tasks'
  * - people-changed：人物变了（分析出新的脸、分组、确认、更正、合并、撤销，或人物识别的设置）；
  * - task：后台任务（扫描、查询地名、预览补生成、人物分析）的状态或进度有变化，附带该任务的最新快照
  */
-/** 一张照片改了成片标记后的结果 */
-export type PhotoMark = { id: string; portfolioPick: number | null; isFinal: number }
+/** 一张照片改了成片标记或星级后的结果，只带改了的那一项 */
+export type PhotoMark = { id: string } & ({ portfolioPick: number | null; isFinal: number } | { rating: number | null })
 
 /** 改地名、填地点后一张照片的结果 */
 export type PhotoPlacePatch = {
@@ -38,7 +38,7 @@ export type PhotoPlacePatch = {
 
 export type AppEvent =
   | { type: 'picks-changed' }
-  | { type: 'albums-changed'; albumId?: number; photo?: PhotoMark }
+  | { type: 'albums-changed'; albumId?: number; photos?: PhotoMark[] }
   | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean; invalidated?: boolean }
   | { type: 'libraries-changed' }
   | { type: 'presets-changed'; presetId?: string }

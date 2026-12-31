@@ -27,6 +27,7 @@ export interface AlbumFilter {
   days: string[] // 'YYYY-MM-DD'，或 '未知日期'
   slots: string[] // 光线时段的 key
   orientations: OrientationKey[]
+  rating: number | null // 1～5 = 这么多星及以上，0 = 没打星，null = 不限
   hasRaw: boolean // 有 RAW 文件，同时有 JPG 的也算
   onlyEdited: boolean // 只看成片：和上面的维度一样，只管这次查看
 }

@@ -96,6 +96,18 @@
                     <div v-if="ghost" class="drag-ghost" :class="{ over: overCan, dropped: ghost.dropped }" aria-hidden="true"
                         :style="{ left: `${ghost.x}px`, top: `${ghost.y}px` }"><img :src="ghost.src" alt="" draggable="false" /></div>
                 </template>
+                <!-- 照片下方最右边：以后的标签也放在这里，排在星星左边 -->
+                <template v-if="!review" #strip-end>
+                    <div class="mark-bar">
+                        <div class="rate">
+                            <StarRow :value="rating" :disabled="readOnly" @pick="n => rate(n === rating ? 0 : n)" />
+                            <button type="button" class="next-btn" :aria-pressed="nextAfter" :aria-label="ui('打完翻到下一张')"
+                                v-tooltip.top.dark="nextAfter ? ui('打完翻到下一张：开') : ui('打完翻到下一张：关')" @click="toggleNextAfter">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h12m-5-5 5 5-5 5M20 5.5v13" /></svg>
+                            </button>
+                        </div>
+                    </div>
+                </template>
                 <div class="confirm-host">
                     <ConfirmDialog v-if="askingTrash" :title="ui('把这张照片放进垃圾桶？')" :message="laterText(askedFiles) || undefined" :confirm-label="ui('放进垃圾桶')" danger skip-id="trash.put"
                         @confirm="putInTrash(true, $event)" @cancel="askingTrash = false" />
@@ -299,7 +311,7 @@ import { compareWindow, personWindow, settingsOpen } from '../../composables/set
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
 import { formatPhotoFileSize } from '../../utils/fileSize'
 import { instantWallTime, localWallTime, takenMs, formatDateTime } from '../../utils/localDay'
-import { SCOPES, getAction, ignoreViewerKey, keyLabel, keyOf, matches } from '../../composables/shortcuts'
+import { RATING_KEYS, SCOPES, getAction, ignoreViewerKey, keyLabel, keyOf, matches } from '../../composables/shortcuts'
 import {
     formatCreativeStyle,
     formatExposureComp,
@@ -320,6 +332,8 @@ import TrashModePicker from '../trash/TrashModePicker.vue'
 import TrashFileMenu from '../trash/TrashFileMenu.vue'
 import { filesLabel, laterText, onlyFile } from '../../utils/trashFiles'
 import { useViewerTrash } from '../trash/useViewerTrash'
+import StarRow from '../rating/StarRow.vue'
+import { useViewerRating } from '../rating/useViewerRating'
 import { useMotion } from '../../composables/motion'
 import TextBoxes from '../ocr/TextBoxes.vue'
 import PhotoScenes from '../scenes/PhotoScenes.vue'
@@ -636,6 +650,12 @@ watch(placeSignal, () => {
     if (notice.value?.action) clearNotice()
 }, { flush: 'sync' })
 
+// ---- 打星 ----
+const { rating, rate, nextAfter, toggleNextAfter } = useViewerRating({
+    photo, photos: () => props.photos, index, readOnly: () => !!props.readOnly, select, notify,
+    busy: () => askingTrash.value || draggingPhoto.value || placeDialogOpen.value || albumPickerOpen.value || settingsOpen.value || !!picking.value || !!textPanel.value?.editing,
+})
+
 // ---- 快捷键面板 ----
 const shortcutsOpen = ref(false)
 
@@ -662,7 +682,7 @@ const shortcutRows = computed(() => {
     const scope = SCOPES.find((x) => x.id === 'viewer')!
     return scope.rows.flatMap((r, i) => {
         if (r.type === 'action') {
-            if (props.review && ['viewer.pick', 'viewer.trash', 'viewer.trashJpg', 'viewer.trashRaw', 'viewer.undoTrash'].includes(r.id)) return []
+            if (props.review && ['viewer.pick', ...RATING_KEYS, 'viewer.trash', 'viewer.trashJpg', 'viewer.trashRaw', 'viewer.undoTrash'].includes(r.id)) return []
             if (r.id === 'viewer.source' && pick.value && !(pick.value.jpg && pick.value.raw)) return []
             if (r.id === 'viewer.scope' && !props.galleryScope) return []
             if (r.id === 'viewer.compare' && props.nested) return []
@@ -719,6 +739,10 @@ function onKeydown(e: KeyboardEvent) {
         // 相册选择器打开时不响应；按住不放不重复切换
         if (albumPickerOpen.value || e.repeat) return
         togglePortfolio()
+    }
+    else if (!props.review && RATING_KEYS.some((id) => matches(e, id))) {
+        if (albumPickerOpen.value || e.repeat) return
+        void rate(RATING_KEYS.findIndex((id) => matches(e, id)))
     }
     else if (matches(e, 'viewer.confirmPlace')) {
         if (albumPickerOpen.value || e.repeat || !suggestion.value) return
@@ -1224,6 +1248,65 @@ const postProcess = computed(() => {
     .similar-btn { display: grid; place-items: center; min-width: var(--v-btn-size); padding: 0; }
     .similar-btn span { display: none; }
     .similar-btn svg { display: block; }
+}
+
+/* ---- 照片下方最右边：星星 ---- */
+.mark-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 22px 0 18px;
+    white-space: nowrap;
+    pointer-events: auto;
+}
+
+.mark-bar svg {
+    /* 放大后的照片会铺到下面 */
+    filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7));
+}
+
+.rate {
+    display: flex;
+    align-items: center;
+}
+
+.next-btn {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    margin-left: 4px;
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    color: var(--v-text-muted);
+    cursor: pointer;
+    transition: color 0.15s;
+}
+
+.next-btn svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.next-btn:hover {
+    color: var(--v-text);
+}
+
+.next-btn[aria-pressed='true'] {
+    color: #f3c94b;
+}
+
+.next-btn:focus-visible {
+    outline: 2px solid var(--v-text);
+    outline-offset: 2px;
 }
 
 /* ---- 右下角：垃圾桶 ---- */

@@ -43,6 +43,8 @@
                 :aria-label="seq ? ui('{0} 张已加入选片夹', pickedCount) : pickedLabel(p.id)">
                 <PickIcon added width="14" height="14" /><template v-if="seq">{{ pickedCount }}</template>
             </span>
+            <!-- 星级；一组连拍 / 包围写组里最高的 -->
+            <span v-if="!pick && stars" class="trash-tag star-tag" role="img" :aria-label="ui('{0} 星', stars)"><StarIcon />{{ stars }}</span>
             <!-- 悬浮时从底部浮现的标题与时间 -->
             <div v-if="pick" class="overlay pick-caption">
                 <div class="title" v-tooltip.overflow="pickName(pick)">{{ pickName(pick) }}</div>
@@ -95,6 +97,7 @@ import TrashTag from '../trash/TrashTag.vue'
 import LiveIcon from './LiveIcon.vue'
 import LiveVideo from './LiveVideo.vue'
 import PickIcon from './PickIcon.vue'
+import StarIcon from '../rating/StarIcon.vue'
 import SelectionMark from './SelectionMark.vue'
 import { isLongPhoto, photoRatio } from './groupMetrics'
 import { forgetThumb, isThumbSeen, markThumbSeen } from './seenThumbs'
@@ -130,6 +133,7 @@ const trash = useTrashStore()
 const trashed = computed(() => (trash.count ? members.value.filter((m) => trash.byId.has(m.id)).length : 0))
 const allInTrash = computed(() => trashed.value === members.value.length)
 const pickedCount = computed(() => (picked.value.size ? members.value.filter((m) => picked.value.has(m.id)).length : 0))
+const stars = computed(() => Math.max(...members.value.map((m) => m.rating ?? 0)))
 
 function onKey(e: KeyboardEvent) {
     if (!pick.value || (e.key !== 'Enter' && e.key !== ' ')) return
@@ -483,10 +487,31 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
     right: auto;
 }
 
-/* 标题和时间给左下角的选片标记让位，悬停时仍能核对。 */
+/* 星级在左下角，已加入选片夹时排在那个标记右边 */
+.trash-tag.star-tag {
+    left: 8px;
+    right: auto;
+    gap: 3px;
+    padding: 0 9px 0 7px;
+    font-size: 14px;
+}
+
+.star-tag svg {
+    width: 14px;
+    height: 14px;
+    fill: #f8d766;
+}
+
+.picked-tag ~ .star-tag { left: 40px; }
+.is-seq .picked-tag ~ .star-tag { left: 62px; }
+
+/* 标题和时间给左下角的标记让位，悬停时仍能核对。 */
 .picked-tag ~ .overlay { padding-left: 42px; }
 .is-seq .picked-tag ~ .overlay { padding-left: 70px; }
-.trash-tag:not(.picked-tag) ~ .overlay { padding-right: 42px; }
+.star-tag ~ .overlay { padding-left: 60px; }
+.picked-tag ~ .star-tag ~ .overlay { padding-left: 92px; }
+.is-seq .picked-tag ~ .star-tag ~ .overlay { padding-left: 114px; }
+.trash-tag:not(.picked-tag, .star-tag) ~ .overlay { padding-right: 42px; }
 .trash-tag.named ~ .overlay { padding-right: 116px; }
 
 .card[role="button"] { cursor: pointer; }

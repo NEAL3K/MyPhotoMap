@@ -178,6 +178,7 @@
     <!-- 选择模式的批量操作条 -->
     <SelectionBar :select-mode="selectMode" :total="displayPhotos.length" :count="selectedPhotoIds.length" :disabled="readOnly"
       :all-selected="allSelected" :outside="resultsReady ? outside.size : 0" :reviewing="!!reviewing" @review="toggleReview" @all="toggleSelectAll" @exit="exitSelectMode">
+        <StarRow class="sel-stars" :value="pickedStars" :label="sayStars" tips :disabled="readOnly || !selectedPhotoIds.length" @pick="ratePicked" />
         <button ref="pickButton" class="pill" :disabled="readOnly || !selectedPhotoIds.length" @click="openPicks">{{ ui('加入选片夹') }}</button>
         <div class="sel-anchor">
           <button class="pill" :class="{ active: picker === 'add' }" :disabled="readOnly || !selectedPhotoIds.length"
@@ -245,6 +246,8 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
 import SelectionBar from '../components/gallery/SelectionBar.vue'
+import StarRow from '../components/rating/StarRow.vue'
+import { usePickedRating } from '../components/rating/usePickedRating'
 import GalleryTextStatus from '../components/ocr/GalleryTextStatus.vue'
 import { useGalleryText } from '../components/ocr/useGalleryText'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
@@ -962,11 +965,11 @@ function moveSelection() {
   else if (!repeatedClick('trash.put')) void putPhotos(plan)
 }
 
-const restorePhotos = (ids: string[]) => movePhotos(async () => {
+const restorePhotos = (ids: string[]) => changePhotos(async () => {
   const undo = await trash.putBack(ids)
   return { text: ui('已恢复 {0} 张', undo.ids.length), undo: () => trash.add(undo) }
 })
-const putPhotos = (plan: PutPlan, remember?: ConfirmChoice) => movePhotos(async () => {
+const putPhotos = (plan: PutPlan, remember?: ConfirmChoice) => changePhotos(async () => {
   // 网页里的照片信息可能旧了，放进去几张、跳过几张以服务端为准
   const { added, skipped } = await trash.add({ ids: plan.ids, files: plan.files })
   void rememberConfirm(remember)
@@ -975,13 +978,14 @@ const putPhotos = (plan: PutPlan, remember?: ConfirmChoice) => movePhotos(async 
   return { text: ui('已放进垃圾桶 {0} 张', added.length) + putTail(plan.files, missed), undo: added.length ? () => trash.putBack(added) : undefined }
 })
 
-async function movePhotos(run: () => Promise<{ text: string; undo?: () => Promise<unknown> }>) {
+/** 一次改选中的照片，改完给出结果和「撤销」。keep：改完还选着，可以接着改 */
+async function changePhotos(run: () => Promise<{ text: string; undo?: () => Promise<unknown> }>, keep = false) {
   pendingPut.value = null
   if (readOnly.value) return
   moving.value = true
   try {
     const { text, undo } = await run()
-    exitSelectMode()
+    if (!keep) exitSelectMode()
     notify(text, false, undo && {
       label: ui('撤销'),
       run: async () => {
@@ -999,6 +1003,29 @@ async function movePhotos(run: () => Promise<{ text: string; undo?: () => Promis
   } finally {
     moving.value = false
   }
+}
+// 按服务端实际写回的张数报告撤销结果。其他窗口改过的照片可能被跳过。
+const markCount = (groups: { ids: string[] }[]) => groups.reduce((sum, g) => sum + g.ids.length, 0)
+async function undoMarks(count: number, request: Promise<{ ids: string[] }[]>) {
+  const restored = markCount(await request)
+  if (restored < count) notify(ui('已撤销 {0} 张，跳过 {1} 张。', restored, count - restored))
+}
+
+// ---- 给选中的照片打星：点了马上改 ----
+const { value: pickedStars, target: starTarget, say: sayStars } = usePickedRating(selectedPhotoIds, () => store.items)
+function ratePicked(n: number) {
+  if (readOnly.value || moving.value || !selectedPhotoIds.value.length) return
+  picker.value = null
+  const rating = starTarget(n)
+  const ids = selectedPhotoIds.value
+  void changePhotos(async () => {
+    const previous = await store.setRatings([{ rating, ids }])
+    const count = markCount(previous)
+    return {
+      text: rating ? ui('{0} 张改成 {1} 星', count, rating) : ui('已清除 {0} 张的星级', count),
+      undo: count ? () => undoMarks(count, store.setRatings(previous)) : undefined,
+    }
+  }, true)
 }
 // ---- 加入选片夹 ----
 const pickOpen = ref(false)
@@ -1577,6 +1604,15 @@ main {
   .tool-n {
     display: none;
   }
+}
+
+.sel-stars {
+  --star-dim: 0.7;
+  color: var(--g-text);
+}
+
+.sel-stars :deep(button:disabled) {
+  opacity: 0.45;
 }
 
 @media (max-width: 640px) {

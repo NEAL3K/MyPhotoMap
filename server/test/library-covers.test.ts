@@ -11,10 +11,10 @@ after(() => home.cleanup())
 
 const A = 'D:/demo/a'
 const B = 'D:/demo/b'
-/** day 是拍摄日期，final 是不是成片，ratio 是宽高比 */
-const add = (id: string, o: { root?: string; day?: number; final?: boolean; ratio?: number } = {}) =>
-  db.prepare('INSERT INTO photos (id, storageKey, scanRoot, thumbnailUrl, dateTaken, aspectRatio, portfolioPick) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(id, `${o.root ?? A}/${id}.jpg`, o.root ?? A, `/thumb/${id}.webp`, `2026-01-${String(o.day ?? 1).padStart(2, '0')}T10:00:00.000`, o.ratio ?? 1.5, o.final ? 1 : null)
+/** day 是拍摄日期，final 是不是成片，stars 是星级，ratio 是宽高比 */
+const add = (id: string, o: { root?: string; day?: number; final?: boolean; stars?: number; ratio?: number } = {}) =>
+  db.prepare('INSERT INTO photos (id, storageKey, scanRoot, thumbnailUrl, dateTaken, aspectRatio, portfolioPick, rating) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, `${o.root ?? A}/${id}.jpg`, o.root ?? A, `/thumb/${id}.webp`, `2026-01-${String(o.day ?? 1).padStart(2, '0')}T10:00:00.000`, o.ratio ?? 1.5, o.final ? 1 : null, o.stars ?? null)
 const covers = (root = A) => libraryCovers([A, B]).get(root)!
 const ids = (root = A) => covers(root).map((c) => c.id)
 
@@ -32,6 +32,21 @@ describe('图库封面自动挑选', () => {
     assert.equal(got.length, 9)
     assert.ok(!got.includes('0-tall'))
     assert.deepEqual(ids(), got, '每次读取结果一样')
+  })
+
+  it('先后是五星、成片、四星、其他，选过的那一格不动', () => {
+    for (let i = 0; i < 12; i++) add(`0-rest-${i}`, { day: i + 1, stars: i % 4 || undefined })
+    add('four', { stars: 4, day: 30 })
+    add('final', { final: true, day: 28 })
+    add('final-four', { final: true, stars: 4, day: 27 })
+    add('five', { stars: 5, day: 21 })
+    add('final-five', { final: true, stars: 5, day: 20 })
+    const got = ids()
+    assert.deepEqual(got.slice(0, 5), ['five', 'final-five', 'final', 'final-four', 'four'])
+    assert.equal(new Set(got).size, 9)
+    pinLibraryCover(A, 0, '0-rest-0')
+    db.prepare("UPDATE photos SET rating = 5 WHERE id = 'four'").run()
+    assert.equal(ids()[0], '0-rest-0')
   })
 
   it('照片不够时有几张给几张，全景这时也用上', () => {

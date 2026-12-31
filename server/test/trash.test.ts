@@ -79,7 +79,7 @@ async function deleteAll(bin: Recycler = fakeBin(), files?: 'both' | 'jpg' | 'ra
   return result
 }
 
-/** 主人手动做的数据：放进相册并当封面、有移动记录、标成片、单张地名、整组地名 */
+/** 主人手动做的数据：放进相册并当封面、有移动记录、标成片、打星、单张地名、整组地名 */
 function mark(photoId: string) {
   const db = getDB()
   const now = new Date().toISOString()
@@ -89,7 +89,7 @@ function mark(photoId: string) {
   join.run(a, photoId, -1, now)
   join.run(b, photoId, 1, now)
   db.prepare('INSERT INTO album_moves (photoId, fromAlbumId, toAlbumId, movedAt) VALUES (?, ?, ?, ?)').run(photoId, a, b, now)
-  db.prepare("UPDATE photos SET portfolioPick = 1, placeOverride = '湖边' WHERE id = ?").run(photoId)
+  db.prepare("UPDATE photos SET portfolioPick = 1, rating = 4, placeOverride = '湖边' WHERE id = ?").run(photoId)
 }
 const age = (days: number) => {
   const t = new Date(Date.now() - days * 86_400_000).toISOString()
@@ -100,6 +100,7 @@ function assertMarked(name: string, photoId: string) {
   const r = row(name)
   assert.equal(r.id, photoId)
   assert.equal(r.portfolioPick, 1)
+  assert.equal(r.rating, 4)
   assert.equal(r.placeOverride, '湖边')
   assert.deepEqual(getDB().prepare('SELECT photoId, mode FROM album_photos ORDER BY mode').all(), [{ photoId, mode: -1 }, { photoId, mode: 1 }])
   assert.equal(getDB().prepare('SELECT photoId FROM album_moves').pluck().get(), photoId)
@@ -890,7 +891,7 @@ describe('从回收站还原', () => {
     fs.writeFileSync(at('a.jpg'), await twoTone(80, 40))
     await scan()
     assert.notEqual(id('a.jpg'), a)
-    assert.equal(row('a.jpg').portfolioPick, null)
+    assert.deepEqual([row('a.jpg').portfolioPick, row('a.jpg').rating], [null, null])
   })
 
   it('文件已进回收站、记录还没删软件就关了：下次扫描照样保留', async () => {

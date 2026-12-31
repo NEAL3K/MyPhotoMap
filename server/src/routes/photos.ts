@@ -132,8 +132,65 @@ photosRouter.put('/:id/portfolio', (req, res) => {
   const r = setPortfolioPick(req.params.id, req.body?.pick)
   res.status(r.status).json(r.body)
   // 相册的成片数、叠放照片、散页随之变化；带上改后的结果，别的窗口里已读进来的照片一起更新
-  if (r.status === 200) broadcastEvent({ type: 'albums-changed', photo: r.body as PhotoMark })
+  if (r.status === 200) broadcastEvent({ type: 'albums-changed', photos: [r.body as PhotoMark] })
 })
+
+// 打星：1～5，0 清除（存 NULL）。同名 JPG 和 RAW 是一条记录，共用一个星级；原图和旁车文件都不写
+const isRating = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 5
+
+export type RatingGroup = { rating: number; ids: string[]; expected?: number }
+
+/**
+ * 一次给很多张打星，全部成功或全部不改。原来就是这个星级的、已经不在库里的不算。
+ * previous 同时带原星级和这次写入的星级。撤销时只改仍是这次写入值的照片。
+ */
+export function setRatings(groups: unknown): { changed: PhotoMark[]; previous: RatingGroup[] } {
+  if (!Array.isArray(groups) || !groups.length) throw new ApiError(400, 'groups 必须是非空数组')
+  const seen = new Set<string>()
+  for (const g of groups) {
+    if (!isRating(g?.rating)) throw new ApiError(400, 'rating 必须是 0 到 5 的整数，0 表示清除')
+    if (g.expected !== undefined && !isRating(g.expected)) throw new ApiError(400, 'expected 必须是 0 到 5 的整数')
+    if (!Array.isArray(g.ids) || g.ids.some((id: unknown) => typeof id !== 'string')) throw new ApiError(400, 'ids 必须是字符串数组')
+    for (const id of new Set<string>(g.ids)) {
+      if (seen.has(id)) throw new ApiError(400, '同一张照片不能有两个星级')
+      seen.add(id)
+    }
+  }
+  const db = getDB()
+  const read = db.prepare('SELECT rating FROM photos WHERE id = ?')
+  const write = db.prepare('UPDATE photos SET rating = ? WHERE id = ?')
+  const changed: PhotoMark[] = []
+  const previous = new Map<string, RatingGroup>()
+  let found = false
+  db.transaction(() => {
+    for (const { rating, ids, expected } of groups as RatingGroup[]) {
+      for (const id of new Set(ids)) {
+        const row = read.get(id) as { rating: number | null } | undefined
+        if (!row) continue
+        found = true
+        const old = row.rating ?? 0
+        if (old === rating || (expected !== undefined && old !== expected)) continue
+        write.run(rating || null, id)
+        changed.push({ id, rating: rating || null })
+        const key = `${old}:${rating}`
+        const same = previous.get(key)
+        if (same) same.ids.push(id)
+        else previous.set(key, { rating: old, expected: rating, ids: [id] })
+      }
+    }
+  })()
+  if (!found && groups.some(g => g.expected === undefined)) throw new ApiError(404, '照片不存在')
+  return { changed, previous: [...previous.values()] }
+}
+
+photosRouter.put(
+  '/ratings',
+  route((req, res) => {
+    const r = setRatings(req.body?.groups)
+    res.json(r)
+    if (r.changed.length) broadcastEvent({ type: 'albums-changed', photos: r.changed })
+  }),
+)
 
 // 手动改地名：scope = selection 按勾选范围替换，photo 仅这张，group 整组，photos 指定的若干张（photoIds）；name 为 null / 空串 = 恢复自动
 photosRouter.put('/:id/place', checkPlaceDatabase, (req, res) => {

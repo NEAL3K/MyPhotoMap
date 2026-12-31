@@ -78,7 +78,7 @@ export function prepareMoveHistory(db: Database.Database, upgrade: () => void) {
 // 只比较实际匹配结果。相同规则下换目录、修改日期等不改变收录时，不影响撤销。
 // 连接内的临时触发器复用查询规则，不把应用注册的函数写成旧版本也必须加载的库结构。
 const fields = ['id', 'dateTaken', 'country', 'city', 'locationName', 'placeOriginalName', 'placeGroupId',
-  'isFinal', 'exif', 'width', 'height', 'aspectRatio', 'storageKey', 'rawKey']
+  'isFinal', 'rating', 'exif', 'width', 'height', 'aspectRatio', 'storageKey', 'rawKey']
 
 // 同一事务内，地点与引用它的条件可能先后更新。仅在指定的系统改写中暂存中间差异，
 // 由调用方按最终结果核实；无法计算的匹配仍由触发器立即保护。

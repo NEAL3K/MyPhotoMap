@@ -1,5 +1,5 @@
 /**
- * 由软件删除的照片，手动数据保留 30 天：手动成片标记、手动地名（单张和整组），以及相册里的手动加入和移出、人物的确认和更正（那些记录本来就按 id 单独存着）。
+ * 由软件删除的照片，手动数据保留 30 天：手动成片标记、星级、手动地名（单张和整组），以及相册里的手动加入和移出、人物的确认和更正（那些记录本来就按 id 单独存着）。
  * 30 天内从回收站还原到原处并重新扫描，用回原来的 id，全部接上；到期后一起清除，再还原就是新照片。
  * 文件夹里自己删掉、移除图库的照片不归这里管。
  */
@@ -74,9 +74,9 @@ export function keepDeletedPhoto(photoId: string): void {
   const row = db.prepare('SELECT storageKey AS path, fileSize, lastModified FROM photos WHERE id = ?').get(photoId) as FileStamp | undefined
   if (!row) return
   db.prepare(
-    `INSERT OR REPLACE INTO deleted_photos (photoId, portfolioPick, placeOverride, placeGroupId, groupName, deletedAt,
+    `INSERT OR REPLACE INTO deleted_photos (photoId, portfolioPick, rating, placeOverride, placeGroupId, groupName, deletedAt,
        manualLat, manualLng, manualName, manualCity, manualCountry, gpsArea, placeNameMode)
-     SELECT p.id, p.portfolioPick, p.placeOverride, p.placeGroupId, g.overrideName, ?,
+     SELECT p.id, p.portfolioPick, p.rating, p.placeOverride, p.placeGroupId, g.overrideName, ?,
        p.manualLat, p.manualLng, p.manualName, p.manualCity, p.manualCountry, p.gpsArea, p.placeNameMode
      FROM photos p LEFT JOIN place_groups g ON g.id = p.placeGroupId WHERE p.id = ?`,
   ).run(new Date().toISOString(), photoId)
@@ -104,8 +104,8 @@ export async function deletedPhotoOf(files: (string | null)[], claimed: Set<stri
 // 先接回手动坐标再分组。原组仍在时优先回到原组，扫描仍会检查距离。
 export function applyDeletedMarks(photoId: string): void {
   getDB().prepare(
-    `UPDATE photos SET (portfolioPick, placeOverride, manualLat, manualLng, manualName, manualCity, manualCountry, gpsArea, placeGroupId) =
-       (SELECT d.portfolioPick, d.placeOverride, d.manualLat, d.manualLng, d.manualName, d.manualCity, d.manualCountry, d.gpsArea, g.id
+    `UPDATE photos SET (portfolioPick, rating, placeOverride, manualLat, manualLng, manualName, manualCity, manualCountry, gpsArea, placeGroupId) =
+       (SELECT d.portfolioPick, d.rating, d.placeOverride, d.manualLat, d.manualLng, d.manualName, d.manualCity, d.manualCountry, d.gpsArea, g.id
         FROM deleted_photos d LEFT JOIN place_groups g ON g.id = d.placeGroupId WHERE d.photoId = photos.id)
      WHERE id = ? AND id IN (SELECT photoId FROM deleted_photos)`,
   ).run(photoId)

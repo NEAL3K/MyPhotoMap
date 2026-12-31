@@ -32,6 +32,7 @@ export const FILTER_QUERY_KEYS = [
   'slot',
   'ori',
   'edited',
+  'star',
   'raw',
   'file',
   'name',
@@ -153,6 +154,7 @@ export function encodeFilterQuery(filter: PhotoFilter | null | undefined): Recor
   putList('ori', f.orientations)
   if (f.edited === true) q.edited = '1'
   else if (f.edited === false) q.edited = '0'
+  if (f.rating != null) q.star = String(f.rating)
   if (f.hasRaw) q.raw = '1'
   putList('file', f.fileNames)
   putList('name', f.pathNames)
@@ -267,6 +269,9 @@ export function decodeFilterQuery(query: QueryRecord): PhotoFilter {
   const edited = toStrings(query.edited)[0]
   if (edited === '1' || edited === 'true') f.edited = true
   else if (edited === '0' || edited === 'false') f.edited = false
+
+  const star = toStrings(query.star)[0]
+  if (star && /^[0-5]$/.test(star)) f.rating = Number(star)
 
   if (toStrings(query.raw)[0] === '1') f.hasRaw = true
 

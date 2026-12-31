@@ -117,7 +117,7 @@ describe('扫描移动检测', () => {
     const folderAlbumId = makeAlbum('未整理京都', { filter: oldFilter })
     db.prepare('INSERT INTO album_photos (albumId, photoId, mode, addedAt) VALUES (?, ?, ?, ?)').run(albumId, rowA1.id, 1, now)
     db.prepare('INSERT INTO album_photos (albumId, photoId, mode, addedAt) VALUES (?, ?, ?, ?)').run(albumId, rowB1.id, -1, now)
-    db.prepare('UPDATE photos SET portfolioPick = 1, placeOverride = ? WHERE id = ?').run('清水寺', rowA1.id)
+    db.prepare('UPDATE photos SET portfolioPick = 1, rating = 5, placeOverride = ? WHERE id = ?').run('清水寺', rowA1.id)
     db.prepare('UPDATE photos SET portfolioPick = -1, placeOverride = ? WHERE id = ?').run('伏见稻荷', rowB1.id)
 
     // 把缩略图和迷你缩略图的 mtime 往回调，重扫后用于确认没有重新生成
@@ -157,6 +157,7 @@ describe('扫描移动检测', () => {
 
     // 手动数据全部保留
     assert.equal(rowA2.portfolioPick, 1)
+    assert.equal(rowA2.rating, 5)
     assert.equal(rowA2.placeOverride, '清水寺')
     assert.equal(rowB2.portfolioPick, -1)
     assert.equal(rowB2.placeOverride, '伏见稻荷')
