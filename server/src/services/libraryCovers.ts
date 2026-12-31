@@ -47,12 +47,15 @@ export function getCoverLayout(): CoverLayout {
 export const setCoverLayout = (layout: CoverLayout) => setSetting(KEY_LAYOUT, layout)
 
 /**
- * 自动挑的先后：前一档不够 9 张才用后一档。以后有了星级，在这里加档就行，例如五星、成片、四星。
+ * 自动挑的先后：五星、成片、四星、其他。前一档不够 9 张才用后一档，各档不重叠。
  * order 要固定，不能每次打开都换：照片编号是路径的哈希，按它排就是固定的随机顺序。
  */
+const NEWEST = `(dateTaken IS NULL), ${TAKEN_SQL('photos')} DESC, id`
 const TIERS: { where: string; order: string }[] = [
-  { where: 'isFinal = 1', order: `(dateTaken IS NULL), ${TAKEN_SQL('photos')} DESC, id` },
-  { where: 'isFinal IS NOT 1', order: 'id' },
+  { where: 'rating = 5', order: NEWEST },
+  { where: 'isFinal = 1 AND rating IS NOT 5', order: NEWEST },
+  { where: 'isFinal IS NOT 1 AND rating = 4', order: NEWEST },
+  { where: 'isFinal IS NOT 1 AND COALESCE(rating, 0) < 4', order: 'id' },
 ]
 /** 太宽的全景、太长的截图：裁进格子里看不出是什么，同一档里排在最后 */
 const EXTREME = '(COALESCE(aspectRatio, 1.5) NOT BETWEEN 0.5 AND 2.1)'
