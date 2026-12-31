@@ -53,11 +53,11 @@
       </div>
 
       <div class="captions" :class="{ one: !dual }">
-        <div v-for="s in shown" :key="s.side" class="caption" :class="{ ended: end === s.side }" @pointerenter="hover(s.side)" @focusin="hover(s.side)">
+        <div v-for="s in shown" :key="s.side" class="caption" :class="{ ended: end === s.side }" :inert="end === s.side" @pointerenter="hover(s.side)" @focusin="hover(s.side)">
           <div class="caption-line">
             <p class="name"><span class="file" v-tooltip.overflow.dark="fileNameOf(s.photo)">{{ fileNameOf(s.photo) }}</span><span class="folder" v-tooltip.overflow.dark="folderLabel(s.photo)">{{ folderLabel(s.photo) }}</span><span v-if="layout === 'wipe' && badge(s.side)" class="mag">{{ badge(s.side) }}</span></p>
             <CompareActions :picture="() => views[s.side]?.picture ?? null" :ref="c => setActions(s.side, c)" :photo="s.photo" :active="active === s.side"
-              :read-only="locked || end === s.side" :record="records[s.side]" :messages="messages" @advance="advance(s.side, $event)" />
+              :ended="end === s.side" :read-only="locked || end === s.side" :record="records[s.side]" :messages="messages" @advance="advance(s.side, $event)" />
           </div>
           <p class="nums"><template v-for="(fact, i) in facts[s.side]" :key="i"><template v-if="i"> · </template><span :class="{ differs: !facts[1 - s.side].includes(fact) }">{{ fact }}</span></template></p>
           <p v-for="a in aliasesOf(s.photo.id)" :key="a.id" class="alias">{{ ui('同一文件的另一条路径') }} <span>{{ `${folderLabel(a)} / ${fileNameOf(a)}` }}</span></p>

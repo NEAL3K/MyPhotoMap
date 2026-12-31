@@ -202,6 +202,13 @@ export function genie(img: HTMLImageElement, from: DOMRect, can: HTMLElement, ba
     { transform: 'rotate(-42deg)', offset: 0.93 }, { transform: 'rotate(0deg)' },
   ], { duration: DURATION, direction: back ? 'reverse' : 'normal' })
 
+  // 对照的最后一张会立即隐藏说明栏。只让桶覆盖继承的 visibility，
+  // 吸入时保持原位，回弹后自动恢复继承，不延迟换图或撤销。
+  if (!back) {
+    bounce = icon.animate({ visibility: ['visible', 'visible'], scale: [1, 1.18, 1] },
+      { delay: DURATION, duration: 180, fill: 'backwards' })
+  }
+
   return new Promise(resolve => {
     let raf = 0
     const start = performance.now()
@@ -217,7 +224,6 @@ export function genie(img: HTMLImageElement, from: DOMRect, can: HTMLElement, ba
       const u = clamp((now - start) / DURATION)
       if (!host?.isConnected || u === 1) {
         done()
-        if (!back) bounce = icon?.animate([{ scale: 1 }, { scale: 1.18 }, { scale: 1 }], { duration: 180 })
         return
       }
       render(back ? 1 - u : u)

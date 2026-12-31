@@ -906,6 +906,7 @@ function onKeydown(e: KeyboardEvent) {
             menu: !!menu.value || !!modePicker.value?.open || copyMenuOpen.value,
             shortcuts: shortcutsOpen.value,
             text: textOn.value,
+            people: peopleOn.value,
             zoom: isZoomed.value,
         })
         if (layer === 'menu') {
@@ -917,6 +918,7 @@ function onKeydown(e: KeyboardEvent) {
         }
         else if (layer === 'shortcuts') shortcutsOpen.value = false
         else if (layer === 'text') textPanel.value?.escape()
+        else if (layer === 'people') togglePeople()
         else if (layer === 'zoom') viewRef.value?.resetZoom()
         else close()
     }

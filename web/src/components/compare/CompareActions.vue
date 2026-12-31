@@ -5,7 +5,8 @@
       :disabled="readOnly" v-tooltip.dark="pickLabel" @click="addToPicks">
       <PickIcon :added="added" />
     </button>
-    <template v-if="inTrash">
+    <!-- 最后一张的说明栏已隐藏，保留原来的桶，直到吸入和回弹结束。 -->
+    <template v-if="inTrash && !ended">
       <TrashFileMenu v-if="pair || item?.files !== 'both'" :key="photo.id" :files="item?.files"
         :disabled="!pair || readOnly" dark align="right" @pick="changeFiles" />
       <button type="button" class="restore" :aria-label="ui('恢复')" :disabled="readOnly" @click="clickTrash">{{ ui('恢复') }}</button>
@@ -42,6 +43,7 @@ const props = defineProps<{
   picture: () => HTMLElement | null
   photo: Photo
   active: boolean
+  ended: boolean
   readOnly: boolean
   record: RecordEdit
   messages: ReturnType<typeof useNotice>

@@ -157,7 +157,7 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'action', id: 'viewer.trashJpg' },
       { type: 'action', id: 'viewer.trashRaw' },
       { type: 'fixed', keys: mac ? 'Cmd+Z' : 'Ctrl+Z', label: '撤销', hint: '大图和对照以外，仅在提示中有「撤销」时可用' },
-      { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭菜单、快捷键面板、取文字，还原缩放，关闭大图' },
+      { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭菜单、快捷键面板、图中文字或人物，还原缩放，最后关闭大图' },
       { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
       { type: 'mouse', keys: '按住图片', label: '播放实况，松开停止' },

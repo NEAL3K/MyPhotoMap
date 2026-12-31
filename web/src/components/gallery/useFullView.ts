@@ -19,7 +19,7 @@ export function useFullView() {
 }
 
 /** Esc 一次只退一层，按这个顺序；都没有时关闭大图 */
-const LAYERS = ['menu', 'shortcuts', 'text', 'zoom'] as const
+const LAYERS = ['menu', 'shortcuts', 'text', 'people', 'zoom'] as const
 type ViewerLayer = (typeof LAYERS)[number]
 export function escapeLayer(open: Record<ViewerLayer, boolean>): ViewerLayer | 'close' {
   return LAYERS.find((layer) => open[layer]) ?? 'close'

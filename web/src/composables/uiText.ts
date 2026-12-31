@@ -435,7 +435,7 @@ export const translations = {
   '按住图片': 'Press and hold',
   '播放实况，松开停止': 'Play Live Photo. Release to stop.',
   '关闭 / 返回': 'Close / back',
-  '依次关闭菜单、快捷键面板、取文字，还原缩放，关闭大图': 'Close menus, shortcuts and text extraction, reset zoom, then close the viewer',
+  '依次关闭菜单、快捷键面板、图中文字或人物，还原缩放，最后关闭大图': 'Close menus, shortcuts, then the text or people panel. Reset zoom, then close the viewer.',
   '照片标题': 'Photo title',
   '换成 RAW': 'Switch to RAW',
   '换回 JPG': 'Switch back to JPG',

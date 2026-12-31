@@ -58,16 +58,25 @@ describe('大图顶栏和底栏', () => {
   })
 })
 
-it('Esc 一次退一层，关闭大图之前不改底栏和照片信息的选择', () => {
-  const open = { menu: true, shortcuts: true, text: true, zoom: true }
-  const steps: string[] = []
-  for (;;) {
-    const layer = escapeLayer(open)
-    steps.push(layer)
-    if (layer === 'close') break
-    open[layer] = false
-  }
-  assert.deepEqual(steps, ['menu', 'shortcuts', 'text', 'zoom', 'close'])
+for (const panel of ['text', 'people'] as const) {
+  it(`Esc 先关菜单和快捷键，再关${panel === 'text' ? '图中文字' : '人物'}，还原缩放后退出大图`, () => {
+    const open = { menu: true, shortcuts: true, text: panel === 'text', people: panel === 'people', zoom: true }
+    const steps: string[] = []
+    for (;;) {
+      const layer = escapeLayer(open)
+      steps.push(layer)
+      if (layer === 'close') break
+      open[layer] = false
+    }
+    assert.deepEqual(steps, ['menu', 'shortcuts', panel, 'zoom', 'close'])
+  })
+}
+
+it('只开人物时第一次 Esc 关闭人物，第二次关闭大图', () => {
+  const open = { menu: false, shortcuts: false, text: false, people: true, zoom: false }
+  assert.equal(escapeLayer(open), 'people')
+  open.people = false
+  assert.equal(escapeLayer(open), 'close')
 })
 
 it('两栏默认固定，照片信息默认收起，忽略旧开关，分别记住上次的选择', async (t) => {
