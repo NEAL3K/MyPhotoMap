@@ -57,12 +57,12 @@
     <button v-if="error && !edit && !loading && !writing" @click="retry">{{ ui('重试') }}</button>
     <p v-if="writing || loading || message" role="status" class="hint">{{ writing || loading ? ui('处理中…') : message }}</p>
     <Teleport to="body">
-      <ConfirmDialog v-if="leaving && edit" :title="ui('保存这次订正？')" :message="edit.initial + ' → ' + edit.value"
+      <ConfirmDialog class="dark" v-if="leaving && edit" :title="ui('保存这次订正？')" :message="edit.initial + ' → ' + edit.value"
         :confirm-label="restoring ? ui('保存并留下') : ui('保存')" :cancel-label="ui('继续编辑')" :busy="writing" :disabled="!edit.value.trim()"
         :error="error" @cancel="stay" @confirm="writeLine()">
         <button class="discard" :disabled="writing" @click="discard">{{ restoring ? ui('放弃并恢复原文') : ui('放弃订正') }}</button>
       </ConfirmDialog>
-      <ConfirmDialog v-if="askClear && data" :title="ui('清除这张照片的文字？')" :message="ui('会清除这张自动识别的文字，保留手动订正。原图不受影响。')"
+      <ConfirmDialog class="dark" v-if="askClear && data" :title="ui('清除这张照片的文字？')" :message="ui('会清除这张自动识别的文字，保留手动订正。原图不受影响。')"
         :busy="writing" danger
         :confirm-label="ui('清除')" :error="error" @confirm="savePhoto(true)" @cancel="askClear = false; refresh()" />
     </Teleport>
@@ -278,7 +278,7 @@ input:not([type]) { box-sizing: border-box; width: 100%; padding: 8px; color: in
 button { font: inherit; color: var(--v-accent); background: none; border: none; cursor: pointer; padding: 4px; }
 button:hover { text-decoration: underline; }
 .fold { color: inherit; font: 22px/1 sans-serif; }
-.primary { border-radius: 18px; background: var(--v-text); color: var(--c-bg-top); padding: 5px 14px; }
+.primary { border-radius: 18px; background: var(--v-text); color: var(--c-surface); padding: 5px 14px; }
 button:disabled { opacity: .5; cursor: default; }
 .discard, [role=alert] { color: #ba583b; }
 </style>
