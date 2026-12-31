@@ -818,7 +818,7 @@ function undoBlocked() {
     return !!(props.readOnly || props.reviewBusy || comparison.value || store.writesInvalid || store.refreshing ||
         albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || draggingPhoto.value || tagsOpen.value ||
         placeDialogOpen.value || textPanel.value?.editing || textPanel.value?.modal || askingTrash.value || picking.value ||
-        settingsOpen.value || document.querySelector('.help-tip-bubble') || modePicker.value?.open || trashBar.value?.querySelector('[aria-expanded="true"]'))
+        settingsOpen.value || document.querySelector('.help-tip-bubble') || trashBar.value?.querySelector('[aria-expanded="true"]'))
 }
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value || comparison.value) return
@@ -908,6 +908,7 @@ function onKeydown(e: KeyboardEvent) {
     }
     else if (matchesUndo(e)) {
         if (e.repeat || undoBlocked()) return
+        modePicker.value?.close()
         stay()
         void history.undo(undoBlocked, ({ key }) => {
             if (props.photos.some(p => viewKey(p) === key)) select(key)

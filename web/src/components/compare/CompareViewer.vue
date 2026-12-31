@@ -220,9 +220,10 @@ watch(() => [nextFor(0), nextFor(1), ...pairIds()], ids => {
 onUnmounted(preload.clear)
 
 function undoBlocked() {
-  return locked.value || !!document.querySelector('.help-tip-bubble') || !keys.isTop() || settingsOpen.value || actions.some(a => a?.asking || a?.menu || a?.fileMenu())
+  return locked.value || !!document.querySelector('.help-tip-bubble') || !keys.isTop() || settingsOpen.value || actions.some(a => a?.asking || a?.fileMenu())
 }
 function undo() {
+  actions.forEach(a => a?.closePicker())
   void history.undo(undoBlocked, ({ key, comparison }) => {
     if (comparison && comparison.pair.every(id => order.value.includes(id))) {
       emit('restorePair', comparison.pair)

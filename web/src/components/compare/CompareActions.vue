@@ -59,10 +59,12 @@ const { addingPicks, addToPicks } = useViewerPick(() => props.photo, blocked, no
 const added = computed(() => picked.value.has(props.photo.id))
 const pickLabel = computed(() => added.value ? pickedLabel(props.photo.id) : ui('加入选片夹'))
 const trashLabel = computed(() => [ui('放进垃圾桶'), files.value !== 'both' && filesLabel(files.value)].filter(Boolean).join(' · '))
-const menu = computed(() => !!picker.value?.open)
+function closePicker() {
+  picker.value?.close()
+}
 function clickTrash(event: MouseEvent) {
   if (event.detail > 1) return
-  picker.value?.close()
+  closePicker()
   toggle()
 }
 function handleKey(e: KeyboardEvent) {
@@ -70,7 +72,7 @@ function handleKey(e: KeyboardEvent) {
   if (stars >= 0) void rate(stars)
   else if (matches(e, 'viewer.pick')) void addToPicks()
   else if (matches(e, 'viewer.trash')) {
-    picker.value?.close()
+    closePicker()
     ask()
   } else if (!inTrash.value && (matches(e, 'viewer.trashJpg') || matches(e, 'viewer.trashRaw'))) {
     void switchTo(matches(e, 'viewer.trashJpg') ? 'jpg' : 'raw')
@@ -78,7 +80,7 @@ function handleKey(e: KeyboardEvent) {
   } else return false
   return true
 }
-defineExpose({ handleKey, asking, menu, fileMenu: () => !!bar.value?.querySelector('[aria-expanded="true"]') })
+defineExpose({ handleKey, asking, closePicker, fileMenu: () => !!bar.value?.querySelector('[aria-expanded="true"]') })
 </script>
 
 <style scoped>
@@ -93,6 +95,7 @@ defineExpose({ handleKey, asking, menu, fileMenu: () => !!bar.value?.querySelect
   white-space: nowrap;
 }
 .actions.dim { opacity: .52; }
+.actions:not(.dim) { --star-dim: 1; }
 .star-row { margin-right: 4px; }
 .star-row :deep(button) { width: 32px; }
 .tool, .restore {
