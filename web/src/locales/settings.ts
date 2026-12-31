@@ -64,6 +64,7 @@ export const settingsText = {
   '定位当前': 'Show current',
   '保持原位': 'Stay here',
   '退出看图': 'When closing the viewer',
+  '显示对焦点记号': 'Show focus point marker',
   '画廊退出看图': 'After viewing a gallery photo',
   '相册退出看图': 'After viewing an album photo',
   '读取失败：{0}': 'Could not load data: {0}',
