@@ -384,7 +384,7 @@
       :error="removeError" @confirm="executeConfirmed" @cancel="confirmKind = null">
       <template v-if="removeTarget">
         <p>{{ ui('将移除「{0}」的 {1} 张照片记录，以及它们的缩略图和预览图。', nameOf(removeTarget), removeTarget.photoCount) }}</p>
-        <p class="lc-sub">{{ ui('原图文件不会被删除。之后重新添加这个文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。') }}</p>
+        <p class="lc-sub">{{ ui('原图文件不会被删除。之后重新添加这个文件夹可以恢复照片，但手动填写的地名、成片标记和星级需要重做。') }}</p>
       </template>
     </ConfirmDialog>
 
@@ -400,7 +400,7 @@
           <span class="lc-rm-size">{{ allCacheReady ? formatBytes(cacheBytesByKey[keyOf(l)] ?? 0) : ui('统计中…') }}</span>
         </div>
       </div>
-      <p class="lc-sub">{{ ui('之后重新添加这些文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。') }}</p>
+      <p class="lc-sub">{{ ui('之后重新添加这些文件夹可以恢复照片，但手动填写的地名、成片标记和星级需要重做。') }}</p>
     </ConfirmDialog>
 
     <!-- 全局关系图：单类批量清理缓存确认 -->
