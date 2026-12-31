@@ -185,8 +185,8 @@ function onLeave() {
 
 // 实况照片悬浮播放。鼠标扫过一排照片时不取视频，停留这么久才开始
 const LIVE_HOVER_MS = 180
-// 选片夹里只加入了 RAW 的不播放：视频属于 JPG
-const hasLive = computed(() => !!p.value.isLivePhoto && !props.selectMode && (!pick.value || !!pick.value.jpg))
+// 选片夹里只有照片，没有视频，不播放
+const hasLive = computed(() => !!p.value.isLivePhoto && !props.selectMode && !pick.value)
 const liveOn = ref(false)
 const liveReady = ref(false)
 let liveTimer = 0
