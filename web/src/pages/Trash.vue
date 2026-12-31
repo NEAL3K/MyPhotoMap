@@ -29,9 +29,9 @@
 
       <p v-if="error" class="empty" role="alert">{{ error }}</p>
       <p v-else-if="ready && !cards.length" class="empty">{{ ui('垃圾桶是空的') }}</p>
-      <!-- 按要删的文件分组，全是整张删除时不写标题 -->
+      <!-- 按要删的文件分组 -->
       <section v-for="group in groups" v-else :key="group.files" class="group">
-        <h2 v-if="titled">{{ groupLabel(group.files, jpgLabel) }}<span class="count">{{ ui('{0} 张', group.list.length) }}</span></h2>
+        <h2>{{ groupLabel(group.files, jpgLabel) }}<span class="count">{{ ui('{0} 张', group.list.length) }}</span></h2>
         <ul class="grid">
           <li v-for="{ photo, item } in group.list" :key="photo.id" class="card" :class="{ selected: selected.has(photo.id) }">
             <button type="button" class="open card-inner" :aria-pressed="selectMode ? selected.has(photo.id) : undefined"
@@ -121,7 +121,6 @@ const groups = computed(() => groupByFiles(trash.items.flatMap((item) => {
   const photo = photoById.value.get(item.id)
   return photo ? [{ photo, item }] : []
 }), (card) => card.item.files))
-const titled = computed(() => groups.value.some((g) => g.files !== 'both'))
 // 大图左右翻看、Shift 连选都按页面上看到的先后
 const cards = computed(() => groups.value.flatMap((g) => g.list))
 const viewerPhotos = computed(() => cards.value.map((c) => c.photo))
