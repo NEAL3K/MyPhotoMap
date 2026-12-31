@@ -3,7 +3,7 @@ import type { Photo } from '../../stores/photos'
 /** 卡片最小宽高比：过长的图片只显示开头部分 */
 export const MIN_DISPLAY_RATIO = 1 / 3
 
-function rawRatio(p: Photo): number {
+export function rawRatio(p: Photo): number {
     return p.aspectRatio || (p.width && p.height ? p.width / p.height : 4 / 3)
 }
 

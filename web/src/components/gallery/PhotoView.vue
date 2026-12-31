@@ -185,7 +185,7 @@ import { useLivePlay } from './useLivePlay'
 import { liveVideoUrl } from '../../utils/liveVideo'
 import { usePanZoom } from './usePanZoom'
 import { useFocusMark } from '../../composables/focusMark'
-import { useImagePreload } from './useImagePreload'
+import { screenSource, useImagePreload } from './useImagePreload'
 import { useTileLayer } from './useTileLayer'
 import { afterPaint } from './afterPaint'
 import { viewKey, type ViewPhoto } from '../../utils/pickFolders'
@@ -433,7 +433,7 @@ const hasPreview = computed(() => {
     return !!photo.value?.previewUrl && brokenPreviewId.value !== photo.value.id
 })
 const baseUrlOf = (p: Photo | undefined) => p && rawOnly(p) ? `${rawUrlOf(p.id)}?screen=1`
-    : (p?.previewUrl && brokenPreviewId.value !== p.id ? p.previewUrl : p?.originalUrl) || null
+    : screenSource(p, brokenPreviewId.value === p?.id)
 
 // ---- 预读 ----
 // 当前与前后各一张的「平时显示那一层」读进内存（预览很小，只预读预览，不预读原图），切到相邻照片时直接用内存里的解码结果；

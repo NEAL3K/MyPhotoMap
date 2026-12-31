@@ -52,6 +52,8 @@
     <AlbumCanvas v-if="clusters.length" ref="canvasRef" class="canvas-layer" :inert="reading" :clusters="clusters" :only-edited="onlyEdited" :mode="layoutMode"
       :selecting="splitting" :selected="picked" @open="openPhoto" @pick="onPick" @pick-group="togglePickGroup" />
 
+    <PhotoPeek :host="canvasRef?.rootEl" :items="snapshot" :reveal="revealPeek" :blocked="reading" />
+
     <!-- 画布顶部渐隐：照片平移到抬头下面时不和文字叠在一起 -->
     <div class="top-fade" aria-hidden="true"></div>
 
@@ -92,6 +94,8 @@ import { usePhotosStore, type Photo } from '../../stores/photos'
 import { undoAlbumMove, type AlbumSummary, type SplitResult } from '../../utils/albumsApi'
 import AlbumActions from './AlbumActions.vue'
 import AlbumCanvas from './AlbumCanvas.vue'
+import PhotoPeek from '../gallery/PhotoPeek.vue'
+import type { PeekItem } from '../gallery/photoPeek'
 import AlbumDescription from './AlbumDescription.vue'
 import AlbumFilterPopover from './AlbumFilterPopover.vue'
 import AlbumLayoutMenu from './AlbumLayoutMenu.vue'
@@ -368,6 +372,7 @@ function openPhoto(id: string, rect: { x: number; y: number; w: number; h: numbe
 
 // ---- 退出看图：按设置定位到最后看的那张，或留在原处 ----
 const canvasRef = ref<InstanceType<typeof AlbumCanvas> | null>(null)
+const revealPeek = ({ photo }: PeekItem) => canvasRef.value?.revealPhoto(photo.id) ?? null
 const { albumExitBehavior } = useViewerExit()
 
 function onViewerExit(lastId: string) {

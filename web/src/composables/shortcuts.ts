@@ -6,7 +6,7 @@ import { computed, ref } from 'vue'
  * 设置页「快捷键」与查看器的快捷键面板都从这里读取当前实际生效的按键。
  *
  * - 只有「可改」的操作能在设置里改键（单个按键，不支持组合键）；
- * - Esc、回车、空格是固定约定，鼠标操作也只读，作为只读行列在 SCOPES 里，不参与改键；
+ * - Esc、回车是固定约定。空格只可分配给放大鼠标所在的照片，地点和自动建议的勾选仍固定用空格；
  * - 同一范围内按键不能重复，不同范围之间允许相同；
  * - 只把改过的项存进 localStorage，读取时校验，无效值回退默认。
  */
@@ -41,6 +41,7 @@ export type ShortcutId =
   | 'globe.reset'
   | 'globe.copy'
   | 'gallery.heatmap'
+  | 'gallery.peek'
 
 export interface ShortcutAction {
   id: ShortcutId
@@ -81,6 +82,7 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'globe.reset', scope: 'globe', label: '恢复默认参数', defaultKey: 'd' },
   { id: 'globe.copy', scope: 'globe', label: '复制参数', defaultKey: 'c' },
   { id: 'gallery.heatmap', scope: 'gallery', label: '展开 / 收起拍摄热力图', defaultKey: 'h' },
+  { id: 'gallery.peek', scope: 'gallery', label: '放大鼠标所在的照片 / 收回', hint: '相册内页也可用', defaultKey: ' ' },
 ]
 
 const ACTION_MAP = new Map(ACTIONS.map((a) => [a.id, a]))
@@ -171,6 +173,8 @@ export const SCOPES: ShortcutScopeDef[] = [
     id: 'gallery',
     label: '画廊',
     rows: [
+      { type: 'action', id: 'gallery.peek' },
+      { type: 'fixed', keys: '← →', label: '放大后翻看照片' },
       { type: 'action', id: 'gallery.heatmap' },
       { type: 'fixed', keys: 'Esc', label: '退出选择模式' },
     ],
@@ -190,8 +194,8 @@ export function getAction(id: ShortcutId): ShortcutAction {
 
 const STORAGE_KEY = 'shortcuts'
 
-/** 固定给通用约定（关闭 / 收入 / 选中 / 焦点切换），不能分配给其他操作 */
-const RESERVED = new Set(['Escape', 'Enter', ' ', 'Tab'])
+/** 固定给通用约定（关闭 / 收入 / 焦点切换），不能分配给其他操作 */
+const RESERVED = new Set(['Escape', 'Enter', 'Tab'])
 /** 导航类按键：方向键、翻页键。调参面板里滑块自己要用，那一范围不开放 */
 const NAV_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
@@ -202,8 +206,12 @@ export function normalizeKey(key: string): string {
 
 export type KeyCheck = 'ok' | 'reserved' | 'unsupported'
 
-/** 这个按键能否分配给某个范围里的操作 */
-export function checkKey(scope: ShortcutScope, key: string): KeyCheck {
+export const peekStep = (key: string) => key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0
+
+/** 这个按键能否分配给该操作。放大和收回共用一个键，不能占用放大时的翻看键。 */
+export function checkKey(scope: ShortcutScope, key: string, id?: ShortcutId): KeyCheck {
+  if (key === ' ') return id === 'gallery.peek' ? 'ok' : 'reserved'
+  if (id === 'gallery.peek' && peekStep(key)) return 'reserved'
   if (RESERVED.has(key)) return 'reserved'
   if (key.length === 1) return 'ok'
   if (NAV_KEYS.has(key)) return scope === 'globe' ? 'unsupported' : 'ok'
@@ -285,7 +293,7 @@ function readStored(): Overrides {
       const v = (data as Record<string, unknown>)[a.id]
       if (typeof v !== 'string') continue
       const k = normalizeKey(v)
-      if (k !== a.defaultKey && checkKey(a.scope, k) === 'ok') out[a.id] = k
+      if (k !== a.defaultKey && checkKey(a.scope, k, a.id) === 'ok') out[a.id] = k
     }
   } catch { /* 本地存储不可用或内容损坏时回退默认 */ }
   return dropConflicts(out)
@@ -332,7 +340,7 @@ function rebind(id: ShortcutId, rawKey: string): RebindResult {
   const action = ACTION_MAP.get(id)
   if (!action) return { ok: false, reason: 'unsupported' }
   const key = normalizeKey(rawKey)
-  const check = checkKey(action.scope, key)
+  const check = checkKey(action.scope, key, id)
   if (check !== 'ok') return { ok: false, reason: check }
   const clash = ACTIONS.find((a) => a.scope === action.scope && a.id !== id && keys.value[a.id] === key)
   if (clash) return { ok: false, reason: 'conflict', by: clash.label }
@@ -348,7 +356,8 @@ function reset(id: ShortcutId) {
   if (!(id in overrides.value)) return
   const next = { ...overrides.value }
   delete next[id]
-  overrides.value = next
+  // 恢复默认时，原按键可能已让给同范围的另一个操作，按读取设置时的规则消除冲突。
+  overrides.value = dropConflicts(next)
   persist()
 }
 
