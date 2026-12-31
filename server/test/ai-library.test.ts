@@ -19,7 +19,8 @@ const { relink } = await import('../src/services/ai/link')
 const { broadcastEvent } = await import('../src/services/websocket')
 const { removeLibrary } = await import('../src/services/libraries')
 const { changeAiRoot } = await import('../src/services/ai/schema')
-const { decodedPixels, limits, pixelBudget } = await import('../src/services/ai/prepare')
+const { decodedPixels, preparationLimits, pixelBudget } = await import('../src/services/ai/prepare')
+const { setScanThreads } = await import('../src/services/librarySettings')
 const { cancelTask, enqueueTask, getTask } = await import('../src/services/tasks')
 const { background, serial } = await import('../src/services/ai/inference')
 
@@ -43,10 +44,15 @@ let hold: Promise<void> | undefined
 let refuse: (number | 'drop')[] = []
 let meta: sharp.Metadata | undefined
 let captured: string | undefined
+let checks = 0
+let closeAfterPhoto = false
 const server = createServer(async (req, res) => {
   if (req.url === '/ping') return res.end('pong')
-  if (req.url === '/v1/capabilities') return res.end(JSON.stringify({ protocolVersion: 1, serviceVersion: '1',
-    features: ['clip', 'ocr', 'facial-recognition'], models }))
+  if (req.url === '/v1/capabilities') {
+    checks++
+    return res.end(JSON.stringify({ protocolVersion: 1, serviceVersion: '1',
+      features: ['clip', 'ocr', 'facial-recognition'], models }))
+  }
   if (req.url === '/v1/models') return res.end(JSON.stringify({ models: files }))
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
@@ -63,6 +69,10 @@ const server = createServer(async (req, res) => {
   const refused = refuse.shift()
   if (refused === 'drop') return req.socket.destroy()
   if (refused) return res.writeHead(refused).end('{}')
+  if (closeAfterPhoto) {
+    closeAfterPhoto = false
+    res.setHeader('Connection', 'close')
+  }
   if (device) res.setHeader('X-PhotoMap-AI-Device', device)
   res.end(JSON.stringify({ imageWidth: meta?.width, imageHeight: meta?.height, clip: invalid ? '[1]' : models.includes(next) ? '[0,1]' : '[1,0]',
     ocr: result, 'facial-recognition': [] }))
@@ -121,6 +131,8 @@ test.beforeEach(async () => {
   await connect()
   getDB().exec("DELETE FROM photos; DELETE FROM ai_features; DELETE FROM ai_switches; DELETE FROM settings WHERE key='aiPaused'")
   calls.length = 0
+  checks = 0
+  closeAfterPhoto = false
   requests.length = 0
   device = 'cpu'
   invalid = false
@@ -261,6 +273,69 @@ test('关闭以后停下，结果保留，照常能搜；服务关掉也能读',
   assert(ai.vector('c'))
 })
 
+test('每批跨图库只核对一次，搜图和单张识别复用，下一批重新核对', async () => {
+  insert('c')
+  insert('d')
+  ai.setSwitch('ocr', [root, other], false)
+  await connect(clip, ocr)
+  await settled()
+  assert.equal(checks, 1)
+  assert.equal(calls.length, 4)
+  await ai.encodeText('example')
+  await ai.ensureOcr('a')
+  assert.equal(checks, 1)
+  insert('e')
+  resumeAi()
+  await settled()
+  assert.equal(checks, 2)
+  assert(ai.vector('e'))
+})
+
+test('两张之间连接正常关闭，下一张仍会重新核对模型', async () => {
+  closeAfterPhoto = true
+  await connect(clip)
+  await settled()
+  assert.equal(checks, 2)
+  assert.deepEqual(calls, ['clip', 'clip'])
+})
+
+test('推理还在进行时换模型，重排后核对新模型，不写入旧请求的结果', async () => {
+  const release = holding()
+  try {
+    await connect(clip, next)
+    await until(() => calls.length === 1)
+    ai.chooseModel('clip', next)
+    release()
+    await settled()
+    assert.equal(checks, 2)
+    assert.equal(calls.length, 3)
+    assert.equal(ai.activeModel('clip')?.revision, next.revision)
+    const saved = getDB().prepare("SELECT model FROM ai_results WHERE task='clip'").pluck().all()
+    const { modelKey } = await import('../src/services/ai/client')
+    assert.deepEqual(saved, [modelKey(next), modelKey(next)])
+  } finally { release() }
+})
+
+test('准备张数和解码预算同时看核数、内存，调低扫描线程只进一步限制张数', () => {
+  const tier = (cores: number, gib: number, threads = 16) => preparationLimits(cores, gib * 1024 ** 3, threads)
+  const low = { photos: 2, pixels: 24_000_000 }
+  const medium = { photos: 4, pixels: 48_000_000 }
+  const high = { photos: 8, pixels: 96_000_000 }
+  assert.deepEqual(tier(3, 32), low)
+  assert.deepEqual(tier(8, 7.49), low)
+  assert.deepEqual(tier(4, 7.5), medium)
+  assert.deepEqual(tier(4, 8), medium)
+  assert.deepEqual(tier(7, 16), medium)
+  assert.deepEqual(tier(8, 14.99), medium)
+  assert.deepEqual(tier(8, 15), high)
+  assert.deepEqual(tier(8, 16), high)
+  assert.deepEqual(tier(16, 64, 3), { photos: 3, pixels: high.pixels })
+  try {
+    setScanThreads(1)
+    assert.equal(preparationLimits().photos, 1)
+  } finally { getDB().prepare("DELETE FROM settings WHERE key='scanThreadCount'").run() }
+})
+
 test('解码预算按输入图计算，JPEG 的长边、临界值和非整除尺寸都考虑在内', () => {
   const jpeg = (width: number, height: number) => decodedPixels({ format: 'jpeg', width, height })
   assert.equal(jpeg(2560, 1920), 2560 * 1920)
@@ -292,6 +367,7 @@ test('解码像素可用完，超限的一张独占，失败后后面的还能�
 })
 
 test('同时准备和等待推理的张数都有上限，暂停丢弃准备好的图', async t => {
+  const limits = preparationLimits()
   for (let i = 0; i < limits.photos + 2; i++) insert('next-' + i)
   const decode = Promise.withResolvers<void>()
   const original = sharp.prototype.toBuffer
@@ -598,8 +674,10 @@ test('识别中途断开，留着没做完的，连上后自动接着', async ()
     assert.equal(feature().error?.code, 'offline')
     assert.deepEqual(numbers(), { total: 2, analysed: 1, failed: 0 })
   } finally { process.env.PHOTOMAP_AI_URL = url }
+  const before = checks
   await relink()
   await settled()
+  assert.equal(checks, before + 1)
   assert.equal(calls.length, 3)
   assert(ai.vector('c'))
 })
@@ -613,6 +691,7 @@ test('服务临时出错或中途断线又恢复时，隔一会儿自动再试�
   await settled()
   assert.equal(feature().error, null)
   assert.equal(calls.length, 5)
+  assert(checks >= 4, '503、409 和断线后均应重新核对模型')
   assert.deepEqual(numbers(), { total: 1, analysed: 1, failed: 0 })
   assert(ai.vector('b'))
 })

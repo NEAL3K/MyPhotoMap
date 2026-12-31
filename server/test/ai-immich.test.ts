@@ -168,6 +168,7 @@ test('显式保存并重读，禁止模型管理、人物和跨模型请求，�
   assert.equal(image.length, 768)
   assert.equal(deviceOf(image), null)
   assert(entries.every(e => 'clip' in e))
+  assert.equal(entries.length, 2, '文字和图片搜索复用刚确认过的连接，不重复识别样例')
   assert.equal(photos, 1)
   const file = path.join(dir, 'test.jpg')
   fs.writeFileSync(file, jpeg)

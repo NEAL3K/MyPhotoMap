@@ -1,9 +1,9 @@
 import { getDB } from '../../db'
 import { analysisJpeg } from '../faceTask'
 import { connection } from './connection'
-import { capabilities, modelKey, predict, AiError, deviceOf, type AiConnection } from './client'
+import { predict, AiError, deviceOf } from './client'
 import type { AiModel, AiPicture, AiResults, AiTask } from './contracts'
-import { lost, seen } from './link'
+import { forgetModels, needsRecheck, verifyModel } from './link'
 import { moduleOf } from './modules'
 import { checkFile, preparePicture } from './prepare'
 import { loadFeature, samePhoto, writeResult, type Photo } from './store'
@@ -41,36 +41,49 @@ export async function background<T>(signal: AbortSignal, run: () => Promise<T>) 
   }
 }
 
-async function verify(service: AiConnection, model: AiModel, signal: AbortSignal) {
+async function inferChecked<T extends AiTask>(
+  task: T, model: AiModel, signal: AbortSignal, input: () => Promise<AiPicture | string>,
+  { first = false, singleSave = false } = {},
+) {
   check(signal)
-  const info = await capabilities(service, signal, model.task).catch((e: unknown) => {
-    if (e instanceof AiError && ['offline', 'timeout', 'key', 'protocol'].includes(e.code)) lost(e.code)
+  try {
+    const service = await connection()
+    check(signal)
+    // 兼容协议无版本凭据。单张主动写入仍用样本前后核对，后台批量和临时搜索可复用。
+    const probe = service.protocol && singleSave
+    const checked = await verifyModel(service, model, signal, probe ? 'force' : first ? 'batch' : 'reuse')
+    check(signal)
+    const content = await input()
+    check(signal)
+    const result = await predict(service, task, model, content, signal)
+    check(signal)
+    if (probe || needsRecheck(service, checked)) await verifyModel(service, model, signal, 'force')
+    check(signal)
+    return result
+  } catch (e) {
+    if (!(e instanceof AiError) || (e.code !== 'image' && e.code !== 'cancelled')) forgetModels()
     throw e
-  })
-  if (!service.protocol) seen(info)
-  if (!info.models.some(m => m.ready && modelKey(m) === modelKey(model))) throw new AiError('model')
-  check(signal)
+  }
 }
 
 /** prepared：后台提前准备的画面，null 表示读取失败。persist：保存结果，否则只返回 */
 export async function inferPhoto<T extends AiTask>(
   task: T, model: AiModel, p: Photo, signal: AbortSignal,
-  { prepared, persist = true }: { prepared?: AiPicture | null; persist?: boolean } = {},
+  { prepared, persist = true, first = false }: { prepared?: AiPicture | null; persist?: boolean; first?: boolean } = {},
 ): Promise<AiResults[T]> {
   function checkPhoto() {
     check(signal)
     if (!samePhoto(p, prepared === undefined ? undefined : model)) throw new AiError('cancelled')
   }
-  const service = await connection()
-  await verify(service, model, signal)
-  checkPhoto()
-  if (prepared === null) throw new AiError('image')
-  const pic = prepared ?? await preparePicture(p, signal)
-  await checkFile(p)
-  checkPhoto()
-  const result = await predict(service, task, model, pic, signal)
-  // v1 响应不带权重修订。服务重启或同名模型替换时，拒绝把返回值记到之前的模型名下。
-  await verify(service, model, signal)
+  let pic!: AiPicture
+  const result = await inferChecked(task, model, signal, async () => {
+    checkPhoto()
+    if (prepared === null) throw new AiError('image')
+    pic = prepared ?? await preparePicture(p, signal)
+    await checkFile(p)
+    checkPhoto()
+    return pic
+  }, { first, singleSave: prepared === undefined && persist })
   const plugin = persist ? moduleOf(task) : undefined
   if (plugin?.prepare) checkPhoto()
   await plugin?.prepare?.(model, result, pic)
@@ -92,12 +105,6 @@ export function encode(input: Buffer | string) {
   const signal = signalFor('use:clip')
   const { active: model } = loadFeature('clip')
   if (!model) throw new AiError('model')
-  return serial(signal, async () => {
-    const service = await connection()
-    await verify(service, model, signal)
-    const content = typeof input === 'string' ? input : await analysisJpeg(input, 'original').catch(() => { throw new AiError('image') })
-    const result = await predict(service, 'clip', model, content, signal)
-    await verify(service, model, signal)
-    return result
-  })
+  return serial(signal, () => inferChecked('clip', model, signal, async () =>
+    typeof input === 'string' ? input : analysisJpeg(input, 'original').catch(() => { throw new AiError('image') })))
 }

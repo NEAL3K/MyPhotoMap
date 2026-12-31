@@ -8,7 +8,7 @@ import { AiError, messages, modelKey } from './client'
 import { aiTasks, type AiFailure, type AiFeature, type AiLibrary, type AiLibraryState, type AiModel, type AiPicture, type AiTask, type ModelId, type ModelOption } from './contracts'
 import { immichProtocol } from './immich'
 import { background, check, encode, inferPhoto, serial, signalFor, stop } from './inference'
-import { linkStatus, onLinkChange, refreshLink, relink, watchLink } from './link'
+import { forgetModels, linkStatus, onLinkChange, refreshLink, relink, watchLink } from './link'
 import { canRun, external, moduleOf } from './modules'
 import { preparePage } from './prepare'
 import { count, countByRoot, dropUnselected, enabledRoots, hasResult, hasResults, invalidate, isPaused, libraryRoots, loadFeature, losesPrevious,
@@ -234,6 +234,7 @@ async function batch(task: AiTask, signal: AbortSignal) {
   const { model, error } = loadFeature(task)
   if (!model || error) return
   badInRow = 0
+  let first = true
   // 开启的图库在前。换模型时还要识别已关闭的图库里识别过的照片
   const list = [...switches(task)]
   for (const [root] of [...list.filter(([, on]) => on), ...list.filter(([, on]) => !on)]) {
@@ -252,7 +253,8 @@ async function batch(task: AiTask, signal: AbortSignal) {
       const page = preparePage(ids, id => plannedPhoto(model, id), signal)
       for await (const item of page) {
         if (!item) continue
-        await background(signal, () => infer(task, model, item.p, item.picture, root, signal))
+        await background(signal, () => infer(task, model, item.p, item.picture, root, signal, first))
+        first = false
         if (away.has(root)) break
       }
       check(signal)
@@ -280,10 +282,10 @@ async function batch(task: AiTask, signal: AbortSignal) {
   if (switching(f)) stop(`use:${task}`)
 }
 
-async function infer(task: AiTask, model: AiModel, p: Photo, picture: AiPicture | null, root: string, signal: AbortSignal) {
+async function infer(task: AiTask, model: AiModel, p: Photo, picture: AiPicture | null, root: string, signal: AbortSignal, first: boolean) {
   const { id } = p
   try {
-    await inferPhoto(task, model, p, signal, { prepared: picture })
+    await inferPhoto(task, model, p, signal, { prepared: picture, first })
     clearTimeout(retries.get(task)?.timer)
     retries.delete(task)
     stuck = { id: '', times: 0 }
@@ -397,6 +399,7 @@ export function suspendAi() {
 }
 /** 换了识别服务的连接 */
 export async function connectionChanged() {
+  forgetModels()
   for (const task of aiTasks) { stop(task); stop(`use:${task}`) }
   await relink()
   resumeAi(linkStatus().connected)
@@ -492,6 +495,7 @@ export const aiLibrary: AiLibrary = {
     if (f.active && sameModel(f.active, option)) f.model = f.active
     else if (ready) useModel(f, ready)
     else f.model = f.active ?? f.model
+    forgetModels()
     apply(task, () => { saveFeature(f); dropUnselected(f) })
   },
   retry(input, roots) {
