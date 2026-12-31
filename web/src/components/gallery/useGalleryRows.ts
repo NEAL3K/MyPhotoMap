@@ -2,7 +2,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch,
 import type { PhotoCard, YearGroup } from '../../utils/groupPhotosByDate'
 import { nextRange, type CardRange } from './cardWindow'
 import { dateRows, EMPTY_LAYOUT, firstBelow, flatRows, partRows, rowMetrics, type Cell, type Part, type PhotoSize, type RowsLayout } from './galleryRows'
-import { monthOfDay } from './readingPosition'
+import { monthOfDay, type Mark } from './readingPosition'
 
 const SIZE_KEY = 'gallery.photo-size'
 function savedSize(): PhotoSize {
@@ -99,10 +99,16 @@ export function useGalleryRows(source: {
     }, { flush: 'post' })
 
     // ---- 定位 ----
-    /** 日期标签在屏幕上的顶端。所在的月或年折叠了，就用月或年的 */
-    function dateTop(date: string): number | null {
+    /** 这一天的标签。所在的月或年折叠了，就用月或年的 */
+    function dateMark(date: string): Mark | null {
         const month = monthOfDay(date)
-        return idTop(`day-${date}`) ?? idTop(`month-${month}`) ?? idTop(`year-${monthOfDay(month)}`)
+        const marks: Mark[] = [{ kind: 'day', key: date }, { kind: 'month', key: month }, { kind: 'year', key: monthOfDay(month) }]
+        return marks.find((m) => layout.value.tops.has(`${m.kind}-${m.key}`)) ?? null
+    }
+    /** 这一天的标签在屏幕上的顶端 */
+    function dateTop(date: string): number | null {
+        const mark = dateMark(date)
+        return mark && idTop(`${mark.kind}-${mark.key}`)
     }
     function idTop(id: string): number | null {
         const top = layout.value.tops.get(id)
@@ -137,7 +143,7 @@ export function useGalleryRows(source: {
         observer?.disconnect()
     })
 
-    return { host, layout, range, size, settleWith, dateTop, idTop, cardBox, scrollBy }
+    return { host, layout, range, size, settleWith, dateMark, dateTop, cardBox, scrollBy }
 }
 
 export type GalleryRows = ReturnType<typeof useGalleryRows>

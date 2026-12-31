@@ -35,6 +35,18 @@ export function lastAtOrAbove(count: number, topOf: (i: number) => number, line:
     return lo - 1
 }
 
+/**
+ * 读到哪里的那条线（屏幕上的 y）。平时在 line。剩下的滚动距离不够让最后一排滚到 line 时，
+ * 随剩余距离往下移，滚到最底正好落在照片区末尾，最后几天也都读得到。
+ * end 是照片区末尾现在的位置，scrolled 是已经滚了多远，left 是还能滚多远。页面不能滚动时不移。
+ */
+export function readingLine(line: number, end: number, scrolled: number, left: number): number {
+    const drop = end - left - line
+    const span = Math.min(drop, scrolled + left)
+    if (span <= 0 || left >= span) return line
+    return line + drop * (1 - left / span)
+}
+
 /** 日期键所在的月份："2026-11-01" → "2026-11" */
 export function monthOfDay(fullDate: string): string {
     return fullDate.slice(0, fullDate.lastIndexOf('-'))
