@@ -491,11 +491,8 @@ html.dark .pe-root.tool-page {
   min-height: 0;
   outline: none;
 
-  background: var(--pe-panel);
-  --v-text: var(--ui-text-highlighted);
-  --v-text-muted: var(--ui-text-muted);
-  --v-btn: color-mix(in srgb, var(--pe-side) 90%, transparent);
-  --v-btn-hover: var(--pe-on);
+  --pe-panel: var(--c-surface);
+  --pe-gold: var(--sg-accent);
   --v-stage-pad-x: clamp(12px, 1.25vw, 24px);
   --v-card-gap: var(--v-stage-pad-x);
   --v-film-h: 82px;
@@ -513,7 +510,6 @@ html.dark .pe-root.tool-page {
 }
 
 .pe-mid .top-actions .icon-group {
-  margin-left: 0;
   pointer-events: auto;
 }
 
@@ -580,10 +576,6 @@ html.dark .pe-root.tool-page {
   z-index: 4;
 }
 
-.pe-mid .viewer-bg-wrap {
-  display: none;
-}
-
 .pe-mid .pe-view .frame {
   box-shadow: none;
 }
@@ -594,15 +586,6 @@ html.dark .pe-root.tool-page {
   overflow: clip;
   border-radius: calc(10px * var(--edge));
   box-shadow: 0 3px 14px rgb(0 0 0 / calc(14% * var(--edge)));
-}
-
-.pe-mid .pe-view .nav-btn {
-  box-shadow: 0 2px 10px rgb(0 0 0 / 12%);
-}
-
-.pe-mid .pe-view .filmstrip {
-  background: var(--pe-panel);
-  scrollbar-color: var(--ui-border-accented) transparent;
 }
 
 /* 只淡化未勾选的图片，当前照片的描边始终清晰。 */
@@ -619,8 +602,9 @@ html.dark .pe-root.tool-page {
   box-shadow: 0 0 0 1px var(--pe-panel), 0 0 0 3px var(--ui-text-highlighted);
 }
 
-.pe-mid .pe-view .status {
-  color: #fff;
+.pe-view .pe-count-row {
+  background: var(--v-upper);
+  box-shadow: var(--v-row-line);
 }
 
 .pe-count-row {
@@ -1372,7 +1356,7 @@ html[data-motion='low'] .pe-bar i {
   margin: auto;
   width: min(96vw, 1660px);
   height: 94dvh;
-  background: var(--pe-panel);
+  background: transparent;
   color: inherit;
   border: 0;
   border-radius: 14px;

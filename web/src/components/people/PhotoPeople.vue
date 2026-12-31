@@ -161,10 +161,6 @@ button.who {
 .act.primary {
   border-color: var(--sg-accent);
   background: var(--sg-accent);
-  color: #fffaf0;
-}
-
-html.dark .act.primary {
   color: #1a1610;
 }
 

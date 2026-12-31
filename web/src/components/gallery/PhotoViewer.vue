@@ -12,21 +12,33 @@
                     <FaceBoxes v-if="people.data.value && !raw" :faces="people.data.value.faces" :active="people.active.value" @pick="people.active.value = $event" />
                 </template>
                 <template #actions>
-                    <button v-if="findSimilar" class="pill-btn similar-btn" :aria-label="ui('找相似')"
-                        v-tooltip.bottom.dark="narrowQuery.matches ? ui('找相似') : ''" @click="startSimilar">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <circle cx="10" cy="10" r="8" /><path d="m16 16 6 6M4 14l5-5 3 3 2-2 3 3" />
+                    <button v-if="findSimilar" class="icon-btn" :aria-label="ui('找相似')" v-tooltip.bottom.dark="ui('找相似')" @click="startSimilar">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M8.3 4.9A2.1 2.1 0 0 1 10.3 3h8.6A2.1 2.1 0 0 1 21 5.1v5.4M10.2 20.5H5.1A2.1 2.1 0 0 1 3 18.4V9.8a2.1 2.1 0 0 1 2.1-2.1h8.8A2.1 2.1 0 0 1 16 9.8v.7M3.4 17.3l3.7-3.9 3 3.1" />
+                            <circle cx="12.2" cy="11.3" r="1.1" fill="currentColor" stroke="none" />
+                            <circle cx="16.4" cy="16.4" r="3.7" /><path d="m19.2 19.2 2.7 2.7" />
                         </svg>
-                        <span>{{ ui('找相似') }}</span>
                     </button>
-                    <button v-if="!review && !inTrash" class="pill-btn" :class="{ active: textOn }" :aria-pressed="textOn" @click="toggleText">{{ ui('取文字') }}</button>
-                    <button v-if="people.available.value" class="pill-btn" :class="{ active: peopleOn }" :aria-pressed="peopleOn" @click="togglePeople">{{ ui('人物') }}</button>
-                    <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
+                    <button v-if="!review && !inTrash" class="icon-btn" :class="{ active: textOn }" :aria-pressed="textOn"
+                        v-tooltip.bottom.dark="ui('取文字')" :aria-label="ui('取文字')" @click="toggleText">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <rect x="3.5" y="3.5" width="17" height="17" rx="3.5" />
+                            <path class="on-fill" d="M8.2 9.6V8h7.6v1.6M12 8v8.2M10.3 16.2h3.4" />
+                        </svg>
+                    </button>
+                    <button v-if="people.available.value" class="icon-btn" :class="{ active: peopleOn }" :aria-pressed="peopleOn"
+                        v-tooltip.bottom.dark="ui('人物')" :aria-label="ui('人物')" @click="togglePeople">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path class="icon-face" :d="peopleIcon.front" /><path :d="peopleIcon.back" />
+                        </svg>
+                    </button>
                     <div class="album-anchor">
-                        <button class="pill-btn" :disabled="readOnly" :class="{ active: albumPickerOpen || !!albumCount }"
-                            :aria-expanded="albumPickerOpen" @click="albumPickerOpen = !albumPickerOpen">
-                            {{ ui('相册') }}{{ albumCount ? ` · ${albumCount}` : '' }}
+                        <button class="icon-btn" :disabled="readOnly" :class="{ active: albumPickerOpen || !!albumCount }"
+                            v-tooltip.bottom.dark="albumLabel" :aria-label="albumLabel" :aria-expanded="albumPickerOpen" @click="albumPickerOpen = !albumPickerOpen">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path class="icon-face" :d="albumIcon.body" /><path :d="albumIcon.top" /><path class="on-fill" :d="albumIcon.line" />
+                            </svg>
+                            <span v-if="albumCount" class="album-count" aria-hidden="true">{{ albumCount }}</span>
                         </button>
                         <AlbumPicker v-if="albumPickerOpen" mode="toggle" variant="viewer" placement="down"
                             align="right" :photo-ids="[photo.id]" @close="albumPickerOpen = false"
@@ -309,6 +321,7 @@ import { isFilled, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import { fetchSuggestions, fillPlaces, offsetText, restoreFill, suggestionPlace, UNNAMED_PLACE, type PlaceSuggestion } from '../../utils/placesApi'
 import { placeFailure } from './place/placeText'
 import PhotoMiniMap from './PhotoMiniMap.vue'
+import { albumIcon, peopleIcon } from '../nav/photoIcons'
 import AlbumPicker from '../album/AlbumPicker.vue'
 import AlbumToast from '../album/AlbumToast.vue'
 import PickIcon from './PickIcon.vue'
@@ -463,6 +476,7 @@ async function addToPicks() {
 
 // 当前照片所在的相册数，显示在按钮上；切换照片时稍等一下再读，连续翻页不会每张都请求
 const albumCount = ref(0)
+const albumLabel = computed(() => albumCount.value ? ui('已收进 {0} 本相册', albumCount.value) : ui('加入相册'))
 let albumCountTimer: number | null = null
 let albumCountSeq = 0
 function refreshAlbumCount() {
@@ -1277,7 +1291,6 @@ const postProcess = computed(() => {
 })
 </script>
 
-<style src="./viewerTools.css"></style>
 <style src="./fullView.css"></style>
 <style scoped>
 /* 尺寸、配色变量（--v-*）在 PhotoView.vue */
@@ -1309,36 +1322,18 @@ const postProcess = computed(() => {
     fill: currentColor;
 }
 
-/* 文字按钮：与图标按钮同高 */
-.pill-btn {
-    height: var(--v-btn-size);
-    padding: 0 10px;
-    border: none;
-    border-radius: 10px;
-    background: none;
-    color: var(--tool-ink);
-    /* button 默认不继承字体，需显式指定楷体 */
-    font-family: var(--font-kaiti);
-    font-size: 14px;
-    cursor: pointer;
-    transition: background 0.2s ease;
-}
-
-.pill-btn:hover:not(:disabled),
-.pill-btn[aria-expanded='true'] {
-    background: var(--tool-hover);
-}
-
-/* 打开的用描粗表示，宽度不变 */
-.pill-btn.active {
-    -webkit-text-stroke: var(--heavy) currentColor;
-}
-.similar-btn { white-space: nowrap; }
-.similar-btn svg { display: none; }
-@media (max-width: 600px) {
-    .similar-btn { display: grid; place-items: center; min-width: var(--v-btn-size); padding: 0; }
-    .similar-btn span { display: none; }
-    .similar-btn svg { display: block; }
+.album-count {
+    position: absolute;
+    top: 1px;
+    right: -1px;
+    min-width: 15px;
+    padding: 0 3px;
+    border-radius: 99px;
+    background: var(--tool-ink);
+    color: var(--tool-inverse);
+    box-shadow: 0 0 0 2px var(--c-surface);
+    font: 600 10px/15px system-ui, sans-serif;
+    text-align: center;
 }
 
 /* ---- 照片下方最右边：标签和星星 ---- */
@@ -1352,11 +1347,6 @@ const postProcess = computed(() => {
     padding: 0 22px 0 18px;
     white-space: nowrap;
     pointer-events: auto;
-}
-
-.rate svg {
-    /* 放大后的照片会铺到下面 */
-    filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7));
 }
 
 .rate {
@@ -1459,10 +1449,16 @@ const postProcess = computed(() => {
     transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease, scale 0.2s ease;
 }
 
+.can-btn.can {
+    border-radius: 12px;
+    background: var(--c-surface);
+    box-shadow: var(--tool-shadow);
+    opacity: 1;
+}
+
 .can-btn svg {
     width: 22px;
     height: 22px;
-    filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7));
 }
 
 .can-btn:hover,
@@ -1538,30 +1534,13 @@ const postProcess = computed(() => {
     opacity: 0;
 }
 
-/* 确认框跟随日夜模式，不用大图的深色 */
 .confirm-host {
-    --p-text: #1a1814;
-    --p-muted: #7a7366;
-    --p-line: rgba(26, 24, 20, 0.16);
-
     position: relative;
     z-index: 5;
     font-family: var(--font-kaiti);
-}
-
-html.dark .confirm-host {
     --p-text: #ece8df;
     --p-muted: #9d968a;
     --p-line: rgba(236, 232, 223, 0.18);
-}
-
-.pill-btn:focus-visible {
-    outline: 2px solid var(--tool-ink);
-    outline-offset: -2px;
-}
-
-.pill-btn:focus:not(:focus-visible) {
-    outline: none;
 }
 
 /* ---- 快捷键面板 ---- */
@@ -1630,31 +1609,21 @@ html.dark .confirm-host {
 }
 /* ---- 照片信息卡片 ---- */
 /* 悬浮在主视图右侧，上方让出顶栏、下方始终让出主胶片条与组内胶片条槽位（与照片画框上下齐平，进出连拍组不跳动）。
-   不透明双主题表面（日间暖纸色、夜间暖炭黑，与全站配色体系一致；不透出背后照片，不用 backdrop-filter），
-   细描边与柔和多层阴影。高度随内容，超出上限后在 .sidebar-scroll 内部滚动，上下边缘用渐隐遮罩避免文字被硬切 */
+   高度随内容，超出上限后在 .sidebar-scroll 内部滚动，上下边缘用渐隐遮罩避免文字被硬切 */
 .sidebar {
-    /* 日间默认：暖纸展签质感 */
-    --c-bg-bottom-fade: rgba(242, 237, 227, 0.86);
-    --c-bg-top-zero: rgba(250, 247, 241, 0);
-    --c-bg-bottom-zero: rgba(242, 237, 227, 0);
     --c-shadow:
-        0 1px 0 rgba(255, 255, 255, 0.88) inset,
-        0 20px 48px rgba(0, 0, 0, 0.42),
-        0 4px 14px rgba(0, 0, 0, 0.24);
-    --c-divider: rgba(26, 24, 20, 0.1);
-    --c-title: #1a1814;
-    --c-group: rgba(26, 24, 20, 0.5);
-    --c-value: #221f1a;
-    --c-link-bg: rgba(26, 24, 20, 0.05);
-    --c-link-hover: rgba(26, 24, 20, 0.1);
-    --c-link-thumb: rgba(26, 24, 20, 0.08);
-    --c-scroll: rgba(26, 24, 20, 0.18);
-    --c-scroll-hover: rgba(26, 24, 20, 0.34);
-    /* 卡片内局部覆盖文字 / 边框 / 强调色，供文字、地点按钮、后期卡片与小地图继承 */
-    --v-text: #1f1c17;
-    --v-text-muted: #70695d;
-    --v-border: rgba(26, 24, 20, 0.12);
-    --v-accent: var(--ui-link);
+        0 1px 0 rgba(255, 246, 232, 0.07) inset,
+        0 20px 48px rgba(0, 0, 0, 0.52),
+        0 4px 14px rgba(0, 0, 0, 0.34);
+    --c-divider: rgba(255, 245, 230, 0.08);
+    --c-title: #f8f4ee;
+    --c-group: rgba(235, 224, 208, 0.52);
+    --c-value: rgba(248, 244, 238, 0.94);
+    --c-link-bg: rgba(255, 245, 230, 0.06);
+    --c-link-hover: rgba(255, 245, 230, 0.12);
+    --c-link-thumb: rgba(255, 245, 230, 0.08);
+    --c-scroll: rgba(255, 244, 228, 0.14);
+    --c-scroll-hover: rgba(255, 244, 228, 0.28);
 
     position: absolute;
     top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
@@ -1677,30 +1646,6 @@ html.dark .confirm-host {
         visibility 0s linear 0s;
 }
 
-/* 夜间：暖炭黑 */
-:global(html.dark .viewer .sidebar) {
-    --c-bg-bottom-fade: rgba(24, 22, 20, 0.84);
-    --c-bg-top-zero: rgba(31, 29, 26, 0);
-    --c-bg-bottom-zero: rgba(24, 22, 20, 0);
-    --c-shadow:
-        0 1px 0 rgba(255, 246, 232, 0.07) inset,
-        0 20px 48px rgba(0, 0, 0, 0.52),
-        0 4px 14px rgba(0, 0, 0, 0.34);
-    --c-divider: rgba(255, 245, 230, 0.08);
-    --c-title: #f8f4ee;
-    --c-group: rgba(235, 224, 208, 0.52);
-    --c-value: rgba(248, 244, 238, 0.94);
-    --c-link-bg: rgba(255, 245, 230, 0.06);
-    --c-link-hover: rgba(255, 245, 230, 0.12);
-    --c-link-thumb: rgba(255, 245, 230, 0.08);
-    --c-scroll: rgba(255, 244, 228, 0.14);
-    --c-scroll-hover: rgba(255, 244, 228, 0.28);
-    --v-text: #f5f1eb;
-    --v-text-muted: rgba(235, 226, 214, 0.58);
-    --v-border: rgba(255, 245, 230, 0.11);
-    --v-accent: var(--ui-link);
-}
-
 .sidebar::before,
 .sidebar::after {
     content: '';
@@ -1716,13 +1661,13 @@ html.dark .confirm-host {
 .sidebar::before {
     top: 0;
     height: 24px;
-    background: linear-gradient(to bottom, var(--c-bg-top) 0%, var(--c-bg-top-zero) 100%);
+    background: linear-gradient(to bottom, var(--c-surface), transparent);
 }
 
 .sidebar::after {
     bottom: 0;
     height: 44px;
-    background: linear-gradient(to top, var(--c-bg-bottom) 0%, var(--c-bg-bottom-fade) 36%, var(--c-bg-bottom-zero) 100%);
+    background: linear-gradient(to top, var(--c-surface), color-mix(in srgb, var(--c-surface) 84%, transparent) 36%, transparent);
 }
 
 .sidebar.fade-top::before,
@@ -1965,10 +1910,6 @@ html.dark .confirm-host {
 }
 
 .copy-btn.done {
-    color: #3d7a4c;
-}
-
-html.dark .copy-btn.done {
     color: #8ccf9a;
 }
 
@@ -1982,7 +1923,7 @@ html.dark .copy-btn.done {
     padding: 4px;
     border: 1px solid var(--v-border);
     border-radius: 10px;
-    background: color-mix(in srgb, var(--v-text) 6%, var(--c-bg-top));
+    background: color-mix(in srgb, var(--v-text) 6%, var(--c-surface));
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
 }
 
@@ -2120,34 +2061,6 @@ html[data-motion='low'] .copy-btn,
     .viewer.info-open:not(.full) {
         --v-stage-reserve: 0px;
         --v-zone-right: calc(var(--v-card-w) + var(--v-card-gap));
-    }
-}
-
-/* 手机宽度放不下整排按钮：张数移到第二行右侧，与左侧的 JPG / RAW 同一行 */
-@media (max-width: 430px) {
-    .viewer:not(.has-source) {
-        --v-source-h: 26px;
-    }
-
-    .viewer :deep(.counter) {
-        position: absolute;
-        top: calc(100% + 6px);
-        right: 0;
-        margin: 0;
-        /* 在按钮那块底色外面，下面是照片 */
-        color: var(--v-text-muted);
-        white-space: nowrap;
-    }
-
-    .viewer.has-source :deep(.counter) {
-        line-height: var(--v-btn-size);
-    }
-}
-
-@media (max-width: 340px) {
-    .viewer :deep(.icon-group) {
-        gap: 2px;
-        margin-left: 0;
     }
 }
 

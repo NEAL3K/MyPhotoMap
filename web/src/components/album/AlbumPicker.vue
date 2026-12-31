@@ -38,7 +38,7 @@
       </template>
     </div>
     <Teleport v-if="asking" to="body">
-      <ConfirmDialog :title="ui('把 {0} 张照片移出「{1}」？', asking.ids.length, asking.album.name)" :message="ui('其中 {0} 张不在当前结果中。', asking.outside)"
+      <ConfirmDialog :class="{ dark: variant === 'viewer' }" :title="ui('把 {0} 张照片移出「{1}」？', asking.ids.length, asking.album.name)" :message="ui('其中 {0} 张不在当前结果中。', asking.outside)"
         :confirm-label="ui('移出')" :busy="busy" @cancel="asking = null" @confirm="takeOut(asking.album, asking.ids)" />
     </Teleport>
   </div>
