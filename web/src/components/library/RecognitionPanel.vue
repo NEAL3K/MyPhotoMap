@@ -9,7 +9,8 @@
       <div v-for="{ f, row, view } in items" :key="f.task" class="cell" :data-task="f.task">
         <i class="dot" :class="view.tone" aria-hidden="true" />
         <span class="name">{{ ui(taskNames[f.task]) }}<HelpTip :text="ui(taskTips[f.task])" /></span>
-        <span class="desc" v-tooltip.overflow="view.text">{{ view.text }}<AiTick v-if="view.done" /></span>
+        <AiProgressText v-if="view.eta" class="desc timed" :text="view.text" :short="view.short" :eta="view.eta" />
+        <span v-else class="desc" v-tooltip.overflow="view.text">{{ view.text }}<AiTick v-if="view.done" /></span>
         <span v-if="row.state === 'missing'" class="act"><ModelGet :feature="f" @error="$event && showResult($event, true)" /></span>
         <AiSwitch v-else class="act large" :on="row.enabled" :label="ui(taskNames[f.task])"
           @change="actAi(() => aiApi.setSwitch(f.task, [row.root], $event))" />
@@ -30,6 +31,7 @@ import { ui } from '../../composables/uiText'
 import { showResult } from '../../composables/useNotice'
 import { aiApi, type AiFeature, type AiLibraryStatus, type AiTask } from '../../utils/aiApi'
 import AiNotice from '../ai/AiNotice.vue'
+import AiProgressText from '../ai/AiProgressText.vue'
 import AiSwitch from '../ai/AiSwitch.vue'
 import AiTick from '../ai/AiTick.vue'
 import ClearResults from '../ai/ClearResults.vue'
@@ -137,8 +139,17 @@ h3 {
   grid-area: 1 / 3 / span 2;
 }
 
+.desc.timed {
+  grid-column: 2 / 4;
+}
+
+/* 开关和菜单始终与名称对齐，开始或暂停时不随进度文字上下移动。 */
+.act.large {
+  grid-row: 1;
+}
+
 .menu {
-  grid-area: 1 / 4 / span 2;
+  grid-area: 1 / 4;
 }
 
 .bar {
@@ -160,13 +171,10 @@ h3 {
 
 /* 窗口窄时说明占满一行，下载放到说明下面，不和名称挤在一起 */
 @media (max-width: 1699px) {
-  .desc {
+  .desc,
+  .desc.timed,
+  .timed ~ .bar {
     grid-column: 2 / 5;
-  }
-
-  .act,
-  .menu {
-    grid-row: 1;
   }
 
   .cell > .act:not(.large) {

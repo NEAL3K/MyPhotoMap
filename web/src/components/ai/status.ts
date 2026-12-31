@@ -29,6 +29,20 @@ export type AiView = {
   done: boolean
   /** 0～1，正在识别或下载时才有 */
   progress: number | null
+  eta?: string
+}
+
+/** 没有计时的行不显示；有待处理照片但还没测出速度时为 null。 */
+export function recognitionEta(seconds: number | null | undefined): string {
+  if (seconds === undefined) return ''
+  if (seconds === null) return ui('正在估算…')
+  if (seconds < 10) return ui('即将完成')
+  if (seconds < 60) return ui('约剩 {0} 秒', Math.floor(seconds))
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return ui('约剩 {0} 分钟', minutes)
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
+  return m ? ui('约剩 {0} 小时 {1} 分钟', h, m) : ui('约剩 {0} 小时', h)
 }
 
 const count = (n: number) => n.toLocaleString()
@@ -63,7 +77,7 @@ export function libraryView(f: AiFeature, l: AiLibraryStatus): AiView {
   }
   const part = `${count(l.analysed)} / ${count(l.total)}`
   const make = (text: string, short: string, progress: number | null = null): AiView => ({ tone: 'warn', text: join(text), short, done: false, progress })
-  if (l.state === 'running') return make(ui('正在识别 {0} 张', part), part, l.total ? l.analysed / l.total : 0)
+  if (l.state === 'running') return { ...make(ui('正在识别 {0} 张', part), part, l.total ? l.analysed / l.total : 0), eta: recognitionEta(l.etaSeconds) }
   if (l.state === 'queued') return make(ui('排队等待识别'), ui('排队中'))
   if (l.state === 'away') return make(ui('图库离线，已识别 {0} 张', part), ui('离线'))
   const reason = l.state === 'waiting' ? serviceProblem(f) : ''
@@ -116,7 +130,11 @@ export function aiJob(state: AiState | undefined, last?: AiTask) {
     : state.paused ? [...state.features].sort((a, b) => Number(b.task === last) - Number(a.task === last)).find((x) => totalsOf(x).left) : undefined
   if (!f) return null
   const t = totalsOf(f)
-  return { task: f.task, paused: state.paused, analysed: t.analysed, photos: t.photos, ratio: t.photos ? t.analysed / t.photos : 0 }
+  return {
+    task: f.task, paused: state.paused, ratio: t.photos ? t.analysed / t.photos : 0,
+    text: ui('已识别 {0} / {1} 张', count(t.analysed), count(t.photos)), short: `${count(t.analysed)} / ${count(t.photos)}`,
+    eta: state.paused ? '' : recognitionEta(f.etaSeconds),
+  }
 }
 
 export const AI_GROUP_TIP = '开启后，自动识别这个图库的全部照片，以后新加的照片也会自动识别。关闭后不再识别新照片，已经识别的还能用。'

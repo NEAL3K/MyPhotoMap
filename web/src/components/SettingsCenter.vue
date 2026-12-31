@@ -48,7 +48,7 @@
           <div v-if="job" class="task-row" role="menuitem" tabindex="0" @click="openJob" @keydown.enter.self.prevent="openJob">
             <div class="task-text">
               <span class="task-title">{{ job.paused ? ui('{0}已暂停', ui(taskNames[job.task])) : ui('正在识别：{0}', ui(taskNames[job.task])) }}</span>
-              <span class="task-sub">{{ ui('已识别 {0} / {1} 张', job.analysed.toLocaleString(), job.photos.toLocaleString()) }}</span>
+              <AiProgressText class="task-sub" :text="job.text" :short="job.short" :eta="job.eta" />
               <span class="task-bar" aria-hidden="true"><span class="task-bar-fill" :style="{ width: job.ratio * 100 + '%' }"></span></span>
             </div>
             <button type="button" class="task-hold" @click.stop="actAi(() => aiApi.setPaused(!job!.paused))">{{ job.paused ? ui('继续') : ui('暂停') }}</button>
@@ -93,6 +93,7 @@ import AlbumToast from './album/AlbumToast.vue'
 import { useAi } from '../composables/ai'
 import { aiApi, type AiTask } from '../utils/aiApi'
 import { actAi } from './ai/connection'
+import AiProgressText from './ai/AiProgressText.vue'
 import { taskNames } from './ai/models'
 import { aiJob } from './ai/status'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
@@ -346,6 +347,7 @@ watch(() => route.path, () => {
   box-sizing: border-box;
   max-height: calc(100dvh - 24px);
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 8px 4px 4px;
   border-radius: 10px;
   border: 1px solid var(--ui-border-accented);
@@ -353,6 +355,10 @@ watch(() => route.path, () => {
   backdrop-filter: blur(10px) saturate(140%);
   -webkit-backdrop-filter: blur(10px) saturate(140%);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+}
+
+.menu:has(.task-hold) {
+  width: min(380px, calc(100vw - var(--nav-w) - 16px));
 }
 
 .menu-pop-enter-active,

@@ -35,6 +35,8 @@ export type AiLibraryStatus = {
   /** 存下来的开关。没有模型时也照实给出，以后有了模型按它决定识别不识别 */
   saved: boolean
   state: AiLibraryState
+  /** 本图库剩余秒数，null 表示正在估算，无需显示时省略 */
+  etaSeconds?: number | null
   /** 能识别的照片，不含垃圾桶里的和没有画面的 RAW */
   total: number
   /** 当前模型已经识别的。换模型期间从头数 */
@@ -48,6 +50,8 @@ export type ModelOption = ModelInfo & { usable: boolean }
 export type ModelId = Pick<AiModel, 'modelName' | 'revision'>
 export type AiFeature = {
   task: AiTask
+  /** 该项所有开启图库的剩余秒数 */
+  etaSeconds?: number | null
   /** mt 是人物识别正在用 MT Photos AI，immich 是搜图和文本识别正在用 Immich ML */
   provider: 'ai' | 'immich' | 'mt'
   /** 设置里选中的模型，可能还没下载。没选过时是推荐的一款 */
@@ -138,7 +142,7 @@ export interface AiModule<T extends AiTask> {
   /** 服务提供的这款模型能不能用 */
   accepts?(model: AiModel): boolean
   /** 这一项改由别的服务识别时返回它的情况，识别任务不再处理 */
-  external?(): Pick<AiFeature, 'ready' | 'active' | 'error' | 'libraries'> | null
+  external?(): Pick<AiFeature, 'ready' | 'active' | 'error' | 'libraries' | 'etaSeconds'> | null
   externalAction?(action: 'switch' | 'pause' | 'retry' | 'resume'): void
   /** 换来源之前的结果在哪些照片上。换好之前这些照片都要识别到，否则原来的结果会丢 */
   previous?(): Clause | null
