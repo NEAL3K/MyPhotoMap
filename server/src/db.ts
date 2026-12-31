@@ -9,7 +9,7 @@ import path from 'node:path'
 import { PATHS } from './config'
 import { dayKey, takenMs, wallFromDate } from './services/days'
 import { backupBeforeUpgrade, upgradeCaptureTimes } from './services/captureTimeUpgrade'
-import { cameraBrandOfExif, focalBandKeyOf, gearText, lightSlotOf, orientationOf, parseFocalMmFromValue } from './services/filterDefs'
+import { cameraBrandOfExif, focalBandKeyOf, gearText, lightSlotOf, orientationOf, parseFocalMmFromValue, tagKey } from './services/filterDefs'
 import { matchesFolderPrefix, pathCompareKey } from './utils/folderPath'
 import { matchedFileName, matchesNameOrFolder } from './utils/fileName'
 import { rawKindOf } from './utils/rawFile'
@@ -57,6 +57,7 @@ function registerPhotoFunctions(db: Database.Database) {
   db.function('light_slot', { deterministic: true }, (dateTaken: unknown) => lightSlotOf(typeof dateTaken === 'string' ? dateTaken : null))
   // 相机型号、镜头型号去首尾空格（规则在 filterDefs.ts）
   db.function('gear_text', { deterministic: true }, (v: unknown) => gearText(v))
+  db.function('tag_key', { deterministic: true }, (v: unknown) => typeof v === 'string' ? tagKey(v) : null)
   // 相机品牌（Make 归一化，规则在 filterDefs.ts）
   db.function('camera_brand', { deterministic: true }, (make: unknown, model: unknown) => cameraBrandOfExif({ Make: make, Model: model }))
   db.function('photo_orientation', { deterministic: true }, (width: unknown, height: unknown, aspectRatio: unknown) =>

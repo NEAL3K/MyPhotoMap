@@ -26,7 +26,7 @@ import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos } from './places'
-import { parseTags, setTag } from './tags'
+import { mergeRawTags } from './tags'
 import { applyDeletedMarks, deletedPhotoOf, filesOf, finishRestores, isDeletedPhotoId, keepDeletedPhoto, moveTrashPaths, purgeDeletedPhotos, stampOf, type FileStamp } from './deletedPhotos'
 import { classifyScanError, recordScanErrors, type ScanErrorReason } from './scanErrors'
 import sharp from 'sharp'
@@ -193,7 +193,7 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
       placeOverride = CASE WHEN placeNameMode IS NULL THEN COALESCE(placeOverride, ?) ELSE placeOverride END,
       placeNameMode = CASE WHEN placeOverride IS NULL AND placeGroupId = ? THEN COALESCE(placeNameMode, ?) ELSE placeNameMode END
       WHERE id = ?`).run(raw.portfolioPick, raw.rating, raw.placeOverride, raw.placeGroupId, raw.placeNameMode, jpegId)
-    for (const tag of parseTags(raw.userTags)) setTag([jpegId], tag, true)
+    mergeRawTags(jpegId, raw.userTags)
     db.prepare('UPDATE OR IGNORE album_photos SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)
     db.prepare('DELETE FROM album_photos WHERE photoId = ?').run(rawId)
     db.prepare('UPDATE album_moves SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)

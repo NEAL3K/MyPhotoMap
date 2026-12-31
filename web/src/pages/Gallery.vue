@@ -1058,11 +1058,11 @@ function tagPicked(tag: string, on: boolean) {
   const ids = selectedPhotoIds.value
   void changePhotos(async () => {
     const previous = await store.setTag(ids, tag, on)
-    const count = previous.reduce((sum, g) => sum + g.ids.length, 0)
+    const count = markCount(previous)
     if (!count) return
     return {
       text: on ? ui('已给 {0} 张加上「{1}」', count, tag) : ui('已从 {0} 张去掉「{1}」', count, tag),
-      undo: () => store.restoreTags(previous),
+      undo: () => undoMarks(count, store.restoreTags(previous)),
     }
   }, true)
 }

@@ -193,7 +193,7 @@ photosRouter.put(
   }),
 )
 
-// 标签：{ ids, tag, on } 给这些照片加上或去掉一个；{ groups } 把每张改回给出的样子（原样传回 previous，撤销用）
+// 标签：{ ids, tag, on } 给这些照片加上或去掉一个；{ groups } 只撤销这一个标签的改动（原样传回 previous）
 photosRouter.put(
   '/tags',
   route((req, res) => {

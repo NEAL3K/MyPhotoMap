@@ -35,13 +35,14 @@ function keepFocus(e: MouseEvent) {
   if (e.target !== inputRef.value) e.preventDefault()
 }
 
-const counts = computed(() => new Map(countTags(props.photos).map((t) => [t.name, t.count])))
-const has = (name: string) => counts.value.get(name) ?? 0
+const counts = computed(() => new Map(countTags(props.photos).map((t) => [tagKey(t.name), t.count])))
+const has = (name: string) => counts.value.get(tagKey(name)) ?? 0
 
 // 开着时顺序不变，点了一个不会跳走；新加的排到最前面。去掉到没有照片在用的，也留到关上，点错了可以再点回来
 const order = ref(store.tags.map((t) => t.name))
 watch(() => store.tags.map((t) => t.name), (names) => {
-  const added = names.filter((n) => !order.value.includes(n))
+  const keys = new Set(order.value.map(tagKey))
+  const added = names.filter(n => !keys.has(tagKey(n)))
   if (added.length) order.value = [...added, ...order.value]
 })
 

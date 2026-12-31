@@ -4,6 +4,7 @@ import { rangeLabel } from './focalRanges'
 import { folderDisplayName } from './folderSelection'
 import { placeGroupLabel } from './placeSelection'
 import { normalizeLegacyGear } from './gearSelection'
+import { tagKey, uniqueTags } from './photoTags'
 import type { AlbumFacetsResult, DateRange, FacetDimKey, PhotoFilter } from './suggestionsApi'
 
 /** 一句话条件块的维度（器材合成一个块，含相机与镜头两列） */
@@ -89,7 +90,7 @@ export function cleanFilter(f: PhotoFilter | null | undefined, options?: { prune
   if (f.folders?.length) out.folders = [...f.folders]
   if (f.edited === true || f.edited === false) out.edited = f.edited
   if (f.rating != null) out.rating = f.rating
-  if (f.tags?.length) out.tags = [...f.tags]
+  if (f.tags?.length) out.tags = uniqueTags(f.tags)
   if (f.hasRaw) out.hasRaw = true
   if (f.fileNames?.length) out.fileNames = [...f.fileNames]
   if (f.pathNames?.length) out.pathNames = [...f.pathNames]
@@ -108,6 +109,7 @@ export function filterSignature(f: PhotoFilter | null | undefined): string {
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([k, v]) => {
       if (k === 'focalRanges') return [k, c.focalRanges!.map(rangeLabel).sort()]
+      if (k === 'tags') return [k, c.tags!.map(tagKey).sort()]
       if (k === 'dateRanges' && Array.isArray(v)) {
         return [k, [...(v as DateRange[])].sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))]
       }
