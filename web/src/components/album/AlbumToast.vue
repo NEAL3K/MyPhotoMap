@@ -2,7 +2,7 @@
   <Transition name="album-toast">
     <div v-if="notice" :key="notice.id" class="album-toast" :class="[`v-${variant}`, { error: notice.error }]"
       role="status" aria-live="polite">
-      {{ notice.text }}
+      <span class="toast-text">{{ notice.text }}</span>
       <!-- 淡出的按钮保留原来的回调，不读取已经清空或替换的 notice。 -->
       <button v-if="notice.action" type="button" class="toast-act" v-on="{ click: notice.action.run }">{{ notice.action.label }}</button>
     </div>
@@ -22,7 +22,13 @@ defineProps<{ notice: Notice | null; variant: 'gallery' | 'viewer' | 'album' }>(
   left: 50%;
   bottom: 88px;
   z-index: 1200;
-  max-width: min(520px, calc(100vw - 32px));
+  /* 窗口放得下就只占一行。放不下时文字折行，按钮留在右边 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100vw - 32px);
   padding: 9px 18px;
   border-radius: 999px;
   /* 挂在页面内的提示不继承画廊字体之外的设置，显式指定楷体 */
@@ -35,7 +41,14 @@ defineProps<{ notice: Notice | null; variant: 'gallery' | 'viewer' | 'album' }>(
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
 }
 
+.toast-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .toast-act {
+  flex: none;
+  white-space: nowrap;
   margin: -4px -8px -4px 8px;
   padding: 4px 8px;
   border: none;
