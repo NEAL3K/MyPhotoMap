@@ -37,7 +37,8 @@
       <div ref="scrollRef" class="pane-scroll" @scroll.passive="keepScroll">
         <PhotoRows v-if="view === 'photos'" :rows="rows">
           <template #cell="{ cell }">
-            <RowPhoto :cell="cell" :aria-label="`${ui('查看')} ${cell.card.photo.title ?? ''}`" @click="emit('view', cell.card.photo.id, person.photoIds)" />
+            <RowPhoto :cell="cell" :data-pid="cell.card.photo.id" :data-part="cell.part"
+              :aria-label="`${ui('查看')} ${cell.card.photo.title ?? ''}`" @click="emit('view', cell.card.photo.id, person.photoIds)" />
           </template>
         </PhotoRows>
         <ul v-else-if="view === 'merged'" class="merged">
@@ -53,6 +54,7 @@
         <p v-else-if="view === 'missed' && candidates.error.value" class="empty" role="alert">{{ candidates.error.value }}</p>
       </div>
 
+      <PhotoPeek v-if="bar && view === 'photos'" :host="rows.host.value" v-bind="rows.peek" />
       <div v-if="picked.length" class="pane-bar">
         <span class="muted">{{ ui('已选 {0} 张', picked.length) }}</span>
         <button type="button" class="act-btn quiet" @click="clear">{{ ui('取消选择') }}</button>
@@ -91,6 +93,7 @@ import {
 } from '../../utils/peopleApi'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import PhotoRows from '../gallery/PhotoRows.vue'
+import PhotoPeek from '../gallery/PhotoPeek.vue'
 import RowPhoto from '../gallery/RowPhoto.vue'
 import { useScrollRows } from '../gallery/useScrollRows'
 import PageTabs from '../page/PageTabs.vue'

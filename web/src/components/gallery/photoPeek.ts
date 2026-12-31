@@ -1,10 +1,21 @@
 import { matches, peekStep } from '../../composables/shortcuts'
 import type { Photo } from '../../stores/photos'
+import type { RowsLayout } from './galleryRows'
 
-/** 综合搜索里同一张照片可以出现在不同段。 */
+/** 同一张照片可以出现在不同的搜索结果段或选片夹目录。 */
 export interface PeekItem {
   photo: Photo
   part?: string
+}
+
+/** 按实际排版翻看，包括屏幕外的行，跳过折叠的部分。连拍只占一格。 */
+export function peekItems(layout: RowsLayout): PeekItem[] {
+  return layout.rows.flatMap(row => row.cells.map(({ card, part }) => ({ photo: card.photo, part })))
+}
+
+export function findPhotoCard(host: HTMLElement | null, id: string, part?: string) {
+  const section = part === undefined ? '' : `[data-part="${CSS.escape(part)}"]`
+  return host?.querySelector<HTMLElement>(`[data-pid="${CSS.escape(id)}"]${section}`) ?? null
 }
 
 interface PeekState {

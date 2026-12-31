@@ -4,10 +4,18 @@
 // 读完后再在后台解码一次（img.decode() 在工作线程上进行），切过去时 <img> 直接用解码好的位图，
 // 不必再等解码。只在内存里保留调用方指定的几张（当前与相邻），其余中止读取并释放，不落盘。
 
-import type { Photo } from '../../stores/photos'
+import type { ViewPhoto } from '../../utils/pickFolders'
+
+/** 选片夹只收了配对中的 RAW 时，看图和空格放大都不能回退到 JPG。 */
+export function rawOnly(p?: ViewPhoto | null) {
+    const item = p?.pick
+    return p?.fileKind === 'jpg+raw' && !!item?.raw && !item.jpg
+}
+export const rawUrlOf = (id: string) => `/api/photos/${encodeURIComponent(id)}/raw`
 
 /** 屏幕尺寸预览读不到时，查看器和空格放大都改用原图。 */
-export function screenSource(photo?: Photo, failed = false) {
+export function screenSource(photo?: ViewPhoto, failed = false) {
+    if (photo && rawOnly(photo)) return `${rawUrlOf(photo.id)}?screen=1`
     return (!failed && photo?.previewUrl) || photo?.originalUrl || null
 }
 

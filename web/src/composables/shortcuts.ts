@@ -82,7 +82,7 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'globe.reset', scope: 'globe', label: '恢复默认参数', defaultKey: 'd' },
   { id: 'globe.copy', scope: 'globe', label: '复制参数', defaultKey: 'c' },
   { id: 'gallery.heatmap', scope: 'gallery', label: '展开 / 收起拍摄热力图', defaultKey: 'h' },
-  { id: 'gallery.peek', scope: 'gallery', label: '放大鼠标所在的照片 / 收回', hint: '相册内页也可用', defaultKey: ' ' },
+  { id: 'gallery.peek', scope: 'gallery', label: '放大鼠标所在的照片 / 收回', hint: '相册内页、人物的照片和选片夹也可用', defaultKey: ' ' },
 ]
 
 const ACTION_MAP = new Map(ACTIONS.map((a) => [a.id, a]))

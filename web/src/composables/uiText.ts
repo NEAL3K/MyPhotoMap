@@ -346,7 +346,7 @@ export const translations = {
   '{0} 年拍摄热力图': 'Photo heatmap for {0}',
   '展开 / 收起拍摄热力图': 'Show / hide photo heatmap',
   '放大鼠标所在的照片 / 收回': 'Enlarge / dismiss the photo under the pointer',
-  '相册内页也可用': 'Also available inside albums',
+  '相册内页、人物的照片和选片夹也可用': 'Also available in albums, a person’s photos and the picks folder',
   '放大后翻看照片': 'Browse enlarged photos',
   '按{0}放大': 'Press {0} to enlarge',
   '时间倒序': 'Newest first',

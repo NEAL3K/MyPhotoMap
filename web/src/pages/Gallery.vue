@@ -220,7 +220,7 @@
     <PointAlbumPicker v-if="pointPicker" :key="pointPicker.id" :x="pointPicker.x" :y="pointPicker.y"
       :photo-ids="pointPicker.ids" @close="pointPicker = null" @notice="notify" />
 
-    <PhotoPeek :host="rows.host.value" :items="peekItems" :reveal="revealPeek" :blocked="modePicker?.open" />
+    <PhotoPeek :host="rows.host.value" :items="() => peekItems(rows.layout.value)" :reveal="revealPeek" :blocked="modePicker?.open" />
 
     <!-- 页内照片查看器 -->
     <PhotoViewer ref="viewer" v-model:photo-id="viewerPhotoId" :photos="viewerPhotos" :group-sequences="!undated"
@@ -287,7 +287,7 @@ import PhotoRows from '../components/gallery/PhotoRows.vue'
 import SegmentedControl from '../components/settings/SegmentedControl.vue'
 import { useGalleryRows, type ScreenBox } from '../components/gallery/useGalleryRows'
 import PhotoPeek from '../components/gallery/PhotoPeek.vue'
-import type { PeekItem } from '../components/gallery/photoPeek'
+import { findPhotoCard, peekItems, type PeekItem } from '../components/gallery/photoPeek'
 import type { PhotoSize } from '../components/gallery/galleryRows'
 import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
@@ -898,13 +898,8 @@ const photoPlace = computed(() => {
 })
 
 const findCard = (id: string, part = mixing.value ? openedPart.value : undefined) =>
-  rows.host.value?.querySelector<HTMLElement>(`.card[data-pid="${CSS.escape(id)}"]${part ? `[data-part="${CSS.escape(part)}"]` : ''}`) ?? null
+  findPhotoCard(rows.host.value, id, part)
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
-
-// 按实际排版翻卡片，包括屏幕外的行，跳过折叠的日期。连拍只占一格。
-function peekItems() {
-  return rows.layout.value.rows.flatMap(row => row.cells.map(({ card, part }) => ({ photo: card.photo, part })))
-}
 
 async function revealPeek({ photo, part }: PeekItem) {
   const box = rows.cardBox(photo.id, part)

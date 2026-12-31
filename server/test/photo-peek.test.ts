@@ -1,9 +1,28 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { peekKey } from '../../web/src/components/gallery/photoPeek'
+import { peekItems, peekKey } from '../../web/src/components/gallery/photoPeek'
+import { partRows } from '../../web/src/components/gallery/galleryRows'
+import { screenSource } from '../../web/src/components/gallery/useImagePreload'
+import type { ViewPhoto } from '../../web/src/utils/pickFolders'
 import { useShortcuts } from '../../web/src/composables/shortcuts'
 
 const over = { open: false, blocked: false, tabbing: false, overPhoto: true }
+
+test('人物照片按本页排版翻看，选片夹里的同一张照片按目录区分，单选 RAW 沿用大图来源', () => {
+  const photo = { id: 'a', fileKind: 'jpg+raw', previewUrl: '/preview/a' } as ViewPhoto
+  const next = { id: 'b' } as ViewPhoto
+  const metrics = { width: 1200, target: 235, head: 0 }
+  const cards = [next, photo].map(photo => ({ photo, seq: null }))
+  assert.deepEqual(peekItems(partRows([{ key: 'all', cards }], metrics)).map(item => item.photo.id), ['b', 'a'])
+  const raw = { ...photo, pick: { id: 'a', key: 'second', raw: 'a.raw', folder: 'B', label: 'B' } }
+  const items = peekItems(partRows([
+    { key: 'A', cards: [{ photo, seq: null }] },
+    { key: 'B', cards: [{ photo: raw, seq: null }] },
+  ], { ...metrics, head: 44 }))
+  assert.deepEqual(items.map(({ part, photo }) => [part, screenSource(photo)]), [
+    ['A', '/preview/a'], ['B', '/api/photos/a/raw?screen=1'],
+  ])
+})
 
 function press(key: string, state = over, init: Partial<KeyboardEvent> = {}) {
   let prevented = false
