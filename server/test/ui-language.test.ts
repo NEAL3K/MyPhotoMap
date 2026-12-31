@@ -182,7 +182,7 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(cluster.key, UNKNOWN_DAY)
     assert.equal(cluster.title, 'Unknown date')
     assert.equal(NO_RESIDENCE('未设置常驻地'), true)
-    const plan = deletion([{ id: 'a', kinds: ['jpg', 'raw'] }, { id: 'b', kinds: ['jpg'], uncertain: true }], 'both')
+    const plan = deletion([{ id: 'a', files: 'both', remove: ['jpg', 'raw'] }, { id: 'b', files: 'both', remove: [] }])
     assert.deepEqual(plan.ids, ['a'])
     assert.equal(filesText(plan.counts), 'Move 1 JPG file, 1 RAW file to the Windows Recycle Bin')
     assert.equal(filesText(plan.counts, '已'), 'Moved 1 JPG file, 1 RAW file to the Windows Recycle Bin')

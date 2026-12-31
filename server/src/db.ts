@@ -500,11 +500,13 @@ export function prepareDB() {
   );
   CREATE INDEX IF NOT EXISTS idx_library_covers_photoId ON library_covers(photoId);
 
-  -- 软件里的垃圾桶：放进来的照片，文件还没动。error 是上次没删成的原因（services/recycleBin.ts 的 RecycleFailure）
+  -- 软件里的垃圾桶：放进来的照片，文件还没动。error 是上次没删成的原因（services/recycleBin.ts 的 RecycleFailure）。
+  -- deleteKind 是放进来时选的「要删的文件」：both 整张 / jpg / raw。只记三选一，不记文件清单；NULL 是没记过的旧条目，按整张
   CREATE TABLE IF NOT EXISTS trash (
     photoId TEXT PRIMARY KEY,
     addedAt TEXT NOT NULL,
     filesAtAdd TEXT,
+    deleteKind TEXT,
     error TEXT
   );
 
@@ -714,9 +716,9 @@ export function prepareDB() {
   // 只按文件名搜索时，两个文件名都能从索引里取到，不用读整行
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_fileNames ON photos(storageKey, rawKey)')
   // 早期预览版的垃圾桶没有记录文件特征。保留原有条目，删除时核对可用的扫描信息。
-  if (!(d.prepare('PRAGMA table_info(trash)').all() as { name: string }[]).some((c) => c.name === 'filesAtAdd')) {
-    d.exec('ALTER TABLE trash ADD COLUMN filesAtAdd TEXT')
-  }
+  // deleteKind 不能叫 files：最早的预览版有过同名列，里面的旧值不能当成现在的选择。
+  const trashCols = new Set((d.prepare('PRAGMA table_info(trash)').all() as { name: string }[]).map((c) => c.name))
+  for (const name of ['filesAtAdd', 'deleteKind']) if (!trashCols.has(name)) d.exec(`ALTER TABLE trash ADD COLUMN ${name} TEXT`)
   const deletedCols = new Set((d.prepare('PRAGMA table_info(deleted_photos)').all() as { name: string }[]).map(c => c.name))
   for (const [name, type] of Object.entries(RETAINED_PLACE_COLUMNS)) {
     if (!deletedCols.has(name)) d.exec(`ALTER TABLE deleted_photos ADD COLUMN ${name} ${type}`)

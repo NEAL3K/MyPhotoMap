@@ -13,14 +13,18 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   const trash = useTrashStore()
   const added: string[] = []
   const restored: string[] = []
-  t.mock.method(trash, 'add', async ({ ids }: { ids: string[] }) => {
+  const modes: unknown[] = []
+  t.mock.method(trash, 'add', async ({ ids, files }: { ids: string[]; files: 'both' | 'jpg' | 'raw' }) => {
     added.push(...ids)
-    trash.items = ids.map(id => ({ id, kinds: [], error: null }))
+    modes.push(files)
+    trash.items = ids.map(id => ({ id, kinds: [], files, remove: [], error: null }))
+    return { added: ids, skipped: [] }
   })
   t.mock.method(trash, 'putBack', async (ids: string[]) => {
     restored.push(...ids)
     trash.items = []
   })
+  const notes: { text: string; run?: () => void }[] = []
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const photos = shallowRef(['a', 'b', 'c'].map(id => ({ id, thumbnailUrl: '/' + id + '.jpg' } as Photo)))
   const current = ref('b')
@@ -37,7 +41,8 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
     setup() {
       viewer = useViewerTrash({
         photo, index, photos: () => photos.value, select: id => { current.value = id },
-        readOnly: () => readOnly.value, review: () => false, isLow: ref(true), isZoomed: ref(false), frameRef: ref(null), notify() {},
+        readOnly: () => readOnly.value, review: () => false, isLow: ref(true), isZoomed: ref(false), frameRef: ref(null),
+        notify: (text, _error, action) => { notes.push({ text, run: action?.run }) },
       })
       return () => null
     },
@@ -81,4 +86,32 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   assert.equal(viewer.asking.value, false)
   await viewer.put(false)
   assert.deepEqual(added, ['b'])
+
+  // 选项是只删 RAW、这张只有 JPG：不放进去，点「整张放进去」才整张放。换了照片后旧提示上的按钮不起作用
+  photos.value = ['d', 'e', 'f'].map(id => ({ id, storageKey: id + '.jpg', fileKind: id === 'f' ? 'jpg+raw' : null } as Photo))
+  current.value = 'd'
+  trash.defaultFiles = 'raw'
+  await nextTick()
+  viewer.ask()
+  assert.equal(viewer.asking.value, false)
+  assert.equal(notes.at(-1)!.text, '这张没有 RAW 可删，没有放进垃圾桶')
+  const stale = notes.at(-1)!.run!
+  current.value = 'e'
+  await nextTick()
+  stale()
+  assert.equal(viewer.asking.value, false)
+  viewer.ask()
+  notes.at(-1)!.run!()
+  assert.equal(viewer.asking.value, true)
+  assert.equal(viewer.askedFiles.value, 'both')
+  await viewer.put(false)
+  assert.deepEqual([added.at(-1), modes.at(-1)], ['e', 'both'])
+
+  // 两种文件都有：按确认框里写的放，框开着时别处改了选项也不变
+  current.value = 'f'
+  await nextTick()
+  viewer.ask()
+  trash.defaultFiles = 'both'
+  await viewer.put(false)
+  assert.deepEqual([added.at(-1), modes.at(-1)], ['f', 'raw'])
 })

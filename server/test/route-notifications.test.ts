@@ -388,6 +388,14 @@ const CASES: Record<string, Case> = {
 
   'POST /api/trash': { sends: ['trash-changed'], ok: post('/api/trash', { ids: [PHOTO] }), bad: post('/api/trash', { ids: ['none'] }) },
   'POST /api/trash/restore': { sends: ['trash-changed'], ok: post('/api/trash/restore', { ids: [PHOTO] }), bad: post('/api/trash/restore', {}) },
+  'PUT /api/trash/files': {
+    sends: ['trash-changed'],
+    ok: () => {
+      getDB().prepare("INSERT OR IGNORE INTO trash (photoId, addedAt) VALUES (?, 'now')").run(PHOTO)
+      return { url: '/api/trash/files', body: { ids: [PHOTO], files: 'both' } }
+    },
+    bad: post('/api/trash/files', { ids: [PHOTO], files: 'x' }),
+  },
   'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
 
   // 识别服务用一个只会回答 pass 的本机假服务

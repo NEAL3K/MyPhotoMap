@@ -29,9 +29,9 @@
                     </span>
                 </div>
             </div>
-            <!-- 在垃圾桶里；一组连拍 / 包围写其中有几张 -->
-            <span v-if="trashed" class="trash-tag" role="img" :aria-label="seq ? ui('{0} 张在垃圾桶里', trashed) : ui('在垃圾桶里')">
-                <TrashIcon width="14" height="14" /><template v-if="seq">{{ trashed }}</template>
+            <!-- 在垃圾桶里，不是整张删除的写明删哪个；一组连拍 / 包围只写其中有几张 -->
+            <span v-if="trashed" class="trash-tag" :class="{ named: trashFiles }" role="img" :aria-label="seq ? ui('{0} 张在垃圾桶里', trashed) : [ui('在垃圾桶里'), trashFiles].filter(Boolean).join(' · ')">
+                <TrashIcon width="14" height="14" /><template v-if="seq">{{ trashed }}</template><template v-else>{{ trashFiles }}</template>
             </span>
             <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
             <SelectionMark v-if="selectMode" :selected="!!selected" :partial="partial" />
@@ -85,6 +85,7 @@ import { useTrashStore } from '../../stores/trash'
 import type { PhotoCard } from '../../utils/groupPhotosByDate'
 import type { ViewPhoto } from '../../utils/pickFolders'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
+import { filesLabel } from '../../utils/trashFiles'
 import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
 import { noteThumbReady } from '../../composables/irisTransition'
 import { picked, pickedLabel, pickName, pickFormat, pickCaption } from '../../composables/picks'
@@ -123,6 +124,10 @@ const members = computed(() => seq.value?.members ?? [p.value])
 // 卡片里有几张在垃圾桶里；全部都在时整张卡片变淡
 const trash = useTrashStore()
 const trashed = computed(() => (trash.count ? members.value.filter((m) => trash.byId.has(m.id)).length : 0))
+const trashFiles = computed(() => {
+    const files = trashed.value && !seq.value ? trash.byId.get(p.value.id)?.files ?? 'both' : 'both'
+    return files === 'both' ? '' : filesLabel(files)
+})
 const allInTrash = computed(() => trashed.value === members.value.length)
 const pickedCount = computed(() => (picked.value.size ? members.value.filter((m) => picked.value.has(m.id)).length : 0))
 
@@ -467,6 +472,7 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
 .picked-tag ~ .overlay { padding-left: 42px; }
 .is-seq .picked-tag ~ .overlay { padding-left: 70px; }
 .trash-tag:not(.picked-tag) ~ .overlay { padding-right: 42px; }
+.trash-tag.named ~ .overlay { padding-right: 116px; }
 
 .card[role="button"] { cursor: pointer; }
 .card[role="button"]:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 3px; }
