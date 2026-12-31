@@ -1,13 +1,13 @@
 import { ui } from '../../composables/uiText'
 import type { Notice, NoticeAction } from '../../composables/useNotice'
-import { computed, nextTick, onUnmounted, ref, watch, type Ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import { viewKey, type ViewPhoto } from '../../utils/pickFolders'
 import type { RecordEdit } from '../gallery/viewerHistory'
 import { type TrashInput, useTrashStore } from '../../stores/trash'
 import { showResult } from '../../composables/useNotice'
 import { displayError } from '../../locales/errors'
 import { isSkipped, repeatedClick, rememberConfirm, type ConfirmChoice } from '../../composables/confirmSkip'
-import { genie } from './genie'
+import { genie, prepareGenie, stopGenie } from './genie'
 import { chooseFiles } from './chooseFiles'
 import { blockedText, isPair, putTail, switchFiles, type TrashFiles } from '../../utils/trashFiles'
 
@@ -59,8 +59,14 @@ export function useViewerTrash(o: {
   const returning = ref(false)
   const result = o.compare ? o.notify : showResult
 
+  // 进入查看器时准备好共享的 WebGL 资源，按下按钮时只需上传当张照片。
+  const reduced = () => o.isLow?.value || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  onMounted(() => { if (!reduced()) prepareGenie() })
+
   const shownImage = () =>
-    o.frameRef?.value?.querySelector<HTMLImageElement>('.base-img.loaded') ?? o.frameRef?.value?.querySelector<HTMLImageElement>('.thumb-img') ?? null
+    o.frameRef?.value?.querySelector<HTMLImageElement>('.original-img.loaded') ??
+    o.frameRef?.value?.querySelector<HTMLImageElement>('.base-img.loaded') ??
+    o.frameRef?.value?.querySelector<HTMLImageElement>('.thumb-img') ?? null
 
   let putting = false
   /** 同一个位置会立刻变成下一张的垃圾桶或本张的恢复，两个方向共用防连点。 */
@@ -116,7 +122,8 @@ export function useViewerTrash(o: {
     if (!p || inTrash.value) return
     const id = p.id
     const img = shownImage()
-    if (animate && !o.isLow?.value && img && o.frameRef?.value && canRef.value) void genie(img, o.frameRef.value.getBoundingClientRect(), canRef.value)
+    if (animate && img && !reduced() && o.frameRef?.value && canRef.value) void genie(img, o.frameRef.value.getBoundingClientRect(), canRef.value)
+    else stopGenie()
     putting = true
     const saving = trash.add({ ids: [id], files: as })
     o.record({ key: viewKey(p) }, saving, r => {
@@ -145,7 +152,7 @@ export function useViewerTrash(o: {
     if (!p) return
     const id = p.id
     putting = true
-    void comeBack(id)
+    void comeBack()
     try {
       const saving = trash.putBack([id])
       recordRestore(o.record, viewKey(p), saving)
@@ -158,17 +165,11 @@ export function useViewerTrash(o: {
     }
   }
 
-  async function comeBack(id: string) {
-    if (o.compare || o.isLow?.value) return
+  async function comeBack() {
+    const img = shownImage()
+    if (o.compare || !img || reduced() || !o.frameRef?.value || !canRef.value) return
     returning.value = true
     try {
-      await nextTick()
-      // 清晰的那层稍等一下，来不及就用缩略图
-      const until = performance.now() + 300
-      const ready = () => o.frameRef?.value?.querySelector<HTMLImageElement>('.base-img.loaded')
-      while (!ready() && performance.now() < until) await new Promise((r) => requestAnimationFrame(r))
-      const img = shownImage()
-      if (o.photo.value?.id !== id || !img || !o.frameRef?.value || !canRef.value) return
       await genie(img, o.frameRef.value.getBoundingClientRect(), canRef.value, true)
     } finally {
       returning.value = false
@@ -253,6 +254,7 @@ export function useViewerTrash(o: {
 
   watch(() => o.photo.value?.id, (id) => {
     asking.value = false
+    if (returning.value) stopGenie()
     if (blockedNotice && blockedNotice.id !== id) {
       if (o.notice?.value?.id === blockedNotice.notice) o.clearNotice?.()
       blockedNotice = null

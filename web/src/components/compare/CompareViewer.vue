@@ -56,7 +56,7 @@
         <div v-for="s in shown" :key="s.side" class="caption" :class="{ ended: end === s.side }" @pointerenter="hover(s.side)" @focusin="hover(s.side)">
           <div class="caption-line">
             <p class="name"><span class="file" v-tooltip.overflow.dark="fileNameOf(s.photo)">{{ fileNameOf(s.photo) }}</span><span class="folder" v-tooltip.overflow.dark="folderLabel(s.photo)">{{ folderLabel(s.photo) }}</span><span v-if="layout === 'wipe' && badge(s.side)" class="mag">{{ badge(s.side) }}</span></p>
-            <CompareActions :ref="c => setActions(s.side, c)" :photo="s.photo" :active="active === s.side"
+            <CompareActions :picture="() => views[s.side]?.picture ?? null" :ref="c => setActions(s.side, c)" :photo="s.photo" :active="active === s.side"
               :read-only="locked || end === s.side" :record="records[s.side]" :messages="messages" @advance="advance(s.side, $event)" />
           </div>
           <p class="nums"><template v-for="(fact, i) in facts[s.side]" :key="i"><template v-if="i"> · </template><span :class="{ differs: !facts[1 - s.side].includes(fact) }">{{ fact }}</span></template></p>
@@ -293,7 +293,7 @@ function swap() {
 }
 
 // ---- 缩放与平移 ----
-type FrameView = { el: HTMLElement | null; maxZoom: number }
+type FrameView = { el: HTMLElement | null; picture: HTMLElement | null; maxZoom: number }
 const views: (FrameView | null)[] = [null, null]
 function setFrame(side: Side, c: Element | ComponentPublicInstance | null) {
   views[side] = c as unknown as FrameView | null
@@ -560,7 +560,7 @@ onUnmounted(() => {
   font-size: var(--pf-btn, 16px);
 }
 
-.view { display: flex; flex-direction: column; height: 100%; color: var(--p-text); }
+.view { position: relative; display: flex; flex-direction: column; height: 100%; color: var(--p-text); }
 h2 { margin: 0; overflow: hidden; color: var(--p-text); font-size: var(--pf-main, 17px); font-weight: 400; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .quiet { flex: none; color: var(--p-muted); font-size: var(--pf-sub, 15px); font-variant-numeric: tabular-nums; }
 .act-btn { flex: none; white-space: nowrap; }

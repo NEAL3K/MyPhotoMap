@@ -12,15 +12,16 @@
     </template>
     <TrashModePicker v-else ref="picker" dark align="right" :active="!readOnly" :only="onlyFile(photo)">
       <span v-if="files !== 'both'" class="files">{{ filesLabel(files) }}</span>
-      <button type="button" class="tool" :aria-label="trashLabel" :disabled="readOnly" @click="clickTrash"><TrashIcon /></button>
+      <button ref="canRef" type="button" class="tool" :aria-label="trashLabel" :disabled="readOnly" @click="clickTrash"><TrashIcon /></button>
     </TrashModePicker>
   </div>
   <ConfirmDialog v-if="asking" :title="ui('把这张照片放进垃圾桶？')" :message="laterText(askedFiles) || undefined"
-    :confirm-label="ui('放进垃圾桶')" danger skip-id="trash.put" @confirm="put(false, $event)" @cancel="asking = false" />
+    :confirm-label="ui('放进垃圾桶')" danger skip-id="trash.put" @confirm="put(true, $event)" @cancel="asking = false" />
 </template>
 
 <script setup lang="ts">
 import { computed, ref, toRef } from 'vue'
+import { useMotion } from '../../composables/motion'
 import { ui } from '../../composables/uiText'
 import { picked, pickedLabel, useViewerPick } from '../../composables/picks'
 import { matches, RATING_KEYS } from '../../composables/shortcuts'
@@ -38,6 +39,7 @@ import TrashModePicker from '../trash/TrashModePicker.vue'
 import { useViewerTrash } from '../trash/useViewerTrash'
 
 const props = defineProps<{
+  picture: () => HTMLElement | null
   photo: Photo
   active: boolean
   readOnly: boolean
@@ -51,8 +53,9 @@ const photo = toRef(props, 'photo')
 const { notice, notify, clear } = props.messages
 const blocked = () => props.readOnly
 const record: RecordEdit = (...args) => props.record(...args)
-const { toggle, ask, asking, askedFiles, put, pair, item, changeFiles, files, inTrash, switchTo } = useViewerTrash({
-  photo, record, readOnly: blocked, notify, notice, clearNotice: clear, compare: id => emit('advance', id),
+const { isLow } = useMotion()
+const { canRef, toggle, ask, asking, askedFiles, put, pair, item, changeFiles, files, inTrash, switchTo } = useViewerTrash({
+  photo, record, isLow, frameRef: toRef(() => props.picture()), readOnly: blocked, notify, notice, clearNotice: clear, compare: id => emit('advance', id),
 })
 const { rating, rate } = useViewerRating({ photo, record, readOnly: blocked, notify, busy: () => asking.value })
 const { addingPicks, addToPicks } = useViewerPick(() => props.photo, blocked, notify)
@@ -85,6 +88,8 @@ defineExpose({ handleKey, asking, closePicker, fileMenu: () => !!bar.value?.quer
 
 <style scoped>
 .actions {
+  position: relative;
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
