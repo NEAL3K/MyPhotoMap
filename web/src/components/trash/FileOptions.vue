@@ -3,7 +3,7 @@
     <p v-if="only">{{ ui('这张只有 {0}', only) }}</p>
     <button v-for="files in FILE_CHOICES" :key="files" type="button" role="radio" :aria-checked="files === current" @click="emit('pick', files)">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.800" /></svg>
-      <span>{{ filesLabel(files, jpgLabel) }}</span>
+      <span>{{ filesLabel(files) }}</span>
       <template v-if="count">
         <em>{{ ui('{0} 张', count(files).n) }}</em>
         <small v-if="count(files).skipped">{{ ui('{0} 张只有一种文件，跳过', count(files).skipped) }}</small>
@@ -21,7 +21,6 @@ defineProps<{
   current?: TrashFiles | null
   /** 大图始终是深色 */
   dark?: boolean
-  jpgLabel?: string
   /** 这张只有一种文件时写明是哪种 */
   only?: string
   /** 选这一项会处理几张、跳过几张 */

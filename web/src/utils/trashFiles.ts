@@ -1,6 +1,6 @@
 import { ui, isEnglish } from '../composables/uiText'
 
-/** 要删的文件：整张 / 只删 JPG（含其他非 RAW 格式）/ 只删 RAW */
+/** 要删的文件：整张 / 只删 JPG / 只删 RAW */
 export type TrashFiles = 'both' | 'jpg' | 'raw'
 export type FileKind = 'jpg' | 'raw' | 'other'
 export type FileCounts = Record<FileKind, number>
@@ -9,19 +9,19 @@ export const FILE_CHOICES = ['both', 'jpg', 'raw'] as const
 /** 垃圾桶页和确认框里分组的先后 */
 const GROUP_ORDER = ['both', 'raw', 'jpg'] as const
 
-/** 照片同时有 JPG（或其他普通格式）和 RAW，才能只删其中一个 */
+/** 照片同时有 JPG 和 RAW，才能只删其中一个。HEIC、PNG 等不和 RAW 配成一张 */
 export const isPair = (photo: { fileKind?: string | null } | null | undefined) => photo?.fileKind === 'jpg+raw'
 export const isPairItem = (item: { kinds: FileKind[] }) => item.kinds.length > 1
 /** 快捷键：换成只删这一种，已经是了就回到删 JPG + RAW */
 export const switchFiles = (current: TrashFiles, key: 'jpg' | 'raw'): TrashFiles => current === key ? 'both' : key
 
-export function filesLabel(files: TrashFiles, jpg = 'JPG'): string {
+export function filesLabel(files: TrashFiles): string {
   if (files === 'raw') return ui('只删 RAW')
-  return files === 'jpg' ? ui('只删 {0}', jpg) : ui('删 {0} + RAW', jpg)
+  return files === 'jpg' ? ui('只删 JPG') : ui('删 JPG + RAW')
 }
-export function groupLabel(files: TrashFiles, jpg = 'JPG'): string {
+export function groupLabel(files: TrashFiles): string {
   if (files === 'both') return ui('整张删除')
-  return files === 'raw' ? ui('只删 RAW，留下 {0}', jpg) : ui('只删 {0}，留下 RAW', jpg)
+  return files === 'raw' ? ui('只删 RAW，留下 JPG') : ui('只删 JPG，留下 RAW')
 }
 /** 放进垃圾桶前的确认框里写明之后删什么 */
 export const laterText = (files: TrashFiles) =>
