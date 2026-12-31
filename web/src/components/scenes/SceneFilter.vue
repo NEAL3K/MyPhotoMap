@@ -12,7 +12,7 @@
       </button>
       <button v-if="searchReady" type="button" class="link" @click="emit('search')">{{ ui('按画面继续找') }}</button>
       <span v-if="s.empty" role="status">{{ s.empty }}</span>
-      <span v-else-if="partial" role="status" v-tooltip.bottom="ui('可分类 {0} 张，搜图已分析 {1} 张，失败 {2} 张', s.state.available, s.state.indexed, s.state.failed)">
+      <span v-else-if="partial" role="status" v-tooltip.bottom="ui('可分类 {0} 张，搜图已识别 {1} 张，失败 {2} 张', s.state.available, s.state.indexed, s.state.failed)">
         {{ ui('已分类 {0} / {1} 张', s.state.available - s.state.pending.length, total) }}
       </span>
       <button v-if="s.state.pending.length" type="button" class="link" :disabled="s.blocked" @click="s.askUpdate">{{ ui('更新分类') }}</button>

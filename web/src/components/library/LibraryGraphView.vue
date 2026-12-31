@@ -183,8 +183,19 @@
 
     <!-- 节点详情：在图的左下角、「原图」的下面 -->
     <Transition name="lgv-card">
+        <RecognitionCard
+          v-if="selectedNode && isAiNode(selectedNode)"
+          ref="cardRef"
+          class="lgv-card"
+          :style="{ top: `${cardTop}px`, maxHeight: `${canvasHeight - cardTop - 16}px`, maxWidth: `${Math.max(300, geo.col2.x - 22)}px` }"
+          :node="selectedNode"
+          :libs="targetLibs"
+          :all="mode === 'all'"
+          @select="selectNode"
+          @close="selectedNode = null"
+        />
         <LibraryGraphCard
-          v-if="selectedNode"
+          v-else-if="selectedNode && !isAiNode(selectedNode)"
           ref="cardRef"
           class="lgv-card" :class="{ wide: mode === 'all' && detailOpen }"
           :style="{ top: `${cardTop}px`, maxHeight: `${canvasHeight - cardTop - 16}px` }"
@@ -224,10 +235,19 @@
 </template>
 
 <script setup lang="ts">
-import { ui } from '../../composables/uiText'
+import { isEnglish, ui } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import LibraryGraphCard, { type CacheKind, type GraphNodeKey } from './LibraryGraphCard.vue'
+import RecognitionCard from './RecognitionCard.vue'
+import {
+  aiTargetsFrom, aiWireStates, isAiNode, planAiWire,
+  type AiNode, type AiPlan, type AiRow, type AiWire, type MainLines,
+} from './aiWires'
+import { useAi } from '../../composables/ai'
+import type { AiTask } from '../../utils/aiApi'
+import { taskNames } from '../ai/models'
+import { AI_TASKS, featureOf, modelView, rowOf, serviceProblem, totalsOf } from '../ai/status'
 import OrphanCacheRow from './OrphanCacheRow.vue'
 import CacheTotal from './CacheTotal.vue'
 import GraphLegend from './GraphLegend.vue'
@@ -236,7 +256,6 @@ import HelpTip from '../settings/HelpTip.vue'
 import { usePageText } from '../page/pageText'
 import { graphGeometry, scrollParentOf } from './graphLayout'
 import {
-  canDragOutputPort,
   computeWireStates,
   isPreviewParentOff,
   isWireDisconnected,
@@ -279,6 +298,8 @@ const props = defineProps<{
   hasActiveTask?: boolean
   resetKey?: string | null
   rememberedPreviewModes?: RememberedPreviewModes
+  /** 「原图」到「智能识别」的线连着哪些图库 */
+  mainLines: MainLines
 }>()
 
 const emit = defineEmits<{
@@ -286,6 +307,7 @@ const emit = defineEmits<{
   (e: 'select-lib', lib: LibraryInfo): void
   (e: 'open-folder', lib: LibraryInfo): void
   (e: 'wire-plan', plan: WirePlan): void
+  (e: 'ai-wire', plan: Extract<AiPlan, { type: 'apply' }>, wire: { from?: AiNode; to?: AiNode }): void
   (e: 'wire-notice', message: string): void
   (e: 'set-preview-mode', mode: PreviewMode, targets: LibraryInfo[]): void
   (e: 'batch-kind-fill', kind: CacheKind, targets: LibraryInfo[]): void
@@ -294,6 +316,9 @@ const emit = defineEmits<{
   (e: 'clean-other-cache'): void
   (e: 'limit-saved'): void
 }>()
+
+type NodeKey = GraphNodeKey | AiNode
+type TargetKey = Exclude<NodeKey, 'orig'>
 
 const hint = computed(() => ui('点方框看详情，拖线上的圆点开启或关闭'))
 const pageText = usePageText()
@@ -373,20 +398,20 @@ const selectedLibs = computed(() => props.libs.filter((l) => selectedKeys.value.
 const targetLibs = computed(() => (props.mode === 'all' ? selectedLibs.value : props.singleLib ? [props.singleLib] : []))
 
 // ===== 节点选中 & 容量条联动 =====
-const selectedNode = ref<GraphNodeKey | null>(null)
-const hoverNodeKey = ref<GraphNodeKey | null>(null)
+const selectedNode = ref<NodeKey | null>(null)
+const hoverNodeKey = ref<NodeKey | null>(null)
 const hoverBarKey = ref<CacheSpaceKey | null>(null)
 const cardRef = ref<{ $el?: HTMLElement } | null>(null)
 
 const detailOpen = ref(false)
 const limitOpen = ref(false)
 
-function toggleNode(k: GraphNodeKey) {
+function toggleNode(k: NodeKey) {
   if (selectedNode.value === k) selectedNode.value = null
   else selectNode(k)
 }
 
-function selectNode(k: GraphNodeKey) {
+function selectNode(k: NodeKey) {
   selectedNode.value = k
   // 窗口矮时图比屏幕高，详情可能在屏幕外
   void nextTick(() => cardRef.value?.$el?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'instant' : 'smooth' }))
@@ -420,8 +445,8 @@ function measure() {
 let observer: ResizeObserver | null = null
 
 // 节点对应空间条上的哪一段；原图、位置和地名不在条上
-function barKeyOf(k: GraphNodeKey | null): CacheSpaceKey | null {
-  if (!k || k === 'orig' || k === 'gps' || k === 'geocode') return null
+function barKeyOf(k: NodeKey | null): CacheSpaceKey | null {
+  if (!k || k === 'orig' || k === 'gps' || k === 'geocode' || isAiNode(k)) return null
   return k === 'preview-eager' || k === 'preview-on-demand' ? 'preview' : k
 }
 
@@ -429,7 +454,7 @@ const litKey = computed(() => barKeyOf(hoverNodeKey.value ?? hoverBarKey.value ?
 
 // ===== 分支高亮：悬停预览整条路径，点击钉住（再点同一个取消，点另一个切换） =====
 // 每个节点的上一级；从「原图」到某节点的路径 = 该节点 + 所有祖先；连线以它指向的子节点命名
-const PARENT: Record<GraphNodeKey, GraphNodeKey | null> = {
+const PARENT: Record<NodeKey, NodeKey | null> = {
   orig: null,
   thumb: 'orig',
   heic: 'orig',
@@ -440,16 +465,20 @@ const PARENT: Record<GraphNodeKey, GraphNodeKey | null> = {
   'mini-thumb': 'thumb',
   thumbhash: 'thumb',
   geocode: 'gps',
+  ai: 'orig',
+  'facial-recognition': 'ai',
+  clip: 'ai',
+  ocr: 'ai',
 }
 
-function pathOf(k: GraphNodeKey): Set<GraphNodeKey> {
-  const out = new Set<GraphNodeKey>()
-  for (let c: GraphNodeKey | null = k; c; c = PARENT[c]) out.add(c)
+function pathOf(k: NodeKey): Set<NodeKey> {
+  const out = new Set<NodeKey>()
+  for (let c: NodeKey | null = k; c; c = PARENT[c]) out.add(c)
   return out
 }
 
 // 悬停的节点（含从容量条反向悬停）
-const hoverKey = computed<GraphNodeKey | null>(() => hoverNodeKey.value ?? hoverBarKey.value)
+const hoverKey = computed<NodeKey | null>(() => hoverNodeKey.value ?? hoverBarKey.value)
 const pinnedPath = computed(() => (selectedNode.value ? pathOf(selectedNode.value) : null))
 // 钉住时悬停到别的分支：作为预览；悬停的就是钉住的节点则无需另外显示
 const hoverPath = computed(() =>
@@ -458,18 +487,21 @@ const hoverPath = computed(() =>
 
 type HlState = '' | 'on' | 'prev' | 'dim'
 // on：当前生效的分支（钉住的，或没钉住时悬停的）；prev：钉住后悬停别处的临时预览；dim：其余压暗
-function hlState(k: GraphNodeKey): HlState {
+/** 选中「智能识别」时，它下面的三项和连线一起亮着 */
+const underPinned = (k: NodeKey) => selectedNode.value === 'ai' && k !== 'ai' && isAiNode(k)
+function hlState(k: NodeKey): HlState {
   const pin = pinnedPath.value
   const hov = hoverPath.value
   if (!pin && !hov) return ''
   if (pin?.has(k)) return 'on'
+  if (underPinned(k)) return ''
   if (!pin) return hov!.has(k) ? 'on' : 'dim'
   return hov?.has(k) ? 'prev' : 'dim'
 }
-const hlCls = (k: GraphNodeKey) => (hlState(k) ? `hl-${hlState(k)}` : '')
+const hlCls = (k: NodeKey) => (hlState(k) ? `hl-${hlState(k)}` : '')
 
-function edgeCls(k: Exclude<GraphNodeKey, 'orig'>) {
-  const inPinned = !!pinnedPath.value?.has(k)
+function edgeCls(k: TargetKey) {
+  const inPinned = !!pinnedPath.value?.has(k) || underPinned(k)
   const isDetaching = dragState.value?.mode === 'detach' && dragState.value.fromTarget === k
   return [
     hlCls(k),
@@ -480,7 +512,7 @@ function edgeCls(k: Exclude<GraphNodeKey, 'orig'>) {
   ]
 }
 
-function nodeCls(k: GraphNodeKey) {
+function nodeCls(k: NodeKey) {
   const st = hlState(k)
   const endKey = selectedNode.value ?? hoverKey.value
   return [
@@ -522,6 +554,35 @@ function taskProgress(kind: TaskInfo['kind'], roots: Set<string | null>) {
 }
 
 const wireStates = computed(() => computeWireStates(targetLibs.value))
+
+// ===== 智能识别：开关和进度来自 aiState，主线由上层记着 =====
+const { state: ai } = useAi()
+const aiRows = computed<AiRow[]>(() => targetLibs.value.flatMap((l) => {
+  const on = new Set<AiTask>()
+  const saved = new Set<AiTask>()
+  let known = false
+  for (const task of AI_TASKS) {
+    const f = featureOf(ai.value, task)
+    const row = f && rowOf(f, l)
+    if (row) known = true
+    if (row?.enabled) on.add(task)
+    if (row?.saved) saved.add(task)
+  }
+  return known ? [{ key: keyOf(l), root: l.root, on, saved }] : []
+}))
+const noModel = computed(() => new Set(ai.value?.features.filter(modelView).map((f) => f.task)))
+const aiWires = computed(() => aiWireStates(aiRows.value, props.mainLines))
+const wireOf = (k: TargetKey) => (isAiNode(k) ? aiWires.value[k] : wireStates.value[k])
+const sourceOf = (k: TargetKey): NodeKey => (k === 'ai' ? 'orig' : isAiNode(k) ? 'ai' : WIRE_BY_TARGET[k].source)
+
+/** 从某个输出圆点能连到哪些。detach 是拉开一条线后改连到同一处的另一个 */
+function targetsFrom(source: NodeKey, detach?: TargetKey): TargetKey[] {
+  if (source === 'ai') return aiTargetsFrom('ai', aiRows.value, props.mainLines).filter((k) => !detach || (k !== detach && !noModel.value.has(k as AiTask)))
+  if (isAiNode(source) || (detach && isAiNode(detach))) return []
+  const own: TargetKey[] = validTargetsFrom(source, targetLibs.value, detach ? { excludeTarget: detach as GraphNodeKey } : undefined)
+  return source === 'orig' && !detach ? [...own, ...aiTargetsFrom('orig', aiRows.value, props.mainLines)] : own
+}
+
 const previewParentOff = computed(() => isPreviewParentOff(wireStates.value))
 
 function featureEdgeState(key: FeatureKey): EdgeState {
@@ -694,22 +755,38 @@ const agg = computed(() => {
 
 // ===== 连线与节点数据（模板用 v-for 渲染，高亮状态与拖线状态共用 wireStates） =====
 type EdgeSpec = {
-  key: Exclude<GraphNodeKey, 'orig'>
+  key: TargetKey
   accent: string
   x1: number
   y1: number
   x2: number
   y2: number
   running: boolean
-  wire: WireState
+  wire: WireState | AiWire
   split: { first: string; second: string; point: { x: number; y: number } } | null
 }
 
+/** 三项合起来的情况，范围和其他方块一致 */
+const aiNodes = computed(() => AI_TASKS.map((task) => {
+  const f = featureOf(ai.value, task)
+  const rows = f ? targetLibs.value.flatMap((l) => rowOf(f, l) ?? []) : []
+  const none = f && modelView(f)
+  const t = f && totalsOf(f, rows)
+  const n = (x: number) => x.toLocaleString()
+  const sub = !f || !t ? ui('加载中…') : none ? none.text : !t.on ? ui('已关闭')
+    : !t.left ? (t.failed ? ui('{0} 张失败', n(t.failed)) : ui('已识别 {0} 张', n(t.analysed)))
+      : rows.some((l) => l.state === 'waiting') && serviceProblem(f) ? serviceProblem(f)
+      : `${t.running ? ui('正在识别') : ui('已识别')} ${n(t.analysed)} / ${n(t.photos)}`
+  return {
+    task, sub, off: !t?.on, running: !!t?.running, progress: t?.photos ? t.analysed / t.photos : 0,
+    tone: !t?.on ? 'off' : t.left || t.failed ? 'warn' : 'ok',
+  }
+}))
+
 const allEdges = computed<EdgeSpec[]>(() => {
   const a = agg.value
-  const ws = wireStates.value
   const mk = (
-    key: Exclude<GraphNodeKey, 'orig'>,
+    key: TargetKey,
     accent: string,
     x1: number,
     y1: number,
@@ -717,7 +794,7 @@ const allEdges = computed<EdgeSpec[]>(() => {
     y2: number,
     running: boolean,
   ): EdgeSpec => {
-    const wire = ws[key]
+    const wire = wireOf(key)
     const needSplit = wire.showHalfBall || wire.showBranchCount
     return {
       key,
@@ -728,7 +805,7 @@ const allEdges = computed<EdgeSpec[]>(() => {
       y2,
       running,
       wire,
-      split: needSplit ? splitCubicBezier(x1, y1, x2, y2, 0.5) : null,
+      split: needSplit ? splitCubicBezier(x1, y1, x2, y2, isAiNode(key) ? 0.72 : 0.5) : null,
     }
   }
   const { orig, col2, col3, row } = geo.value
@@ -742,6 +819,9 @@ const allEdges = computed<EdgeSpec[]>(() => {
     mk('mini-thumb', 'sc-mini', col2.r, row(1), col3.x, row(0.5), a.mini.running),
     mk('thumbhash', 'sc-hash', col2.r, row(1), col3.x, row(1.5), a.hash.running),
     mk('geocode', 'sc-info', col2.r, row(4.5), col3.x, row(4.5), a.geo.running),
+    mk('ai', 'sc-info', orig.r, orig.cy, col2.x, row(6.5), aiNodes.value.some((n) => n.running)),
+    // 三项挨得近，半圆放在靠近方块的地方，不会叠在一起
+    ...aiNodes.value.map((n, i) => mk(n.task, 'sc-info', col2.r, row(6.5), col3.x, row(5.5 + i), n.running)),
   ]
 })
 
@@ -750,7 +830,7 @@ const halfBallEdges = computed(() => allEdges.value.filter((e) => e.wire.visible
 const branchLabelEdges = computed(() => allEdges.value.filter((e) => e.wire.visible && e.wire.showBranchCount && e.split))
 
 type NodeSpec = {
-  key: GraphNodeKey
+  key: NodeKey
   accent: string
   x: number
   y: number
@@ -766,6 +846,11 @@ type NodeSpec = {
   ring: { on: boolean; progress: number }
   dot: string | null
 }
+
+const aiSub = computed(() => {
+  const on = aiNodes.value.filter((n) => !n.off).length
+  return !ai.value ? ui('加载中…') : on ? ui('已开启 {0} / 3 项', on) : ui('已关闭')
+})
 
 const nodes = computed<NodeSpec[]>(() => {
   const a = agg.value
@@ -814,28 +899,36 @@ const nodes = computed<NodeSpec[]>(() => {
       key: 'geocode', accent: 'sc-info', ...at(col3, 4.5), title: ui('地名'), sub: a.geo.desc,
       aria: ui('地名：点击管理查询'), off: isWireDisconnected('geocode', ws), ring: { on: a.geo.running, progress: a.geo.progress }, dot: a.geo.dotTone,
     },
+    {
+      key: 'ai', accent: 'sc-info', ...at(col2, 6.5), title: ui('智能识别'), sub: aiSub.value,
+      aria: `${ui('智能识别')}${isEnglish.value ? ', ' : '，'}${aiSub.value}`, off: aiNodes.value.every((n) => n.off), ring: { on: false, progress: 0 }, dot: null,
+    },
+    ...aiNodes.value.map((n, i) => ({
+      key: n.task, accent: 'sc-info', ...at(col3, 5.5 + i), title: ui(taskNames[n.task]), sub: n.sub,
+      aria: `${ui(taskNames[n.task])}${isEnglish.value ? ', ' : '，'}${n.sub}`, off: n.off, ring: { on: n.running, progress: n.progress }, dot: n.tone,
+    })),
   ]
 })
 
-const nodeByKey = computed<Record<GraphNodeKey, NodeSpec>>(() =>
-  Object.fromEntries(nodes.value.map((n) => [n.key, n])) as Record<GraphNodeKey, NodeSpec>,
+const nodeByKey = computed<Record<NodeKey, NodeSpec>>(() =>
+  Object.fromEntries(nodes.value.map((n) => [n.key, n])) as Record<NodeKey, NodeSpec>,
 )
-const nodeTitleOf = (k: GraphNodeKey) => nodeByKey.value[k]?.title ?? k
+const nodeTitleOf = (k: NodeKey) => nodeByKey.value[k]?.title ?? k
 
 // 端口圆点坐标
-type OutputPort = { key: GraphNodeKey; x: number; y: number; disabled: boolean }
+type OutputPort = { key: NodeKey; x: number; y: number; disabled: boolean }
 const outputPorts = computed<OutputPort[]>(() => {
   const byKey = nodeByKey.value
-  const list: GraphNodeKey[] = ['orig', 'thumb', 'preview', 'gps']
+  const list: NodeKey[] = ['orig', 'thumb', 'preview', 'gps', 'ai']
   return list.map((k) => {
     const n = byKey[k]
-    const disabled = k === 'preview' && previewParentOff.value
+    const disabled = k === 'preview' ? previewParentOff.value : k === 'ai' && !aiRows.value.length
     return { key: k, x: n.r, y: n.cy, disabled: disabled || !targetLibs.value.length }
   })
 })
 
 type InputPort = {
-  key: Exclude<GraphNodeKey, 'orig'>
+  key: TargetKey
   x: number
   y: number
   locked: boolean
@@ -844,18 +937,19 @@ type InputPort = {
 const inputPorts = computed<InputPort[]>(() => {
   const byKey = nodeByKey.value
   const ws = wireStates.value
-  const list: Exclude<GraphNodeKey, 'orig'>[] = [
+  const list: TargetKey[] = [
     'thumb', 'heic', 'preview', 'gps', 'mini-thumb', 'thumbhash', 'geocode', 'preview-eager', 'preview-on-demand',
+    'ai', ...AI_TASKS,
   ]
   return list.map((k) => {
     const n = byKey[k]
-    const w = ws[k]
+    const state = isAiNode(k) ? (aiWires.value[k].visible ? 'connected' : 'disconnected') : ws[k].state
     return {
       key: k,
       x: n.x,
       y: n.cy,
-      locked: w.state === 'locked',
-      connected: w.state === 'connected' || w.state === 'partial',
+      locked: state === 'locked',
+      connected: state === 'connected' || state === 'partial',
     }
   })
 })
@@ -882,31 +976,30 @@ const reducedMotion = () =>
 
 type DragState = {
   mode: 'connect' | 'detach' | 'partial'
-  source: GraphNodeKey
-  fromTarget?: Exclude<GraphNodeKey, 'orig'>
+  source: NodeKey
+  fromTarget?: TargetKey
   fromX: number
   fromY: number
   curX: number
   curY: number
-  snapTarget: Exclude<GraphNodeKey, 'orig'> | null
+  snapTarget: TargetKey | null
   pointerId: number
 }
 const dragState = ref<DragState | null>(null)
 const retractWire = ref<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
 let retractRaf = 0
-let lastSnapTarget: Exclude<GraphNodeKey, 'orig'> | null = null
+let lastSnapTarget: TargetKey | null = null
 const snapFlashOn = ref(false)
 let snapFlashTimer: ReturnType<typeof setTimeout> | null = null
-const shakingNode = ref<GraphNodeKey | null>(null)
+const shakingNode = ref<NodeKey | null>(null)
 let shakeTimer: ReturnType<typeof setTimeout> | null = null
 let suppressNextNodeClick = false
 
-const dragTargets = computed<Set<Exclude<GraphNodeKey, 'orig'>>>(() => {
+const dragTargets = computed<Set<TargetKey>>(() => {
   const d = dragState.value
   if (!d) return new Set()
   if (d.mode === 'partial' && d.fromTarget) return new Set([d.fromTarget])
-  const list = validTargetsFrom(d.source, targetLibs.value, d.mode === 'detach' ? { excludeTarget: d.fromTarget } : undefined)
-  return new Set(list)
+  return new Set(targetsFrom(d.source, d.mode === 'detach' ? d.fromTarget : undefined))
 })
 
 const activeWirePath = computed(() => {
@@ -950,7 +1043,7 @@ function startRetract(x1: number, y1: number, x2: number, y2: number) {
   retractRaf = requestAnimationFrame(step)
 }
 
-function triggerShake(nodeKey: GraphNodeKey) {
+function triggerShake(nodeKey: NodeKey) {
   if (shakeTimer) clearTimeout(shakeTimer)
   shakeTimer = null
   if (reducedMotion()) return
@@ -993,10 +1086,10 @@ const PORT_HIT_R = 28
 function hitTestTarget(
   vx: number,
   vy: number,
-  candidates: Set<Exclude<GraphNodeKey, 'orig'>>,
-  allowKey?: Exclude<GraphNodeKey, 'orig'>,
-): Exclude<GraphNodeKey, 'orig'> | null {
-  let best: Exclude<GraphNodeKey, 'orig'> | null = null
+  candidates: Set<TargetKey>,
+  allowKey?: TargetKey,
+): TargetKey | null {
+  let best: TargetKey | null = null
   let bestDist = Infinity
   const keys = allowKey ? [...candidates, allowKey] : [...candidates]
   for (const k of keys) {
@@ -1029,9 +1122,16 @@ function emitPlan(plan: WirePlan) {
   emit('wire-plan', plan)
 }
 
+/** 智能识别的线：连上、拉断或改连 */
+function runAiWire(wire: { from?: AiNode; to?: AiNode }) {
+  const plan = planAiWire(wire, aiRows.value, props.mainLines, noModel.value)
+  if (plan.type === 'open') selectNode(plan.task)
+  else emit('ai-wire', plan, wire)
+}
+
 function startOutputDrag(e: PointerEvent, port: OutputPort) {
   if (port.disabled || props.batchBusy) return
-  if (!canDragOutputPort(port.key, targetLibs.value)) return
+  if (!targetsFrom(port.key).length) return
   cancelRetract()
   const pt = svgPoint(e.clientX, e.clientY)
   lastSnapTarget = null
@@ -1055,7 +1155,7 @@ function startPartialDrag(e: PointerEvent, edge: EdgeSpec) {
   lastSnapTarget = null
   dragState.value = {
     mode: 'partial',
-    source: WIRE_BY_TARGET[edge.key].source,
+    source: sourceOf(edge.key),
     fromTarget: edge.key,
     fromX: edge.split.point.x,
     fromY: edge.split.point.y,
@@ -1070,18 +1170,18 @@ function startPartialDrag(e: PointerEvent, edge: EdgeSpec) {
 function onInputPortPointerDown(e: PointerEvent, port: InputPort) {
   if (props.batchBusy) return
   if (port.locked) {
-    emitPlan(planLockedPress(port.key))
+    emitPlan(planLockedPress(port.key as GraphNodeKey))
     return
   }
   if (!port.connected) return
-  const spec = WIRE_BY_TARGET[port.key]
-  const srcNode = nodeByKey.value[spec.source]
+  const source = sourceOf(port.key)
+  const srcNode = nodeByKey.value[source]
   cancelRetract()
   const pt = svgPoint(e.clientX, e.clientY)
   lastSnapTarget = port.key
   dragState.value = {
     mode: 'detach',
-    source: spec.source,
+    source,
     fromTarget: port.key,
     fromX: srcNode.r,
     fromY: srcNode.cy,
@@ -1140,7 +1240,8 @@ function finishDrag(e: PointerEvent, cancelled = false) {
       startRetract(d.fromX, d.fromY, endPt.x, endPt.y)
       return
     }
-    emitPlan(planConnect(d.source, d.snapTarget, targetLibs.value, memory))
+    if (isAiNode(d.snapTarget)) return runAiWire({ to: d.snapTarget })
+    emitPlan(planConnect(d.source as GraphNodeKey, d.snapTarget, targetLibs.value, memory))
     return
   }
 
@@ -1149,6 +1250,7 @@ function finishDrag(e: PointerEvent, cancelled = false) {
       startRetract(d.fromX, d.fromY, endPt.x, endPt.y)
       return
     }
+    if (isAiNode(d.fromTarget)) return runAiWire({ to: d.fromTarget })
     emitPlan(planConnectPartial(d.fromTarget, targetLibs.value, memory))
     return
   }
@@ -1158,7 +1260,11 @@ function finishDrag(e: PointerEvent, cancelled = false) {
       // 松手回到原目标：什么都不改
       return
     }
-    if (d.snapTarget) {
+    if (isAiNode(d.fromTarget)) {
+      if (!d.snapTarget) startRetract(d.fromX, d.fromY, endPt.x, endPt.y)
+      return runAiWire({ from: d.fromTarget, to: d.snapTarget as AiNode ?? undefined })
+    }
+    if (d.snapTarget && !isAiNode(d.snapTarget)) {
       // 改连到同一源节点的另一个可连目标
       emitPlan(planRewire(d.fromTarget, d.snapTarget, targetLibs.value, memory))
       return
@@ -1177,7 +1283,7 @@ function onSvgPointerCancel(e: PointerEvent) {
   finishDrag(e, true)
 }
 
-function onNodeClick(k: GraphNodeKey) {
+function onNodeClick(k: NodeKey) {
   if (suppressNextNodeClick) return
   toggleNode(k)
 }
@@ -1207,6 +1313,9 @@ function onDocKey(e: KeyboardEvent) {
     selectedNode.value = null
   }
 }
+
+/** 从别处点过来：打开这一项的卡片 */
+defineExpose({ showRecognition: (task?: AiTask) => { selectNode(task ?? 'ai'); return true } })
 
 onMounted(() => {
   measure()

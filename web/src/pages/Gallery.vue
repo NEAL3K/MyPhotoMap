@@ -6,7 +6,7 @@
           :select-mode="selectMode" :day-select-state="daySelectState" @jump="goToDay" @fold="foldYear" @select-day="selectDay" />
       </template>
       <template #search>
-        <SearchBox v-model="finder.draft.value" :image="searchedImage" :disabled="readOnly || !!linkError || !photos.length" :locked="!!finder.progress.value"
+        <SearchBox v-model="finder.draft.value" :image="searchedImage" :disabled="readOnly || !!linkError || !photos.length"
           :filter-open="filterOpen" :filter-count="activeDimCount" :filter-disabled="scopeError"
           @submit="submitSearch" @clear="backToGallery()" @kind="changeKind" @image="searchImage" @reject="notify(ui('只能用 JPG、PNG 或 WebP 图片'), true)"
           @filter="filterOpen = true" @escape="leaveSearch" />
@@ -69,10 +69,10 @@
       </template>
     </GalleryConditions>
 
-    <main :class="{ dated: !undated }" :style="undated && selectionHeight ? { paddingBottom: `${selectionHeight + 40}px` } : undefined">
+    <main :style="selectionHeight ? { paddingBottom: `${selectionHeight + 40}px` } : undefined">
       <!-- 不查找时什么都不显示，仍要挂着：它接收「按这段描述找图」 -->
       <div v-show="!reviewing">
-      <FindPhotos :finder="finder" :photos="photos" :filtered="hasActiveFilter" :has-photos-in-scope="!!scopePhotos.length"
+      <FindPhotos :finder="finder" :photos="photos" :has-photos-in-scope="!!scopePhotos.length"
         :disabled="readOnly || !!linkError" :host="row?.statusHost ?? null" />
       </div>
 
@@ -163,10 +163,10 @@
           <button class="pill" @click="finder.showMore">{{ ui('查看更多') }}</button>
         </div>
         <div v-else-if="finding && finder.missing.value && missingPage && missingPage.pages > 1" class="find-pages">
-          <button class="pill" :disabled="missingPage.page <= 1 || finder.busy.value || !!finder.progress.value"
+          <button class="pill" :disabled="missingPage.page <= 1 || finder.busy.value"
             @click="finder.inspect(finder.missing.value, missingPage.page - 1)">{{ ui('上一页') }}</button>
           <span>{{ missingPage.page }} / {{ missingPage.pages }}</span>
-          <button class="pill" :disabled="missingPage.page >= missingPage.pages || finder.busy.value || !!finder.progress.value"
+          <button class="pill" :disabled="missingPage.page >= missingPage.pages || finder.busy.value"
             @click="finder.inspect(finder.missing.value, missingPage.page + 1)">{{ ui('下一页') }}</button>
         </div>
       </div>
@@ -252,8 +252,8 @@ import { galleryReturn, galleryViewerOrder, resultPhotoId, type GalleryScope } f
 import TopBar from '../components/nav/TopBar.vue'
 import SearchBox from '../components/nav/SearchBox.vue'
 import { searchKind, type SearchKind } from '../components/nav/searchBox'
+import { blockedReason } from '../components/nav/searchBlocked'
 import { remember } from '../components/nav/searchHistory'
-import { blockedReason } from '../components/nav/useSearchAi'
 // 全局样式。两个页面都用 <style src> 引它时，插件会误给其中一份加上组件作用域，压过画廊的灰底
 import '../components/gallery/galleryTheme.css'
 import GalleryConditions, { CONDITIONS_HEIGHT } from '../components/gallery/GalleryConditions.vue'
@@ -273,7 +273,7 @@ import type { PhotoSize } from '../components/gallery/galleryRows'
 import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
-import { openPicks as goPicks, openSearchSetup } from '../composables/settingsControl'
+import { openPicks as goPicks, openRecognition } from '../composables/settingsControl'
 import PickDialog from '../components/gallery/PickDialog.vue'
 import { useReadingPosition } from '../components/gallery/useReadingPosition'
 import { monthOfDay } from '../components/gallery/readingPosition'
@@ -487,8 +487,8 @@ const narrowed = computed(() => filtered.value || !!text.found.value || !!all.fo
 const textEmpty = computed(() => {
   const found = text.found.value
   if (finding.value || !text.active.value || !found || sceneScope.value.length || hasActiveFilter.value && !scopePhotos.value.length) return ''
-  const { searchable, total, outside } = found.coverage
-  return searchable < total - outside ? ui('已识别的文字中没有匹配项，部分照片尚未识别') : ui('没有匹配的照片文字')
+  const { searchable, total, unavailable } = found.coverage
+  return searchable < total - unavailable ? ui('已识别的文字中没有匹配项，部分照片尚未识别') : ui('没有匹配的照片文字')
 })
 
 // 第一次加条件、结果还没回来：这时没有可显示的照片，但不等于 0 张
@@ -1184,7 +1184,7 @@ function onSelectKeydown(e: KeyboardEvent) {
   }
   const tag = (e.target as HTMLElement | null)?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
-  if (!finder.confirm.value) leaveSearch()
+  leaveSearch()
 }
 onMounted(() => {
   window.addEventListener('scroll', cancelOnScroll, { passive: true })
@@ -1226,15 +1226,23 @@ function toggleInPlace(id: string) {
   toggleCollapse(id)
 }
 
+/** 标签紧接在顶部栏下面，不露出上一行照片的底边。下面的照片不够多时停在最底 */
+function scrollToDate(date: string) {
+  const top = rows.dateTop(date)
+  if (top !== null) rows.scrollBy(top - line())
+}
 /** named：顶部栏写这一天，哪怕它的标签还看得见 */
 function jumpToDate(date: string, named = true) {
-  const top = rows.dateTop(date)
-  if (top === null) return
-  // 标签紧接在顶部栏下面，不露出上一行照片的底边
-  rows.scrollBy(top - line())
-  if (named && rows.idTop(`day-${date}`) !== null) position.land(date)
+  const mark = rows.dateMark(date)
+  if (!mark) return
+  scrollToDate(date)
+  position.land(mark, named)
 }
-provideDateJump((date) => jumpToDate(date))
+// 时间轴只管滚过去，日期和圆点按页面位置算
+provideDateJump((date) => {
+  scrollToDate(date)
+  position.leave()
+})
 
 /** 从日期面板跳过去：所在的年、月或当天折叠着时先展开 */
 function goToDay(date: string) {
@@ -1247,18 +1255,15 @@ function goToDay(date: string) {
 
 /** 在日期面板里折叠或展开一年，停在这一年开头 */
 function foldYear(year: string) {
-  const id = `year-${year}`
-  rows.settleWith(() => {
-    const top = rows.idTop(id)
-    if (top !== null) rows.scrollBy(top - line())
-  })
-  toggleCollapse(id)
+  const first = groupedPhotos.value.find((y) => y.year === year)?.months[0]?.days[0]
+  if (first) rows.settleWith(() => jumpToDate(first.fullDate, false))
+  toggleCollapse(`year-${year}`)
 }
 
 // 换条件后停在原来看的那一天，没有这一天就停在它前面最近的一天；原来在最上面的仍在最上面
 let keepDay: string | null = null
 watch([() => filterSignature(activeFilter.value), () => scenes.selected, () => scenes.excluded], () => {
-  if (window.scrollY > 1) keepDay ??= position.day.value
+  if (window.scrollY > 1 || position.landedLow()) keepDay ??= position.day.value
 }, { flush: 'sync' })
 watch([rows.layout, () => resultsReady.value], () => {
   const days = groupedPhotos.value.flatMap((y) => y.months.flatMap((m) => m.days.map((d) => d.fullDate)))
@@ -1384,13 +1389,13 @@ function changeKind(kind: SearchKind) {
 
 /** 综合搜索下面的「以文搜图」 */
 function searchPictures(word: string) {
-  if (blockedReason('clip')) return openSearchSetup('clip')
+  if (blockedReason('clip')) return openRecognition('clip')
   searchKind.value = 'clip'
   remember('clip', word)
   void submitSearch(word)
 }
 
-const canFindSimilar = computed(() => !readOnly.value && !finder.progress.value && !linkError.value)
+const canFindSimilar = computed(() => !readOnly.value && !linkError.value)
 /** 只勾选一张时，底部操作条可以拿它找相似。已经在看它的相似结果时不再提供 */
 const similarId = computed(() => {
   const [id] = picked.value
@@ -1487,11 +1492,6 @@ main {
   flex: 1;
   /* 右侧为时间轴留出空间 */
   padding: var(--pin-bottom) var(--edge) 48px var(--inset);
-}
-
-/* 最后几天也能滚到顶部栏下面 */
-main.dated {
-  padding-bottom: calc((100vh - var(--pin-bottom)) / 2);
 }
 
 .text-status {

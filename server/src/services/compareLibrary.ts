@@ -1,7 +1,6 @@
 /** 扫描和画面分析结束后更新。窗口只读已发布快照，不发起推理或扫描。 */
 import { getDB } from '../db'
 import { modelKey } from './ai/client'
-import { loadJob } from './ai/store'
 import { DAY_SQL } from './photoFilter'
 import { findIdentical, digestOf, readState, type FileState, type Unchecked } from './fileContent'
 import { pictureSource, pictureRows, updatePictures, type Graph } from './comparePictures'
@@ -180,13 +179,14 @@ async function rebuild(ctx: TaskContext, scan: boolean) {
   publish(graph)
 }
 
+/** 变化后隔多久更新。识别期间结果陆续写入，攒一会儿再更新。测试里会调短 */
+export const pace = { scan: 500, ai: 4500 }
 // 同一轮扫描只排一次。扫描插队时及时让出磁盘车道，完成后接着更新。
 let timer: ReturnType<typeof setTimeout> | undefined
 let dirty = false
 let paused = 0
 let active: Promise<void> | undefined
 let lastAi = ''
-let lastMode = ''
 function schedule(scan: boolean) {
   dirty ||= scan
   if (paused || (timer && !scan)) return
@@ -195,20 +195,14 @@ function schedule(scan: boolean) {
     timer = undefined
     if (paused || hasActiveTask('scan')) return
     if (hasActiveTask('compare')) { schedule(false); return }
-    const job = loadJob('clip')
     const source = pictureSource()
     const signature = source ? JSON.stringify([source.key, getDB().prepare(
       "SELECT count(*) n, max(rowid) last, sum(rowid) revision FROM ai_results WHERE task='clip' AND model=? AND payload IS NOT NULL"
     ).get(modelKey(source.model))]) : ''
-    if (!dirty && signature === lastAi) {
-      const current = JSON.stringify([job.mode, job.paused, job.error])
-      if (current !== lastMode) broadcastEvent({ type: 'compare-changed' })
-      lastMode = current
-      return
-    }
+    if (!dirty && signature === lastAi) return
     const files = dirty
     dirty = false
-    if (!files && job.mode === 'off' && !source) {
+    if (!files && !source) {
       lastAi = signature
       broadcastEvent({ type: 'compare-changed' })
       return
@@ -218,7 +212,6 @@ function schedule(scan: boolean) {
         active = rebuild(ctx, files)
         await active
         lastAi = signature
-        lastMode = JSON.stringify([job.mode, job.paused, job.error])
         return { cancelled: false }
       } catch (e) {
         if (!ctx.cancelled()) throw e
@@ -227,7 +220,7 @@ function schedule(scan: boolean) {
         active = undefined
       }
     } })
-  }, scan ? 500 : 4500)
+  }, scan ? pace.scan : pace.ai)
   timer.unref()
 }
 

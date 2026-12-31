@@ -8,10 +8,11 @@
         <BarButton v-if="windowed || mode === 'ignored'" icon="back" :aria-label="ui('返回')" @click="back" />
         <h2 v-if="mode === 'ignored'">{{ ui('已忽略') }}</h2>
         <div v-else-if="run || task" class="coverage">
-          <span role="status">{{ task ? `${ui('更新重复与相似分组')} · ${progressText(task, null)}` : coverage }}</span>
+          <button v-if="!task && gap" type="button" class="gap" @click="openRecognition('clip')">{{ coverage }} · {{ gap }}</button>
+          <span v-else role="status">{{ task ? `${ui('更新重复与相似分组')} · ${progressText(task, null)}` : coverage }}</span>
           <progress v-if="task" :max="100" :value="percentOf(task) ?? undefined" aria-hidden="true"></progress>
           <progress v-else-if="run" :max="run.total || 1" :value="kind === 'similar' ? run.analysed : run.checked" aria-hidden="true"></progress>
-          <button v-if="task" type="button" :aria-label="ui('停止')" :disabled="task.cancelling" @click="askCancel(task)">
+          <button v-if="task" type="button" class="stop" :aria-label="ui('停止')" :disabled="task.cancelling" @click="askCancel(task)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </div>
@@ -97,6 +98,9 @@ import PageTabs from '../page/PageTabs.vue'
 import ToolPage from '../page/ToolPage.vue'
 import { firstPair, replaceSide } from './compareSelection'
 import UncheckedList from './UncheckedList.vue'
+import { gapReason } from '../ai/status'
+import { useAi } from '../../composables/ai'
+import { openRecognition } from '../../composables/settingsControl'
 import { subscribeCompareEvents } from '../../composables/appEvents'
 import { askCancel, onTaskFinished, percentOf, progressText, useTasks } from '../../composables/tasks'
 import { isEnglish, photoCountText, ui } from '../../composables/uiText'
@@ -184,11 +188,13 @@ const coverage = computed(() => {
   const r = run.value
   if (!r) return ''
   if (kind.value === 'exact') return ui('已核对 {0} / {1} 份文件', r.checked.toLocaleString(), r.total.toLocaleString())
-  const n = ui('已核对 {0} / {1} 张', r.analysed.toLocaleString(), r.total.toLocaleString())
-  if (view.value?.mode === 'off') return ui('画面分析已关闭') + ' · ' + n
-  if (view.value?.paused) return ui('画面分析已暂停') + ' · ' + n
-  if (view.value?.failed) return ui('画面分析未完成') + ' · ' + n
-  return view.value?.mode === 'on-demand' ? ui('按需分析') + ' · ' + n : n
+  return ui('已核对 {0} / {1} 张', r.analysed.toLocaleString(), r.total.toLocaleString())
+})
+/** 画面相近用的是搜图的识别结果。没核对全时写明原因，点它去图库页处理 */
+const { state: ai } = useAi()
+const gap = computed(() => {
+  const r = run.value
+  return r && kind.value === 'similar' && r.analysed < r.total ? gapReason(ai.value, 'clip') : ''
 })
 
 // ---- 列表 ----
@@ -584,12 +590,14 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
 }
-.coverage span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coverage .gap { width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.coverage .gap:hover { color: var(--p-text); text-decoration: underline; text-underline-offset: 3px; }
+.coverage span, .coverage .gap { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .coverage progress { appearance: none; display: block; width: 100%; height: 4px; border: 0; border-radius: 9px; overflow: hidden; background: color-mix(in srgb, var(--p-text) 14%, transparent); }
 .coverage progress::-webkit-progress-bar { background: none; }
 .coverage progress::-webkit-progress-value { background: var(--sg-accent); }
-.coverage button { position: absolute; right: 0; top: calc(50% - 14px); display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: inherit; cursor: pointer; }
-.coverage button:hover { background: var(--gray-hover); color: var(--p-text); }
+.coverage .stop { position: absolute; right: 0; top: calc(50% - 14px); display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: inherit; cursor: pointer; }
+.coverage .stop:hover { background: var(--gray-hover); color: var(--p-text); }
 .coverage svg { width: 16px; height: 16px; }
 
 .scroll {

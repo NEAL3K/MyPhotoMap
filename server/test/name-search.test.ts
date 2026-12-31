@@ -21,7 +21,7 @@ const { validateFilter } = await import('../src/services/photoFilter')
 const { computeAlbumFacets } = await import('../src/services/albumFacets')
 const { createAlbum, addPhotos, getAlbum } = await import('../src/services/albums')
 const { aiLibrary } = await import('../src/services/ai')
-const { photo, saveJob, writeResult } = await import('../src/services/ai/store')
+const { photo, saveFeature, saveSwitches, writeResult } = await import('../src/services/ai/store')
 const { getToken } = await import('../src/services/runtime')
 const { photosRouter } = await import('../src/routes/photos')
 
@@ -115,7 +115,7 @@ describe('综合搜索', () => {
   }
 
   it('没有连接识别服务、从来没有开启过时照常找文件名和文件夹', async () => {
-    assert.equal(aiLibrary.status().configured, false)
+    assert.equal(aiLibrary.state().configured, false)
     const { names, texts } = await search('海边')
     assert.deepEqual([names.sort(), texts], [['pair', 'top'], []])
     assert.deepEqual(await search('没有这个'), { names: [], texts: [] })
@@ -126,9 +126,8 @@ describe('综合搜索', () => {
 
   it('以前识别过的字，关闭识别、断开服务后仍然能找到，两段各算各的', async () => {
     const model: AiModel = { task: 'ocr', modelName: 'test', normalization: 'none', revision: '1', preprocessing: 'v1', dimension: null, device: 'cpu', ready: true }
-    const album = createAlbum({ name: '识别范围' }).id
-    addPhotos(album, { ids: ['pair', 'old'] })
-    saveJob({ task: 'ocr', mode: 'off', model, activeModel: model, scopes: [{ kind: 'album', albumId: album }], paused: false, error: null })
+    saveFeature({ task: 'ocr', model, active: model, chosen: null, error: null })
+    saveSwitches('ocr', [''], false)
     for (const id of ['pair', 'old']) {
       writeResult(model, photo(id)!, Buffer.from(JSON.stringify({ text: ['海边茶館'], box: [0, 0, 1, 0, 1, 1, 0, 1], textScore: [1], boxScore: [1] })), null)
     }

@@ -3,6 +3,9 @@ import http from 'node:http'
 import { Socket } from 'node:net'
 import path from 'node:path'
 
+/** 核对账户最多等多久。要启动 PowerShell，刚开机或电脑忙时第一次可能要十几秒 */
+export const VERIFY_MS = 20_000
+
 // 只查本次连接服务端的反向四元组。读取 SID 后再核对进程启动时间，避免把复用的 PID 当作原进程。
 // 此检查只隔离 Windows 账户，不能鉴别同一账户下的应用。子进程只接收端口和时间。
 async function sameUser(socket: Socket, started: number) {
@@ -24,7 +27,7 @@ async function sameUser(socket: Socket, started: number) {
   `
   return new Promise<boolean>(resolve => {
     execFile(exe, ['-NoProfile', '-NonInteractive', '-Command', script],
-      { windowsHide: true, timeout: 4500, maxBuffer: 4096 }, (error, out) => resolve(!error && out === 'ok'))
+      { windowsHide: true, timeout: VERIFY_MS, maxBuffer: 4096 }, (error, out) => resolve(!error && out === 'ok'))
   })
 }
 

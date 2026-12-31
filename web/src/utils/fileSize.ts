@@ -24,3 +24,6 @@ export function formatPhotoFileSize(bytes?: number): string {
 export function formatLimitMb(mb: number): string {
   return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`
 }
+
+/** 模型的大小：和 MyPhotoMap AI 的窗口一样，1 MB 按 1000 KB 算 */
+export const formatModelSize = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`

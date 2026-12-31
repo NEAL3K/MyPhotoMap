@@ -4,7 +4,7 @@
  */
 import { getDB } from '../db'
 import { modelKey } from './ai/client'
-import { loadJob, selection } from './ai/store'
+import { loadFeature, selection } from './ai/store'
 import { similarGroups } from './similarPairs'
 import type { TaskContext } from './tasks'
 
@@ -14,8 +14,7 @@ export type Graph = { model: string; nodes: Record<string, Node> }
 const LIMIT = 8
 
 export function pictureSource() {
-  const job = loadJob('clip')
-  const model = job.activeModel
+  const model = loadFeature('clip').active
   if (!model?.dimension || model.normalization !== 'l2') return null
   // CLIP 的候选线与旧的本机模型无关。模型、预处理、版本或候选线变化时重建近邻。
   const min = model.modelName.includes('SigLIP2') ? 0.94 : 0.96

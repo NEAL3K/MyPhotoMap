@@ -4,7 +4,6 @@ import { getDB } from '../../db'
 import { ApiError } from '../../utils/apiError'
 import type { AiLibrary, OcrResult } from '../ai/contracts'
 import { modelKey } from '../ai/client'
-import { fingerprint } from '../ai/schema'
 import { photo } from '../ai/store'
 
 let simplify: ReturnType<typeof Converter> | undefined
@@ -73,22 +72,4 @@ export function correctText(library: AiLibrary, body: Record<string, unknown>) {
   } else {
     getDB().prepare('INSERT OR REPLACE INTO ocr_corrections(photoId,fingerprint,anchor,replacement) VALUES (?,?,?,?)').run(...args, value)
   }
-}
-
-export function findText(library: AiLibrary, albumId: number, query: string) {
-  const matches: string[] = []
-  if (!query) return matches
-  // 只对有人工订正的照片核对位置，避免每张查一次数据库。
-  const edits = new Map<string, Map<string, string>>()
-  const rows = getDB().prepare(`SELECT e.photoId,e.anchor,e.replacement FROM ocr_corrections e
-    JOIN photos p ON p.id=e.photoId AND e.fingerprint=${fingerprint('p')}`)
-  for (const e of rows.iterate() as Iterable<Edit & { photoId: string }>) {
-    const group = edits.get(e.photoId) ?? new Map<string, string>()
-    group.set(e.anchor, e.replacement)
-    edits.set(e.photoId, group)
-  }
-  for (const { photoId, result } of library.ocrRows([albumId])) {
-    if (linesOf(result, query, edits.get(photoId)).some(line => line.hit)) matches.push(photoId)
-  }
-  return matches
 }

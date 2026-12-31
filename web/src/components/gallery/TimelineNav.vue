@@ -12,9 +12,9 @@
                     :class="{ major: tick.major }" :style="{ top: percent(tick.fraction) }">
                     <span v-if="tick.label" class="tl-year">{{ tick.year }}</span>
                 </span>
-                <span v-if="!atUnknown" class="tl-dot" :style="{ top: percent(scale.positions[current]) }"></span>
+                <span v-if="dragged !== null || !atUnknown" class="tl-dot" :style="{ top: percent(dragged ?? position.dot.value) }"></span>
                 <span v-if="preview" class="tl-preview" :style="{ top: percent(preview.fraction) }">
-                    {{ monthLabel(preview.date) }}
+                    {{ previewText(preview.date) }}
                 </span>
             </div>
         </div>
@@ -28,17 +28,14 @@ import { computed, ref, watch } from 'vue'
 import { isEnglish, monthName, ui } from '../../composables/uiText'
 import type { YearGroup } from '../../utils/groupPhotosByDate'
 import type { ReadingPosition } from './useReadingPosition'
-import { timelineScale } from './timeline'
 import { useDateJump } from './useDateJump'
 
 const props = defineProps<{ groups: YearGroup[]; position: ReadingPosition }>()
 const jump = useDateJump()
 const unknown = computed(() => props.groups.find(y => y.year === '未知日期')?.months[0]?.days[0]?.fullDate)
-const scale = computed(() => timelineScale(props.groups
-    .filter(y => y.year !== '未知日期')
-    .flatMap(y => y.months.flatMap(m => m.days.map(d => d.fullDate)))))
 
 // 与顶部栏的日期共用阅读位置
+const scale = props.position.scale
 const reading = props.position.day
 const atUnknown = computed(() => !!unknown.value && reading.value === unknown.value)
 const current = computed(() => Math.max(0, scale.value?.dates.indexOf(reading.value ?? '') ?? 0))
@@ -53,9 +50,12 @@ watch(track, (el, _, cleanup) => {
 })
 const ticks = computed(() => scale.value?.ticks(height.value))
 const percent = (f: number) => f * 100 + '%'
-function monthLabel(date: string) {
-    const [year, month] = date.split('-')
-    return isEnglish.value ? `${monthName(month)} ${year}` : `${year}年${Number(month)}月`
+/** 指针所指的年月，范围很短时写到日 */
+function previewText(date: string) {
+    const [year, month, day] = date.split('-')
+    const byDay = scale.value?.byDay
+    if (isEnglish.value) return `${monthName(month)} ${byDay ? `${Number(day)} ` : ''}${year}`
+    return `${year}年${Number(month)}月${byDay ? `${Number(day)}日` : ''}`
 }
 
 const drag = ref<number | null>(null)
@@ -63,6 +63,8 @@ const drag = ref<number | null>(null)
 const pointing = ref(false)
 const hover = ref<number | null>(null)
 const keyboard = ref<number | null>(null)
+/** 拖动时圆点跟着指针，松开后按页面位置算 */
+const dragged = computed(() => drag.value === null ? null : hover.value)
 const selected = computed(() => keyboard.value ?? current.value)
 const preview = computed(() => {
     const s = scale.value

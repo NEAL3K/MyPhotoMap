@@ -22,9 +22,6 @@ export type CompareRun = {
 }
 export type CompareView = {
   database: string
-  mode: 'off' | 'on-demand' | 'eager'
-  paused: boolean
-  failed: boolean
   ignoredCount: number
   run: CompareRun | null
 }

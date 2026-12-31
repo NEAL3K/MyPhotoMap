@@ -5,7 +5,7 @@ import { getUsageDB } from '../../db'
 import { ApiError } from '../../utils/apiError'
 import { cleanFaceKey, normalizeFaceAddress } from '../faceClient'
 import { AiError, type AiConnection } from './client'
-import type { AiState } from './contracts'
+import type { AiConnectionStatus } from './contracts'
 import { immichConnection, immichStatus } from './immich'
 
 const defaultAddress = 'http://127.0.0.1:5321'
@@ -19,7 +19,7 @@ function saved(): AiConnection | undefined {
   // 空密钥只用于完整的兼容配置。绝不将其 JSON 当作 Bearer 或把普通地址当作免密配置。
   try { return immichConnection(JSON.parse(row.address)) } catch { throw new AiError('protocol') }
 }
-export function connectionStatus(auto = false): Omit<AiState, 'tasks'> {
+export function connectionStatus(auto = false): AiConnectionStatus {
   const immich = immichStatus()
   if (process.env.PHOTOMAP_AI_TOKEN) {
     return { address: normalizeFaceAddress(process.env.PHOTOMAP_AI_URL || defaultAddress), source: 'env', configured: true, immich }

@@ -1,33 +1,31 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
-import { modelKey } from '../src/services/ai/client'
-import { aiApi, immichProtocol, type AiModel, type AiState, type AiStatus, type ModelFile } from '../../web/src/utils/aiApi'
-import { deviceText, identity, immichSupport, modelOptions, modelSources, peoplePlan, planKey, scopeNames, scopeRows, taskActions, taskText, type Choice } from '../../web/src/components/ai/analysis'
+import { aiState } from '../../web/src/composables/ai'
+import { aiApi, immichProtocol, type AiFeature, type AiState, type ModelFile, type ModelOption } from '../../web/src/utils/aiApi'
+import { chosenOption, immichSupport, modelName, modelSources, modelTag, usableCount, usingImmich } from '../../web/src/components/ai/models'
+import { libraryView, serviceProblem } from '../../web/src/components/ai/status'
+import { blockedReason } from '../../web/src/components/nav/searchBlocked'
+import { formatModelSize } from '../../web/src/utils/fileSize'
 
-const model: AiModel = { task: 'clip', modelName: 'sample', revision: 'one', preprocessing: 'rgb',
-  dimension: 2, normalization: 'l2', device: 'cpu', ready: true }
-const file: ModelFile = { task: 'clip', modelName: 'sample', revision: 'one', source: 'example', license: 'test',
-  requiresAcceptance: true, ready: false, downloadable: true, bytes: 1024, downloadedBytes: 0, status: 'missing', error: null }
-const coverage = { total: 7, analysed: 5, pending: 2, failed: 0 }
-const active: AiStatus = { task: 'clip', model, activeModel: model, status: 'running', mode: 'eager',
-  scopes: [{ kind: 'album', albumId: 1 }], error: null, coverage, activeCoverage: coverage }
+const file: ModelFile = { task: 'clip', modelName: 'siglip2-b16-224-fp16', revision: 'one', source: 'example', license: 'test',
+  requiresAcceptance: true, ready: false, downloadable: true, bytes: 785_300_000, downloadedBytes: 0, status: 'missing', error: null }
+const option: ModelOption = { ...file, usable: false }
+const library = { root: 'C:/a', enabled: true, saved: true, state: 'done' as const, total: 9, analysed: 2, failed: 0, usable: 7 }
+const feature: AiFeature = { task: 'clip', provider: 'ai', model: { modelName: file.modelName, revision: 'one' }, ready: true,
+  options: [{ ...option, revision: 'two' }, option], active: null, switching: false, error: null, libraries: [library, { ...library, root: null, usable: 3 }] }
+const state: AiState = { source: 'none', configured: false, address: '', connected: true, connecting: false, failure: null, paused: false, running: null, features: [feature] }
 
-test('显示模型切换的规则与图库一致，文件清单不能单独推断可用模型或运行设备', () => {
-  for (const patch of [{ revision: 'two' }, { preprocessing: 'new' }, { modelName: 'other' },
-    { dimension: 3 }, { normalization: 'none' }, { device: 'cuda', actualDevice: 'cpu' }, { ready: false }]) {
-    const other = { ...model, ...patch }
-    assert.equal(identity(model) === identity(other), modelKey(model) === modelKey(other))
-  }
-  const options = modelOptions('clip', { protocolVersion: 1, serviceVersion: 'test', features: ['clip'], models: [model] },
-    [{ ...file, revision: 'two' }, { ...file, task: 'ocr' }])
-  assert.equal(options.length, 2)
-  assert.equal(options[0].file, undefined)
-  assert.equal(options[1].model, undefined)
-  assert.equal(deviceText('directml'), 'DirectML')
-  assert.equal(deviceText('dml'), 'DirectML')
-  assert.equal(deviceText('cpu'), 'CPU')
-  assert.equal(deviceText('cuda'), 'CUDA')
+test('模型按编号和版本认，名称和档次照设置页的写法，大小按 1000 换算', () => {
+  assert.equal(chosenOption(feature), option)
+  assert.equal(chosenOption({ ...feature, model: { modelName: file.modelName, revision: 'gone' } }), undefined)
+  assert.deepEqual(['embeddinggemma-2-70-fp16', 'siglip2-b16-224-fp16', 'siglip2-b16-224', 'PP-OCRv6_medium', 'PP-OCRv6_small'].map(modelTag),
+    ['高性能', '轻量', '', '高性能', '轻量'])
+  assert.notEqual(modelName('siglip2-b16-224'), modelName('siglip2-b16-224-fp16'))
+  assert.equal(modelName('buffalo_l'), 'buffalo_l')
+  assert.equal(formatModelSize(file.bytes), '785.3 MB')
+  // 换模型时说的张数是现在能用的，不是新模型已经识别的
+  assert.equal(usableCount(feature), 10)
 })
 
 test('许可清单逐项展示用途与来源，旧服务、单一来源或不支持的清单沿用原来源', () => {
@@ -50,63 +48,49 @@ test('许可清单逐项展示用途与来源，旧服务、单一来源或不�
   }
 })
 
-test('同名相册和图库按稳定标识勾选。清除从空选择开始，调整顺序不重复启动', () => {
-  const choices: Choice[] = [
-    { scope: { kind: 'album', albumId: 2 }, label: 'A', count: 0 },
-    { scope: active.scopes[0], label: 'A', count: 7 },
-    { scope: { kind: 'library', root: null }, label: 'A', count: 7 },
-  ]
-  assert.deepEqual(scopeRows(choices, active.scopes, 'album', 'a').map(r => [r.state, r.count]), [['checked', 7], ['none', 0]])
-  assert.equal(scopeRows(choices, active.scopes, 'library', '')[0].state, 'none')
-  assert.ok(scopeRows(choices, [], 'album', '').every(r => r.state === 'none'))
-  assert.equal(scopeNames(active.scopes, choices), '相册「A」')
-  const scopes = choices.map(c => c.scope)
-  assert.equal(planKey({ ...active, scopes }), planKey({ ...active, scopes: [...scopes].reverse() }))
-  assert.notEqual(planKey(active), planKey({ ...active, scopes }))
+test('有识别结果时关闭以后照样能搜。照片里的字不连服务也能搜，搜图要连接', () => {
+  const show = (patch: Partial<AiFeature>, connected = true) => {
+    aiState.value = { ...state, connected, features: [{ ...feature, ...patch }, { ...feature, task: 'ocr', ...patch }] }
+    return [blockedReason('clip'), blockedReason('ocr')]
+  }
+  const none = { ...library, usable: 0 }
+  const off = { ...library, enabled: false }
+  assert.deepEqual(show({ libraries: [off] }), ['', ''])
+  assert.deepEqual(show({ libraries: [off] }, false), ['没有连接 MyPhotoMap AI', ''])
+  assert.deepEqual(show({ libraries: [none], ready: false }), ['还没有下载模型', '还没有下载模型'])
+  assert.deepEqual(show({ libraries: [none] }), ['还没有识别照片', '还没有识别照片'])
+  assert.deepEqual(show({ libraries: [{ ...none, enabled: false }] }), ['未开启', '未开启'])
+  assert.equal(blockedReason('name'), '')
+  aiState.value = undefined
+  assert.equal(blockedReason('clip'), '')
 })
 
-test('任务状态分开处理停服、暂停、重试、完成和关闭', () => {
-  const caps = { protocolVersion: 1 as const, serviceVersion: 'test', features: [model.task], models: [model] }
-  assert.deepEqual(taskActions(active, caps), ['pause', 'cancel'])
-  assert.deepEqual(taskActions({ ...active, status: 'paused' }, caps), ['resume', 'cancel'])
-  const lost: AiStatus = { ...active, status: 'failed', error: 'offline' }
-  assert.deepEqual(taskActions(lost, null), ['cancel'])
-  assert.deepEqual(taskActions(lost, { ...caps, models: [] }), ['cancel'])
-  assert.deepEqual(taskActions(lost, caps), ['retry', 'cancel'])
-  assert.equal(taskText(lost), '连接中断')
-  assert.equal(taskText({ ...lost, mode: 'off' }), '已关闭')
-  assert.deepEqual(taskActions({ ...lost, mode: 'off' }, caps), [])
-  const complete: AiStatus = { ...active, status: 'idle', coverage: { ...coverage, analysed: 7, pending: 0 } }
-  assert.equal(taskText(complete), '已完成')
-  assert.deepEqual(taskActions(complete, caps), [])
-})
-
-test('人物计划只在人物模块明确支持时开放，已有识别结果的 MT 用户须预建覆盖原范围', () => {
-  const state: AiState = { source: 'auto', configured: true, address: '', tasks: [] }
-  const mt = { provider: 'mt', aiAvailable: true, hasFaces: true } as const
-  assert.equal(peoplePlan({ hasFaces: true }, state), undefined)
-  assert.equal(peoplePlan({ ...mt, aiAvailable: false }, state), undefined)
-  assert.equal(peoplePlan(mt, { ...state, immich: { protocol: immichProtocol, supportedModels: ['test'], installedModels: ['test'] } }), undefined)
-  assert.deepEqual(peoplePlan(mt, state), { mt: true, switching: false, requireCoverage: true })
-  assert.equal(peoplePlan({ ...mt, switching: true }, state)?.switching, true)
-  assert.equal(peoplePlan({ ...mt, hasFaces: false }, state)?.requireCoverage, false)
-  assert.equal(peoplePlan({ ...mt, provider: 'ai' }, state)?.requireCoverage, false)
-  const face: AiModel = { ...model, task: 'facial-recognition', modelName: 'buffalo_l' }
-  const options = modelOptions(face.task, { protocolVersion: 1, serviceVersion: 'test', features: [face.task],
-    models: [{ ...face, modelName: 'other' }, face] }, [])
-  assert.deepEqual(options.map(o => o.model), [face])
+test('没连上时写明正在连接、没有连接或具体原因，已经识别的张数还在', () => {
+  const waiting = { ...library, state: 'waiting' as const }
+  const text = (patch: Partial<AiState>, row = waiting, f = feature) => { aiState.value = { ...state, ...patch }; return libraryView(f, row).text }
+  assert.equal(text({ connected: false, connecting: true }, { ...waiting, analysed: 0 }), '正在连接 MyPhotoMap AI')
+  assert.equal(text({ connected: false }), '已识别 2 / 9 张，没有连接 MyPhotoMap AI')
+  assert.equal(text({ connected: false, failure: { code: 'timeout', message: '识别服务响应超时' } }), '已识别 2 / 9 张，识别服务响应超时')
+  // MT Photos AI 单独连接，不看 MyPhotoMap AI 有没有连上
+  const mt = { ...feature, provider: 'mt' as const }
+  assert.equal(serviceProblem(mt), '')
+  assert.equal(text({}, waiting, { ...mt, ready: false }), '已识别 2 / 9 张，没有连接 MT Photos AI')
+  assert.equal(serviceProblem(feature), '')
+  aiState.value = undefined
 })
 
 test('兼容入口必须由后端明确提供，环境变量连接不提供切换', () => {
-  const state: AiState = { source: 'none', configured: false, address: '', tasks: [] }
   assert.equal(immichSupport(state), undefined)
-  state.immich = { protocol: immichProtocol, supportedModels: ['test'], installedModels: null }
-  assert.equal(immichSupport(state), state.immich)
-  assert.equal(immichSupport({ ...state, source: 'env' }), undefined)
-  assert.equal(immichSupport({ ...state, immich: { ...state.immich, protocol: 'other' as typeof immichProtocol } }), undefined)
+  const immich = { protocol: immichProtocol, supportedModels: ['test'], installedModels: null } as const
+  const next = { ...state, immich: { ...immich, supportedModels: ['test'] } }
+  assert.equal(immichSupport(next), next.immich)
+  assert.equal(usingImmich(next), false)
+  assert.equal(usingImmich({ ...next, immich: { ...next.immich, installedModels: ['test'] } }), true)
+  assert.equal(immichSupport({ ...next, source: 'env' }), undefined)
+  assert.equal(immichSupport({ ...next, immich: { ...next.immich, protocol: 'other' as typeof immichProtocol } }), undefined)
 })
 
-test('请求只走应用会话。下载默认未授权，预览不启动，兼容连接不附加密钥或自动连接选项', async t => {
+test('请求只走应用会话。下载默认未同意许可，兼容连接不附加密钥或自动连接选项', async t => {
   const token = randomUUID()
   const calls: { path: string; body: unknown; method?: string }[] = []
   t.mock.method(globalThis, 'fetch', async (path: string, init?: RequestInit) => {
@@ -115,28 +99,25 @@ test('请求只走应用会话。下载默认未授权，预览不启动，兼�
     calls.push({ path, body: init?.body && JSON.parse(String(init.body)), method: init?.method })
     return Response.json({})
   })
-  await aiApi.status()
-  await aiApi.preview({ task: 'clip', mode: 'eager', model, scopes: active.scopes })
-  assert.deepEqual(calls.map(c => c.path), ['/api/ai/status', '/api/ai/preview'])
-  assert.equal(calls[0].body, undefined)
-  await aiApi.transfer('download', file)
-  const listed: ModelFile = { ...file, sources: [
-    { role: 'model', source: 'https://example.org/a' }, { role: 'orientation', source: 'https://example.org/b' },
-  ] }
-  await aiApi.transfer('download', listed, true)
   const identity = { task: file.task, modelName: file.modelName, revision: file.revision }
-  assert.deepEqual(calls[2].body, { ...identity, accepted: false })
-  assert.deepEqual(calls[3].body, { ...identity, accepted: true })
   const params = { protocol: immichProtocol, address: 'http://127.0.0.1:12345', installedModels: ['test'], trustedOffline: true } as const
   const input = { ...params, installedModels: [...params.installedModels], key: randomUUID(), auto: true }
+  await aiApi.state()
+  await aiApi.setSwitch('clip', ['C:/a', null], false)
+  await aiApi.chooseModel(option)
+  await aiApi.transfer('download', option)
+  await aiApi.transfer('download', option, true)
+  await aiApi.clear('clip', [null])
   await aiApi.immich(false, input)
   await aiApi.immich(true, input)
-  assert.deepEqual(calls.slice(4), [
+  assert.deepEqual(calls, [
+    { path: '/api/ai/state', method: 'GET', body: undefined },
+    { path: '/api/ai/switch', method: 'PUT', body: { task: 'clip', roots: ['C:/a', null], enabled: false } },
+    { path: '/api/ai/model', method: 'PUT', body: identity },
+    { path: '/api/ai/models/download', method: 'POST', body: { ...identity, accepted: false } },
+    { path: '/api/ai/models/download', method: 'POST', body: { ...identity, accepted: true } },
+    { path: '/api/ai/clear', method: 'POST', body: { task: 'clip', roots: [null], confirm: true } },
     { path: '/api/ai/check', method: 'POST', body: params },
     { path: '/api/ai/connection', method: 'PUT', body: params },
   ])
-  await assert.rejects(aiApi.configure(active, () => { throw new Error('changed') }), /changed/)
-  assert.equal(calls.length, 6)
-  await aiApi.clear('clip', active.scopes, () => {})
-  assert.deepEqual(calls[6].body, { task: 'clip', scopes: active.scopes, confirm: true })
 })

@@ -1,31 +1,22 @@
 import { stat } from 'node:fs/promises'
 import { getDB } from '../../db'
-import { ApiError } from '../../utils/apiError'
 import { screenPreviewFileName } from '../../utils/cacheNames'
 import { analysisJpeg, analysisPicture } from '../faceTask'
 import { connection } from './connection'
 import { capabilities, modelKey, predict, AiError, deviceOf, type AiConnection } from './client'
-import type { AiModel, AiModule, AiPicture, AiResults, AiScope, AiTask } from './contracts'
-import { analysisScopes, loadJob, photo, writeResult, type Photo } from './store'
+import type { AiModel, AiPicture, AiResults, AiTask } from './contracts'
+import { lost, seen } from './link'
+import { moduleOf } from './modules'
+import { loadFeature, photo, plan, writeResult, type Photo } from './store'
 
-const modules = new Map<AiTask, AiModule<AiTask>>()
-export function registerAiModule<T extends AiTask>(task: T, hooks: AiModule<T>) {
-  if (modules.has(task)) throw new Error('重复注册识别模块')
-  modules.set(task, hooks as AiModule<AiTask>)
-  return () => modules.delete(task)
-}
-export function hooks(task: AiTask) {
-  const plugin = modules.get(task)
-  if (task === 'facial-recognition' && !plugin?.save) throw new ApiError(409, '人物识别模块未启用')
-  return plugin
-}
-
-const controllers = new Map<AiTask, AbortController>()
-export function stop(task: AiTask) {
+/** 后台识别和用户当场要的结果分开停止：关闭、暂停只停后台识别，不打断正在进行的搜索和单张识别 */
+type Work = AiTask | `use:${AiTask}`
+const controllers = new Map<Work, AbortController>()
+export function stop(task: Work) {
   controllers.get(task)?.abort()
   controllers.delete(task)
 }
-export function signalFor(task: AiTask) {
+export function signalFor(task: Work) {
   if (!controllers.has(task)) controllers.set(task, new AbortController())
   return controllers.get(task)!.signal
 }
@@ -43,7 +34,11 @@ export function serial<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T
 
 async function verify(service: AiConnection, model: AiModel, signal: AbortSignal) {
   check(signal)
-  const info = await capabilities(service, signal, model.task)
+  const info = await capabilities(service, signal, model.task).catch((e: unknown) => {
+    if (e instanceof AiError && ['offline', 'timeout', 'key', 'protocol'].includes(e.code)) lost(e.code)
+    throw e
+  })
+  if (!service.protocol) seen(info)
   if (!info.models.some(m => m.ready && modelKey(m) === modelKey(model))) throw new AiError('model')
   check(signal)
 }
@@ -53,14 +48,14 @@ async function checkFile(p: Photo) {
   if (!file?.isFile() || file.size !== p.fileSize || file.mtime.toISOString() !== p.lastModified) throw new AiError('image')
 }
 
+/** planned：后台识别，期间关闭了图库就丢弃这张。persist：保存结果，否则只返回 */
 export async function inferPhoto<T extends AiTask>(
-  task: T, model: AiModel, p: Photo, scopes: AiScope[] | undefined, signal: AbortSignal, persist: boolean,
+  task: T, model: AiModel, p: Photo, signal: AbortSignal, { planned = false, persist = true } = {},
 ): Promise<AiResults[T]> {
   function samePhoto() {
     check(signal)
-    // 移除相册或图库不一定中止请求。同路径重新扫描也不能复用已撤销的范围。
-    const allowed = persist && (task !== 'ocr' || scopes !== undefined) ? analysisScopes(loadJob(task)) : scopes
-    const current = photo(p.id, allowed)
+    // 移除或关闭图库不一定中止请求。同路径重新扫描也不能写到新的照片上。
+    const current = photo(p.id, planned ? plan(loadFeature(task)) : undefined)
     if (current?.fingerprint !== p.fingerprint || current.storageKey !== p.storageKey) throw new AiError('cancelled')
   }
   const service = await connection()
@@ -77,7 +72,7 @@ export async function inferPhoto<T extends AiTask>(
   const result = await predict(service, task, model, pic, signal)
   // v1 响应不带权重修订。服务重启或同名模型替换时，拒绝把返回值记到之前的模型名下。
   await verify(service, model, signal)
-  const plugin = persist ? hooks(task) : undefined
+  const plugin = persist ? moduleOf(task) : undefined
   if (plugin?.prepare) samePhoto()
   await plugin?.prepare?.(model, result, pic)
   await checkFile(p)
@@ -93,10 +88,11 @@ export async function inferPhoto<T extends AiTask>(
   return result
 }
 
+/** 搜索用。图库关闭、识别暂停时照常能用，只需要识别服务能运行正在提供结果的模型 */
 export function encode(input: Buffer | string) {
-  const signal = signalFor('clip')
-  const { activeModel: model, mode } = loadJob('clip')
-  if (!model || mode === 'off') throw new AiError('model')
+  const signal = signalFor('use:clip')
+  const { active: model } = loadFeature('clip')
+  if (!model) throw new AiError('model')
   return serial(signal, async () => {
     const service = await connection()
     await verify(service, model, signal)

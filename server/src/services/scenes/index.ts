@@ -2,11 +2,11 @@ import { getDB } from '../../db'
 import { ApiError } from '../../utils/apiError'
 import { AiError, deviceOf } from '../ai/client'
 import type { AiLibrary } from '../ai/contracts'
-import { analysisScopes, loadJob, scopeSql, selection } from '../ai/store'
+import { FAILED, selection } from '../ai/store'
 import { cacheDevices, compatible, previewKey, previewModel, ruleKey, rules, score, textKey, unit, verifiedDevice, type Rule } from './rules'
 
 type Library = Pick<AiLibrary, 'activeModel' | 'encodeText' | 'vector'>
-type Row = { photoId: string; indexed: number; failed: number; device: string | null; category: string; allowed: number
+type Row = { photoId: string; indexed: number; failed: number; device: string | null; category: string
   version: string | null; score: number | null; excluded: number }
 type Match = { photoId: string; category: string; score: number | null; excluded: boolean }
 
@@ -15,20 +15,16 @@ function inspect(library: Library, ids: string[], categories: Rule[]) {
   const active = library.activeModel('clip')
   const supported = compatible(active)
   const q = selection('clip', active)
-  // 授权只限制新增评分，不能把范围外已有的标签或人工排除一起过滤掉。
-  const job = loadJob('clip')
-  const allowed = scopeSql(job.mode !== 'off' && !job.paused && compatible(job.model) ? analysisScopes(job) : [])
   const rows = getDB().prepare(`
     WITH scope AS (
-      SELECT p.id photoId, r.payload IS NOT NULL AS "indexed", r.error IS NOT NULL AS failed, r.device,
-        (${allowed.where}) AS allowed
+      SELECT p.id photoId, r.payload IS NOT NULL AS "indexed", COALESCE(${FAILED},0) AS failed, r.device
       ${q.sql} AND p.id IN (SELECT value FROM json_each(?))
     )
     SELECT a.*, c.value category, s.version, s.score, e.photoId IS NOT NULL excluded
     FROM scope a CROSS JOIN json_each(?) c
     LEFT JOIN scene_scores s ON s.photoId=a.photoId AND s.category=c.value
     LEFT JOIN scene_exclusions e ON e.photoId=a.photoId AND e.category=c.value
-  `).iterate(...allowed.params, ...q.params, JSON.stringify(ids), JSON.stringify(categories.map(r => r.id))) as Iterable<Row>
+  `).iterate(...q.params, JSON.stringify(ids), JSON.stringify(categories.map(r => r.id))) as Iterable<Row>
   // 规则保存各条描述的实际设备。同一设备时仅记一次，兼容已有 CUDA 缓存。
   const devices = getDB().prepare('SELECT DISTINCT device FROM scene_rules WHERE model=?').pluck().all(previewKey) as string[]
   const byId = new Map(categories.map(rule => {
@@ -40,7 +36,6 @@ function inspect(library: Library, ids: string[], categories: Rule[]) {
     return [rule.id, { rule, versions }]
   }))
   const pending = new Map<string, Rule[]>()
-  const unavailable = new Set<string>()
   const matches: Match[] = []
   let available = 0, indexed = 0, failed = 0
   for (const row of rows) {
@@ -54,18 +49,15 @@ function inspect(library: Library, ids: string[], categories: Rule[]) {
     }
     const mean = valid && row.version && versions.has(row.version) ? row.score : null
     if (valid && mean === null) {
-      if (!row.allowed) unavailable.add(photoId)
-      else {
-        if (!pending.has(photoId)) pending.set(photoId, [])
-        pending.get(photoId)!.push(rule)
-      }
+      if (!pending.has(photoId)) pending.set(photoId, [])
+      pending.get(photoId)!.push(rule)
     }
     // 排除跟随照片与类别，不依赖某次模型或规则。旧评分失效时仍能撤掉排除。
     if (excluded || (mean !== null && mean >= rule.threshold)) {
       matches.push({ photoId, category, score: mean, excluded: !!excluded })
     }
   }
-  return { supported, indexed, failed, available: available - unavailable.size, pending, matches }
+  return { supported, indexed, failed, available, pending, matches }
 }
 
 export function queryScenes(library: Library, ids: string[]) {
@@ -120,7 +112,7 @@ export async function classifyScenes(library: Library, ids: string[], categories
   const { pending, supported } = inspect(library, ids, categories)
   if (!supported) throw new ApiError(409, '当前搜图模型尚未验证场景分类')
   if (!pending.size) return 0
-  // 首次补文字可能跨多次请求。重新检查授权，不再启动无用的推理，写分前再查一次。
+  // 首次补文字可能跨多次请求。每次重新检查还缺哪些，不启动无用的推理，写分前再查一次。
   const requested = [...pending.keys()]
   const remaining = () => inspect(library, requested, categories).pending
   const canStart = () => remaining().size > 0

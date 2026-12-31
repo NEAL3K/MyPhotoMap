@@ -4,7 +4,6 @@ import { ApiError } from '../utils/apiError'
 import { createLimiter } from '../utils/concurrency'
 import { ContentError, digestOf } from './fileContent'
 import { librarySnapshot } from './compareLibrary'
-import { loadJob } from './ai/store'
 
 type Row = { id: string; path: string }
 const NOT_IN_TRASH = 'NOT EXISTS (SELECT 1 FROM trash t WHERE t.photoId = p.id)'
@@ -58,10 +57,9 @@ const verifySlot = createLimiter(16)
 
 export function compareView() {
   const data = librarySnapshot()
-  const job = loadJob('clip')
-  const status = { database: currentDatabaseId(), mode: job.mode, paused: job.paused, failed: !!job.error }
+  const database = currentDatabaseId()
   const ignored = getDB().prepare('SELECT * FROM compare_ignored').all() as Ignored[]
-  if (!data) return { ...status, ignoredCount: ignored.length, run: null }
+  if (!data) return { database, ignoredCount: ignored.length, run: null }
   const { files } = data
   const canonical = new Map<string, string>()
   for (const [id, f] of Object.entries(files)) {
@@ -94,7 +92,7 @@ export function compareView() {
   }
   const exact = data.exact.map(visible).filter(g => g.length)
   const similar = data.similar.map(visible).filter(g => new Set(g.map(id => files[id].digest)).size > 1)
-  return { ...status, ignoredCount: excluded.length, run: { ...data, exact, similar, excluded } }
+  return { database, ignoredCount: excluded.length, run: { ...data, exact, similar, excluded } }
 }
 
 export type IgnoredPair = { a: string; b: string; digestA: string; digestB: string; exact: boolean }

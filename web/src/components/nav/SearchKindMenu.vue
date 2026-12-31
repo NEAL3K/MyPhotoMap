@@ -22,14 +22,15 @@
 /** 搜索框左边的类型下拉。用不了的写明原因，点它打开能处理的地方，不切换过去 */
 import { nextTick, ref } from 'vue'
 import { usePopoverDismiss } from '../../composables/popoverDismiss'
-import { openSearchSetup } from '../../composables/settingsControl'
+import { refreshAi, useAi } from '../../composables/ai'
+import { openRecognition } from '../../composables/settingsControl'
 import { ui } from '../../composables/uiText'
 import { SEARCH_KINDS, type SearchKind } from './searchBox'
-import { blockedReason, useSearchAi } from './useSearchAi'
+import { blockedReason } from './searchBlocked'
 
 defineProps<{ modelValue: SearchKind; disabled?: boolean }>()
 const emit = defineEmits<{ pick: [kind: SearchKind] }>()
-const refresh = useSearchAi()
+useAi()
 const KINDS = Object.keys(SEARCH_KINDS) as SearchKind[]
 
 const open = ref(false)
@@ -41,7 +42,7 @@ usePopoverDismiss(open, root, btn)
 const items = () => Array.from(list.value?.querySelectorAll('button') ?? [])
 async function show() {
   open.value = true
-  void refresh()
+  void refreshAi()
   await nextTick()
   items().find((b) => b.ariaChecked === 'true')?.focus()
 }
@@ -53,7 +54,7 @@ function pick(kind: SearchKind) {
   open.value = false
   if (blockedReason(kind)) {
     btn.value?.focus()
-    openSearchSetup(kind === 'ocr' ? 'ocr' : 'clip')
+    openRecognition(kind === 'ocr' ? 'ocr' : 'clip')
   } else emit('pick', kind)
 }
 function onKey(e: KeyboardEvent) {

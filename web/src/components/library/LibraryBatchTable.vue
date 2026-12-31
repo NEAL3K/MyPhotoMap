@@ -33,6 +33,13 @@
             <th class="col-stat">{{ ui('迷你缩略图') }}</th>
             <th class="col-stat">{{ ui('占位图') }}</th>
             <th class="col-num">{{ ui('缓存合计') }}</th>
+            <th v-for="f in features" :key="f.task" class="col-ai">
+              {{ ui(taskNames[f.task]) }}
+              <template v-if="modelView(f)">
+                <small v-if="downloadPercent(chosenOption(f)) !== null">{{ modelView(f)!.text }}</small>
+                <ModelGet v-else link :feature="f" @error="$event && showResult($event, true)" />
+              </template>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -75,6 +82,16 @@
             <td class="col-stat">{{ miniCell(l) }}</td>
             <td class="col-stat">{{ hashCell(l) }}</td>
             <td class="col-num">{{ cacheCell(l) }}</td>
+            <td v-for="f in features" :key="f.task" class="col-ai">
+              <template v-for="row in [rowOf(f, l)]" :key="f.task">
+                <template v-if="row">
+                  <AiTick v-if="row.enabled && libraryView(f, row).done" />
+                  <span v-else v-tooltip="row.enabled ? libraryView(f, row).text : ''">{{ cellText(f, row) }}</span>
+                  <AiSwitch class="large" :on="row.enabled" :label="`${nameOf(l)}${isEnglish ? ': ' : '：'}${ui(taskNames[f.task])}`" :disabled="row.state === 'missing'"
+                    v-tooltip="shared(l) && row.state !== 'missing' ? ui('同时修改 {0} 个图库', pickedLibs.length) : ''" @change="onAiSwitch(f, l, $event)" />
+                </template>
+              </template>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -114,8 +131,17 @@
 </template>
 
 <script setup lang="ts">
-import { ui } from '../../composables/uiText'
+import { isEnglish, ui } from '../../composables/uiText'
 import { computed } from 'vue'
+import { useAi } from '../../composables/ai'
+import { showResult } from '../../composables/useNotice'
+import { aiApi, type AiFeature } from '../../utils/aiApi'
+import AiSwitch from '../ai/AiSwitch.vue'
+import AiTick from '../ai/AiTick.vue'
+import ModelGet from '../ai/ModelGet.vue'
+import { actAi } from '../ai/connection'
+import { chosenOption, downloadPercent, taskNames } from '../ai/models'
+import { AI_TASKS, cellText, featureOf, libraryView, modelView, rowOf } from '../ai/status'
 import LibraryActionMenu from './LibraryActionMenu.vue'
 import { planRowMode } from './batchSelection'
 import OrphanCacheRow from './OrphanCacheRow.vue'
@@ -166,13 +192,23 @@ const pickedLibs = computed(() => props.libs.filter((l) => props.picked.has(keyO
 const allChecked = computed(() => props.libs.length > 0 && pickedLibs.value.length === props.libs.length)
 const someChecked = computed(() => pickedLibs.value.length > 0 && !allChecked.value)
 
+/** 勾选了几个图库，点其中一个就一起改 */
+const shared = (l: LibraryInfo) => props.picked.has(keyOf(l)) && pickedLibs.value.length > 1
+
+const { state: ai } = useAi()
+const features = computed(() => AI_TASKS.flatMap((task) => featureOf(ai.value, task) ?? []))
+function onAiSwitch(f: AiFeature, l: LibraryInfo, on: boolean) {
+  const roots = (shared(l) ? pickedLibs.value : [l]).flatMap((x) => rowOf(f, x) ?? []).map((row) => row.root)
+  void actAi(() => aiApi.setSwitch(f.task, roots, on))
+}
+
 function onModeClick(l: LibraryInfo, mode: PreviewMode) {
   const plan = planRowMode(props.libs, props.picked, l, mode)
   if (plan) emit('set-mode', plan.targets, mode, plan.confirm)
 }
 
 function modeOptionTip(l: LibraryInfo, mode: 'eager' | 'on-demand') {
-  if (props.picked.has(keyOf(l)) && pickedLibs.value.length > 1) {
+  if (shared(l)) {
     return ui('同时修改 {0} 个图库', pickedLibs.value.length)
   }
   return PREVIEW_MODE_COPY[mode].tip
@@ -190,10 +226,10 @@ function toggleAll() {
 }
 
 // 三列状态的文字与关系图卡片的明细行同一个函数（libKindStatus），不在这里另算
-const cellText = (kind: CacheKind, l: LibraryInfo) => libKindStatus(kind, l, props.summaries[keyOf(l)]).text
-const previewCell = (l: LibraryInfo) => cellText('preview', l)
-const miniCell = (l: LibraryInfo) => cellText('mini-thumb', l)
-const hashCell = (l: LibraryInfo) => cellText('thumbhash', l)
+const cacheText = (kind: CacheKind, l: LibraryInfo) => libKindStatus(kind, l, props.summaries[keyOf(l)]).text
+const previewCell = (l: LibraryInfo) => cacheText('preview', l)
+const miniCell = (l: LibraryInfo) => cacheText('mini-thumb', l)
+const hashCell = (l: LibraryInfo) => cacheText('thumbhash', l)
 
 function cacheCell(l: LibraryInfo) {
   if (!props.cacheReady || props.summaries[keyOf(l)]?.busy) return '…'
@@ -368,6 +404,38 @@ const removeTip = computed(() => (props.blockingTask ? ui('有扫描或地名任
   white-space: nowrap;
 }
 
+/* 三项识别 */
+.lbt-table .col-ai {
+  padding-right: 4px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.lbt-table .col-num + .col-ai {
+  padding-left: 34px;
+}
+
+.col-ai > * {
+  vertical-align: middle;
+}
+
+.col-ai span {
+  margin-right: 6px;
+  font-size: var(--sd-fs-cap);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-muted);
+}
+
+.lbt-table td.col-ai svg {
+  margin-right: 6px;
+}
+
+th.col-ai small,
+th.col-ai :deep(.link) {
+  margin-left: 8px;
+  font-size: 12px;
+}
+
 .lbt-ck {
   display: grid;
   place-items: center;
@@ -538,6 +606,40 @@ html.dark .lbt-bar {
 .lbt-bar-right {
   margin-left: auto;
   flex-shrink: 0;
+}
+
+/* 窗口窄时英文表头换行、下载放到名称下面，十列不用横向滚动 */
+@media (max-width: 1699px) {
+  .lbt-table th,
+  .lbt-table td {
+    padding-right: 4px;
+    padding-left: 4px;
+  }
+
+  .lbt-pill button {
+    padding: 0 9px;
+  }
+
+  .lbt-table th {
+    vertical-align: bottom;
+    white-space: normal;
+    word-break: keep-all;
+  }
+
+  .lbt-table .col-num + .col-ai {
+    padding-left: 16px;
+  }
+
+  .lbt-lib-name {
+    white-space: nowrap;
+  }
+
+  th.col-ai small,
+  th.col-ai :deep(.link) {
+    display: block;
+    margin: 2px 0 0 auto;
+    white-space: nowrap;
+  }
 }
 
 html[data-motion='low'] .lib-box,
