@@ -1,0 +1,120 @@
+/* 大图右上角的按钮和左上角的文件切换：各用一块和照片信息一样的底色，照片多亮都看得清。照片放大前后不变 */
+.viewer {
+  --c-bg-top: #faf7f1;
+  --c-bg-bottom: #f2ede3;
+  --c-border: rgba(255, 252, 245, 0.65);
+  --c-surface: linear-gradient(180deg, var(--c-bg-top), var(--c-bg-bottom));
+  --tool-ink: #3a352d;
+  --tool-hover: rgba(34, 31, 26, 0.09);
+  --tool-inverse: #fbf8f2;
+  /* 底色比按钮四周多出的宽度 */
+  --tool-pad: 6px;
+}
+
+html.dark .viewer {
+  --c-bg-top: #1f1d1a;
+  --c-bg-bottom: #181614;
+  --c-border: rgba(255, 245, 230, 0.11);
+  --tool-ink: #f1ede6;
+  --tool-hover: rgba(255, 255, 255, 0.13);
+  --tool-inverse: #1c1a18;
+}
+
+/* 底色画在四周，按钮仍在原来的高度；右边和照片信息对齐 */
+.viewer .top-actions {
+  right: calc(var(--v-card-gap) + var(--tool-pad));
+  gap: 2px;
+}
+
+.viewer .source-bar {
+  left: calc(var(--v-card-gap) + var(--tool-pad));
+}
+
+.viewer :is(.top-actions, .source-bar)::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--tool-pad));
+  border: 1px solid var(--c-border);
+  border-radius: 16px;
+  background: var(--c-surface);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+}
+
+.viewer .top-actions .counter {
+  margin: 0 8px 0 6px;
+  color: var(--tool-ink);
+}
+
+.viewer .top-actions .icon-group {
+  gap: 2px;
+  margin-left: 4px;
+}
+
+.viewer .top-actions .icon-btn {
+  border-radius: 10px;
+  background: none;
+  color: var(--tool-ink);
+  backdrop-filter: none;
+}
+
+.viewer .top-actions .icon-btn:hover:not(:disabled) {
+  background: var(--tool-hover);
+}
+
+.viewer .top-actions .icon-btn:focus-visible {
+  outline-color: var(--tool-ink);
+  outline-offset: -2px;
+}
+
+/* 打开的图标填实 */
+.viewer .top-actions .icon-btn.active svg > :is(circle, rect, .fill, .pick-face) {
+  fill: currentColor;
+}
+
+.viewer .top-actions .icon-btn.active .on-fill {
+  stroke: var(--tool-inverse);
+}
+
+.viewer .source-seg {
+  padding: 0;
+  background: none;
+  backdrop-filter: none;
+}
+
+.viewer .source-seg > * {
+  height: var(--v-btn-size);
+  border-radius: 10px;
+  color: var(--tool-ink);
+}
+
+.viewer .source-seg > button:hover {
+  background: var(--tool-hover);
+}
+
+.viewer .source-seg > button.active {
+  background: var(--tool-ink);
+  color: var(--tool-inverse);
+}
+
+.viewer .source-seg > button:focus-visible {
+  outline-color: var(--tool-ink);
+}
+
+.viewer .source-note {
+  padding-right: 6px;
+  color: var(--tool-ink);
+}
+
+.viewer .source-note:empty {
+  display: none;
+}
+
+html[data-motion='low'] .viewer :is(.pill-btn, .icon-btn, .source-seg > button) {
+  transition: none;
+}
+
+/* 从按钮下方展开的，和底色隔开 */
+.viewer .album-anchor .album-picker {
+  top: calc(100% + 14px);
+}

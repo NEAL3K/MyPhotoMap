@@ -1,0 +1,154 @@
+/* 照片占满屏幕：照片铺满窗口，四周的工具移到窗口外，靠近时滑进来盖在照片上 */
+.viewer {
+  --full-low-h: calc(var(--v-film-h) + var(--v-seq-h));
+  --full-ease: 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.viewer :is(.bottom-bar, .top-actions, .source-bar) {
+  transition: translate var(--full-ease);
+}
+
+.photo-view.viewer .trash-bar {
+  transition: translate var(--full-ease), transform var(--v-sidebar-dur) var(--v-sidebar-ease);
+}
+
+.viewer.full {
+  /* 用 Tab 移到窗口外的按钮时，浏览器不能把整页滚过去 */
+  overflow: clip;
+  --v-stage-pad-top: 0px;
+}
+
+.viewer.full.info-open {
+  --v-zone-right: calc(var(--v-card-w) + var(--v-card-gap));
+}
+
+.viewer.full .stage {
+  padding: 0;
+  margin-bottom: calc(-1 * var(--full-low-h));
+}
+
+.viewer.full .frame {
+  box-shadow: none;
+}
+
+/* ---- 左右翻页 ---- */
+.viewer.full .nav-zone {
+  bottom: 0;
+}
+
+.viewer.full .nav-btn {
+  top: 50%;
+  background: #0009;
+  opacity: 0;
+  transition: opacity 0.2s, translate 0.2s;
+}
+
+.viewer.full .nav-next {
+  transform: translate(calc(-1 * var(--v-zone-right)), -50%);
+}
+
+.viewer.full:not(.full-still) .nav-btn:is(.hint, :hover),
+.viewer.full .nav-btn:focus-visible {
+  opacity: 1;
+}
+
+/* ---- 底部：胶片条、连拍、标签和星星、垃圾桶 ---- */
+.viewer.full .bottom-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #131211d9;
+  backdrop-filter: blur(16px);
+}
+
+.viewer.full .filmstrip {
+  background: none;
+}
+
+/* 垃圾桶在星星右边、同一排 */
+.viewer.full .trash-bar {
+  z-index: 3;
+  bottom: var(--v-film-h);
+  height: var(--v-seq-h);
+}
+
+.viewer.full .mark-bar {
+  padding-right: calc(var(--v-card-gap) + var(--v-trash-w, 0px) + 8px);
+}
+
+.viewer.full:not(.full-low) :is(.bottom-bar, .trash-bar) {
+  translate: 0 calc(var(--full-low-h) + 14px);
+}
+
+/* ---- 顶部：右上角按钮、JPG / RAW ---- */
+.viewer.full .main-view::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  height: 104px;
+  background: linear-gradient(#000c, #0000);
+  pointer-events: none;
+  transition: translate var(--full-ease);
+}
+
+.viewer.full:not(.full-top) .main-view::before,
+.viewer.full:not(.full-top) :is(.top-actions, .source-bar) {
+  translate: 0 calc(-1 * (var(--v-top-h) + var(--v-source-h) + 60px));
+}
+
+/* ---- 照片上的提示 ---- */
+.viewer.full .status {
+  bottom: 40px;
+  transition: translate var(--full-ease);
+}
+
+.viewer.full.full-low .status {
+  translate: 0 calc(-1 * var(--full-low-h));
+}
+
+.viewer .star-flash {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: 52px;
+  display: flex;
+  gap: 9px;
+  padding: 10px 16px;
+  border-radius: 99px;
+  background: #141414d9;
+  color: #fff;
+  translate: -50% 0;
+  pointer-events: none;
+  animation: star-flash 1.1s ease both;
+}
+
+.viewer .star-flash svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  opacity: 0.5;
+}
+
+.viewer .star-flash .lit {
+  fill: #f3c94b;
+  stroke: #f3c94b;
+  opacity: 1;
+}
+
+@keyframes star-flash {
+  0%, 100% { opacity: 0; }
+  12%, 75% { opacity: 1; }
+}
+
+html[data-motion='low'] .viewer.viewer :is(.bottom-bar, .top-actions, .source-bar, .trash-bar, .nav-btn, .status),
+html[data-motion='low'] .viewer.full .main-view::before {
+  transition: none;
+}
+
+html[data-motion='low'] .viewer .star-flash {
+  animation: none;
+}

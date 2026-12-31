@@ -62,7 +62,7 @@ function flash() {
   if (!hovered.value) closeIn(1500)
 }
 onUnmounted(() => clearTimeout(timer))
-defineExpose({ flash, close })
+defineExpose({ open, flash, close })
 </script>
 
 <style scoped>

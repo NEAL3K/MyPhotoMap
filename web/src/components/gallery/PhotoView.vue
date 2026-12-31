@@ -89,53 +89,57 @@
                         :aria-label="ui('放大到对焦点')" :aria-pressed="focusView" @click="toggleFocusZoom">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
-                            <path d="M12 9v6M9 12h6" />
+                            <circle class="fill" cx="12" cy="12" r="5" />
+                            <path class="on-fill" d="M12 9v6M9 12h6" />
                         </svg>
                     </button>
                     <slot name="icons-after" />
                 </div>
             </div>
 
-            <!-- 胶片条上方那一格：使用方可用 #strip-top 换成自己的内容 -->
-            <slot name="strip-top">
-                <!-- 连拍 / 包围曝光：胶片条上方始终预留一格位置（图片不随之缩放）；
-                     当前照片属于一组时，这一组的全部成员从主胶片条后方上滑出现，离开时下滑收起 -->
-                <div class="seq-row">
-                    <div class="seq-wrap" :class="{ open: !!curRun }" :inert="!curRun">
-                        <div ref="seqStripRef" class="seq-strip" @wheel="seqSmooth.onWheel" @scroll.passive="seqSmooth.onScroll"
-                            @pointerdown.passive="seqSmooth.cancel" @touchstart.passive="seqSmooth.cancel">
-                            <template v-if="shownRun">
-                                <span class="seq-label">{{ SEQ_LABELS[shownRun.kind] }} · {{ shownPos }} / {{ shownRun.end - shownRun.start + 1 }}</span>
-                                <button v-for="m in shownMembers" :key="m.id" class="seq-thumb" :class="{ active: m.id === photoId }"
-                                    :data-active="m.id === photoId || undefined" v-tooltip.top.dark="m.title" @click="select(m.id)">
-                                    <img :src="m.thumbnailUrl" alt="" loading="lazy" />
-                                </button>
-                            </template>
+            <!-- 照片下方的两排放在一起：占满屏幕时一起滑出来，盖在照片上 -->
+            <div class="bottom-bar">
+                <!-- 胶片条上方那一格：使用方可用 #strip-top 换成自己的内容 -->
+                <slot name="strip-top">
+                    <!-- 连拍 / 包围曝光：胶片条上方始终预留一格位置（图片不随之缩放）；
+                         当前照片属于一组时，这一组的全部成员从主胶片条后方上滑出现，离开时下滑收起 -->
+                    <div class="seq-row">
+                        <div class="seq-wrap" :class="{ open: !!curRun }" :inert="!curRun">
+                            <div ref="seqStripRef" class="seq-strip" @wheel="seqSmooth.onWheel" @scroll.passive="seqSmooth.onScroll"
+                                @pointerdown.passive="seqSmooth.cancel" @touchstart.passive="seqSmooth.cancel">
+                                <template v-if="shownRun">
+                                    <span class="seq-label">{{ SEQ_LABELS[shownRun.kind] }} · {{ shownPos }} / {{ shownRun.end - shownRun.start + 1 }}</span>
+                                    <button v-for="m in shownMembers" :key="m.id" class="seq-thumb" :class="{ active: m.id === photoId }"
+                                        :data-active="m.id === photoId || undefined" v-tooltip.top.dark="m.title" @click="select(m.id)">
+                                        <img :src="m.thumbnailUrl" alt="" loading="lazy" />
+                                    </button>
+                                </template>
+                            </div>
                         </div>
+                        <!-- 这一格的最右边：位置固定，连拍那一排用左边剩下的宽度 -->
+                        <slot name="strip-end" />
                     </div>
-                    <!-- 这一格的最右边：位置固定，连拍那一排用左边剩下的宽度 -->
-                    <slot name="strip-end" />
-                </div>
-            </slot>
+                </slot>
 
-            <!-- 底部胶片条：使用方可用 #filmstrip 插槽换成自己的条（如相册的齿孔胶片），不传时用下面的默认条。
-                 默认条里一组连拍 / 包围只占一格（当前所在的组显示当前成员，其余显示封面） -->
-            <slot name="filmstrip" :photo="photo" :index="index" :select="selectIndex">
-                <div ref="filmstripRef" class="filmstrip" @wheel="filmSmooth.onWheel" @scroll.passive="filmSmooth.onScroll"
-                    @pointerdown.passive="filmSmooth.cancel" @touchstart.passive="filmSmooth.cancel">
-                    <template v-for="it in filmItems" :key="viewKey(it.p)">
-                        <button class="film-thumb"
-                            :class="{ active: it.active, stacked: !!it.run }"
-                            :data-active="it.active || undefined" v-tooltip.top.dark="thumbTip ? thumbTip(it.p) : it.p.title"
-                            :tabindex="$slots.thumb && !it.active ? -1 : undefined" @click="select(viewKey(it.p))">
-                            <img :src="it.p.thumbnailUrl" alt="" loading="lazy" />
-                            <span v-if="it.run" class="film-count">{{ it.run.end - it.run.start + 1 }}</span>
-                        </button>
-                        <!-- 使用方叠在缩略图上的内容（如勾选圆圈），宽高与缩略图相同 -->
-                        <slot v-if="$slots.thumb" name="thumb" :photo="it.p" :active="it.active" />
-                    </template>
-                </div>
-            </slot>
+                <!-- 底部胶片条：使用方可用 #filmstrip 插槽换成自己的条（如相册的齿孔胶片），不传时用下面的默认条。
+                     默认条里一组连拍 / 包围只占一格（当前所在的组显示当前成员，其余显示封面） -->
+                <slot name="filmstrip" :photo="photo" :index="index" :select="selectIndex">
+                    <div ref="filmstripRef" class="filmstrip" @wheel="filmSmooth.onWheel" @scroll.passive="filmSmooth.onScroll"
+                        @pointerdown.passive="filmSmooth.cancel" @touchstart.passive="filmSmooth.cancel">
+                        <template v-for="it in filmItems" :key="viewKey(it.p)">
+                            <button class="film-thumb"
+                                :class="{ active: it.active, stacked: !!it.run }"
+                                :data-active="it.active || undefined" v-tooltip.top.dark="thumbTip ? thumbTip(it.p) : it.p.title"
+                                :tabindex="$slots.thumb && !it.active ? -1 : undefined" @click="select(viewKey(it.p))">
+                                <img :src="it.p.thumbnailUrl" alt="" loading="lazy" />
+                                <span v-if="it.run" class="film-count">{{ it.run.end - it.run.start + 1 }}</span>
+                            </button>
+                            <!-- 使用方叠在缩略图上的内容（如勾选圆圈），宽高与缩略图相同 -->
+                            <slot v-if="$slots.thumb" name="thumb" :photo="it.p" :active="it.active" />
+                        </template>
+                    </div>
+                </slot>
+            </div>
         </div>
 
         <!-- 使用方叠在上面的内容（信息卡片、快捷键面板等） -->
@@ -706,14 +710,18 @@ function cancelFlip() {
 }
 
 // 在改变舞台宽度的同一时刻（页面更新之前）调用
+let flipping = false
 async function animateLayout() {
     const root = mainViewRef.value
-    if (!root || isLow.value) return
+    // 同一时刻有两处一起改（占满屏幕时收起照片信息）只做一次
+    if (!root || isLow.value || flipping) return
+    flipping = true
     // 开关途中再按时，起点取当前动画所在的位置（getBoundingClientRect 含进行中的 transform）
     const first = new Map<HTMLElement, DOMRect>()
     root.querySelectorAll<HTMLElement>(FLIP_TARGETS).forEach((el) => first.set(el, el.getBoundingClientRect()))
     cancelFlip()
     await nextTick()
+    flipping = false
     for (const [el, from] of first) {
         if (!el.isConnected) continue
         const to = el.getBoundingClientRect()
@@ -754,7 +762,7 @@ function handleKey(e: KeyboardEvent): boolean {
     return true
 }
 
-defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
+defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, animateLayout })
 </script>
 
 <style scoped>
@@ -1056,6 +1064,13 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     stroke-linejoin: round;
 }
 
+/* 打开时才填实的那一块 */
+.icon-btn .fill,
+:slotted(.icon-btn .fill) {
+    fill: none;
+    stroke: none;
+}
+
 .nav-btn {
     position: absolute;
     top: calc((100% + var(--v-stage-pad-top) - var(--v-film-h) - var(--v-seq-h) - var(--v-card-gap)) / 2);
@@ -1185,6 +1200,24 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     --v-film-h: 96px;
 }
 
+/* ---- 照片下方的两排 ---- */
+.bottom-bar {
+    flex: none;
+    position: relative;
+    z-index: 1;
+    /* 叠在图片区（.stage 延伸进来的部分）之上，空着的地方不挡点击 */
+    pointer-events: none;
+}
+
+.bottom-bar > :deep(*) {
+    pointer-events: auto;
+}
+
+/* 从这里弹出的小窗口（加标签）盖在照片信息和垃圾桶上面 */
+.bottom-bar:has([aria-expanded='true']) {
+    z-index: 3;
+}
+
 /* ---- 胶片条 ---- */
 .filmstrip {
     position: relative;
@@ -1250,15 +1283,12 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     display: flex;
     align-items: center;
     height: var(--v-seq-h);
-    /* 叠在图片区（.stage 延伸进来的部分）之上，空着的地方不挡点击 */
     position: relative;
-    z-index: 1;
-    pointer-events: none;
+    z-index: 2;
 }
 
-/* 从这一排弹出的小窗口（加标签）盖在照片信息和垃圾桶上面 */
-.seq-row:has([aria-expanded='true']) {
-    z-index: 3;
+.bottom-bar > .seq-row {
+    pointer-events: none;
 }
 
 .seq-wrap {
