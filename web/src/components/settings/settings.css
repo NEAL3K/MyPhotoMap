@@ -29,7 +29,7 @@
   font-family: inherit;
 }
 
-html.dark .settings-dialog {
+.dark .settings-dialog {
   --sd-ok: #5bb38e;
 }
 
@@ -106,7 +106,7 @@ html.dark .settings-dialog {
 }
 
 /* 夜间：滑块比底槽亮一档、像浮起来，与列表选中项（比底色亮）同一方向 */
-html.dark .settings-dialog .seg-thumb {
+.dark .settings-dialog .seg-thumb {
   background: #3e3e43;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }

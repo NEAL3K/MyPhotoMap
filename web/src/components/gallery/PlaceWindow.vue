@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="pe-fade" @after-leave="emit('closed')">
-      <div v-if="show" class="pe-backdrop" v-on="overlay">
+      <div v-if="show" class="pe-backdrop dark" v-on="overlay">
         <div v-bind="$attrs" class="settings-dialog pe-window" role="dialog" aria-modal="true" :aria-label="label" @keydown.stop>
           <header class="pe-top" :inert="frozen">
             <slot name="center" />

@@ -120,7 +120,7 @@ html.dark .tag-picker,
 }
 
 .tag-picker.v-viewer {
-  --tp-bg: rgba(22, 22, 28, 0.96);
+  --tp-bg: var(--c-surface);
   --tp-text: #f2f2f2;
   --tp-muted: rgba(255, 255, 255, 0.55);
   --tp-border: rgba(255, 255, 255, 0.14);
@@ -128,6 +128,7 @@ html.dark .tag-picker,
   --tp-w: 290px;
   --tp-h: 32px;
 
+  backdrop-filter: none;
   left: 0;
   font-size: 14px;
   transform: none;

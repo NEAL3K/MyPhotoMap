@@ -284,14 +284,14 @@ html.dark .v-gallery {
 }
 
 .v-viewer {
-  --ap-bg: rgba(22, 22, 28, 0.96);
+  --ap-bg: var(--c-surface);
   --ap-text: #f2f2f2;
   --ap-muted: rgba(255, 255, 255, 0.55);
   --ap-border: rgba(255, 255, 255, 0.14);
   --ap-accent: #6cb4ff;
   --ap-hover: rgba(255, 255, 255, 0.09);
   --ap-on-accent: #0a1018;
-  backdrop-filter: blur(20px);
+  backdrop-filter: none;
 }
 
 .at-up {

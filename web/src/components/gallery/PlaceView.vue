@@ -89,14 +89,16 @@
       <AlbumToast class="pe-toast" :notice="readNotice" variant="gallery" />
     </div>
     <div ref="mapHolder" hidden></div>
-    <Teleport v-if="mapSeen && mapTarget" :to="mapTarget"><PlaceMap :view="mapSlot.view.value" @pan="p => mapSlot.center.value = p" /></Teleport>
+    <Teleport v-if="mapSeen && mapTarget" :to="mapTarget">
+      <PlaceMap :view="mapSlot.view.value" :theme="paged ? undefined : 'night'" @pan="p => mapSlot.center.value = p" />
+    </Teleport>
 
     <ConfirmDialog v-if="confirmOpen" :title="ui('有未保存的修改')" :message="ui('放弃后，这些修改将丢失。')"
       :cancel-label="ui('继续编辑')" :confirm-label="ui('放弃修改')" danger @cancel="keepEditing" @confirm="discard" />
   </component>
   <Teleport to="body">
     <!-- 放在外面：从查看器打开时保存即关闭，撤销仍要能点 -->
-    <div ref="toastHost" class="pe-toast-host" :inert="frozen">
+    <div ref="toastHost" class="pe-toast-host" :class="{ dark: !paged && show }" :inert="frozen">
       <AlbumToast v-if="!writesBlocked" class="pe-toast" :notice="notice" :variant="!show && currentId ? 'viewer' : 'gallery'" />
     </div>
   </Teleport>
