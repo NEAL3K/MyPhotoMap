@@ -14,7 +14,7 @@ import { onAppEvent, type PhotoMark } from './websocket'
 // 所有页面共用同一顺序和照片身份。只传一次列名，文件身份只传选片校验值。
 const fields = [
   'id','dateTaken','tzOffset','width','height','aspectRatio','seqGroupId','seqKind','seqIndex',
-  'rating','portfolioPick','isFinal','isLivePhoto','mimeType','originalPhotoId',
+  'rating','isFinal','isLivePhoto','mimeType','originalPhotoId',
   'thumbnailUrl','originalUrl','previewUrl','latitude','longitude','manualLat','geoLat','geoLng','placeGroupId','locationName','placeOriginalName','scanRoot','placeOverride','manualName',
 ] as const
 const columns = [...fields, 'userTags','fileKind','pickVersion']

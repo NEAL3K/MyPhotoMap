@@ -51,8 +51,8 @@ function withEditedIds<T extends { id: string }>(rows: T[], ids?: string[]): (T 
 }
 
 photosRouter.get('/', route(async (req, res) => {
-  res.vary('X-PhotoMap-Layout')
-  if (!req.headers['x-photomap-layout']) return fullPhotos(req, res)
+  res.set('Vary', 'X-PhotoMap-Layout')
+  if (req.header('X-PhotoMap-Layout') !== '1') return fullPhotos(req, res)
   const index = await photoIndex()
   res.set('X-PhotoMap-Database', index.databaseId).vary('Accept-Encoding').type('json')
   if (req.headers['accept-encoding'] && req.acceptsEncodings('gzip')) {
