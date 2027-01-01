@@ -201,7 +201,6 @@ export const filterText = {
   '加标签': 'Add tag',
   '输入标签': 'Tag name',
   '输入标签，回车添加': 'Type a tag, Enter to add',
-  '查看全部 {0} 个标签': 'Show all {0} tags',
   '加到 {0} 张': 'Add to {0} {0:photo|photos}',
   '从 {0} 张去掉': 'Remove from {0} {0:photo|photos}',
   '已给 {0} 张加上「{1}」': 'Added “{1}” to {0} {0:photo|photos}',

@@ -1,10 +1,10 @@
 <template>
-  <div ref="rootEl" class="album-canvas" :class="{ selecting, 'has-picks': selecting && !!selected.size }" :aria-label="ui('相册概览画布')" @pointerdown="onDown" @pointermove="onMove"
+  <div ref="rootEl" class="album-canvas" :aria-label="ui('相册概览画布')" @pointerdown="onDown" @pointermove="onMove"
     @pointerup="onUp" @pointercancel="onUp">
     <!-- 世界层：相机只改它的 transform，缩略图列表不依赖相机，平移缩放时不会重渲染 -->
-    <div ref="worldEl" class="world" :class="{ morph }">
+    <div ref="worldEl" class="world">
       <!-- 团：只留标签，位置写在容器上（可平移），缩放写在 .label 上，两者互不干扰 -->
-      <div v-for="c in layout.shown" :key="c.rkey" class="cluster" :data-fresh="c.fresh ? '' : null"
+      <div v-for="c in layout.shown" :key="c.rkey" class="cluster" :class="{ morph }" :data-fresh="c.fresh ? '' : null"
         :style="{ transform: `translate(${c.x}px, ${c.y}px)` }">
         <!-- 拆分选择状态：整个标题区（两行字加方框）都是「选这一团」的点击区，未选 / 半选时全选，全选时取消 -->
         <div class="label" :class="{ pickable: selecting }" :data-group="selecting ? c.key : null" :data-w="c.fw + LABEL_SPILL"
@@ -26,7 +26,10 @@
         </div>
       </div>
       <!-- 照片：平铺在世界层，按照片 id 做 key，排布变化时同一张照片是同一个元素，位移才接得上 -->
-      <div v-for="c in cells" :key="c.id" class="cell" tabindex="-1" :class="{ picked: selecting && selected.has(c.id), trashed: trash.byId.has(c.id) }" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
+      <div v-for="c in cells" :key="c.id" class="cell" tabindex="-1" :class="{
+        morph, picked: selecting && selected.has(c.id), trashed: trash.byId.has(c.id),
+        dimmed: selecting && selected.size && !selected.has(c.id) && !trash.byId.has(c.id),
+      }" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
         :style="[
           {
             transform: `translate(${c.x}px, ${c.y}px)`,
@@ -38,7 +41,7 @@
         <img v-if="camReady && c.p.thumbnailUrl" :src="initialThumbSrc(c.p)" alt="" loading="lazy" decoding="async"
           draggable="false" @load="onImgLoad" @error="onImgError($event, c.p)" @vue:mounted="onImgMounted" />
         <span v-if="c.p.isLivePhoto" class="live" role="img" :aria-label="ui('实况照片')" @vue:mounted="onTagMounted"><LiveIcon /></span>
-        <TrashTag v-if="trash.byId.has(c.id)" :files="trash.byId.get(c.id)?.files" @vue:mounted="onTagMounted" />
+        <TrashTag v-if="trash.byId.has(c.id)" @vue:mounted="onTagMounted" />
       </div>
     </div>
 
@@ -303,7 +306,7 @@ const zoomEl = ref<HTMLElement | null>(null)
 // 版式只在照片集变化时重算，相机状态全部放在普通变量里，避免触发渲染
 const layout = shallowRef<Layout>(EMPTY)
 const cells = shallowRef<Cell[]>([]) // 顺序稳定：留下的照片保持原有先后，新来的追加在后面
-const morph = ref(false) // 位移动画进行中：世界层加上过渡
+const morph = ref(false) // 位移动画进行中：照片和团标签加上过渡
 let settleTimer = 0
 const cellPos = new Map<string, { cx: number; cy: number }>()
 let layoutSig = ''
@@ -552,7 +555,7 @@ function applyNow() {
   const ts = Math.min(TAG_SCALE, 1 / cam.k)
   if (ts !== tagScale) {
     tagScale = ts
-    for (const el of w.querySelectorAll<HTMLElement>('.trash-tag, .live')) el.style.transform = tagTransform()
+    for (const el of w.querySelectorAll<HTMLElement>('.trash-stamp, .live')) el.style.transform = tagTransform()
   }
   // 交互中只改 transform；收窄标签宽度要重排文字，几百个标签每帧做会超出帧预算，等停下来再做
   if (!interacting) syncLabelWidths()
@@ -1073,28 +1076,18 @@ watch(
   contain: layout paint; /* 照片平铺后几百个元素同层，各自独立绘制，位移时互不牵连 */
 }
 
-/* 在垃圾桶里的照片变淡后不透出占位色（占位写在行内样式里）。
-   标记按格子的大小缩小，最宽不超出格子；放大后的大小见 tagTransform */
-.cell.trashed {
-  background: color-mix(in srgb, var(--p-muted) 16%, var(--p-bg)) !important;
-}
-
-.cell .trash-tag {
-  right: 3px;
-  bottom: 3px;
-  max-width: 100px;
-  transform: scale(0.6);
-  transform-origin: right bottom;
-}
+/* 缩放时以图标中心为原点，尺寸上限与实况标记一起由 tagTransform 控制。 */
+.cell.trashed img { filter: var(--trash-filter); }
+.cell .trash-stamp { transform: scale(0.6); }
 
 /* 排布变化：团标签与照片的位置过渡，曲线与 animateTo 的 cubic-out 一致；被筛掉的照片原地淡出。
    只在位移动画进行时（.morph）开启，平移缩放和首次排版都是瞬间的 */
-.world.morph .cluster,
-.world.morph .cell {
+.cluster.morph,
+.cell.morph {
   transition: transform 500ms cubic-bezier(0.33, 1, 0.68, 1);
 }
 
-.world.morph .cell {
+.cell.morph {
   transition: transform 500ms cubic-bezier(0.33, 1, 0.68, 1), opacity 200ms linear;
 }
 
@@ -1236,7 +1229,7 @@ watch(
       no-repeat right 4px top 4px / 16px 16px;
 }
 
-.has-picks .cell:not(.picked):not(.trashed) img.is-loaded {
+.cell.dimmed img.is-loaded {
   opacity: 0.55;
 }
 
@@ -1370,7 +1363,7 @@ html[data-motion='low'] .cell img {
   transition: none;
 }
 
-html[data-motion='low'] .has-picks .cell:not(.picked):not(.trashed) img {
+html[data-motion='low'] .cell.dimmed img {
   opacity: 0.55;
 }
 
@@ -1412,4 +1405,3 @@ html[data-motion='low'] .cell.pulse::after {
   }
 }
 </style>
-<style scoped src="../trash/trashMark.css"></style>

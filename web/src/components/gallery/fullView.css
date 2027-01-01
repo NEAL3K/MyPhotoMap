@@ -1,92 +1,111 @@
-/* 照片占满屏幕：照片铺满窗口，四周的工具移到窗口外，靠近时滑进来盖在照片上 */
-.viewer {
-  --full-low-h: calc(var(--v-film-h) + var(--v-seq-h));
-  --full-ease: 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+/* 全窗口大图。工具都在时参与布局，照片让出位置；收起时临时露出来的盖在照片上。 */
+.photo-view.viewer {
+  overflow: clip;
+  --full-ease: 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+  --bar-h-viewer: var(--v-film-h);
+  --bar-visible-h: 0px;
 }
 
-.viewer :is(.bottom-bar, .top-actions, .source-bar) {
+.viewer.has-sequence :is(.sidebar, .trash-bar, .status, .star-flash, .nav-btn) {
+  --bar-h-viewer: calc(var(--v-film-h) + var(--v-seq-h));
+}
+
+/* 底栏高度只写在用得到的几处，避免小图跟着重算样式 */
+.viewer.bar-open :is(.sidebar, .trash-bar, .status, .star-flash) {
+  --bar-visible-h: var(--bar-h-viewer);
+}
+
+.viewer.info-open :is(.stage, .nav-btn, .trash-bar, .star-flash) {
+  --v-stage-reserve: calc(var(--v-card-w) + 2 * var(--v-card-gap));
+  --v-zone-right: var(--v-stage-reserve);
+}
+
+/* 顶栏收起时往上滑出去 */
+.photo-view.viewer .main-view > :is(.top-actions, .viewer-back) {
+  transition: opacity var(--full-ease), translate var(--full-ease), scale 0.12s;
+}
+
+.photo-view.viewer:not(.top-on) .main-view > :is(.top-actions, .viewer-back) {
+  opacity: 0;
+  translate: 0 -28px;
+}
+
+.viewer:not(.top-on) :is(.top-actions, .viewer-back) {
+  pointer-events: none;
+}
+
+.viewer .main-view .bottom-bar {
   transition: translate var(--full-ease);
 }
 
-.photo-view.viewer .trash-bar {
-  transition: translate var(--full-ease), transform var(--v-sidebar-dur) var(--v-sidebar-ease);
+.viewer:not(.tools-on) .bottom-bar {
+  position: absolute;
+  inset: auto 0 0;
 }
 
-.viewer.full {
-  /* 用 Tab 移到窗口外的按钮时，浏览器不能把整页滚过去 */
-  overflow: clip;
-  --v-stage-pad-top: 0px;
+.viewer:not(.bar-open) .bottom-bar {
+  translate: 0 100%;
+  pointer-events: none;
 }
 
-.viewer.full.info-open {
-  --v-zone-right: calc(var(--v-card-w) + var(--v-card-gap));
+.viewer .bottom-bar:has(.scope-menu) {
+  z-index: 4;
 }
 
-.viewer.full .stage {
-  padding: 0;
-  margin-bottom: calc(-1 * var(--full-low-h));
+.viewer .main-view .stage {
+  margin-bottom: 0;
+  padding-bottom: var(--v-card-gap);
 }
 
-.viewer.full .frame {
-  box-shadow: none;
+.viewer:not(.tools-on) .stage {
+  padding: 0 var(--v-stage-reserve) 0 0;
 }
 
-/* ---- 左右翻页 ---- */
-.viewer.full .nav-zone {
-  bottom: 0;
+.viewer .main-view .nav-zone {
+  top: calc((100% + var(--v-stage-pad-top) - var(--v-card-gap)) / 2);
 }
 
-.viewer.full .nav-btn {
+.viewer:not(.tools-on) .main-view .nav-zone {
   top: 50%;
-  opacity: 0;
+}
+
+.viewer.tools-on .nav-btn {
+  top: calc((100% + var(--v-stage-pad-top) - var(--bar-h-viewer) - var(--v-card-gap)) / 2);
+}
+
+.viewer .main-view .nav-btn {
   transition: opacity 0.2s, translate 0.2s;
 }
 
-.viewer.full .nav-next {
-  transform: translate(calc(-1 * var(--v-zone-right)), -50%);
+.viewer:not(.tools-on) .nav-btn {
+  top: 50%;
+  opacity: 0;
 }
 
-.viewer.full:not(.full-still) .nav-btn:is(.hint, :hover),
-.viewer.full .nav-btn:focus-visible {
+.viewer:not(.tools-on, .full-still) .stage:has(.nav-zone-prev:hover) ~ .nav-prev,
+.viewer:not(.tools-on, .full-still) .stage:has(.nav-zone-next:hover) ~ .nav-next,
+.viewer:not(.tools-on) .nav-btn:focus-visible {
   opacity: 1;
 }
 
-/* ---- 底部：胶片条、连拍、标签和星星、垃圾桶 ---- */
-/* 垃圾桶在星星右边、同一排 */
-.viewer.full .trash-bar {
-  z-index: 3;
-  bottom: var(--v-film-h);
-  height: var(--v-seq-h);
-}
-
-.viewer.full .mark-bar {
-  padding-right: calc(var(--v-card-gap) + var(--v-trash-w, 0px) + 8px);
-}
-
-.viewer.full:not(.full-low) :is(.bottom-bar, .trash-bar) {
-  translate: 0 calc(var(--full-low-h) + 14px);
-}
-
-/* ---- 顶部：右上角按钮、JPG / RAW ---- */
-.viewer.full:not(.full-top) :is(.top-actions, .source-bar) {
-  translate: 0 calc(-1 * (var(--v-top-h) + var(--v-source-h) + 60px));
-}
-
-/* ---- 照片上的提示 ---- */
-.viewer.full .status {
-  bottom: 40px;
+.viewer .main-view .status {
+  bottom: 24px;
   transition: translate var(--full-ease);
 }
 
-.viewer.full.full-low .status {
-  translate: 0 calc(-1 * var(--full-low-h));
+.viewer .main-view .zoom-indicator {
+  bottom: 58px;
+}
+
+.viewer:not(.tools-on) .status {
+  translate: 0 calc(-1 * var(--bar-visible-h));
 }
 
 .viewer .star-flash {
   position: absolute;
   z-index: 3;
-  left: 50%;
-  bottom: 52px;
+  left: calc((100% - var(--v-stage-reserve)) / 2);
+  bottom: calc(52px + var(--bar-visible-h));
   display: flex;
   gap: 9px;
   padding: 10px 16px;
@@ -119,7 +138,27 @@
   12%, 75% { opacity: 1; }
 }
 
-html[data-motion='low'] .viewer.viewer :is(.bottom-bar, .top-actions, .source-bar, .trash-bar, .nav-btn, .status) {
+/* 只开着信息栏：照片四周留出空边，上下的空边和顶栏一样高，信息栏和照片上下对齐。
+   顶栏临时出来时正好落在上面的空边里，右箭头站在照片和信息栏之间 */
+.viewer.info-open:not(.tools-on) :is(.stage, .sidebar) {
+  --v-row: calc(var(--v-top-h) + var(--v-card-gap));
+}
+
+.viewer.info-open:not(.tools-on) :is(.stage, .nav-btn) {
+  --v-zone-right: calc(var(--v-stage-reserve) - var(--v-card-gap));
+}
+
+.viewer.info-open:not(.tools-on) .main-view .stage {
+  padding: var(--v-row) var(--v-stage-reserve) var(--v-row) var(--v-card-gap);
+}
+
+@media (min-width: 760px) {
+  .viewer.info-open:not(.tools-on) .sidebar {
+    max-height: min(100% - 2 * var(--v-row), 100% - var(--v-row) - var(--bar-visible-h) - var(--v-card-gap));
+  }
+}
+
+html[data-motion='low'] .photo-view.viewer .main-view :is(.bottom-bar, .trash-bar, .nav-btn, .status, .top-actions, .viewer-back, .photo-shade) {
   transition: none;
 }
 

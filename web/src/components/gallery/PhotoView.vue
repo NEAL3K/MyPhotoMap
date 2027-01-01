@@ -1,10 +1,9 @@
 <template>
-    <div class="photo-view dark" :class="{ 'has-source': !!photo?.fileKind || !!pick || live, 'has-scope': !!galleryScope, 'custom-strip': !!$slots.filmstrip }">
+    <div class="photo-view dark" :class="{ 'has-source': !fullWindow && (!!photo?.fileKind || live), 'custom-strip': !!$slots.filmstrip, 'has-sequence': !!curRun }">
         <div v-if="photo" ref="mainViewRef" class="main-view">
-            <!-- 点图片以外的空白不再关闭查看器：左右两侧的热区切换上一张 / 下一张，上下的空白点了什么都不做 -->
-            <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, scaled: scale > 1, dragging: isDragging }"
-                :style="{ '--frame-w': frameWidth ? `${frameWidth}px` : '100%' }">
-                <div class="stage-inner">
+            <!-- 双击照片缩放，点箭头附近翻页，点空白切换两栏 -->
+            <div ref="stageRef" class="stage" @pointerdown.capture="startClick" @pointermove.capture="trackClick" @click.capture="onStageClick" :class="{ trashed: trashMarks.has(photo.id), zoomed: isZoomed, scaled: scale > 1, dragging: isDragging }">
+                <div ref="innerRef" class="stage-inner">
                     <!-- 缩略图 → 屏幕尺寸预览 → 原图：缩略图先占位，预览画出来后淡入覆盖；
                          原图只在放大到比预览更清晰时才加载，同样等画出来再淡入 -->
                     <div ref="frameRef" class="frame" @pointerdown="onFramePointerDown" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
@@ -26,6 +25,7 @@
                                 :src="liveVideoUrl(livePlay.clip.value.id)" :muted="!livePlay.sound.value"
                                 @playing="livePlay.onPlaying" @ended="livePlay.onEnded" @fail="livePlay.onFail" />
                             <!-- 使用方叠在画面上的内容（如人脸框）：按画面的比例定位，随照片缩放 -->
+                            <div v-if="shadeStyle" class="photo-shade" :class="{ on: topShown }" aria-hidden="true" :style="shadeStyle"></div>
                             <slot name="frame-overlay" :raw="rawShown" />
                             <svg v-if="markStyle" class="focus-mark" :style="markStyle" viewBox="0 0 64 64" aria-hidden="true">
                                 <g>
@@ -37,73 +37,67 @@
                     </div>
                 </div>
 
-                <!-- 左右点击热区：图片左右两侧的空白（至少 48px 宽），从顶栏下方到胶片条上方。
-                     放大后隐藏，空白处的拖动 / 滚轮交给缩放；键盘与读屏仍用下面的翻页按钮，热区不进 Tab 顺序 -->
-                <template v-if="!isZoomed">
-                    <button v-if="hasPrev" type="button" class="nav-zone nav-zone-prev" tabindex="-1"
-                        :aria-label="ui('上一张（←）')" @mousedown.prevent @click="go(-1)"
-                        @mouseenter="zoneHover = -1" @mouseleave="zoneHover = 0"></button>
-                    <button v-if="hasNext" type="button" class="nav-zone nav-zone-next" tabindex="-1"
-                        :aria-label="ui('下一张（→）')" @mousedown.prevent @click="go(1)"
-                        @mouseenter="zoneHover = 1" @mouseleave="zoneHover = 0"></button>
-                </template>
+                <!-- 翻页箭头和它周围的一圈：鼠标进来箭头亮起，点一下翻页；按住拖动和滚轮仍然交给照片。
+                     下面的箭头按钮只画图标、接键盘和读屏 -->
+                <div v-if="hasPrev" class="nav-zone nav-zone-prev" aria-hidden="true" @mousedown.prevent @click="go(-1)"></div>
+                <div v-if="hasNext" class="nav-zone nav-zone-next" aria-hidden="true" @mousedown.prevent @click="go(1)"></div>
 
-                <div v-if="!baseLoaded && !baseFailed" class="status">{{ ui('图片加载中…') }}</div>
-                <div v-else-if="baseFailed" class="status">{{ rawOnly(photo) ? ui('RAW 读取失败') : ui('原图无法显示，当前为缩略图') }}</div>
+                <div v-if="fullWindow && rawNote" class="status" role="status">{{ rawNote }}</div>
+                <div v-else-if="!baseLoaded && !baseFailed" class="status">{{ ui('图片加载中…') }}</div>
+                <div v-else-if="baseFailed" class="status">{{ rawShown ? rawFailure : ui('原图无法显示，当前为缩略图') }}</div>
                 <button v-if="isZoomed" class="status zoom-indicator" @click="resetZoom()">
                     {{ scalePercent }}% · {{ ui('还原') }}
                 </button>
             </div>
 
-            <button v-if="hasPrev" class="nav-btn nav-prev" :class="{ hint: zoneHover === -1 && !isZoomed }" :aria-label="ui('上一张')" @click="go(-1)">
+            <button v-if="hasPrev" class="nav-btn nav-prev" :aria-label="ui('上一张')" @click="go(-1)">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M15 6l-6 6 6 6" />
                 </svg>
             </button>
-            <button v-if="hasNext" class="nav-btn nav-next" :class="{ hint: zoneHover === 1 && !isZoomed }" :aria-label="ui('下一张')" @click="go(1)">
+            <button v-if="hasNext" class="nav-btn nav-next" :aria-label="ui('下一张')" @click="go(1)">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M9 6l6 6-6 6" />
                 </svg>
             </button>
 
             <slot name="stage-actions" />
-            <div v-if="photo.fileKind || pick || live || galleryScope" class="source-bar">
-                <div v-if="galleryScope" class="source-seg scope" role="group" :aria-label="ui('翻看范围')">
-                    <button :class="{ active: galleryScope === 'results' }" :aria-pressed="galleryScope === 'results'"
-                        @click="emit('gallery-scope', 'results')">{{ ui('筛选结果') }}</button>
-                    <button :class="{ active: galleryScope === 'all' }" :aria-pressed="galleryScope === 'all'"
-                        @click="emit('gallery-scope', 'all')">{{ ui('整个画廊') }}</button>
-                </div>
-            <!-- 显示哪个文件：两个都有的可切换；只有 RAW 的只标明，不能切换 -->
-                <div v-if="canSwitch" class="source-seg" role="group" :aria-label="ui('显示的文件')">
-                    <button :class="{ active: !rawOn }" :aria-pressed="!rawOn" @click="setRaw(false)">JPG</button>
-                    <button :class="{ active: rawOn }" :aria-pressed="rawOn" @click="setRaw(true)">RAW</button>
-                </div>
-                <div v-else-if="photo.fileKind || pick" class="source-seg"><span class="active">{{ pick?.jpg ? 'JPG' : 'RAW' }}</span></div>
-                <!-- 实况照片：点「实况」播放一次，喇叭开关声音 -->
-                <div v-if="live" class="source-seg live">
-                    <button class="live-play" :class="{ active: livePlaying }" :aria-pressed="livePlaying"
-                        v-tooltip.bottom.dark="livePlaying ? ui('停止播放') : ui('播放实况')" @click="livePlay.toggle">
-                        <LiveIcon :playing="livePlaying" :video="livePlay.player.value?.el" />{{ ui('实况') }}
-                    </button>
-                    <button class="live-sound" :class="{ off: !livePlay.sound.value }" :aria-label="livePlay.sound.value ? ui('关闭声音') : ui('打开声音')"
-                        v-tooltip.bottom.dark="livePlay.sound.value ? ui('关闭声音') : ui('打开声音')" @click="livePlay.toggleSound">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" />
-                            <path v-if="livePlay.sound.value" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" />
-                            <path v-else d="m16 9.5 5 5m0-5-5 5" />
-                        </svg>
-                    </button>
-                </div>
-                <span v-if="photo.fileKind || pick" class="source-note" aria-live="polite">{{ rawNote }}</span>
-            </div>
-
+            <button v-if="fullWindow" type="button" class="icon-btn viewer-back" :aria-label="ui('返回')" @click="emit('back')">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4.5M11 5l-7 7 7 7" /></svg>
+            </button>
             <div class="top-actions">
-                <span class="counter">{{ index + 1 }} / {{ photos.length }}</span>
-                <slot name="actions" />
-                <!-- 图标按钮组：对焦点前后由使用方补上自己的按钮，间距统一 -->
+                <!-- 地点的小窗口保留原来的标题、张数、文件切换和实况文字。 -->
+                <template v-if="!fullWindow">
+                    <span class="counter">{{ index + 1 }} / {{ photos.length }}</span>
+                    <slot name="actions" />
+                </template>
+                <div v-if="canSwitch || live || (!fullWindow && photo.fileKind)" :class="fullWindow ? 'source-icons' : 'source-bar'">
+                    <button v-if="fullWindow && canSwitch" class="icon-btn raw-btn" :class="{ active: rawShown }"
+                        :aria-label="rawLabel" :aria-pressed="rawShown" v-tooltip.bottom.dark="rawLabel" @click="setRaw(!rawOn)"><span>RAW</span></button>
+                    <template v-if="!fullWindow">
+                        <div v-if="canSwitch" class="source-seg" role="group" :aria-label="ui('显示的文件')">
+                            <button :class="{ active: !rawOn }" :aria-pressed="!rawOn" @click="setRaw(false)">JPG</button>
+                            <button :class="{ active: rawOn }" :aria-pressed="rawOn" @click="setRaw(true)">RAW</button>
+                        </div>
+                        <div v-else-if="photo.fileKind" class="source-seg"><span class="active">RAW</span></div>
+                    </template>
+                    <div v-if="live" :class="fullWindow ? 'source-icons' : 'source-seg live'">
+                        <button class="live-play" :class="{ 'icon-btn': fullWindow, active: livePlaying }" :aria-label="livePlaying ? ui('停止播放') : ui('播放实况')" :aria-pressed="livePlaying"
+                            v-tooltip.bottom.dark="livePlaying ? ui('停止播放') : ui('播放实况')" @click="livePlay.toggle">
+                            <LiveIcon :playing="livePlaying" :video="livePlay.player.value?.el" /><template v-if="!fullWindow">{{ ui('实况') }}</template>
+                        </button>
+                        <button class="live-sound" :class="{ 'icon-btn': fullWindow, off: !livePlay.sound.value }" :aria-pressed="livePlay.sound.value" :aria-label="livePlay.sound.value ? ui('关闭声音') : ui('打开声音')"
+                            v-tooltip.bottom.dark="livePlay.sound.value ? ui('关闭声音') : ui('打开声音')" @click="livePlay.toggleSound">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" />
+                                <path v-if="livePlay.sound.value" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" />
+                                <path v-else d="m16 9.5 5 5m0-5-5 5" />
+                            </svg>
+                        </button>
+                    </div>
+                    <span v-if="!fullWindow && photo.fileKind" class="source-note" aria-live="polite">{{ rawNote }}</span>
+                </div>
                 <div class="icon-group">
-                    <slot name="icons-before" />
                     <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" v-tooltip.bottom.dark="ui('放大到对焦点')"
                         :aria-label="ui('放大到对焦点')" :aria-pressed="focusView" @click="toggleFocusZoom">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -116,49 +110,28 @@
                 </div>
             </div>
 
-            <!-- 照片下方的两排放在一起：占满屏幕时一起滑出来，盖在照片上 -->
-            <div class="bottom-bar">
-                <!-- 胶片条上方那一格：使用方可用 #strip-top 换成自己的内容 -->
+            <div ref="bottomRef" class="bottom-bar">
                 <slot name="strip-top">
-                    <!-- 连拍 / 包围曝光：胶片条上方始终预留一格位置（图片不随之缩放）；
-                         当前照片属于一组时，这一组的全部成员从主胶片条后方上滑出现，离开时下滑收起 -->
-                    <div class="seq-row">
-                        <div class="seq-wrap" :class="{ open: !!curRun }" :inert="!curRun">
-                            <div ref="seqStripRef" class="seq-strip" @wheel="seqSmooth.onWheel" @scroll.passive="seqSmooth.onScroll"
-                                @pointerdown.passive="seqSmooth.cancel" @touchstart.passive="seqSmooth.cancel">
-                                <template v-if="shownRun">
-                                    <span class="seq-label">{{ SEQ_LABELS[shownRun.kind] }} · {{ shownPos }} / {{ shownRun.end - shownRun.start + 1 }}
-                                        <button type="button" class="compare-run" :aria-label="ui('对照')" @click="emit('compare', shownMembers)">{{ ui('对照') }}</button>
-                                    </span>
-                                    <button v-for="m in shownMembers" :key="m.id" class="seq-thumb" :class="{ active: m.id === photoId }"
-                                        :data-active="m.id === photoId || undefined" v-tooltip.top.dark="m.title" @click="select(m.id)">
-                                        <img :src="m.thumbnailUrl" alt="" loading="lazy" />
-                                    </button>
-                                </template>
-                            </div>
+                    <div v-if="curRun" class="seq-row">
+                        <!-- 说明单独占左边一格，小图在它右边滚动，不从下面穿过 -->
+                        <div class="seq-label">
+                            <span>{{ SEQ_LABELS[curRun.kind] }} · {{ index - curRun.start + 1 }} / {{ curRun.end - curRun.start + 1 }}</span>
+                            <button type="button" class="compare-run" :aria-label="ui('对照')" @click="emit('compare', shownMembers)">{{ ui('对照') }}</button>
                         </div>
-                        <!-- 这一格的最右边：位置固定，连拍那一排用左边剩下的宽度 -->
-                        <slot name="strip-end" />
+                        <FilmStrip sequence :photos="shownMembers" :index="index - curRun.start" :marks="trashMarks"
+                            :scope="galleryScope" @select="select" />
                     </div>
                 </slot>
 
+                <slot name="strip-start" />
                 <!-- 底部胶片条：使用方可用 #filmstrip 插槽换成自己的条（如相册的齿孔胶片），不传时用下面的默认条。
                      默认条里一组连拍 / 包围只占一格（当前所在的组显示当前成员，其余显示封面） -->
-                <slot name="filmstrip" :photo="photo" :index="index" :select="selectIndex">
-                    <div ref="filmstripRef" class="filmstrip" @wheel="filmSmooth.onWheel" @scroll.passive="filmSmooth.onScroll"
-                        @pointerdown.passive="filmSmooth.cancel" @touchstart.passive="filmSmooth.cancel">
-                        <template v-for="it in filmItems" :key="viewKey(it.p)">
-                            <button class="film-thumb"
-                                :class="{ active: it.active, stacked: !!it.run }"
-                                :data-active="it.active || undefined" v-tooltip.top.dark="thumbTip ? thumbTip(it.p) : it.p.title"
-                                :tabindex="$slots.thumb && !it.active ? -1 : undefined" @click="select(viewKey(it.p))">
-                                <img :src="it.p.thumbnailUrl" alt="" loading="lazy" />
-                                <span v-if="it.run" class="film-count">{{ it.run.end - it.run.start + 1 }}</span>
-                            </button>
-                            <!-- 使用方叠在缩略图上的内容（如勾选圆圈），宽高与缩略图相同 -->
-                            <slot v-if="$slots.thumb" name="thumb" :photo="it.p" :active="it.active" />
-                        </template>
-                    </div>
+                <slot name="filmstrip" :marks="trashMarks" :photo="photo" :index="index" :select="selectIndex">
+                    <!-- 单独一个组件：缩放、拖动、上下栏进出时，小图不跟着重画 -->
+                    <FilmStrip v-if="!$slots.thumb" :photos="photos" :runs="seqRuns.runs" :index="index" :scope="galleryScope" :marks="trashMarks" :tip="thumbTip" @select="select" />
+                    <FilmStrip v-else :photos="photos" :runs="seqRuns.runs" :index="index" :scope="galleryScope" :marks="trashMarks" :tip="thumbTip" @select="select">
+                        <template #thumb="t"><slot name="thumb" v-bind="t" /></template>
+                    </FilmStrip>
                 </slot>
             </div>
         </div>
@@ -174,12 +147,14 @@ import { ui } from '../../composables/uiText'
  * 看图：背景、缩略图 → 预览 → 原图、缩放与瓦片、对焦点、翻页、JPG / RAW 切换、底部胶片条。
  * 照片查看器（PhotoViewer.vue）和「地点」界面共用；顶栏按钮、胶片条上的附加内容由使用方用插槽补上
  */
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, toRef, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import FilmStrip from './FilmStrip.vue'
+import { useFilmTrash } from './useFilmFrames'
 import LiveIcon from './LiveIcon.vue'
 import LiveVideo from './LiveVideo.vue'
 import { useLivePlay } from './useLivePlay'
 import { liveVideoUrl } from '../../utils/liveVideo'
-import { usePanZoom } from './usePanZoom'
+import { DRAG_THRESHOLD, usePanZoom } from './usePanZoom'
 import { useFocusMark } from '../../composables/focusMark'
 import { rawOnly, rawUrlOf, screenSource, useImagePreload } from './useImagePreload'
 import { useTileLayer } from './useTileLayer'
@@ -188,13 +163,18 @@ import { viewKey, type ViewPhoto } from '../../utils/pickFolders'
 import type { Photo, SequenceKind } from '../../stores/photos'
 import type { GalleryScope } from '../../utils/galleryViewer'
 import { useMotion } from '../../composables/motion'
-import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { matches } from '../../composables/shortcuts'
 
 const props = defineProps<{
+    fullWindow?: boolean
+    review?: boolean
+    // 整个窗口看图时，上面那一排图标在不在
+    topShown?: boolean
+    // 按下时有面板打开，这次点击只关闭面板
+    panelOpen?: () => boolean
     photos: Photo[]
-    photoId: string
+    photoIndex: number
     // 把列表里相邻、属于同一组连拍 / 包围曝光的照片当作一组：显示组内胶片条，主胶片条里一组只占一格
     groupSequences?: boolean
     galleryScope?: GalleryScope
@@ -206,16 +186,18 @@ const props = defineProps<{
 
 const emit = defineEmits<{
     (e: 'frame-pointer-down', event: PointerEvent): void
+    (e: 'toggle-tools'): void
     (e: 'select', id: string): void
     (e: 'compare', members: Photo[]): void
-    (e: 'gallery-scope', scope: GalleryScope): void
+    (e: 'back'): void
     (e: 'notice', text: string, error: boolean): void
 }>()
 
 const { isLow } = useMotion()
 
-const index = computed(() => props.photos.findIndex((p) => viewKey(p) === props.photoId))
+const index = toRef(props, 'photoIndex')
 const photo = computed<ViewPhoto | null>(() => props.photos[index.value] ?? null)
+const photoId = computed(() => photo.value ? viewKey(photo.value) : null)
 const hasPrev = computed(() => index.value > 0)
 const hasNext = computed(() => index.value >= 0 && index.value < props.photos.length - 1)
 
@@ -258,39 +240,12 @@ const curRun = computed<SeqRun | null>(() => {
     return r >= 0 ? seqRuns.value.runs[r] : null
 })
 
-// 组内胶片条展开 / 收起有高度过渡，收起期间内容要保留到过渡结束，所以记住最近一次所在的组与当前位置
-const shown = ref<{ run: SeqRun; pos: number } | null>(null)
-watch(() => [curRun.value, index.value, props.photos] as const, ([r, i, photos], old) => {
-    if (r) shown.value = { run: r, pos: i - r.start + 1 }
-    else if (photos !== old?.[2]) shown.value = null // 旧组的下标不能套用到另一份列表
-}, { immediate: true })
-const shownRun = computed(() => shown.value?.run ?? null)
-const shownPos = computed(() => shown.value?.pos ?? 0)
-const shownMembers = computed(() => (shownRun.value ? props.photos.slice(shownRun.value.start, shownRun.value.end + 1) : []))
-
-// 主胶片条的格子：每组只留一格
-interface FilmItem {
-    p: Photo
-    active: boolean
-    run: SeqRun | null
-}
-const filmItems = computed<FilmItem[]>(() => {
-    const { runs, runOf } = seqRuns.value
-    const items: FilmItem[] = []
-    for (let i = 0; i < props.photos.length; i++) {
-        const r = runOf[i]
-        if (r < 0) {
-            items.push({ p: props.photos[i], active: i === index.value, run: null })
-            continue
-        }
-        const run = runs[r]
-        const cur = index.value >= run.start && index.value <= run.end
-        // 组内只在代表位置生成一格：当前所在的组用当前成员，其余用封面
-        const rep = cur ? index.value : run.cover
-        if (i === rep) items.push({ p: props.photos[i], active: cur, run })
-    }
-    return items
+const shownMembers = computed(() => {
+    const run = curRun.value
+    return run ? props.photos.slice(run.start, run.end + 1) : []
 })
+
+const trashMarks = useFilmTrash(() => !props.review)
 
 function select(id: string) {
     emit('select', id)
@@ -324,9 +279,6 @@ onMounted(async () => {
         { duration: 380, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
     )
 })
-
-// 鼠标停在左右点击热区上：对应一侧的翻页按钮点亮，提示点下去会翻到哪边（-1 左，1 右，0 都不在）
-const zoneHover = ref<-1 | 0 | 1>(0)
 
 // ---- 图片加载：缩略图 → 屏幕尺寸预览 → 原图 ----
 // 有预览（像素很多的照片）时平时只显示预览；放大到比预览更清晰时才加载原图，换张时释放。
@@ -374,13 +326,24 @@ watch(() => [photo.value?.id, photo.value?.fileKind, live.value] as const, async
 // 只选了配对中的 RAW 时，预读、放大和切图都沿用 RAW 预览链路，不回退到 JPG。
 const pick = computed(() => photo.value?.pick)
 const canSwitch = computed(() => photo.value?.fileKind === 'jpg+raw' && (!pick.value || !!(pick.value.jpg && pick.value.raw)))
-const viewingRaw = computed(() => rawOn.value || photo.value?.fileKind === 'raw')
+const rawLabel = computed(() => rawShown.value ? ui('换回 JPG') : ui('换成 RAW'))
+const rawFailed = ref(false)
+const rawProblem = computed(() => {
+    const raw = files.value?.raw
+    if (!raw) return ''
+    if (!raw.readable) return ui('RAW 读取失败')
+    return raw.preview ? '' : ui('没有自带预览图')
+})
+const rawFailure = computed(() => rawProblem.value || ui('RAW 读取失败'))
 const rawNote = computed(() => {
     const raw = files.value?.raw
-    if (!viewingRaw.value || !raw) return ''
-    if (!raw.readable) return ui('读取失败')
-    if (!raw.preview) return ui('没有自带预览图')
-    return raw.small ? `${ui('预览较小')} · ${raw.preview.width} × ${raw.preview.height}` : ui('相机自带预览图')
+    if (rawFailed.value) return rawFailure.value
+    if (!rawShown.value && photo.value?.fileKind !== 'raw') return ''
+    if (!props.fullWindow && raw && !raw.readable) return ui('读取失败')
+    if (baseFailed.value || rawProblem.value) return rawFailure.value
+    if (!raw?.preview) return ''
+    if (raw.small) return `${ui('预览较小')} · ${raw.preview.width} × ${raw.preview.height}`
+    return props.fullWindow ? '' : ui('相机自带预览图')
 })
 // 正在显示的自带预览图的尺寸；显示的不是 RAW 时为 null
 const rawSize = computed(() => {
@@ -392,6 +355,7 @@ const rawSize = computed(() => {
 async function setRaw(on: boolean) {
     const p = photo.value
     if (!p || !canSwitch.value || rawOn.value === on) return
+    rawFailed.value = false
     rawOn.value = on
     const url = on ? `${rawUrlOf(p.id)}?screen=1` : baseUrlOf(p)
     const src = await preload.load(url)
@@ -400,7 +364,8 @@ async function setRaw(on: boolean) {
     if (on && !src.startsWith('blob:')) {
         preload.drop(url)
         rawOn.value = false
-        emit('notice', ui('RAW 读取失败'), true)
+        if (props.fullWindow) rawFailed.value = true
+        else emit('notice', ui('RAW 读取失败'), true)
         return
     }
     tileLayer.reset()
@@ -428,7 +393,7 @@ const baseSrc = ref<string | null>(null)
 // 没命中（第一张、跳转、快翻）才保留从缩略图淡入到预览的过渡
 const baseInstant = ref(false)
 
-watch(() => [props.photoId, props.photos, brokenPreviewId.value, photo.value?.fileKind] as const, ([curId], old) => {
+watch(() => [photoId.value, props.photos, brokenPreviewId.value, photo.value?.fileKind] as const, ([curId], old) => {
     const p = photo.value
     // 换张默认看 JPG，选片夹仅加入 RAW 时直接看 RAW。
     if (curId !== old?.[0] || !canSwitch.value) rawOn.value = rawShown.value = rawOnly(p)
@@ -531,11 +496,11 @@ function onOriginalLoad(e: Event) {
     })
 }
 
-watch([() => props.photoId, () => rawOnly(photo.value)], ([id], [previous]) => {
+watch([photoId, () => rawOnly(photo.value)], ([id], [previous]) => {
     // 同一张由仅 RAW 补齐为两种格式时，仍保留当前 RAW 画面。
     if (id === previous && canSwitch.value && rawShown.value) return
     baseLoaded.value = false
-    baseFailed.value = false
+    baseFailed.value = rawFailed.value = false
     previewWidth.value = 0
     releaseHiRes() // 换张时释放原图
     tileLayer.reset() // 换张时释放瓦片，并通知服务器丢掉这张的整图
@@ -576,10 +541,6 @@ function oneToOneScale(frameWidth: number, ratio = window.devicePixelRatio) {
 const dpr = ref(window.devicePixelRatio)
 function onWindowResize() {
     dpr.value = window.devicePixelRatio
-    if (props.galleryScope) {
-        centerActive(filmstripRef.value, false, filmSmooth.scrollToX)
-        if (curRun.value) centerActive(seqStripRef.value, false, seqSmooth.scrollToX)
-    }
 }
 
 // 最大缩放：不小于 4 倍和对焦放大倍数，且原图可放大到 MAX_PIXEL_ZOOM
@@ -587,8 +548,43 @@ function maxScale(frameWidth: number) {
     return Math.max(4, 1 / FOCUS_ZOOM_SIZE, MAX_PIXEL_ZOOM * oneToOneScale(frameWidth))
 }
 
-const { transformStyle, isZoomed, isDragging, isMoving, focusView, scale, targetView, frameWidth, zoomAt, zoomToRegion, reset } =
-    usePanZoom({ stageRef, frameRef, isLow, maxScale })
+const { view, transformStyle, isZoomed, isDragging, isMoving, focusView, scale, targetView, frameWidth, zoomAt, zoomToRegion, holdOnScreen, takeOver, reset } =
+    usePanZoom({ stageRef, frameRef, isLow, maxScale, beforeZoom: () => { if (flipAnims.length) takeOver(cancelFlip) } })
+const innerRef = ref<HTMLElement | null>(null)
+const bottomRef = ref<HTMLElement | null>(null)
+
+// 布局变化时才量画框。缩放、拖动、惯性沿用照片当前帧的视图，不读目标倍数。
+const layout = ref<{ top: number; height: number }>()
+watch([innerRef, frameRef], ([inner, frame], _, cleanup) => {
+    layout.value = undefined
+    if (!inner || !frame || !props.fullWindow) return
+    let height = frame.offsetHeight
+    const observer = new ResizeObserver(entries => {
+        // 画框可能正在做开场或信息栏的位移动画。取容器中心和未变换尺寸，避免把动画中间值存下来。
+        const box = inner.getBoundingClientRect()
+        const size = entries.find(entry => entry.target === frame)?.contentRect
+        if (size) height = size.height
+        layout.value = { top: box.top + (box.height - height) / 2, height }
+    })
+    for (const el of [inner, frame]) observer.observe(el)
+    cleanup(() => observer.disconnect())
+}, { flush: 'post' })
+
+/** 和样式里渐变的高度一致 */
+const SHADE_H = 68
+const shadeStyle = computed(() => {
+    const box = layout.value
+    if (!box || !frameStyle.value) return
+    if (!baseLoaded.value && (!photo.value?.thumbnailUrl || rawOnly(photo.value))) return
+    const { k, ty } = view.value
+    const y = box.top + ty
+    const from = Math.max(0, y)
+    const height = Math.min(SHADE_H, y + box.height * k) - from
+    if (height <= 0) return
+    // 深浅从窗口最上面算起，只画压着照片的那一段。元素就在缩放层里，左右边缘天然重合，纵向抵消平移和倍率。
+    return { height: `${height}px`, backgroundPosition: `0 ${-from}px`, transform: `translateY(${Math.max(0, -y) / k}px) scaleY(${1 / k})` }
+})
+
 const { fromFocus, markStyle } = useFocusMark(focusPoint, focusView, isZoomed)
 
 // ---- 放大瓦片 ----
@@ -653,8 +649,26 @@ function resetZoom(animated = true) {
     reset(animated)
 }
 
-// 双击：放大时还原；未放大时以双击位置为中心放大到 100%（原图比屏幕小时改为放大 2 倍）
+// 空白处双击只切换一次。照片可能移动到指针下，双击缩放要求第一下也在照片上。
+let blankStart: PointerEvent | null = null
+let firstOnPhoto = false
+function startClick(e: PointerEvent) {
+    const blank = e.target === stageRef.value || e.target === frameRef.value
+    blankStart = blank && e.button === 0 && props.fullWindow && !props.panelOpen?.() ? e : null
+}
+function trackClick(e: MouseEvent) {
+    if (blankStart && Math.hypot(e.clientX - blankStart.clientX, e.clientY - blankStart.clientY) >= DRAG_THRESHOLD) blankStart = null
+}
+function onStageClick(e: MouseEvent) {
+    if (e.detail !== 1) return
+    firstOnPhoto = !!(e.target as Element).closest('.zoom-layer')
+    trackClick(e)
+    if (blankStart && e.target === blankStart.target) emit('toggle-tools')
+    blankStart = null
+}
+
 function onImageDblclick(e: MouseEvent) {
+    if (!firstOnPhoto) return
     if (livePlay.justHeld()) return
     if (isZoomed.value) {
         reset(true)
@@ -687,41 +701,6 @@ const frameStyle = computed(() => {
     return { '--ratio': String(ratio), ...(raw ? { '--max-w': `${raw.width / dpr.value}px` } : {}) }
 })
 
-// ---- 胶片条：当前项保持居中；滚轮与居中都走平滑滚动（带惯性，与相册胶片条同一套） ----
-const filmstripRef = ref<HTMLElement | null>(null)
-const filmSmooth = useSmoothHScroll(filmstripRef)
-
-// 把条内的当前项滚到正中：目标 = 当前格中心 − 条宽 / 2
-// 用屏幕坐标换算（不受内边距、粘性标签影响），并除以祖先的缩放比例（查看器进场动画期间可能带缩放）
-function centerActive(strip: HTMLElement | null, smooth: boolean, scrollToX: (x: number, smooth: boolean) => void) {
-    const el = strip?.querySelector<HTMLElement>('[data-active]')
-    if (!strip || !el) return
-    const s = strip.getBoundingClientRect()
-    const r = el.getBoundingClientRect()
-    const k = strip.offsetWidth ? s.width / strip.offsetWidth : 1
-    const center = (r.left - s.left + r.width / 2) / k + strip.scrollLeft
-    scrollToX(center - strip.clientWidth / 2, smooth)
-}
-
-// 刚打开时直接定位到当前项，之后切换照片才平滑滚动
-watch(() => [index.value, props.galleryScope] as const, async ([i, scope], old) => {
-    if (i < 0) return
-    const opening = !old || old[0] < 0 || old[1] !== scope
-    await nextTick()
-    centerActive(filmstripRef.value, !opening && !isLow.value, filmSmooth.scrollToX)
-}, { immediate: true })
-
-// ---- 组内胶片条：当前成员保持居中（逻辑同主胶片条）----
-const seqStripRef = ref<HTMLElement | null>(null)
-const seqSmooth = useSmoothHScroll(seqStripRef)
-watch(() => [index.value, curRun.value?.start ?? -1, props.galleryScope] as const, async ([i, start, scope], old) => {
-    if (i < 0 || start < 0) return
-    // 刚打开、或刚进入另一组时直接定位（此时条还在展开，平滑滚动没有意义）
-    const entering = !old || old[1] !== start || old[2] !== scope
-    await nextTick()
-    centerActive(seqStripRef.value, !entering && !isLow.value, seqSmooth.scrollToX)
-}, { immediate: true })
-
 // ---- 信息卡片开关：照片舞台 FLIP ----
 // 卡片展开时只有 .stage 让出右侧宽度（顶栏与底部胶片条保持全宽不重排）。
 // 若直接过渡 .stage 的 margin-right，每帧都要重排并按新尺寸重新栅格化几千万像素的原图。
@@ -730,7 +709,9 @@ watch(() => [index.value, curRun.value?.start ?? -1, props.galleryScope] as cons
 const mainViewRef = ref<HTMLElement | null>(null)
 const SIDEBAR_MS = 260 // 与样式里的 --v-sidebar-dur 一致
 const SIDEBAR_EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)' // 与样式里的 --v-sidebar-ease 一致
-const FLIP_TARGETS = '.frame, .status'
+// 顶栏和底栏进出，与 fullView.css 里的 --full-ease 一致
+const TOOLS_MOTION = { duration: 280, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' }
+const FLIP_TARGETS = '.frame, .status, .nav-btn'
 let flipAnims: Animation[] = []
 
 function cancelFlip() {
@@ -741,17 +722,26 @@ function cancelFlip() {
 
 // 在改变舞台宽度的同一时刻（页面更新之前）调用
 let flipping = false
-async function animateLayout() {
+async function animateLayout(tools = false) {
     const root = mainViewRef.value
-    // 同一时刻有两处一起改（占满屏幕时收起照片信息）只做一次
-    if (!root || isLow.value || flipping) return
+    // 同一帧内有两处布局变化时只做一次
+    if (!root || flipping) return
     flipping = true
+    // 放大着看细节时照片不跟着变，工具直接盖上来
+    const settle = isZoomed.value ? holdOnScreen() : null
+    if (isLow.value) {
+        await nextTick()
+        flipping = false
+        settle?.()
+        return
+    }
     // 开关途中再按时，起点取当前动画所在的位置（getBoundingClientRect 含进行中的 transform）
     const first = new Map<HTMLElement, DOMRect>()
-    root.querySelectorAll<HTMLElement>(FLIP_TARGETS).forEach((el) => first.set(el, el.getBoundingClientRect()))
+    root.querySelectorAll<HTMLElement>(settle ? '.status, .nav-btn' : FLIP_TARGETS).forEach((el) => first.set(el, el.getBoundingClientRect()))
     cancelFlip()
     await nextTick()
     flipping = false
+    settle?.()
     for (const [el, from] of first) {
         if (!el.isConnected) continue
         const to = el.getBoundingClientRect()
@@ -766,7 +756,7 @@ async function animateLayout() {
         const own = base === 'none' ? '' : ` ${base}`
         const anim = el.animate(
             [{ transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})${own}` }, { transform: base }],
-            { duration: SIDEBAR_MS, easing: SIDEBAR_EASE },
+            tools ? TOOLS_MOTION : { duration: SIDEBAR_MS, easing: SIDEBAR_EASE },
         )
         anim.onfinish = () => { flipAnims = flipAnims.filter((a) => a !== anim) }
         flipAnims.push(anim)
@@ -795,7 +785,7 @@ function handleKey(e: KeyboardEvent): boolean {
     return true
 }
 
-defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, animateLayout })
+defineExpose({ bottomRef, frameRef, files, rawProblem, isZoomed, isDragging, resetZoom, handleKey, animateLayout })
 </script>
 
 <style src="./viewerTools.css"></style>
@@ -812,19 +802,17 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     /* 信息卡片：宽度随窗口自适应（大屏充实、小屏克制），与窗口边、顶栏、胶片条、舞台之间留统一呼吸间距 */
     --v-card-w: clamp(272px, 17.5vw, 396px);
     --v-card-gap: clamp(16px, 1.05vw, 24px);
-    /* 照片舞台在右侧让出的卡片占位宽：收起时为 0，展开时等于卡片宽 + 右间距 */
+    /* 照片舞台在右侧让出的卡片占位宽，由使用方设置 */
     --v-stage-reserve: 0px;
-    /* 右侧点击热区让出的宽度 */
+    /* 右箭头让出的宽度 */
     --v-zone-right: var(--v-stage-reserve);
     --v-nav-size: 44px;
     --v-nav-edge: var(--v-card-gap);
     --v-stage-pad-x: calc(var(--v-nav-edge) + var(--v-nav-size) + 16px);
-    /* 顶栏放不下时，为范围和文件切换留出高度 */
+    /* 地点小窗口的标题行 */
     --v-source-h: 0px;
-    --v-row-gap: calc(2 * var(--tool-pad) + 4px);
-    --v-stage-pad-top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
     --v-film-h: 84px;
-    /* 组内胶片条高度（含上下留白）；舞台与信息卡片底部均始终预留该槽位，照片与卡片上下齐平且不随进出连拍组跳动 */
+    /* 组内胶片条高度（含上下留白） */
     --v-seq-h: 62px;
     --v-text: #f5f1eb;
     --v-text-muted: rgba(235, 226, 214, 0.58);
@@ -840,6 +828,11 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     color: var(--v-text);
 }
 
+/* 整个窗口看图：图标大一些 */
+.photo-view.viewer {
+    --v-btn-size: 42px;
+}
+
 /* ---- 左侧主视图 ---- */
 .main-view {
     position: relative;
@@ -849,6 +842,9 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     flex-direction: column;
 }
 
+.photo-view :is(.stage, .nav-btn) {
+    --v-stage-pad-top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
+}
 
 .stage {
     position: relative;
@@ -867,6 +863,10 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
         calc(var(--v-card-gap) + var(--v-seq-h))
         var(--v-stage-pad-x);
     margin-bottom: calc(-1 * var(--v-seq-h));
+}
+
+.stage.trashed :is(.img, .tile-layer, .live-video) {
+    filter: var(--trash-filter);
 }
 
 /* 还原时目标倍数立即回到 1，交互跟随目标，但舞台要裁到实际画面缩回为止。 */
@@ -900,7 +900,6 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     /* 未知比例时铺满，图片自身 contain */
     width: 100%;
     height: 100%;
-    box-shadow: 0 0 40px rgba(0, 0, 0, 0.6);
     pointer-events: auto;
 }
 
@@ -1015,31 +1014,26 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     opacity: 1;
 }
 
-/* ---- 左右点击热区 ----
-   宽度 = 图片左右两侧的空白（舞台宽减画框宽的一半），至少 48px；竖直方向从顶栏下方到组内胶片条槽位上方。
-   本身透明，悬停时显示手形指针，并点亮同侧的翻页按钮作为提示 */
+/* ---- 翻页箭头周围的一圈 ----
+   和箭头同一个中心，每边比它宽出 --v-nav-ring */
 .nav-zone {
+    --v-nav-ring: 36px;
     position: absolute;
-    top: var(--v-stage-pad-top);
-    bottom: var(--v-seq-h);
-    width: max(48px, (100% - var(--v-stage-reserve) - var(--frame-w, 100%)) / 2);
-    padding: 0;
-    border: none;
-    background: none;
+    top: calc((100% + var(--v-stage-pad-top) - var(--v-seq-h) - var(--v-card-gap)) / 2);
+    width: calc(var(--v-nav-size) + 2 * var(--v-nav-ring));
+    aspect-ratio: 1;
+    border-radius: 50%;
+    translate: 0 -50%;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
 }
 
 .nav-zone-prev {
-    left: 0;
+    left: calc(var(--v-nav-edge) - var(--v-nav-ring));
 }
 
 .nav-zone-next {
-    right: var(--v-zone-right);
-}
-
-.nav-zone:focus {
-    outline: none;
+    right: calc(var(--v-zone-right) + var(--v-nav-edge) - var(--v-nav-ring));
 }
 
 .status {
@@ -1092,26 +1086,26 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     justify-content: center;
     border: none;
     border-radius: 50%;
-    cursor: pointer;
+    pointer-events: none;
     position: absolute;
     top: calc((100% + var(--v-stage-pad-top) - var(--v-film-h) - var(--v-seq-h) - var(--v-card-gap)) / 2);
     transform: translateY(-50%);
     width: var(--v-nav-size);
     height: var(--v-nav-size);
-    transition: translate 0.2s ease, transform var(--v-sidebar-dur) var(--v-sidebar-ease);
+    transition: translate 0.2s ease;
 }
 
-/* 信息卡片展开时「下一张」随之平移到卡片左边（只动 transform，与卡片及画框 FLIP 同步滑动） */
+/* 信息卡片展开时「下一张」让到卡片左边，和画框一起由 FLIP 滑过去 */
 .nav-next {
-    transform: translate(calc(-1 * var(--v-stage-reserve)), -50%);
+    transform: translate(calc(-1 * var(--v-zone-right)), -50%);
 }
 
-/* 悬停在点击热区上，朝翻页方向轻推一点 */
-.nav-prev.hint {
+/* 鼠标在箭头附近时，朝翻页方向轻推一点 */
+.stage:has(.nav-zone-prev:hover) ~ .nav-prev {
     translate: -3px 0;
 }
 
-.nav-next.hint {
+.stage:has(.nav-zone-next:hover) ~ .nav-next {
     translate: 3px 0;
 }
 
@@ -1148,8 +1142,9 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     font-variant-numeric: tabular-nums;
 }
 
-/* ---- 左上角：显示的文件 ---- */
+/* ---- 地点窗口左上角：显示的文件 ---- */
 .source-bar {
+    pointer-events: auto;
     position: absolute;
     z-index: 2;
     top: var(--v-top-gap);
@@ -1247,72 +1242,7 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     pointer-events: auto;
 }
 
-/* 从这里弹出的小窗口（加标签）盖在照片信息和垃圾桶上面 */
-.bottom-bar:has([aria-expanded='true']) {
-    z-index: 3;
-}
-
-/* ---- 胶片条 ---- */
-.filmstrip {
-    position: relative;
-    z-index: 1;
-    flex: none;
-    height: var(--v-film-h);
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    padding: 0 12px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    background: var(--c-surface);
-    box-shadow: var(--v-row-line);
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-}
-
-.film-thumb {
-    flex: none;
-    width: 64px;
-    height: 56px;
-    padding: 0;
-    border: 2px solid transparent;
-    border-radius: 6px;
-    overflow: hidden;
-    background: rgba(255, 255, 255, 0.06);
-    cursor: pointer;
-    opacity: 0.55;
-    transition: opacity 0.2s ease, border-color 0.2s ease;
-}
-
-.film-thumb {
-    position: relative;
-}
-
-.film-thumb:hover {
-    opacity: 0.85;
-}
-
-/* 一组连拍 / 包围：缩略图右下角标出这组的张数 */
-.film-count {
-    position: absolute;
-    right: 3px;
-    bottom: 3px;
-    min-width: 16px;
-    padding: 0 4px;
-    border-radius: 999px;
-    background: rgba(0, 0, 0, 0.65);
-    color: #fff;
-    font-family: var(--font-kaiti);
-    font-size: 11px;
-    line-height: 16px;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
-    pointer-events: none;
-}
-
-/* ---- 组内胶片条（连拍 / 包围曝光）：位于主胶片条上方 ----
-   槽位始终预留（高度固定），图片区大小不随进出连拍组而变化；
-   条带自身从主胶片条后方上滑出现 / 下滑收起 */
+/* ---- 组内胶片条（连拍 / 包围曝光） ---- */
 .seq-row {
     background: var(--v-upper);
     box-shadow: var(--v-row-line);
@@ -1324,60 +1254,20 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     z-index: 2;
 }
 
-.bottom-bar > .seq-row {
-    pointer-events: none;
-}
-
-.seq-wrap {
-    flex: 1;
-    min-width: 0;
-    height: var(--v-seq-h);
-    position: relative;
-    pointer-events: auto;
-    /* 用 clip 而不是 hidden：hidden 仍是可滚动容器，组内条居中时的滚动定位可能把它纵向滚动，
-       导致上滑时先冲过头再回落；clip 只裁剪、不可滚动 */
-    overflow: clip;
-}
-
-.seq-strip {
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: var(--v-seq-h);
-    padding: 0 12px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-    /* 收起时下沉到槽位之外（被 .seq-wrap 裁掉，看起来缩进主胶片条后方） */
-    transform: translateY(100%);
-    transition: transform 0.5s ease;
-}
-
-.seq-wrap.open .seq-strip {
-    transform: translateY(0);
-}
-
 .seq-label {
     flex: none;
-    position: sticky;
-    left: 0;
-    z-index: 1;
-    margin-right: 4px;
-    padding: 2px 10px;
-    border-radius: 999px;
-    /* 滚动时压在缩略图上，底色不能透 */
-    background: var(--v-upper);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 16px 0 18px;
     color: var(--v-text);
     font-family: var(--font-kaiti);
-    font-size: 13px;
+    font-size: 15px;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
 }
 
 .compare-run {
-    margin-left: 8px;
     height: 32px;
     padding: 0 13px;
     border: 0;
@@ -1391,48 +1281,6 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
 .compare-run:hover { background: var(--tool-ink); color: var(--tool-inverse); }
 .compare-run:focus-visible { outline: 2px solid var(--v-text); }
 
-.seq-thumb {
-    flex: none;
-    width: 56px;
-    height: 46px;
-    padding: 0;
-    border: 2px solid transparent;
-    border-radius: 6px;
-    overflow: hidden;
-    background: rgba(255, 255, 255, 0.06);
-    cursor: pointer;
-    opacity: 0.55;
-    transition: opacity 0.2s ease, border-color 0.2s ease;
-}
-
-.seq-thumb:hover {
-    opacity: 0.85;
-}
-
-.seq-thumb.active {
-    border-color: #fff;
-    opacity: 1;
-}
-
-.seq-thumb img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-}
-
-.film-thumb.active {
-    border-color: #fff;
-    opacity: 1;
-}
-
-.film-thumb img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-}
-
 @media (max-width: 900px) {
     .photo-view {
         --v-top-gap: 14px;
@@ -1443,64 +1291,10 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     }
 }
 
-/* 窄屏给两块工具各自的底色留出间隙。 */
-@media (max-width: 960px) {
-    .viewer.has-scope, .viewer.has-source {
-        --v-source-h: calc(var(--v-btn-size) + var(--v-row-gap));
-    }
-
-    .viewer .source-bar {
-        top: calc(var(--v-top-h) + var(--v-row-gap));
-    }
-}
-
-/* 为英文范围按钮和 RAW 预览尺寸留出空间，避免按钮文字折成两行。 */
-@media (max-width: 600px) {
-    .photo-view.has-scope.has-source {
-        --v-source-h: calc(2 * var(--v-btn-size) + 6px + var(--v-row-gap));
-    }
-
-    .has-scope.has-source .source-bar {
-        display: grid;
-        grid-template-columns: auto 1fr;
-        row-gap: 6px;
-        height: auto;
-    }
-
-    .has-scope .scope {
-        grid-column: 1 / -1;
-        justify-self: start;
-    }
-
-    /* 窄屏把旗标及其右侧的图标移到第二行，张数和前面的图标留在第一行。 */
-    .photo-view.viewer {
-        --v-top-h: calc(var(--v-top-gap) + 2 * var(--v-btn-size) + 2px);
-    }
-
-    .viewer .top-actions {
-        padding-bottom: calc(var(--v-btn-size) + 2px);
-        min-width: calc(8 * var(--v-btn-size) + 14px);
-        justify-content: flex-end;
-    }
-
-    .viewer .top-actions .counter {
-        margin-right: auto;
-    }
-
-    .viewer .icon-group {
-        position: absolute;
-        bottom: 0;
-        right: 0;
-    }
-}
-
-@media (max-width: 360px) {
-    .photo-view.viewer {
-        --v-btn-size: 32px;
-    }
-}
-
 @media (max-width: 640px) {
+    .photo-view.viewer {
+        --v-card-w: min(320px, max(236px, 58vw), 100vw - 72px);
+    }
     .photo-view {
         --v-card-gap: 12px;
         --v-card-w: min(320px, calc(100vw - 2 * var(--v-card-gap)));
@@ -1512,7 +1306,6 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
 html[data-motion='low'] .original-img,
 html[data-motion='low'] .tile-img,
 html[data-motion='low'] .live-video,
-html[data-motion='low'] .seq-strip,
 html[data-motion='low'] .nav-btn {
     transition: none;
 }

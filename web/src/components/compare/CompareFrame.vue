@@ -3,8 +3,8 @@
   <div ref="boxRef" class="frame" :class="{ magnified: frame.z > 1 }" :style="{ '--ratio': ratio }">
     <div ref="pictureRef" class="picture" :style="pictureStyle">
       <div class="layer" :class="{ eased }" :style="{ transform }">
-        <img v-if="photo.thumbnailUrl" class="img" :src="photo.thumbnailUrl" alt="" draggable="false" />
-        <img v-if="baseSrc && !failed" class="img base" decoding="async" :class="{ loaded }" :src="baseSrc" alt="" draggable="false" @load="onLoad" @error="onError" />
+        <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" draggable="false" />
+        <img v-if="baseSrc && !failed" class="img base base-img" decoding="async" :class="{ loaded }" :src="baseSrc" alt="" draggable="false" @load="onLoad" @error="onError" />
         <img v-if="fullSrc" class="img" :src="fullSrc" alt="" draggable="false" />
         <div v-if="tiles.length" class="tiles">
           <img v-for="t in tiles" :key="t.key" class="tile" :src="t.src" :style="t.style" alt="" draggable="false" />
@@ -119,7 +119,7 @@ watch(toRef(() => props.photo.id), () => {
   tileLayer.reset()
 })
 
-defineExpose({ el: boxRef, maxZoom })
+defineExpose({ el: boxRef, picture: pictureRef, maxZoom })
 </script>
 
 <style scoped>

@@ -1,19 +1,21 @@
 <template>
   <!-- 胶片条本身可以横向滚动：滚轮 / 触控板只滚动胶片，不切换照片；点画格才切换 -->
   <div ref="reelEl" class="reel" :aria-label="ui('作品胶片')" @wheel="onWheel" @scroll.passive="onScroll"
-    @pointerdown.passive="cancel" @touchstart.passive="cancel">
-    <div class="track" :style="{ width: `${trackW}px`, paddingLeft: `${pad}px` }">
-      <template v-for="(it, i) in items" :key="it.id">
+    @focusin="onFocus" @pointerdown.passive="cancel" @touchstart.passive="cancel">
+    <div class="track" role="list" :style="{ width: track.width + 'px' }">
+      <div v-for="i in indices" :key="i" class="reel-cell" role="listitem" :aria-posinset="i + 1"
+        :aria-setsize="track.count" :data-film-index="i" :style="{ left: track.left(i) + 'px', width: track.size + 'px' }">
         <!-- 换天分隔：竖排的月.日（只在传了 divider 时出现） -->
-        <span v-if="it.divider" class="day-div" aria-hidden="true"><i>{{ it.divider }}</i></span>
+        <span v-if="items[i].divider" class="day-div" :style="{ width: DIVIDER + 'px', right: REEL_GAP + track.size + 'px' }" aria-hidden="true"><i>{{ items[i].divider }}</i></span>
         <button type="button" class="fr" :aria-current="i === index"
-          :aria-label="it.label" @click="emit('select', i)">
+          :aria-label="items[i].label" @click="emit('select', i)">
           <!-- 只用缩略图；远处的画格滚到附近才加载 -->
-          <img v-if="it.thumb" :src="it.thumb" alt="" loading="lazy" decoding="async" draggable="false" />
+          <img v-if="items[i].thumb" :class="{ trashed: marks.has(items[i].id) }" :src="items[i].thumb" alt="" loading="lazy" decoding="async" draggable="false" />
+          <TrashTag v-if="marks.has(items[i].id)" small />
         </button>
-      </template>
+      </div>
       <!-- 对焦框：套在当前画格上，随胶片一起滚动；切换后脉冲一次 -->
-      <div ref="afEl" class="af-frame" :style="{ left: `${pad + (lefts[index] ?? 0) + FW / 2}px` }" aria-hidden="true">
+      <div ref="afEl" class="af-frame" :style="{ left: `${track.left(index) + track.size / 2}px` }" aria-hidden="true">
         <i></i><i></i><i></i><i></i><b></b>
       </div>
     </div>
@@ -21,75 +23,26 @@
 </template>
 
 <script setup lang="ts">
+import { DIVIDER, REEL_GAP, reelTrack, useFilmWindow } from '../gallery/useFilmWindow'
+import TrashTag from '../trash/TrashTag.vue'
 import { ui } from '../../composables/uiText'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
+import { ref, watch } from 'vue'
 
 const props = defineProps<{
   // thumb 必须是缩略图地址；divider 非空时在这一格前加一道换天分隔，内容为分隔上的文字
-  items: { id: string | number; thumb?: string; label: string; divider?: string }[]
+  items: { id: string; thumb?: string; label: string; divider?: string }[]
   index: number
+  marks: ReadonlySet<string>
 }>()
 const emit = defineEmits<{ (e: 'select', i: number): void }>()
 
-const FW = 93 // 画格宽（约 3:2）
-const GAP = 10
-const DW = 26 // 换天分隔宽
-
 const reelEl = ref<HTMLElement | null>(null)
 const afEl = ref<HTMLElement | null>(null)
-const width = ref(0)
-const placed = ref(false) // 首次定位之后才做平滑滚动与脉冲
-
-// 每格左边缘的位置（不含两端留白）：前面的画格与换天分隔（各自带一个间距）依次累加
-const lefts = computed(() => {
-  const out: number[] = []
-  let x = 0
-  for (const it of props.items) {
-    if (it.divider) x += DW + GAP
-    out.push(x)
-    x += FW + GAP
-  }
-  return out
-})
-const contentW = computed(() => {
-  const l = lefts.value
-  return l.length ? l[l.length - 1] + FW : 0
-})
-
-// 两端留白各半个条宽：第一格和最后一格也能滚到正中
-const pad = computed(() => Math.max(0, width.value / 2 - FW / 2))
-const trackW = computed(() => contentW.value + pad.value * 2)
-
-// ---- 滚动：滚轮与切换后的居中共用一个目标位置，逐帧向它靠近（带惯性，帧率无关） ----
-// 当前格居中时 scrollLeft 恰好等于它的 left（留白已经补上了半个条宽）
-const { onWheel, onScroll, cancel, scrollToX } = useSmoothHScroll(reelEl)
-
-// 切换照片（点画格、左右键）后把当前格滚到正中；用户自己滚动不会触发这里
-function center(smooth: boolean) {
-  scrollToX(lefts.value[props.index] ?? 0, smooth)
-}
-
-let ro: ResizeObserver | null = null
-onMounted(() => {
-  width.value = reelEl.value?.clientWidth ?? 0
-  ro = new ResizeObserver(() => {
-    width.value = reelEl.value?.clientWidth ?? 0
-    nextTick(() => center(false)) // 尺寸变化时直接重新居中
-  })
-  if (reelEl.value) ro.observe(reelEl.value)
-  nextTick(() => {
-    center(false)
-    requestAnimationFrame(() => { placed.value = true })
-  })
-})
-onUnmounted(() => {
-  ro?.disconnect()
-})
+const { track, indices, onWheel, onScroll, onFocus, cancel } = useFilmWindow(
+  reelEl, width => reelTrack(props.items, width), () => props.index,
+)
 
 watch(() => props.index, () => {
-  if (!placed.value) return
-  center(true)
   // 重播对焦脉冲
   const f = afEl.value
   if (!f) return
@@ -110,6 +63,7 @@ watch(() => props.index, () => {
   z-index: 1;
   flex: none;
   height: 96px;
+  overflow-anchor: none;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none; /* 不显示滚动条，胶片本身就是滚动的提示 */
@@ -126,10 +80,6 @@ watch(() => props.index, () => {
   position: relative;
   box-sizing: border-box;
   height: 100%;
-  padding-top: 17px;
-  padding-bottom: 17px;
-  display: flex;
-  gap: 10px;
   /* 齿孔画在胶片上，跟着一起滚动 */
   background-image: var(--hole-img), var(--hole-img);
   background-size: 16px 6px, 16px 6px;
@@ -137,8 +87,18 @@ watch(() => props.index, () => {
   background-repeat: repeat-x;
 }
 
+.reel-cell {
+  position: absolute;
+  top: 17px;
+  bottom: 17px;
+}
+
+.fr img.trashed { filter: var(--trash-filter); }
+
 .fr {
-  flex: 0 0 93px;
+  position: relative;
+  width: 100%;
+  height: 100%;
   padding: 0;
   border: none;
   background: var(--film-frame);
@@ -159,8 +119,8 @@ watch(() => props.index, () => {
 
 /* 换天分隔：一道细竖线，日期竖排在线旁 */
 .day-div {
-  flex: 0 0 26px;
-  position: relative;
+  position: absolute;
+  inset-block: 0;
   display: grid;
   place-items: center;
 }

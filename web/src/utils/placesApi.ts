@@ -92,7 +92,7 @@ async function request<T>(url: string, method = 'GET', body?: unknown, signal?: 
   if (!res.ok) {
     let msg = ''
     try { msg = (await res.json()).error } catch { /* 非 JSON */ }
-    throw new Error(msg || (isEnglish.value ? `Request failed (${res.status})` : `请求失败（${res.status}）`))
+    throw Object.assign(new Error(msg || (isEnglish.value ? `Request failed (${res.status})` : `请求失败（${res.status}）`)), { status: res.status })
   }
   return await res.json()
 }

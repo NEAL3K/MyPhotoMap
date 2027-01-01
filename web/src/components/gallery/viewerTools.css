@@ -19,16 +19,7 @@
   box-shadow: var(--tool-shadow);
 }
 
-/* 底色画在四周，按钮仍在原来的高度，右边和照片信息对齐。地点窗口有自己的标题栏。 */
-.photo-view.viewer .top-actions {
-  right: calc(var(--v-card-gap) + var(--tool-pad));
-}
-
-.photo-view.viewer .source-bar {
-  left: calc(var(--v-card-gap) + var(--tool-pad));
-}
-
-.viewer .top-actions::before,
+/* 地点小窗口的文件切换仍有底色。 */
 .photo-view .source-bar::before {
   content: '';
   position: absolute;
@@ -40,15 +31,50 @@
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
 }
 
-.viewer .top-actions .counter {
-  margin: 0 8px 0 6px;
-  color: var(--tool-ink);
-  white-space: nowrap;
+/* 顶部阴影只在整个窗口看图时使用，位置和高度由 PhotoView 按照片算。 */
+.viewer .photo-shade {
+  position: absolute;
+  inset: 0 0 auto;
+  background: linear-gradient(rgb(0 0 0 / 44%), transparent) 0 0 / 100% 68px no-repeat;
+  transform-origin: top;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.viewer .photo-shade.on { opacity: 1; }
+
+.photo-view.viewer .top-actions {
+  z-index: 4;
+  gap: 8px;
+  right: calc(var(--v-card-gap) - 8px);
+}
+.viewer .source-icons { display: contents; }
+.viewer .viewer-back {
+  position: absolute;
+  z-index: 3;
+  top: var(--v-top-gap);
+  left: calc(var(--v-card-gap) - 6px);
+}
+.viewer .top-actions .icon-btn > svg,
+.viewer .viewer-back svg {
+  filter: drop-shadow(0 0 .6px #000) drop-shadow(0 0 1.5px #000b) drop-shadow(0 1px 5px #0007);
+}
+.viewer .raw-btn span {
+  padding: 5px 5px 4.5px;
+  border-radius: 6px;
+  font: 700 15px/1 'Segoe UI', system-ui, sans-serif;
+  letter-spacing: .02em;
+  text-shadow: 0 0 2px #000d, 0 0 3px #000b, 0 1px 7px #0008;
+}
+.viewer .raw-btn.active span {
+  background: var(--tool-ink);
+  color: var(--tool-inverse);
+  text-shadow: none;
 }
 
 /* 对焦点、插槽里的按钮和相册选择器的入口共用尺寸和状态。 */
-.photo-view .top-actions .icon-btn {
-  position: relative;
+.photo-view :is(.top-actions .icon-btn, .viewer-back, .scope-btn) {
+  flex: none;
   display: grid;
   place-items: center;
   width: var(--v-btn-size);
@@ -59,29 +85,32 @@
   background: none;
   color: var(--tool-ink);
   cursor: pointer;
-  opacity: 0.82;
+  opacity: var(--icon-opacity, 0.82);
   transition: opacity 0.12s, scale 0.12s;
 }
 
-.photo-view .top-actions .icon-btn:disabled {
+.photo-view .top-actions .icon-btn { position: relative; }
+.photo-view.viewer { --icon-opacity: .94; }
+.photo-view :is(.top-actions .icon-btn, .viewer-back, .scope-btn):disabled {
   opacity: 0.45;
   cursor: default;
 }
 
-.photo-view .top-actions .icon-btn:is(:hover, :focus-visible, .active):not(:disabled) {
+.photo-view :is(.top-actions .icon-btn, .viewer-back, .scope-btn):is(:hover, :focus-visible, .active):not(:disabled) {
   opacity: 1;
 }
 
-.photo-view .top-actions .icon-btn:hover:not(:disabled) {
+.photo-view :is(.top-actions .icon-btn, .viewer-back, .scope-btn):hover:not(:disabled) {
   scale: 1.14;
 }
 
-.photo-view .top-actions .icon-btn:focus-visible {
+.photo-view :is(.top-actions .icon-btn, .viewer-back, .scope-btn):focus-visible {
   outline: 2px solid var(--tool-ink);
   outline-offset: -2px;
 }
 
-.photo-view .top-actions .icon-btn svg {
+.photo-view :is(.top-actions .icon-btn, .viewer-back, .scope-btn) svg,
+.viewer .viewer-menu svg {
   width: 21px;
   height: 21px;
   fill: none;
@@ -91,33 +120,156 @@
   stroke-linejoin: round;
 }
 
-.photo-view .top-actions .icon-btn .fill {
+.photo-view :is(.top-actions .icon-btn, .viewer-back, .scope-btn) .fill {
   stroke: none;
 }
 
-.photo-view .top-actions .icon-btn.active svg > :is(circle, rect, .icon-face, .pick-face) {
+.photo-view :is(.top-actions .icon-btn, .scope-btn).active:not(.live-play) svg > :is(circle, rect, .icon-face, .pick-face) {
   fill: currentColor;
 }
 
-.photo-view .top-actions .icon-btn.active .on-fill {
+.photo-view :is(.top-actions .icon-btn, .viewer-back, .scope-btn).active .on-fill {
   stroke: var(--tool-inverse);
 }
 
-html[data-motion='low'] .photo-view .top-actions .icon-btn:hover:not(:disabled) {
+html[data-motion='low'] .photo-view :is(.top-actions .icon-btn, .viewer-back, .scope-btn):hover:not(:disabled) {
   scale: none;
 }
 
-html[data-motion='low'] .photo-view :is(.top-actions .icon-btn, .source-seg > button) {
+html[data-motion='low'] .photo-view :is(.top-actions .icon-btn, .source-seg > button, .viewer-back, .scope-btn) {
   transition: none;
 }
 
+.photo-view.viewer :is(.top-actions .icon-btn, .scope-btn) > svg {
+  width: 26px;
+  height: 26px;
+}
+.photo-view.viewer .viewer-back svg {
+  width: 29px;
+  height: 29px;
+  stroke-width: 1.8;
+}
+.photo-view.viewer .more-btn.icon-btn svg {
+  fill: currentColor;
+  stroke: none;
+}
+.photo-view.viewer .icon-btn.can-btn.drag-to {
+  background: #4a4744;
+  box-shadow: var(--tool-shadow);
+  scale: 1.5;
+  z-index: 1;
+  opacity: 1;
+}
+.photo-view.viewer .icon-btn.can-btn.drag-to.over {
+  background: #c4453a;
+  scale: 1.72;
+}
 .viewer .album-anchor .album-picker {
   top: calc(100% + 14px);
+  max-height: calc(100dvh - var(--v-top-h) - 24px);
+  overflow-y: auto;
 }
+
+/* 翻看范围只占主胶片左边的一格。 */
+.viewer .scope-anchor {
+  position: absolute;
+  z-index: 3;
+  inset: auto auto 0 0;
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: var(--v-film-h);
+  background: var(--c-surface);
+  box-shadow: var(--v-row-line);
+}
+.viewer .scope-anchor + .filmstrip { margin-left: 62px; }
+.viewer .viewer-menu {
+  position: absolute;
+  z-index: 5;
+  width: max-content;
+  min-width: min(168px, 100vw - 24px);
+  box-sizing: border-box;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--c-border);
+  border-radius: 14px;
+  background: var(--c-surface);
+  box-shadow: 0 10px 34px #0006;
+  color: var(--tool-ink);
+}
+.viewer .more-menu {
+  top: calc(100% + 14px);
+  right: 0;
+  max-height: calc(100dvh - var(--v-top-h) - 24px);
+}
+.viewer .scope-menu {
+  bottom: calc(100% + 6px);
+  left: 10px;
+  min-width: min(152px, 100vw - 24px);
+  max-height: calc(100dvh - var(--v-film-h) - 18px);
+}
+.viewer .viewer-menu button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 14px 0 11px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+  font: 16px/1.2 var(--font-kaiti);
+  text-align: left;
+  cursor: pointer;
+}
+.viewer .viewer-menu button:hover { background: #ffffff14; }
+.viewer .viewer-menu button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.viewer .viewer-menu hr {
+  height: 1px;
+  margin: 5px 10px;
+  border: 0;
+  background: var(--c-border);
+}
+.viewer .viewer-menu [aria-checked]::after {
+  content: '';
+  width: 11px;
+  height: 6px;
+  margin: -4px 2px 0 auto;
+  border: solid transparent;
+  border-width: 0 0 2px 2px;
+  rotate: -45deg;
+}
+.viewer .viewer-menu [aria-checked='true']::after { border-color: currentColor; }
 
 /* 窄屏下相册按钮左侧可能不到一个窗口宽，改为和整排工具右侧对齐。 */
 @media (max-width: 660px) {
   .viewer .top-actions .album-anchor {
     position: static;
+  }
+}
+@media (max-width: 600px) {
+  .photo-view.viewer .top-actions { gap: 2px; }
+  .photo-view.viewer .main-view { --v-btn-size: 32px; }
+  .viewer .raw-btn span { padding-inline: 2px; font-size: 11px; }
+}
+@media (max-width: 470px) {
+  /* 按钮都保留 32px 点击区，放不下时从右向左滚动，弹层固定在窗口内。 */
+  .photo-view.viewer .top-actions {
+    gap: 0;
+    max-width: calc(100% - 60px);
+    overflow-x: auto;
+    flex-direction: row-reverse;
+    scrollbar-width: none;
+  }
+  .viewer .top-actions .icon-group { order: -1; flex: none; }
+  .viewer .top-actions > .source-icons { display: flex; flex: none; }
+  .viewer .top-actions .more-menu,
+  .viewer .top-actions .album-picker,
+  .viewer .top-actions .mode-picker .panel.down {
+    position: fixed;
+    top: calc(var(--v-top-h) + 12px);
+    right: 12px;
   }
 }

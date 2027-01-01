@@ -1,8 +1,8 @@
 <template>
-  <div ref="strip" class="strip" role="group" @wheel="scroll.onWheel" @scroll.passive="onScroll"
-    @pointerdown.passive="scroll.cancel" @touchstart.passive="scroll.cancel">
-    <div class="track" :style="{ width: members.length * step + 'px' }">
-      <button v-for="(p, i) in visible" :key="p.id" type="button" :style="{ left: (start + i) * step + 'px' }"
+  <div ref="strip" class="strip" role="group" @wheel="onWheel" @focusin="onFocus" @scroll.passive="onScroll"
+    @pointerdown.passive="cancel" @touchstart.passive="cancel">
+    <div class="track" :style="{ width: track.width + 'px' }">
+      <button v-for="{ p, i } in visible" :key="p.id" type="button" :data-film-index="i" :style="{ left: track.left(i) + 'px' }"
         :aria-label="label(p)" :aria-pressed="p.id === current && !ended"
         :disabled="p.id === other || (p.id !== current && blocked?.(p.id, other))" @click="emit('choose', p.id)">
         <CompareThumb :photo="p" />
@@ -12,8 +12,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
+import { computed, ref } from 'vue'
+import { fixedTrack, useFilmWindow } from '../gallery/useFilmWindow'
 import { picked } from '../../composables/picks'
 import { ui } from '../../composables/uiText'
 import type { Photo } from '../../stores/photos'
@@ -35,35 +35,18 @@ function label(p: Photo) {
     picked.value.has(p.id) && ui('已加入选片夹'), trash.has(p.id) && ui('垃圾桶')].filter(Boolean).join(' · ')
 }
 
-// 两条胶片都只画可见范围及两侧几张。用实际格宽定位，几百张时也不用先挂上全部图片。
 const strip = ref<HTMLElement | null>(null)
-const scroll = useSmoothHScroll(strip)
 const step = ref(98)
-const left = ref(0)
-const width = ref(0)
-const start = computed(() => Math.max(0, Math.floor(left.value / step.value) - 3))
-const visible = computed(() => props.members.slice(start.value, start.value + Math.ceil(width.value / step.value) + 7))
-function onScroll() {
-  scroll.onScroll()
-  left.value = strip.value?.scrollLeft ?? 0
-}
-function reveal() {
-  if (!strip.value) return
-  const pos = props.members.findIndex(p => p.id === props.current) * step.value
-  if (pos < left.value || pos + step.value > left.value + width.value) {
-    scroll.scrollToX(pos + (step.value - width.value) / 2, false)
-    onScroll()
-  }
-}
-const observer = new ResizeObserver(() => {
-  const el = strip.value
-  if (!el) return
-  width.value = el.clientWidth
-  step.value = parseFloat(getComputedStyle(el).getPropertyValue('--step'))
-})
-onMounted(() => observer.observe(strip.value!))
-onUnmounted(() => observer.disconnect())
-watch([width, step, () => props.current], reveal, { flush: 'post' })
+const positions = computed(() => new Map(props.members.map((p, i) => [p.id, i])))
+const { track, indices, onWheel, onFocus, onScroll, cancel } = useFilmWindow(
+  strip, () => fixedTrack(props.members.length, step.value),
+  () => positions.value.get(props.current) ?? -1,
+  {
+    revealOnly: true,
+    measure: el => { step.value = parseFloat(getComputedStyle(el).getPropertyValue('--step')) },
+  },
+)
+const visible = computed(() => indices.value.map(i => ({ p: props.members[i], i })))
 </script>
 
 <style scoped>

@@ -1,13 +1,14 @@
 import { ui } from '../../composables/uiText'
 import type { Notice, NoticeAction } from '../../composables/useNotice'
-import { computed, nextTick, onUnmounted, ref, watch, type Ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
+import { fileNameOf } from '../../utils/compareApi'
 import { viewKey, type ViewPhoto } from '../../utils/pickFolders'
 import type { RecordEdit } from '../gallery/viewerHistory'
 import { type TrashInput, useTrashStore } from '../../stores/trash'
 import { showResult } from '../../composables/useNotice'
 import { displayError } from '../../locales/errors'
-import { isSkipped, repeatedClick, rememberConfirm, type ConfirmChoice } from '../../composables/confirmSkip'
-import { genie } from './genie'
+import { isSkipped, clickGuard, rememberConfirm, type ConfirmChoice } from '../../composables/confirmSkip'
+import { genie, prepareGenie, stopGenie } from './genie'
 import { chooseFiles } from './chooseFiles'
 import { blockedText, isPair, putTail, switchFiles, type TrashFiles } from '../../utils/trashFiles'
 
@@ -54,28 +55,44 @@ export function useViewerTrash(o: {
   const pair = computed(() => isPair(o.photo.value))
   const asking = ref(false)
   // 确认框开着时，放进去的是框里写的那种，不跟着别处改
-  const askedFiles = ref<TrashFiles>('both')
+  const target = ref<{ id: string; key: string; files: TrashFiles }>()
+  const askedFiles = computed(() => target.value?.files ?? 'both')
   // 从图标里出来的动画期间，先不显示照片本身
   const returning = ref(false)
   const result = o.compare ? o.notify : showResult
 
-  const shownImage = () =>
-    o.frameRef?.value?.querySelector<HTMLImageElement>('.base-img.loaded') ?? o.frameRef?.value?.querySelector<HTMLImageElement>('.thumb-img') ?? null
+  // 进入查看器时准备好共享的 WebGL 资源，按下按钮时只需上传当张照片。
+  const reduced = () => o.isLow?.value || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  onMounted(() => { if (!reduced()) prepareGenie() })
 
-  let putting = false
-  /** 画廊大图右下角的垃圾桶图标和恢复按钮 */
-  function toggle() {
-    if (o.readOnly?.() || putting || (!o.compare && inTrash.value && isSkipped('trash.put') && repeatedClick('trash.put'))) return
-    if (inTrash.value) void putBack()
-    else ask()
+  const shownImage = () =>
+    o.frameRef?.value?.querySelector<HTMLImageElement>('.original-img.loaded') ??
+    o.frameRef?.value?.querySelector<HTMLImageElement>('.base-img.loaded') ??
+    o.frameRef?.value?.querySelector<HTMLImageElement>('.thumb-img') ?? null
+
+  // 每个大图或对照侧各自计时。只锁住正在写的那一张，下一张不用等。
+  const repeated = clickGuard()
+  const pending = new Set<string>()
+  function toggle(keyboard = false) {
+    if (o.readOnly?.() || !o.photo.value || pending.has(o.photo.value.id)) return
+    if (inTrash.value) {
+      if (!repeated('trash.put', Date.now(), keyboard)) void putBack()
+    } else if (isSkipped('trash.put') || !repeated('trash.put', Date.now(), keyboard)) {
+      ask(files.value, true, keyboard)
+    }
   }
 
-  /** 点图标、按键、拖到图标上都走这里。返回 false 表示这张没有可以单独删的文件，不能放 */
-  function ask(as: TrashFiles = files.value, animate = true) {
-    if (o.readOnly?.() || !o.photo.value || inTrash.value || o.review?.() || asking.value) return
+  function askFromKey() {
+    ask(files.value, true, true)
+  }
+
+  /** 点图标、按键、拖到图标上都走这里。确认时复核照片，用按下时选定的文件。 */
+  function ask(as: TrashFiles = files.value, animate = true, keyboard = false) {
+    const p = o.photo.value
+    if (o.readOnly?.() || !p || pending.has(p.id) || inTrash.value || o.review?.() || asking.value) return
     if (blocked(as)) return
-    askedFiles.value = as
-    if (isSkipped('trash.put')) void put(animate)
+    target.value = { id: p.id, key: viewKey(p), files: as }
+    if (isSkipped('trash.put')) void put(animate, undefined, keyboard)
     else asking.value = true
   }
 
@@ -106,18 +123,21 @@ export function useViewerTrash(o: {
     }
   }
 
-  async function put(animate = true, remember?: ConfirmChoice) {
-    if (o.readOnly?.() || putting || (repeatedClick('trash.put') && !asking.value)) return
-    asking.value = false
-    const as = askedFiles.value
+  async function put(animate = true, remember?: ConfirmChoice, keyboard = false) {
     const p = o.photo.value
-    if (!p || inTrash.value) return
-    const id = p.id
+    const plan = target.value
+    if (o.readOnly?.() || !p || !plan || p.id !== plan.id || viewKey(p) !== plan.key || pending.has(p.id) || inTrash.value) return
+    if (repeated('trash.put', Date.now(), keyboard) && !asking.value) return
+    asking.value = false
+    target.value = undefined
+    const { id, files: as } = plan
+    const name = (as === 'raw' && p.rawFileName) || fileNameOf(p) || id
     const img = shownImage()
-    if (animate && !o.isLow?.value && img && o.frameRef?.value && canRef.value) void genie(img, o.frameRef.value.getBoundingClientRect(), canRef.value)
-    putting = true
+    if (animate && img && !reduced() && o.frameRef?.value && canRef.value) void genie(img, o.frameRef.value.getBoundingClientRect(), canRef.value)
+    else stopGenie()
+    pending.add(id)
     const saving = trash.add({ ids: [id], files: as })
-    o.record({ key: viewKey(p) }, saving, r => {
+    o.record({ key: plan.key }, saving, r => {
       const addedAt = r.addedAt[id]
       return addedAt ? async () => (await trash.putBack([id], { addedAt, files: as })).ids.includes(id) : null
     })
@@ -129,12 +149,12 @@ export function useViewerTrash(o: {
     try {
       // 网页里的照片信息可能旧了，能不能只删一种以服务端为准
       if ((await saving).skipped.length) throw new Error(ui('这张只有一种文件'))
-      result(ui('已放进垃圾桶') + putTail(as))
+      if (!o.compare || !o.notice?.value?.error) result(ui('已放进垃圾桶') + putTail(as))
       await rememberConfirm(remember)
     } catch (e) {
-      result(ui('放进垃圾桶失败：{0}', (e as Error).message), true)
+      result(ui('放进垃圾桶失败：{0}', name + ' · ' + displayError((e as Error).message)), true)
     } finally {
-      putting = false
+      pending.delete(id)
     }
   }
 
@@ -142,7 +162,8 @@ export function useViewerTrash(o: {
     const p = o.photo.value
     if (!p) return
     const id = p.id
-    void comeBack(id)
+    pending.add(id)
+    void comeBack()
     try {
       const saving = trash.putBack([id])
       recordRestore(o.record, viewKey(p), saving)
@@ -150,20 +171,16 @@ export function useViewerTrash(o: {
       o.notify(ui('已恢复'))
     } catch (e) {
       o.notify(ui('恢复失败：{0}', (e as Error).message), true)
+    } finally {
+      pending.delete(id)
     }
   }
 
-  async function comeBack(id: string) {
-    if (o.compare || o.isLow?.value) return
+  async function comeBack() {
+    const img = shownImage()
+    if (o.compare || !img || reduced() || !o.frameRef?.value || !canRef.value) return
     returning.value = true
     try {
-      await nextTick()
-      // 清晰的那层稍等一下，来不及就用缩略图
-      const until = performance.now() + 300
-      const ready = () => o.frameRef?.value?.querySelector<HTMLImageElement>('.base-img.loaded')
-      while (!ready() && performance.now() < until) await new Promise((r) => requestAnimationFrame(r))
-      const img = shownImage()
-      if (o.photo.value?.id !== id || !img || !o.frameRef?.value || !canRef.value) return
       await genie(img, o.frameRef.value.getBoundingClientRect(), canRef.value, true)
     } finally {
       returning.value = false
@@ -248,6 +265,7 @@ export function useViewerTrash(o: {
 
   watch(() => o.photo.value?.id, (id) => {
     asking.value = false
+    if (returning.value) stopGenie()
     if (blockedNotice && blockedNotice.id !== id) {
       if (o.notice?.value?.id === blockedNotice.notice) o.clearNotice?.()
       blockedNotice = null
@@ -261,5 +279,5 @@ export function useViewerTrash(o: {
   })
   onUnmounted(stop)
 
-  return { trash, files, item, pair, switchTo, changeFiles, askedFiles, canRef, inTrash, asking, returning, dragging, over, ghost, toggle, ask, put, onPointerDown }
+  return { trash, files, item, pair, switchTo, changeFiles, askedFiles, canRef, inTrash, asking, returning, dragging, over, ghost, toggle, ask, askFromKey, put, onPointerDown }
 }

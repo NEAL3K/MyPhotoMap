@@ -1,5 +1,5 @@
 <template>
-  <div class="gallery-page gray-page gallery-theme" :style="{ '--cond-h': `${conditionsHeight}px` }">
+  <div class="gallery-page gray-page gallery-theme">
     <TopBar ref="topBar">
       <template #start>
         <GalleryDate v-if="!narrow" :position="position" :groups="groupedPhotos" :is-collapsed="isCollapsed"
@@ -69,7 +69,7 @@
       </template>
     </GalleryConditions>
 
-    <main :style="selectionHeight ? { paddingBottom: `${selectionHeight + 40}px` } : undefined">
+    <main :style="{ paddingTop: pinBottom, paddingBottom: selectionHeight ? `${selectionHeight + 40}px` : undefined }">
       <!-- 不查找时什么都不显示，仍要挂着：它接收「按这段描述找图」 -->
       <div v-show="!reviewing">
       <FindPhotos :finder="finder" :photos="photos" :has-photos-in-scope="!!scopePhotos.length"
@@ -173,7 +173,7 @@
     </main>
 
     <!-- 右侧时间轴定位条 -->
-    <TimelineNav v-if="!undated" :groups="groupedPhotos" :position="position" />
+    <TimelineNav v-if="!undated" :style="{ top: pinBottom }" :groups="groupedPhotos" :position="position" />
 
     <!-- 选择模式的批量操作条 -->
     <SelectionBar :select-mode="selectMode" :total="displayPhotos.length" :count="selectedPhotoIds.length" :disabled="readOnly"
@@ -226,7 +226,7 @@
     <!-- 页内照片查看器 -->
     <ComparePick v-if="comparison" :order="comparison" :read-only="readOnly" @close="comparison = null" />
     <PhotoViewer ref="viewer" v-model:photo-id="viewerPhotoId" :photos="viewerPhotos" :group-sequences="!undated"
-      :find-similar="canFindSimilar" @similar="findSimilar($event)"
+      :restoring-viewer="restoringViewer" :find-similar="canFindSimilar" @similar="findSimilar($event)"
       :text-query="viewerText"
       @scenes-changed="scenes.load"
       :gallery-scope="galleryScope" :read-only="readOnly" :read-notice="readNotice" @gallery-scope="setGalleryScope" @exit="rememberExit" />
@@ -267,7 +267,7 @@ import TrashModePicker from '../components/trash/TrashModePicker.vue'
 import { filesLabel, isPair, laterText, putTail, type TrashFiles } from '../utils/trashFiles'
 import { groupPhotosByDate } from '../utils/groupPhotosByDate'
 import { transientReadError } from '../utils/photoSync'
-import { galleryReturn, galleryViewerOrder, resultPhotoId, type GalleryScope } from '../utils/galleryViewer'
+import { galleryReturn, galleryViewerOrder, restoreSearchView, resultPhotoId, type GalleryScope } from '../utils/galleryViewer'
 import TopBar from '../components/nav/TopBar.vue'
 import SearchBox from '../components/nav/SearchBox.vue'
 import { searchKind, type SearchKind } from '../components/nav/searchBox'
@@ -384,6 +384,7 @@ narrowScreen.addEventListener('change', onNarrow)
 onUnmounted(() => narrowScreen.removeEventListener('change', onNarrow))
 const hasRow = computed(() => narrow.value || !reviewing.value && (hasConditions.value || finding.value || searching.value))
 const conditionsHeight = computed(() => hasRow.value ? CONDITIONS_HEIGHT : 0)
+const pinBottom = computed(() => `calc(var(--bar-h) + ${conditionsHeight.value}px)`)
 // 前面已经写了张数的不重复：文件名和文件夹、文本识别内容写在类型后面，综合搜索写在每段标题里，搜图结果太多时写「最相似的 N 张」
 const counted = computed(() => finding.value
   ? finder.capped.value && ['text', 'image'].includes(finder.layer.value?.source.kind ?? '') : searching.value)
@@ -428,6 +429,7 @@ const scopePhotos = computed(() => {
 const viewerPhotoId = ref<string | null>(null)
 const origin = ref<string | null>(null)
 const visited = new Set<string>()
+const restoringViewer = ref(false)
 const finder = useFindPhotos({
   database: () => store.databaseId,
   filter: () => cleanFilter(activeFilter.value),
@@ -446,6 +448,13 @@ const finder = useFindPhotos({
     viewerPhotoId.value = null
     reviewing.value = null
     picker.value = null
+  },
+  transition(frame, update) {
+    return restoreSearchView(frame.viewer, isLow.value, async () => {
+      restoringViewer.value = !!frame.viewer
+      try { await update() }
+      finally { restoringViewer.value = false }
+    })
   },
   async restore(frame) {
     const revision = frame.scene.libraryRevision
@@ -1620,8 +1629,6 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   padding-left: var(--nav-w);
-  /* 顶部栏下面，有条件行时再加上它。--cond-h 是条件行的高度，时间轴的起点跟着它 */
-  --pin-bottom: calc(var(--bar-h) + var(--cond-h, 0px));
 }
 
 main {
@@ -1629,7 +1636,7 @@ main {
   z-index: 1;
   flex: 1;
   /* 右侧为时间轴留出空间 */
-  padding: var(--pin-bottom) var(--edge) 48px var(--inset);
+  padding: 0 var(--edge) 48px var(--inset);
 }
 
 .text-status {

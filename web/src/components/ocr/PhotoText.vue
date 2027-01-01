@@ -1,9 +1,5 @@
 <template>
   <section class="text-panel" @keydown.esc.stop.prevent="!$event.isComposing && escape()">
-    <div class="row">
-      <h2>{{ ui('图中文字') }}</h2>
-      <button class="fold" :aria-label="ui('收起文字面板')" @click="emit('close')">×</button>
-    </div>
     <template v-if="edit">
       <p class="hint">{{ ui('原识别结果') }}</p>
       <p class="original">{{ lines[edit.index].original }}</p>
@@ -261,9 +257,8 @@ defineExpose({ leave, escape, selected, lines, pick, editing: computed(() => !!e
 </script>
 
 <style scoped>
-.text-panel { overflow-y: auto; scrollbar-gutter: stable; padding: 18px 14px 20px 20px; font: 15px/1.6 var(--font-kaiti); }
-h2, p { margin: 0; }
-h2 { font-size: 19px; }
+.text-panel { overflow-y: auto; scrollbar-gutter: stable; padding: 0 14px 20px 20px; font: 15px/1.6 var(--font-kaiti); }
+p { margin: 0; }
 .row, .line { display: flex; align-items: center; gap: 8px; }
 .row { justify-content: space-between; flex-wrap: wrap; }
 .row + *, .row:not(:first-child), p + *, .text-panel > input + * { margin-top: 12px; }
@@ -277,7 +272,6 @@ input { accent-color: var(--v-accent); }
 input:not([type]) { box-sizing: border-box; width: 100%; padding: 8px; color: inherit; font: inherit; background: var(--c-link-bg); border: 1px solid var(--v-border); border-radius: 8px; }
 button { font: inherit; color: var(--v-accent); background: none; border: none; cursor: pointer; padding: 4px; }
 button:hover { text-decoration: underline; }
-.fold { color: inherit; font: 22px/1 sans-serif; }
 .primary { border-radius: 18px; background: var(--v-text); color: var(--c-surface); padding: 5px 14px; }
 button:disabled { opacity: .5; cursor: default; }
 .discard, [role=alert] { color: #ba583b; }

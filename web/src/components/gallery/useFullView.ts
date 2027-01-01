@@ -1,214 +1,215 @@
-import { onMounted, onUnmounted, reactive, ref, watch, type Ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
-/**
- * 照片占满屏幕：开关状态，和四周工具什么时候滑进滑出。
- * 照片大小只跟开关有关，工具滑出来时盖在照片上，不改变照片
- */
-
-const KEY = 'viewer-full'
-function read() {
-  try { return localStorage.getItem(KEY) === '1' } catch { return false }
-}
-// 所有大图共用，翻页、关掉再打开都保持
-const full = ref(read())
-
-export function useFullView() {
-  function setFull(on: boolean) {
-    full.value = on
-    try { localStorage.setItem(KEY, on ? '1' : '0') } catch { /* 本次打开仍生效 */ }
+// 只记主动选择。临时显示胶片、人物或文字时不改偏好。
+function preference(key: string, initial = false) {
+  const value = ref(initial)
+  try { value.value = (localStorage.getItem(key) ?? (initial ? '1' : '0')) === '1' } catch { /* 用默认值 */ }
+  function set(on: boolean) {
+    value.value = on
+    try { localStorage.setItem(key, on ? '1' : '0') } catch { /* 本次打开仍生效 */ }
   }
-  return { full, setFull }
+  return { value, set }
+}
+
+// 顶栏和底栏在不在。第一次看大图时都在，之后跟着上次
+const { value: toolsOn, set: setTools } = preference('viewer-tools', true)
+const { value: savedInfo, set: setInfo } = preference('viewer-info')
+export function useFullView() {
+  return { toolsOn, setTools, savedInfo, setInfo }
 }
 
 /** Esc 一次只退一层，按这个顺序；都没有时关闭大图 */
-const LAYERS = ['copyMenu', 'shortcuts', 'text', 'people', 'info', 'zoom', 'full'] as const
-export type ViewerLayer = (typeof LAYERS)[number]
+const LAYERS = ['menu', 'shortcuts', 'text', 'people', 'zoom'] as const
+type ViewerLayer = (typeof LAYERS)[number]
 export function escapeLayer(open: Record<ViewerLayer, boolean>): ViewerLayer | 'close' {
   return LAYERS.find((layer) => open[layer]) ?? 'close'
 }
 
-/** low：胶片条、连拍、标签和星星、垃圾桶；top：右上角按钮和 JPG / RAW */
-export type Edge = 'low' | 'top'
-/** 鼠标离窗口边多近算靠近，多远算离开（像素） */
-const NEAR: Record<Edge, number> = { low: 70, top: 50 }
-const FAR: Record<Edge, number> = { low: 156, top: 80 }
-/** 离开以后多久收回 */
-const LEAVE_MS = 450
-/** 停着不动多久收回 */
+const NEAR = 70
 const STILL_MS = 2000
-/** 还不能收回时，隔多久再看一次 */
 const RETRY_MS = 400
-/** 刚进入时鼠标还停在图标上，移动这么远才重新算 */
-const REST_PX = 48
+const PEEK_MS = 1300
 
-/** 工具滑进滑出的规则，不碰页面元素 */
-export function createEdgeTools(o: {
-  height: () => number
-  /** 正在加标签、选相册等，这一边先不收回 */
-  hold: (edge: Edge) => boolean
+/** 只看照片时，鼠标靠近窗口的一边，那一边的工具临时出来：移开马上收，停住不动一会儿也收 */
+export function createEdge(o: {
+  /** 出来以后，离这一边多远还算停在它上面 */
+  reach: () => number
+  /** 从它打开的菜单还开着，或正按着它的滚动条 */
+  hold: () => boolean
+  /** 鼠标停在它的按钮上，可能在看提示 */
+  resting: () => boolean
 }) {
-  const shown = reactive<Record<Edge, boolean>>({ low: false, top: false })
-  /** 鼠标停着不动。左右翻页按钮据此淡出 */
-  const still = ref(false)
-  const timers: Partial<Record<Edge, { id: ReturnType<typeof setTimeout>; due: number }>> = {}
-  // 停着不动收回以后，鼠标还在原来的范围里，再动一下就出来
-  const idle = { low: false, top: false }
-  let pointer: [number, number] | null = null
-  let rest: [number, number] | null = null
-  let resting = false
-  let stillTimer: ReturnType<typeof setTimeout> | undefined
+  const shown = ref(false)
+  let distance = Infinity
+  // 停住收起以后，鼠标还在原来的范围里，动一下就再出来
+  let parked = false
+  let timer: ReturnType<typeof setTimeout> | undefined
 
-  const distance = (edge: Edge) => !pointer ? Infinity : edge === 'top' ? pointer[1] : o.height() - pointer[1]
-
-  function hideIn(edge: Edge, ms: number) {
-    clearTimeout(timers[edge]?.id)
-    const due = Date.now() + ms
-    const check = () => {
-      if (o.hold(edge)) {
-        timers[edge] = { id: setTimeout(check, RETRY_MS), due }
-        return
-      }
-      delete timers[edge]
-      idle[edge] = distance(edge) < FAR[edge]
-      shown[edge] = false
+  const near = () => distance < (shown.value || parked ? Math.max(NEAR, o.reach()) : NEAR)
+  function check() {
+    clearTimeout(timer)
+    if (!shown.value) return
+    if (o.hold() || (near() && o.resting())) {
+      timer = setTimeout(check, RETRY_MS)
+      return
     }
-    timers[edge] = { id: setTimeout(check, ms), due }
+    parked = near()
+    shown.value = false
   }
-
-  /** 露出这一边，过一会儿自己收回 */
-  function show(edge: Edge, ms = LEAVE_MS) {
-    shown[edge] = true
-    hideIn(edge, ms)
+  /** 鼠标到了离这一边 d 像素的地方 */
+  function move(d: number) {
+    distance = d
+    const on = near()
+    parked = false
+    if (!on) return check()
+    shown.value = true
+    clearTimeout(timer)
+    timer = setTimeout(check, STILL_MS)
   }
-
-  function leave(edge: Edge) {
-    if (shown[edge] && !(timers[edge]!.due <= Date.now() + LEAVE_MS)) hideIn(edge, LEAVE_MS)
+  /** 打开着的菜单关上了：鼠标不在这一边就马上收 */
+  function release() {
+    if (!near()) check()
   }
-
-  /** 鼠标动了。panning：正在拖动放大后的照片，不算靠近 */
-  function move(x: number, y: number, panning = false) {
-    pointer = [x, y]
-    if (resting) {
-      rest ??= pointer
-      if (Math.hypot(x - rest[0], y - rest[1]) < REST_PX) return
-      resting = false
-    }
-    still.value = false
-    clearTimeout(stillTimer)
-    stillTimer = setTimeout(() => { still.value = true }, STILL_MS)
-    for (const edge of ['low', 'top'] as const) {
-      if (!panning && distance(edge) < (shown[edge] || idle[edge] ? FAR : NEAR)[edge]) show(edge, STILL_MS)
-      else {
-        idle[edge] = false
-        leave(edge)
-      }
-    }
-  }
-
-  /** 不在占满屏幕时只记位置，进入的那一刻要用 */
-  function track(x: number, y: number) {
-    pointer = [x, y]
-  }
-
-  /** 鼠标移出窗口 */
-  function out() {
-    pointer = null
-    leave('low')
-    leave('top')
-  }
-
   function stop() {
-    for (const edge of ['low', 'top'] as const) {
-      clearTimeout(timers[edge]?.id)
-      delete timers[edge]
-      idle[edge] = shown[edge] = false
-    }
-    clearTimeout(stillTimer)
-    still.value = false
+    clearTimeout(timer)
+    distance = Infinity
+    parked = shown.value = false
   }
-
-  /** 全部马上收回，左右翻页按钮也是。鼠标移开以前当作停着不动 */
-  function hide() {
-    stop()
-    still.value = true
-    rest = pointer
-    resting = true
-  }
-
-  return { shown, still, show, move, track, out, hide, stop }
+  return { shown, move, release, stop }
 }
 
-const edgeOf = (el: Element | null): Edge | null => !el ? null
-  : el.closest('.top-actions, .source-bar') ? 'top' : el.closest('.bottom-bar, .trash-bar') ? 'low' : null
+type Edge = 'top' | 'bar'
+const EDGES: Edge[] = ['top', 'bar']
+const PARTS = { top: '.top-actions, .viewer-back', bar: '.bottom-bar, .trash-bar' }
 
-/** 把上面的规则接到大图上 */
-export function useFullTools(o: {
+/**
+ * 按 H 或在「更多操作」里固定、收起顶栏和底栏：固定时照片让出位置，收起时照片铺满窗口。
+ * 收起时，鼠标靠边、按键改了什么、用 Tab 走到按钮上，对应的一边临时出来，盖在照片上，不改变选择。
+ */
+export function useViewerTools(o: {
+  root: () => HTMLElement | null
+  /** 大图开着，上面没有盖着确认框或别的窗口 */
   open: () => boolean
-  isZoomed: () => boolean
-  isPanning: () => boolean
-  /** 没有放大时正把照片拖向垃圾桶 */
-  dragging: Ref<boolean>
-  hold: (edge: Edge) => boolean
+  /** 从这一边打开的菜单还开着 */
+  hold: Record<Edge, () => boolean>
 }) {
-  // 用 Tab 移到的那一排：焦点还在就不收回，动了鼠标以后照常
+  const still = ref(true)
   const focused = ref<Edge | null>(null)
+  const peeked = { top: ref(false), bar: ref(false) }
+  const timers = { top: 0, bar: 0, still: 0 }
+  let mouse = { x: -1, y: -1 }
+  let pressing = false
   let tabbing = false
-  const tools = createEdgeTools({
-    height: () => window.innerHeight,
-    hold: (edge) => focused.value === edge || (edge === 'low' && o.dragging.value) || o.hold(edge),
-  })
-  const active = () => full.value && o.open()
 
-  function onPointer(e: PointerEvent) {
-    if (!active()) return tools.track(e.clientX, e.clientY)
+  const box = (part: string) => o.root()?.querySelector<HTMLElement>(part)
+  // 工具出来以后鼠标可能没有再动过，要看鼠标下面现在是什么
+  const under = (part: string) => !!document.elementFromPoint(mouse.x, mouse.y)?.closest(part)
+  const edges = {
+    top: createEdge({
+      reach: () => {
+        const row = box('.top-actions')
+        return row ? row.offsetTop + row.offsetHeight + 22 : 0
+      },
+      hold: o.hold.top,
+      resting: () => under(PARTS.top),
+    }),
+    bar: createEdge({
+      reach: () => {
+        const actions = box('.trash-bar')
+        return (box('.bottom-bar')?.offsetHeight ?? 0) + (actions ? actions.offsetHeight + 36 : 12)
+      },
+      hold: () => pressing || o.hold.bar(),
+      // 停在小图上看大图时照样收起，停在按钮上不收
+      resting: () => under('.trash-bar, .scope-anchor'),
+    }),
+  }
+  const toggle = () => setTools(!toolsOn.value)
+
+  function peek(which: Edge, ms = PEEK_MS) {
+    if (toolsOn.value) return
+    peeked[which].value = true
+    clearTimeout(timers[which])
+    timers[which] = window.setTimeout(() => { peeked[which].value = false }, ms)
+  }
+
+  // ---- 鼠标靠边 ----
+  function leave() {
+    for (const edge of EDGES) edges[edge].move(Infinity)
+  }
+  function onMove(e: PointerEvent) {
+    still.value = false
+    clearTimeout(timers.still)
+    timers.still = window.setTimeout(() => { still.value = true }, STILL_MS)
+    if (!e.buttons) pressing = false
+    mouse = { x: e.clientX, y: e.clientY }
+    const over = e.target instanceof Element ? e.target : null
+    if (toolsOn.value || !o.open() || e.pointerType === 'touch') return
+    // 按着照片拖动、停在信息栏或别的窗口上，都不算靠边
+    if (!over || !o.root()?.contains(over) || over.closest('.sidebar') || (e.buttons && over.closest('.stage'))) return leave()
+    edges.top.move(over.closest(PARTS.top) ? 0 : e.clientY)
+    edges.bar.move(over.closest(PARTS.bar) ? 0 : window.innerHeight - e.clientY)
+  }
+  function onPointerDown(e: PointerEvent) {
+    tabbing = false
     focused.value = null
-    const onPhoto = e.buttons && o.isZoomed() && (e.target as Element | null)?.closest?.('.stage')
-    tools.move(e.clientX, e.clientY, o.isPanning() || !!onPhoto)
+    const target = e.target as Element | null
+    pressing = !!target?.closest?.('.bottom-bar')
   }
-  /** 在胶片条上滚动也算在用 */
+  function onRelease() {
+    pressing = false
+  }
   function onWheel(e: WheelEvent) {
-    if (active() && edgeOf(e.target as Element | null)) tools.move(e.clientX, e.clientY)
+    if (!toolsOn.value && o.open() && (e.target as Element | null)?.closest?.('.bottom-bar') && edges.bar.shown.value) edges.bar.move(0)
   }
+
   function onKey(e: KeyboardEvent) {
     tabbing = e.key === 'Tab'
   }
   function onFocus(e: FocusEvent) {
-    if (!tabbing || !active()) return
-    focused.value = edgeOf(e.target as Element | null)
-    if (focused.value) tools.show(focused.value)
-  }
-  function onBlur() {
-    focused.value = null
+    const target = e.target as Element | null
+    if (!tabbing || !target || !o.root()?.contains(target)) return
+    focused.value = EDGES.find((edge) => target.closest(PARTS[edge])) ?? null
   }
 
-  // 进入占满、占满时打开大图：马上全部收回
-  watch(() => [full.value, o.open()] as const, () => {
-    focused.value = null
-    if (active()) tools.hide()
-    else tools.stop()
-  }, { immediate: true, flush: 'sync' })
-  watch(o.dragging, (on) => {
-    if (on && active()) tools.show('low')
-  })
+  watch(toolsOn, () => {
+    for (const edge of EDGES) {
+      edges[edge].stop()
+      clearTimeout(timers[edge])
+      peeked[edge].value = false
+    }
+  }, { flush: 'sync' })
+  watch(o.open, () => EDGES.forEach((edge) => edges[edge].stop()), { flush: 'sync' })
+  for (const edge of EDGES) watch(o.hold[edge], (held) => { if (!held) edges[edge].release() })
+
+  const visible = (edge: Edge) => computed(() => toolsOn.value || edges[edge].shown.value || peeked[edge].value || focused.value === edge)
+  const top = visible('top')
+  const bar = visible('bar')
+  // 收起以后焦点不留在看不见的按钮上，免得再按空格或回车又点到它
+  watch([top, bar], (now) => EDGES.forEach((edge, i) => {
+    const el = document.activeElement
+    if (!now[i] && el?.closest(PARTS[edge]) && o.root()?.contains(el)) o.root()?.focus({ preventScroll: true })
+  }))
 
   onMounted(() => {
-    window.addEventListener('pointermove', onPointer, true)
-    window.addEventListener('pointerdown', onPointer, true)
+    window.addEventListener('pointermove', onMove, true)
+    window.addEventListener('pointerup', onRelease, true)
+    window.addEventListener('pointercancel', onRelease, true)
     window.addEventListener('wheel', onWheel, { capture: true, passive: true })
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('focusin', onFocus)
-    window.addEventListener('focusout', onBlur)
-    document.documentElement.addEventListener('mouseleave', tools.out)
+    document.documentElement.addEventListener('mouseleave', leave)
   })
   onUnmounted(() => {
-    window.removeEventListener('pointermove', onPointer, true)
-    window.removeEventListener('pointerdown', onPointer, true)
+    window.removeEventListener('pointermove', onMove, true)
+    window.removeEventListener('pointerup', onRelease, true)
+    window.removeEventListener('pointercancel', onRelease, true)
     window.removeEventListener('wheel', onWheel, true)
     window.removeEventListener('keydown', onKey, true)
     window.removeEventListener('focusin', onFocus)
-    window.removeEventListener('focusout', onBlur)
-    document.documentElement.removeEventListener('mouseleave', tools.out)
-    tools.stop()
+    document.documentElement.removeEventListener('mouseleave', leave)
+    Object.values(timers).forEach(clearTimeout)
+    EDGES.forEach((edge) => edges[edge].stop())
   })
-  return tools
+
+  return { still, top, bar, peek, toggle, onPointerDown }
 }

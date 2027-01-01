@@ -1,5 +1,6 @@
 import { onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { subscribeTrashEvents, useAppEvents } from '../../composables/appEvents'
+import type { RecordNotice } from '../gallery/viewerHistory'
 import { ui } from '../../composables/uiText'
 import type { useNotice } from '../../composables/useNotice'
 import { usePhotosStore } from '../../stores/photos'
@@ -16,6 +17,7 @@ export function usePhotoScenes(source: {
   /** 正在看的照片。信息栏没开时为 null，不查询 */
   photoId: () => string | null
   readOnly: () => boolean
+  recordNotice: RecordNotice
   notify: ReturnType<typeof useNotice>['notify']
   /** 去掉或撤销之后调用 */
   changed: () => void
@@ -69,14 +71,17 @@ export function usePhotoScenes(source: {
     const revision = store.libraryRevision
     busy.value = true
     try {
-      await write(change)
+      const saving = write(change)
+      const undo = source.recordNotice(saving, async () => {
+        await write({ ...change, excluded: false })
+      })
+      await saving
       source.notify(ui('已移除 {0} 张照片的标签', 1), false, {
         label: ui('撤销'),
         run: async () => {
           if (source.readOnly() || revision !== store.libraryRevision) return
           try {
-            await write({ ...change, excluded: false })
-            source.notify(ui('已撤销'))
+            await undo()
           } catch (e) {
             source.notify(ui('撤销失败：{0}', (e as Error).message), true)
           }

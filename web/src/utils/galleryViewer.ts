@@ -3,6 +3,32 @@ import type { YearGroup } from './groupPhotosByDate'
 
 export type GalleryScope = 'results' | 'all'
 
+type ViewerState = readonly [scope: GalleryScope | undefined, open: boolean]
+export function switchedGalleryScope([previous, wasOpen]: ViewerState, [current, open]: ViewerState) {
+  return wasOpen && open && !!previous && !!current && previous !== current
+}
+
+// 查找结果和大图一起换。主题切换已在全局禁用默认交叉淡入，单独让新画面盖住旧画面。
+export async function restoreSearchView(
+  viewer: string | null, lowMotion: boolean, update: () => Promise<void>, doc: Document = document,
+) {
+  if (!viewer || lowMotion || !doc.startViewTransition) return update()
+  let transition: ViewTransition
+  try {
+    transition = doc.startViewTransition(update)
+  } catch {
+    return update()
+  }
+  // 切到后台等情况只跳过动画。浏览器仍会执行 update，不能再恢复一次。
+  void transition.ready.then(() => {
+    doc.documentElement.animate({ opacity: [0, 1] }, {
+      duration: 250, easing: 'ease', pseudoElement: '::view-transition-new(root)',
+    })
+  }).catch(() => {})
+  void transition.finished.catch(() => {})
+  await transition.updateCallbackDone
+}
+
 // 退出时记下的是照片身份。中途又收到更新时，让接手的查询继续定位，不由旧查询提前消费。
 export function galleryReturn() {
   let pending: string | null = null

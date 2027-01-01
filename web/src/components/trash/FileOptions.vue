@@ -1,6 +1,7 @@
 <template>
   <div class="options" :class="{ dark }" role="radiogroup" :aria-label="ui('要删的文件')" @keydown="onKey">
-    <p v-if="only">{{ ui('这张只有 {0}', only) }}</p>
+    <p v-if="restore" class="restore">{{ ui('已在垃圾桶里，再点图标恢复') }}</p>
+    <p v-else-if="only">{{ ui('这张只有 {0}', only) }}</p>
     <button v-for="files in FILE_CHOICES" :key="files" type="button" role="radio" :aria-checked="files === current" @click="emit('pick', files)">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.800" /></svg>
       <span>{{ filesLabel(files) }}</span>
@@ -23,6 +24,7 @@ defineProps<{
   dark?: boolean
   /** 这张只有一种文件时写明是哪种 */
   only?: string
+  restore?: boolean
   /** 选这一项会处理几张、跳过几张 */
   count?: (files: TrashFiles) => { n: number; skipped: number }
 }>()
@@ -81,6 +83,10 @@ p {
   border-bottom: 1px solid var(--o-rule);
   color: var(--o-muted);
   font-size: 15px;
+}
+.restore {
+  padding-inline: 14px;
+  font-size: 14px;
 }
 button {
   display: grid;

@@ -141,7 +141,6 @@ function onKey(e: KeyboardEvent) {
 /* 在照片右边的留白里，读数伸到照片上 */
 .tl-nav {
     position: fixed;
-    top: var(--pin-bottom);
     bottom: 0;
     right: var(--scroll-lock-w, 0px);
     z-index: 21;

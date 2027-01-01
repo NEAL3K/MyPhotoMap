@@ -3,6 +3,7 @@ import test from 'node:test'
 import { computed, createRenderer, nextTick, ref, shallowRef } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { viewerHistory } from '../../web/src/components/gallery/viewerHistory'
+import { loadConfirms } from '../../web/src/composables/confirmSkip'
 import { useViewerTrash } from '../../web/src/components/trash/useViewerTrash'
 import { useTrashStore } from '../../web/src/stores/trash'
 import type { Photo } from '../../web/src/stores/photos'
@@ -15,10 +16,12 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   const added: string[] = []
   const restored: string[] = []
   const modes: unknown[] = []
+  let hold: Promise<void> | undefined
   t.mock.method(trash, 'add', async ({ ids, files }: { ids: string[]; files: 'both' | 'jpg' | 'raw' }) => {
     added.push(...ids)
     modes.push(files)
     trash.items = ids.map(id => ({ id, kinds: [], files, remove: [], error: null }))
+    if (hold) await hold
     return { added: ids, skipped: [], addedAt: { [ids[0]]: 'now' } }
   })
   t.mock.method(trash, 'putBack', async (ids: string[]) => {
@@ -27,7 +30,7 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
     return { ids }
   })
   const notes: { text: string; run?: () => void }[] = []
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const photos = shallowRef(['a', 'b', 'c'].map(id => ({ id, thumbnailUrl: '/' + id + '.jpg' } as Photo)))
   const current = ref('b')
   const readOnly = ref(false)
@@ -120,4 +123,47 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   trash.defaultFiles = 'both'
   await viewer.put(false)
   assert.deepEqual([added.at(-1), modes.at(-1)], ['f', 'raw'])
+
+  // 最后一张没有翻页，按钮立刻变成恢复；恢复后同一位置又变回放进垃圾桶。
+  t.mock.method(globalThis, 'fetch', async () => Response.json(['trash.put']))
+  await loadConfirms()
+  viewer.toggle()
+  assert.deepEqual(restored, ['b'])
+  t.mock.timers.tick(500)
+  viewer.toggle()
+  await nextTick()
+  viewer.toggle()
+  assert.deepEqual(restored, ['b', 'f'])
+  assert.deepEqual(added, ['b', 'e', 'f'])
+
+  // 略过确认框时，第一次点击已经翻到下一张，连点不会再放一张。
+  t.mock.timers.tick(500)
+  trash.defaultFiles = 'both'
+  current.value = 'd'
+  await nextTick()
+  viewer.toggle()
+  await nextTick()
+  await nextTick()
+  assert.equal(current.value, 'e')
+  for (let i = 0; i < 4; i++) {
+    t.mock.timers.tick(250)
+    viewer.toggle()
+  }
+  assert.deepEqual(added, ['b', 'e', 'f', 'd'])
+
+  // 上一张写入未返回也能继续按 Delete，每次使用按下时的照片和文件选项。
+  let release!: () => void
+  hold = new Promise(resolve => { release = resolve })
+  const ids = ['g', 'h', 'i', 'j', 'k']
+  photos.value = ids.map(id => ({ id, fileKind: 'jpg+raw' } as Photo))
+  current.value = ids[0]
+  for (const files of ['both', 'raw', 'jpg', 'both', 'raw'] as const) {
+    await nextTick()
+    t.mock.timers.tick(350)
+    trash.defaultFiles = files
+    viewer.askFromKey()
+  }
+  release()
+  assert.deepEqual(added.slice(-5), ids)
+  assert.deepEqual(modes.slice(-5), ['both', 'raw', 'jpg', 'both', 'raw'])
 })

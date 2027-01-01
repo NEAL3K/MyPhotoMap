@@ -485,7 +485,7 @@ export const usePhotosStore = defineStore('photos', {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         })
-        if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || String(res.status))
+        if (!res.ok) throw Object.assign(new Error((await res.json().catch(() => null))?.error || String(res.status)), { status: res.status })
         const { changed, previous } = await res.json() as { changed: PhotoMark[]; previous: T[] }
         if (revision === this.libraryRevision) this.applyMarks(changed)
         return previous

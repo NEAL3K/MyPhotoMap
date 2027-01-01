@@ -224,8 +224,9 @@ cd server && pnpm add -g link:.
 <details>
 <summary>子系统文档与打包发布指南</summary>
 
-- [docs/gallery.md](docs/gallery.md) — 画廊：年月日分组、日期面板与热力图、等高行排版、筛选、搜索与搜索历史
+- [docs/gallery.md](docs/gallery.md) — 画廊：年月日分组、日期面板与热力图、等高行排版、筛选、搜索与搜索历史、打星和标签、看大图
 - [docs/year-book.md](docs/year-book.md) — 年度画册：每年一行的总览、整年统计的口径、各章出现的条件、配图怎么选、翻页与看大图
+- [docs/duplicates.md](docs/duplicates.md) — 重复与相似：两种分组、按月份浏览、对比两张和边比边挑、撤销、忽略和找回
 - [docs/picks.md](docs/picks.md) — 选片夹：存放位置、格式偏好、批量和单张加入、按存放目录核对、硬链接的影响与适用范围
 - [docs/trash.md](docs/trash.md) — 垃圾桶与删除照片：放进垃圾桶、恢复、删除到 Windows 回收站、删不了的情况与 30 天内找回
 - [docs/albums.md](docs/albums.md) — 相册：成员规则、筛选条件、相册墙、自动建议、常驻地与 `photomap` 命令行
