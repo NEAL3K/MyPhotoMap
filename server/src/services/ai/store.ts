@@ -138,8 +138,11 @@ export function count(f: Feature): Counts {
 }
 /** 按图库计数，与开关无关 */
 export function countByRoot(task: AiTask, model: AiModel | null) {
+  return rootProgress(task, model).read()
+}
+export function rootProgress(task: AiTask, model: AiModel | null) {
   // 按图库统计不接受地点筛选，省去每张照片对 place_groups 的查找。
-  return progressCounts<Counts & { root: string }>('ai_results', task, model && modelKey(model), null, ROOT, metrics,
+  return progressCounts<Counts & { root: string }>('ai_results', task, model && modelKey(model), null, ROOT, () => metrics,
     (kind, version) => resultSelection('photos p', kind, version))
 }
 /** 失败的照片里有没有仍在使用原来结果的。有就不能换模型 */

@@ -1,12 +1,13 @@
 import { getDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { AiError, modelKey } from './ai/client'
+import { aiTasks } from './ai/contracts'
 import type { AiFailure, AiFeature, AiModel, AiModule, FaceResult } from './ai/contracts'
-import { aiChanged, aiLibrary, providerChanged, recognitionFeature, registerAiModule } from './ai'
-import { isPaused, loadFeature, selection } from './ai/store'
+import { aiChanged, aiLibrary, assertAiAvailable, providerChanged, recognitionFeature, registerAiModule } from './ai'
+import { isPaused, loadFeature, rootProgress, selection, switching } from './ai/store'
 import { checkFaceService, getFaceService, normalizeEmbedding, PREFERRED_MODEL } from './faceClient'
 import { groupPublished, publishFaces, staged, stageFaces, type FoundFace } from './faceResults'
-import { analyseAgain, faceCounts, mtLibraries, peopleProvider, peopleStatus, prepareFaces, resumeFaceTask, savePeopleProvider, stopFaceTask,
+import { analyseAgain, faceCounts, faceProgress, mtLibraries, peopleProvider, peopleStatus, prepareFaces, resumeFaceTask, savePeopleProvider, stopFaceTask,
   usingLocalFaces, watchFaceTask } from './faceTask'
 import { clearAnalysis, getFaceModel, photoFaces } from './people'
 import { findActiveTask } from './tasks'
@@ -93,6 +94,19 @@ export function photoRecognition(id: string) {
   const q = selection(faceTask, loadFeature(faceTask).model)
   const error = getDB().prepare(`SELECT r.error ${q.sql} AND p.id=?`).pluck().get(...q.params, id) as AiFailure | null | undefined
   return { ...result, error: error && new AiError(error).message }
+}
+
+/** 首次读取分段统计，让其他请求能在段间处理。最后同步读取当前模型和开关。 */
+export async function prepareRecognitionStatus(peopleOnly = false) {
+  assertAiAvailable()
+  await faceProgress().prepare()
+  for (const task of aiTasks) {
+    if (task === faceTask ? peopleProvider() === 'mt' : peopleOnly) continue
+    assertAiAvailable()
+    const f = loadFeature(task)
+    await rootProgress(task, f.model).prepare()
+    if (task !== faceTask && switching(f)) await rootProgress(task, f.active).prepare()
+  }
 }
 
 /** 人物窗口用的总体情况，只算开启的图库。逐个图库的情况在 /api/ai/state 里 */

@@ -8,7 +8,7 @@ import {
 } from '../services/people'
 import { aiChanged } from '../services/ai'
 import { AiError } from '../services/ai/client'
-import { photoRecognition, recognitionStatus, recognizeAgain } from '../services/peopleAi'
+import { photoRecognition, prepareRecognitionStatus, recognitionStatus, recognizeAgain } from '../services/peopleAi'
 import { ApiError, route } from '../utils/apiError'
 
 export const peopleRouter = Router()
@@ -53,7 +53,10 @@ peopleRouter.put('/service', requireToken, guard(async (req, res) => {
 // ---- 情况、重新识别、清理 ----
 
 // 开关、暂停、重试、清除识别结果和换服务都在 /api/ai，三项功能共用
-peopleRouter.get('/status', route((_req, res) => res.json({ ...recognitionStatus(), head: historyHead() })))
+peopleRouter.get('/status', route(async (_req, res) => {
+  await prepareRecognitionStatus(true)
+  res.json({ ...recognitionStatus(), head: historyHead() })
+}))
 peopleRouter.post('/again', requireToken, guard(async (_req, res) => {
   await recognizeAgain()
   res.json(recognitionStatus())

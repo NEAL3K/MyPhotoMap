@@ -1236,11 +1236,52 @@ test('识别增量计数在照片、开关、模型和结果变化后与重新�
     check(() => db.exec("INSERT INTO trash(photoId,addedAt) VALUES ('a','2025')"))
     check(() => db.exec("DELETE FROM trash WHERE photoId='a'"))
     check(() => db.prepare("UPDATE photos SET scanRoot=? WHERE id='a'").run(other))
-    check(() => db.exec("UPDATE photos SET fileSize=fileSize+1 WHERE id='a'"))
+    check(() => db.exec("UPDATE photos SET exif='{}' WHERE id='a'"), true)
+    check(() => db.exec("UPDATE photos SET fileSize=fileSize+1 WHERE id='a'"), true)
     check(() => writeResult(next, photo('b')!, null, 'image'), true)
     check(() => ai.clear('clip', [other]))
     check(() => db.exec("DELETE FROM photos WHERE id='added'"))
     check(() => removeLibrary(other))
+  } finally {
+    setFaceModel(original)
+  }
+})
+
+test('首次分段统计期间写入、补缩略图和更新画面信息只修正受影响的照片', async () => {
+  const { rootProgress, photo, writeResult } = await import('../src/services/ai/store')
+  const { faceProgress } = await import('../src/services/faceTask')
+  const { getFaceModel, setFaceModel } = await import('../src/services/people')
+  const db = getDB()
+  ai.setPaused(true)
+  const original = getFaceModel()
+  setFaceModel('demo')
+  try {
+    db.prepare(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4500)
+      INSERT INTO photos(id,storageKey,scanRoot) SELECT printf('sample%04d', x),'test.jpg',? FROM n`).run(root)
+    const clipCounts = rootProgress('clip', clip), faces = faceProgress()
+    const ready = Promise.all([clipCounts.prepare(), faces.prepare()])
+    const scan = db.prepare("INSERT OR REPLACE INTO face_scans(photoId,model,fingerprint,scannedAt) VALUES (?,'demo',?,'2025')")
+    for (const id of ['a', 'sample4500']) {
+      const p = photo(id)!
+      writeResult(clip, p, Buffer.alloc(8), null)
+      scan.run(id, p.fingerprint)
+    }
+    await Promise.all([ready, clipCounts.prepare(), faces.prepare()])
+    const check = (expected: number) => {
+      for (const table of ['progress_ai_results', 'progress_face_scans']) {
+        assert.ok(db.prepare(`SELECT 1 FROM ${table} WHERE root=? AND cursor IS NULL`).get(root))
+      }
+      assert.equal(clipCounts.read().get(root)?.analysed, expected)
+      assert.equal(faces.read().get(root)?.usable, expected)
+      assert.equal(clipCounts.read().get(root)?.total, 4501)
+    }
+    check(2)
+    db.exec("UPDATE photos SET thumbnailUrl='new' WHERE id='sample4500'")
+    check(1)
+    db.exec("UPDATE photos SET width=width+1,exif=json_set(exif,'$.Model','test') WHERE id='a'")
+    check(1)
+    db.exec("UPDATE photos SET height=100 WHERE id='a'")
+    check(0)
   } finally {
     setFaceModel(original)
   }
