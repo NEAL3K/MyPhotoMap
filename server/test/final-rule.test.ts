@@ -110,6 +110,13 @@ describe('成片判断', () => {
     assert.equal(setPortfolioPick('missing', 'add').status, 404)
   })
 
+  it('成片写入只在当前状态和 expected 一致时生效', () => {
+    assert.equal(setPortfolioPick('plain', 'add', 0).status, 200)
+    assert.equal(setPortfolioPick('plain', 'exclude', 0).status, 409)
+    assert.equal(row('plain').isFinal, 1)
+    assert.equal(setPortfolioPick('plain', 'exclude', 1).status, 200)
+  })
+
   it('重算成片判定不丢手动标记', () => {
     recomputeEditDetection() // 测试数据没有任何编辑线索，自动结果全部变成 0
     assert.deepEqual(row('added'), { isEdited: 0, portfolioPick: 1, isFinal: 1 })

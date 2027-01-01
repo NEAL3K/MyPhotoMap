@@ -1,3 +1,4 @@
+import type { RecordNotice } from '../components/gallery/viewerHistory'
 import { onUnmounted, ref, watch } from 'vue'
 import { fetchStatus, redoOp, returnToOp, undoOp, type OpResult, type PeopleStatus, type TravelResult } from '../utils/peopleApi'
 import { subscribeAiEvents, subscribeAppEvents, subscribePeopleEvents } from './appEvents'
@@ -124,8 +125,24 @@ export async function releasePeople(): Promise<void> {
 export type Notify = (text: string, error?: boolean, action?: { label: string; run: () => void }) => void
 
 /** 同一时间只做一件。showUndo 只控制提示里的按钮，所有操作照常记入历史。 */
-export function usePeopleActions(notify: Notify) {
+export function usePeopleActions(notify: Notify, recordNotice?: RecordNotice) {
   const busy = peopleBusy
+  let released = Promise.resolve()
+  let viewerHead = 0
+
+  // 每次撤销本身也会产生新编号。下一步仍核对最新回执，不能跳过别处做的修改。
+  async function undoInViewer({ opId }: OpResult) {
+    await released
+    if (busy.value) throw new Error(ui('正在处理…'))
+    busy.value = true
+    try {
+      const result = await undoOp(opId, viewerHead)
+      viewerHead = result.opId
+      undone(result)
+    } finally {
+      released = releasePeople()
+    }
+  }
 
   /** onError：失败时自己显示原因（如写在打开的窗口里），不写就用提示 */
   async function run(
@@ -135,9 +152,13 @@ export function usePeopleActions(notify: Notify) {
     if (busy.value) return null
     busy.value = true
     try {
-      const result = await work()
+      const saving = work()
+      const back = recordNotice?.(saving, undoInViewer)
+      const result = await saving
+      viewerHead = result.opId
       const text = typeof done === 'string' ? done : done(result)
-      notify(text, false, showUndo ? { label: ui('撤销'), run: () => undo(result.opId) } : undefined)
+      const runUndo = back ? () => back().catch(e => notify(ui('撤销失败：{0}', e.message), true)) : () => undo(result.opId)
+      notify(text, false, showUndo ? { label: ui('撤销'), run: runUndo } : undefined)
       return result
     } catch (e) {
       const text = (e as Error).message
@@ -145,7 +166,7 @@ export function usePeopleActions(notify: Notify) {
       else notify(text, true)
       return null
     } finally {
-      void releasePeople()
+      released = releasePeople()
     }
   }
 

@@ -59,3 +59,27 @@ test('撤销按点击顺序逐步回到原照片和左右位置，未改动的�
   await undo()
   assert.equal(shown.length, 2)
 })
+
+test('提示和快捷键共用看图历史，点过撤销按钮的步骤不再执行', async () => {
+  const h = viewerHistory()
+  const log: string[] = []
+  const undo = () => h.undo(() => false, () => {}, () => {})
+  h.record({ key: 'a' }, Promise.resolve(), () => async () => { log.push('星级'); return true })
+  const click = h.recordNotice('b', Promise.resolve('地点'), async name => { log.push(name) })
+  h.recordNotice('c', Promise.resolve('人物'), async name => { log.push(name) })
+  await undo()
+  await click()
+  await undo()
+  assert.deepEqual(log, ['人物', '地点', '星级'])
+})
+
+test('撤销抛错可重试，返回 false 后用掉这一步', async () => {
+  const h = viewerHistory()
+  let attempts = 0
+  h.record({ key: 'a' }, Promise.resolve(), () => async () => {
+    if (++attempts === 1) throw new Error('offline')
+    return false
+  })
+  for (let i = 0; i < 3; i++) await h.undo(() => false, () => assert.fail(), () => {})
+  assert.equal(attempts, 2)
+})

@@ -5,7 +5,7 @@ import { displayError } from '../../locales/errors'
 export type Side = 0 | 1
 export type ComparisonPosition = { pair: PairIds; end: Side | null; side: Side }
 type Position = { key: string; comparison?: ComparisonPosition }
-type Undo = () => Promise<boolean>
+type Undo = () => Promise<boolean | 'notified'>
 
 /**
  * 按操作顺序占位，不按网络返回顺序入栈。没有真正改动、写入失败的步骤跳过。
@@ -27,9 +27,22 @@ export function viewerHistory() {
     // 已有的撤销按钮用掉同一步时，快捷键就不再撤第二次。
     function forget() {
       const i = steps.indexOf(step)
-      if (i >= 0) steps.splice(i, 1)
+      if (i < 0) return false
+      steps.splice(i, 1)
+      return true
     }
     return forget
+  }
+
+  // 提示和快捷键共用同一步。按钮只撤自己的操作，快捷键则从最新一步开始。
+  function recordNotice<T>(key: string, request: Promise<T>, back: (result: T) => Promise<void>) {
+    const forget = record({ key }, request, result => async () => {
+      await back(result)
+      return 'notified' as const
+    })
+    return async () => {
+      if (forget()) await back(await request)
+    }
   }
 
   function undo(blocked: () => boolean, show: (at: Position) => void, notify: (text: string, error?: boolean) => void) {
@@ -46,7 +59,7 @@ export function viewerHistory() {
           if (mine !== generation) return
           if (changed) {
             show(step.at)
-            notify(ui('已撤销'))
+            if (changed !== 'notified') notify(ui('已撤销'))
           } else notify(ui('撤销失败，照片已更改或移出图库'), true)
         } catch (e) {
           if (mine !== generation) return
@@ -58,7 +71,8 @@ export function viewerHistory() {
     })
     return queue
   }
-  return { record, undo, clear }
+  return { record, recordNotice, undo, clear }
 }
 export type ViewerHistory = ReturnType<typeof viewerHistory>
+export type RecordNotice = <T>(request: Promise<T>, back: (result: T) => Promise<void>) => () => Promise<void>
 export type RecordEdit = ViewerHistory['record']

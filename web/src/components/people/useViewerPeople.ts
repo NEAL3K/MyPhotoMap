@@ -1,3 +1,4 @@
+import type { RecordNotice } from '../gallery/viewerHistory'
 import { computed, ref, watch, type Ref } from 'vue'
 import { usePeople, usePeopleActions, usePeopleList, type Notify } from '../../composables/people'
 import { ui } from '../../composables/uiText'
@@ -9,13 +10,13 @@ import {
 type Pick = { personId: number } | { name: string }
 
 /** 大图里的人物：标出每张脸的位置，按位置分别移动、拆分。只在打开「人物」时读取 */
-export function useViewerPeople(photoId: Ref<string | null>, wanted: () => string | null | undefined, notify: Notify) {
+export function useViewerPeople(photoId: Ref<string | null>, wanted: () => string | null | undefined, notify: Notify, recordNotice: RecordNotice) {
   const { status } = usePeople()
   const available = computed(() => !!status.value && (status.value.enabled || status.value.hasFaces || status.value.counts.people + status.value.counts.hidden > 0))
   const on = ref(false)
   /** 正在看的那张脸 */
   const active = ref<string | null>(null)
-  const { busy, run } = usePeopleActions(notify)
+  const { busy, run } = usePeopleActions(notify, recordNotice)
   /** 正在给哪张脸选人物；face 为空是给整张照片添加 */
   const picking = ref<{ face: PhotoFace | null } | null>(null)
 

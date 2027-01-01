@@ -337,7 +337,7 @@ import PhotoView from './PhotoView.vue'
 import type { Photo } from '../../stores/photos'
 import { switchedGalleryScope, type GalleryScope } from '../../utils/galleryViewer'
 import PlaceView from './PlaceView.vue'
-import { provideViewerPlaceWrites } from './place/placeWrites'
+import { placeWriteSignal, provideViewerPlaceWrites } from './place/placeWrites'
 import { isFilled, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import { fetchSuggestions, fillPlaces, offsetText, restoreFill, suggestionPlace, UNNAMED_PLACE, type PlaceSuggestion } from '../../utils/placesApi'
 import { placeFailure } from './place/placeText'
@@ -480,17 +480,21 @@ onUnmounted(history.clear)
 
 const inPf = computed(() => !!photo.value && photo.value.isFinal === 1)
 
+const savingPortfolio = new Set<string>()
 async function togglePortfolio() {
     const p = photo.value
-    if (!p || props.readOnly) return
+    if (!p || props.readOnly || savingPortfolio.has(p.id)) return
+    savingPortfolio.add(p.id)
+    const was = inPf.value
     try {
-        const was = inPf.value
         const saving = store.setPortfolioPick(p.id, was ? 'exclude' : 'add', Number(was))
         history.record({ key: viewKey(p) }, saving, changed =>
             changed ? () => store.setPortfolioPick(p.id, was ? 'add' : 'exclude', Number(!was)) : null)
         if (!await saving) notify(ui('照片已更改或移出图库'), true)
-    } catch (e) {
-        console.error('更新成片标记失败', e)
+    } catch {
+        notify(ui(was ? '取消成片失败' : '标为成片失败'), true)
+    } finally {
+        savingPortfolio.delete(p.id)
     }
 }
 
@@ -573,7 +577,9 @@ watch(() => !!photo.value, open => {
 }, { immediate: true })
 
 // ---- 人物：打开后标出每张脸，右侧卡片换成人物 ----
-const people = useViewerPeople(computed(() => photo.value?.id ?? null), () => props.faceRef, notify)
+const recordNotice = <T,>(request: Promise<T>, back: (result: T) => Promise<void>) =>
+    history.recordNotice(viewKey(photo.value!), request, back)
+const people = useViewerPeople(computed(() => photo.value?.id ?? null), () => props.faceRef, notify, recordNotice)
 const peopleOn = people.on
 const picking = people.picking
 const textOn = ref(false)
@@ -588,6 +594,7 @@ function closePanel() {
     else toggleInfo()
 }
 const photoScenes = usePhotoScenes({
+    recordNotice,
     photoId: () => (!props.review && showingInfo.value ? photo.value?.id ?? null : null),
     readOnly: () => !!props.readOnly,
     notify,
@@ -1237,24 +1244,30 @@ const placeTip = computed(() => {
     return original ? isEnglish.value ? `Original name: ${original}` : `原地名：${original}` : ui('修改地点')
 })
 
+// 确认地点的撤销随本次看图保留。翻页只让旧提示失效，不作废同库的撤销凭据。
+const confirmSignal = placeWriteSignal(() => !photo.value || store.writesInvalid || !!props.readNotice)
 async function confirmPlace() {
     const p = photo.value
     const s = suggestion.value
     if (props.readOnly || !p || !s || confirming.value) return
-    const signal = placeSignal()
+    const signal = confirmSignal()
+    const page = placeSignal()
     confirming.value = true
     try {
-        const { previous } = await fillPlaces([{ photoIds: [p.id], place: suggestionPlace(s) }], signal)
-        if (signal.aborted) return
+        const saving = fillPlaces([{ photoIds: [p.id], place: suggestionPlace(s) }], signal)
+        const undo = recordNotice(saving, async ({ previous }) => {
+            await restoreFill(previous, signal)
+            if (!signal.aborted) notify(ui('已撤销'))
+        })
+        await saving
+        if (page.aborted) return
         notify(ui('已确认'), false, {
             label: ui('撤销'),
             run: async () => {
                 try {
                     if (props.readOnly || signal.aborted) return
                     clearNotice()
-                    await restoreFill(previous, signal)
-                    if (signal.aborted) return
-                    notify(ui('已撤销'))
+                    await undo()
                 } catch (e: any) {
                     if (signal.aborted) return
                     notify(placeFailure('撤销失败', e), true)
