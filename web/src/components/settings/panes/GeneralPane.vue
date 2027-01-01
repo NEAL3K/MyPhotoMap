@@ -28,6 +28,10 @@
       </div>
     </div>
   </div>
+  <div class="row">
+    <span class="row-label">{{ ui('显示对焦点记号') }}</span>
+    <AiSwitch class="large focus-switch" :on="showFocusMark" :label="ui('显示对焦点记号')" @change="setShowFocusMark" />
+  </div>
   <TrashDefaultRow />
   <ConfirmRestoreRow />
 </template>
@@ -39,6 +43,8 @@ import SegmentedControl from '../SegmentedControl.vue'
 import ConfirmRestoreRow from '../ConfirmRestoreRow.vue'
 import { useViewerExit, type ViewerExitBehavior } from '../../../composables/viewerExit'
 import TrashDefaultRow from '../../trash/TrashDefaultRow.vue'
+import AiSwitch from '../../ai/AiSwitch.vue'
+import { showFocusMark, setShowFocusMark } from '../../../composables/focusMark'
 
 const { galleryExitBehavior, setGalleryExitBehavior, albumExitBehavior, setAlbumExitBehavior } = useViewerExit()
 
@@ -57,6 +63,7 @@ const exitOptions: { value: ViewerExitBehavior; label: string }[] = [
 <style scoped>
 .language-row { flex-wrap: wrap; row-gap: 8px; }
 .language-row .row-text { flex: 0 0 auto; }
+.focus-switch { --k: 1.25px; }
 
 .sub-rows {
   margin-top: 10px;

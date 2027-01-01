@@ -27,6 +27,12 @@
                                 @playing="livePlay.onPlaying" @ended="livePlay.onEnded" @fail="livePlay.onFail" />
                             <!-- 使用方叠在画面上的内容（如人脸框）：按画面的比例定位，随照片缩放 -->
                             <slot name="frame-overlay" :raw="rawShown" />
+                            <svg v-if="markStyle" class="focus-mark" :style="markStyle" viewBox="0 0 64 64" aria-hidden="true">
+                                <g>
+                                    <path v-for="color in ['#000000b3', '#fff']" :key="color" :stroke="color"
+                                        d="M10 21V10H21 M43 10H54V21 M54 43V54H43 M21 54H10V43" />
+                                </g>
+                            </svg>
                         </div>
                     </div>
                 </div>
@@ -172,6 +178,7 @@ import LiveVideo from './LiveVideo.vue'
 import { useLivePlay } from './useLivePlay'
 import { liveVideoUrl } from '../../utils/liveVideo'
 import { usePanZoom } from './usePanZoom'
+import { useFocusMark } from '../../composables/focusMark'
 import { useImagePreload } from './useImagePreload'
 import { useTileLayer } from './useTileLayer'
 import { afterPaint } from './afterPaint'
@@ -400,7 +407,9 @@ async function setRaw(on: boolean) {
     }
     tileLayer.reset()
     releaseHiRes()
-    resetZoom(false)
+    // 对焦放大时保留视野，画框变化由 usePanZoom 按比例调整。等新画面读到宽度再判断是否需要瓦片。
+    if (!fromFocus.value) resetZoom(false)
+    previewWidth.value = 0
     rawShown.value = on
     baseInstant.value = true
     baseSrc.value = src
@@ -583,6 +592,7 @@ function maxScale(frameWidth: number) {
 
 const { transformStyle, isZoomed, isDragging, isMoving, focusView, scale, targetView, frameWidth, zoomAt, zoomToRegion, reset } =
     usePanZoom({ stageRef, frameRef, isLow, maxScale })
+const { fromFocus, markStyle } = useFocusMark(focusPoint, focusView, isZoomed)
 
 // ---- 放大瓦片 ----
 // 有预览的照片放大到比预览更清晰时，不在浏览器里加载整张原图，而是向服务器按视口请求 512×512 的小块（见 useTileLayer.ts）；
@@ -904,6 +914,37 @@ defineExpose({ frameRef, files, isZoomed, isDragging, resetZoom, handleKey, anim
     position: absolute;
     inset: 0;
 }
+
+/* 位置跟着缩放层，抵消照片的放大倍数，只在出现时收拢四角。 */
+.focus-mark {
+    position: absolute;
+    z-index: 1;
+    width: 64px;
+    height: 64px;
+    transform: translate(-50%, -50%) scale(calc(1 / var(--photo-scale)));
+    overflow: visible;
+    pointer-events: none;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.focus-mark path:first-child { stroke-width: 4; }
+.focus-mark path:last-child { stroke-width: 1.8; }
+
+@media (prefers-reduced-motion: no-preference) {
+    html:not([data-motion='low']) .focus-mark {
+        animation: mark-fade 0.18s ease;
+    }
+
+    html:not([data-motion='low']) .focus-mark g {
+        transform-origin: center;
+        animation: mark-in 0.42s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+}
+
+@keyframes mark-fade { from { opacity: 0; } }
+@keyframes mark-in { from { transform: scale(1.9); } }
 
 .frame.has-ratio {
     width: min(100cqw, 100cqh * var(--ratio), var(--max-w, 100cqw));

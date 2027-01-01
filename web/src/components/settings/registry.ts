@@ -22,6 +22,7 @@ export const categories: SettingsCategory[] = [
     items: [
       { title: '界面语言', keywords: ['跟随系统', '中文', '英文', 'language'] },
       { title: '退出看图', keywords: ['查看器', '看图', '退出', '定位当前', '保持原位', '画廊', '相册', '位置'] },
+      { title: '显示对焦点记号', keywords: ['看图', '放大', '对焦框', 'focus'] },
       { title: '删除照片', keywords: ['垃圾桶', '回收站', '删 JPG', '删 RAW', '同名'] },
       { title: '确认弹窗', keywords: ['全部恢复', '以后不再显示', '提示', '弹窗'] },
     ],
