@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef, watch } from 'vue'
+import { awaitingReconnect } from '../../composables/appEvents'
 import { ui } from '../../composables/uiText'
 import { usePhotosStore } from '../../stores/photos'
 import { ocr, useTextEvents } from './api'
@@ -56,7 +57,7 @@ export function useGalleryText() {
     query.value = text
     void load()
   }
-  watch(() => [store.databaseId, store.libraryRevision, store.writesInvalid], clear, { flush: 'sync' })
+  watch(() => [store.databaseId, store.libraryRevision, store.mustVerify, awaitingReconnect.value], clear, { flush: 'sync' })
   useTextEvents(() => { if (active.value) void load() })
   return { query, found, ids, unsearched, showUnsearched, busy, error, active, search, clear, retry: load }
 }

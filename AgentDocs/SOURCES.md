@@ -38,10 +38,10 @@
   | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
-  | 智能识别的开关、批量识别方式与本轮回退、同时处理张数、暂停、换模型、连接状态、识别进度、清除结果 | `ai-changed`（`appEvents.ts` 的 `subscribeAiEvents`，重连也通知） | `web/src/composables/ai.ts` 的 `aiState` 重读一次，图库页、设置、搜索类型、人物页和左下角的进度都跟着变；画廊的搜图结果、照片文字和场景各自重读 |
+  | 智能识别的开关、批量识别方式与本轮回退、同时处理张数、暂停、换模型、连接状态、识别进度、清除结果 | `ai-changed`（`appEvents.ts` 的 `subscribeAiEvents`，重连也通知） | `web/src/composables/ai.ts` 的 `aiState` 重读一次，图库页、设置、搜索类型、人物页和左下角的进度都跟着变；带 `progressOnly: true` 的识别进度和完成通知不转发为 `mpm-ai-changed`，画廊搜索、筛选和大图不重查。选定新模型和全部识别完成后切换到新模型时各发一次完整通知。订正文字、移除场景标签、清除结果等通知及重连仍触发重读 |
   | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、重新识别、清除、换用识别服务 | `people-changed`（识别过程中也会发） | 人物页、独立窗口和已打开的大图通过 `usePeople` 收到通知后重读当前列表或详情。普通识别进度不触发人物重读，通知重读也不触发整理 |
   | 加入选片夹（含中途失败）、改选片夹存放位置；扫描结束时库里有选片登记 | `picks-changed`（`routes/picks.ts`、`scan.ts`） | `web/src/composables/picks.ts` 的 `usePicked` 重新核对：画廊卡片标记、大图的加入按钮、选片夹窗口和设置示例；不带 `photos` 的 `photos-changed` 和重连同样重读 |
-  | 后台任务（扫描、查地名、各类补齐、取消） | `task`。扫描清理照片记录或合并同名 JPEG 和 RAW 时，`scan.ts` 用 `removed` 统计撤下的记录，`cleaned` 只统计清理的缩略图。即使合并后清理旧缓存失败，`removed > 0` 时仍发一次带 `invalidated: true` 的 `photos-changed`。扫描和查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库页、相册各处。`SettingsCenter.vue` 收到扫描完成通知时，若 `removed > 0` 就不重复读取照片。足迹按扫描和查地名任务重读位置 |
+  | 后台任务（扫描、查地名、各类补齐、取消） | `task`。扫描清理照片记录或合并同名 JPEG 和 RAW 时，`scan.ts` 用 `removed` 统计撤下的记录，`cleaned` 只统计清理的缩略图。即使合并后清理旧缓存失败，`removed > 0` 时仍发一次带 `invalidated: true` 的 `photos-changed`。扫描和查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库页、相册各处。`SettingsCenter.vue` 收到扫描完成通知时，若 `removed > 0` 就不重复读取照片。足迹在扫描或查地名完成、取消或失败后重读一次位置 |
 
   - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
   - 新页面用现成的订阅方式（`web/src/composables/appEvents.ts`、`web/src/utils/suggestionsApi.ts`，照片数据直接用照片 store，垃圾桶用 `web/src/stores/trash.ts`），不要定时去查。垃圾桶 store 另在收到不带 `photos` 的 `photos-changed` 时重读，因为移除图库、重置会让垃圾桶里的照片消失而不发 `trash-changed`。
@@ -201,7 +201,7 @@
 | 五种搜索的名称、提示和长度上限；搜索历史 | `web/src/components/nav/searchBox.ts` 的 `SEARCH_KINDS`；历史在 `searchHistory.ts`（以文搜图单独一套，其余三种文字搜索共用） | 搜索框、类型下拉、综合搜索的段标题 | 行为：`search-history.test.ts` |
 | 画廊时间轴的日期与位置换算（按天数等距、没有照片时就近取哪天、刻度和年份的取舍） | `web/src/components/gallery/timeline.ts` 的 `timelineScale`，由 `useReadingPosition.ts` 算一次；整天的换算用同文件的 `calendarDay` | `TimelineNav.vue`、圆点的位置；`PhotoHeatmap.vue` 的格子和 `yearStats.ts` 的最长连续天数（只用 `calendarDay`） | 行为：`gallery-timeline.test.ts` |
 | 画廊按日期跳转停在哪（折叠时停在月或年那一行） | 位置取自 `galleryRows.ts` 的 `tops`，`useGalleryRows.ts` 的 `dateMark`、`dateTop` 换算；`useDateJump.ts` 只负责把跳转传给子组件 | `TimelineNav.vue`、日期面板 | 无 |
-| 足迹的照片位置与自动更新 | `/api/photos/locations`，`web/src/utils/mapRefresh.ts` 合并扫描、查地名的进度和结束通知、整体改动、重连，按响应去重；查看器用 `mapPhotoList.ts` 的 `viewerAfterScan` 按编号核对已无位置的照片 | `MapGlobe.vue` 的气泡、夜景、查看器 | 行为：`map-refresh.test.ts`、`night-viewer.test.ts` |
+| 足迹的照片位置与自动更新 | `/api/photos/locations`，`web/src/utils/mapRefresh.ts` 忽略扫描、查地名的排队和运行通知，合并任务结束（含取消、失败）、整体改动和重连触发的读取，按响应去重；查看器用 `mapPhotoList.ts` 的 `viewerAfterScan` 按编号核对已无位置的照片 | `MapGlobe.vue` 的气泡、夜景、查看器 | 行为：`map-refresh.test.ts`、`night-viewer.test.ts` |
 | 足迹「夜景」的一盏灯含哪些照片、地名和张数 | `web/src/utils/nightLights.ts` 的 `buildLights`（城市）、`buildSpots`（距中心 5 米内，按拍摄时间排列）、`lightLabel`，光圈用 `nightRing.ts` 的 `indexSpots`（半径 48 屏幕像素）、`createRingReveal`（鼠标点灯自然落地后展开 280 毫秒）、`spotLit`（光圈触及光点才提亮，选片仍用完整半径）、`ringGroup`（照片编号去重，按张数选地名，缩略图优先选位置接口返回的 isFinal 成片）、`chronological`（按拍摄时间排列）（位置和城市取自 `/api/photos/locations`；日本的区在这里归到所在的市，只用于灯光，不改照片的城市） | `MapGlobe.vue` | 行为：`night-lights.test.ts` |
 | 足迹标准和卫星底图的气泡预览：地名、代表缩略图、张数、翻看顺序和从哪张开始，以及何时显示 | `web/src/utils/mapBubblePreview.ts` 的 `sharedPlace`（单张和群组共用，取全组相同的最小一级，城市用 `nightLights.ts` 的 `lightCity`）、`bubbleGroup`（缩略图和张数用夜景的 `buildSpots`、`ringGroup`，不用它按张数选的地名）、`startPhoto`（从哪张开始）、`createBubblePreview`（显示、收起和镜头停下后补判）。翻看顺序用夜景的 `chronological`，预览里的序号和查看器读同一个列表。地名和成片标记按编号从 `/api/photos/locations` 的最新数据取 | `MapGlobe.vue`、`PhotoHoverPreview.vue` | 行为：`map-bubble-preview.test.ts` |
 | 画廊日期标签文字（日期 + 地点） | `web/src/utils/dayPlaceLabel.ts` 的 `dayPlaceLabel`、`withPlace` | 日期标签、顶部栏的日期、相册按天排布的标签 | 无 |

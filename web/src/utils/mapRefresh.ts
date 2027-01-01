@@ -3,11 +3,10 @@ import type { TaskInfo } from '../composables/tasks'
 import type { PhotoMarker } from './clustering'
 import { coalesce, isFullChange } from './photoSync'
 
-/** 只在足迹页读过位置后工作。扫描进度限频，结束、取消、失败和重连都补读最终状态。 */
+/** 只在足迹页读过位置后工作。忽略扫描和查地名的进度，结束、取消、失败和重连都补读最终状态。 */
 export function createMapRefresh(refresh: () => Promise<void>, moving: () => boolean) {
   let stopped = false
   let deferred = false
-  let nextProgress = 0
   const schedule = coalesce(async () => {
     if (stopped) return
     if (moving()) {
@@ -22,12 +21,7 @@ export function createMapRefresh(refresh: () => Promise<void>, moving: () => boo
     if (event.type === 'task') {
       const task = event.task as TaskInfo
       if (task.kind !== 'scan' && task.kind !== 'geocode') return
-      if (task.status === 'queued') return
-      if (task.status === 'running') {
-        const now = Date.now()
-        if (!task.processed || now < nextProgress) return
-        nextProgress = now + 3000
-      }
+      if (task.status === 'queued' || task.status === 'running') return
     } else if (!isFullChange(event) && !(event.type === 'photos-changed' && event.moved)) {
       // 纯改名由 applyPlaces 就地更新。补点、纠偏、清除和撤销还会改变地图成员或位置。
       return

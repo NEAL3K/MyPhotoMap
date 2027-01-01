@@ -185,13 +185,11 @@ export function useScenes(scope: Ref<Photo[]>, readOnly: Ref<boolean>, notify: N
   useAppEvents(e => { if (e.type !== 'albums-changed') refresh() })
   const offTrash = subscribeTrashEvents(refresh)
   window.addEventListener('mpm-ai-changed', refresh)
-  window.addEventListener('focus', refresh)
   onScopeDispose(() => {
     clear()
     clearTimeout(timer)
     offTrash()
     window.removeEventListener('mpm-ai-changed', refresh)
-    window.removeEventListener('focus', refresh)
   })
   return reactive({ open, state, selected, excluded, loading, busy, blocked, error, saveError, progress, asking, groups,
     current, label, action, ids, photos, empty, select, clear, capture, restore, load, askUpdate, askChange, save, settings, search })

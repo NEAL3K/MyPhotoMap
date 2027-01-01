@@ -1,7 +1,9 @@
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch, type Ref } from 'vue'
+import { awaitingReconnect } from '../../../composables/appEvents'
 import { ui } from '../../../composables/uiText'
 import { usePhotosStore } from '../../../stores/photos'
 import { mutate } from '../../../utils/albumsApi'
+import type { GalleryTextSearch } from '../../ocr/useGalleryText'
 import { useTextEvents } from '../../ocr/api'
 
 /** 两段结果，按显示的先后 */
@@ -56,8 +58,17 @@ export function useAllSearch() {
     if (!next.delete(key)) next.add(key)
     set.value = next
   }
-  watch(() => [store.databaseId, store.libraryRevision, store.writesInvalid], clear, { flush: 'sync' })
+  watch(() => [store.databaseId, store.libraryRevision, store.mustVerify, awaitingReconnect.value], clear, { flush: 'sync' })
   useTextEvents(() => { if (active.value) void load() })
   return { query, found, busy, error, active, folded, whole, search, clear, retry: load,
     fold: (key: string) => toggle(folded, key), showAll: (key: string) => toggle(whole, key) }
+}
+
+// 照片读取成功后再查综合搜索或文本识别内容，避免新结果套用旧照片列表。
+export async function refreshGallery(store: ReturnType<typeof usePhotosStore>, finding: Readonly<Ref<boolean>>,
+  all: ReturnType<typeof useAllSearch>, text: GalleryTextSearch) {
+  await store.fetchAll()
+  if (store.writesInvalid || store.refreshing || finding.value) return
+  if (all.active.value) await all.retry()
+  else if (text.active.value) await text.retry()
 }
