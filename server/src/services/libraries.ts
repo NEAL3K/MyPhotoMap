@@ -12,8 +12,8 @@ import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, PENDING_SQL, type GeocodeQueue } from './places'
 import type { GeoError } from './geoErrors'
 import { getApiUsage } from './apiUsage'
-import { getLibraryStorage, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
-import { keyOf as libraryKeyOf, deleteLibrarySettings, getLastScanAt, getLibrarySettingsState, type LibrarySettingsState } from './librarySettings'
+import { getMissingThumbIds, getLibraryStorage, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
+import { keyOf as libraryKeyOf, deleteLibrarySettings, getLastScanAt, getPreviewMode, getLibrarySettingsState, type LibrarySettingsState } from './librarySettings'
 import { resolveExistingLibraryRoot } from './libraryRoot'
 import { libraryCovers, type LibraryCover } from './libraryCovers'
 import { deleteScanErrors, getScanErrorCount } from './scanErrors'
@@ -208,22 +208,110 @@ function pendingLibraries(existing: LibraryInfo[]): LibraryInfo[] {
   return out
 }
 
-export async function listLibraries(): Promise<LibraryInfo[]> {
-  const db = getDB()
-  const stats = db.prepare(`
-    SELECT scanRoot AS root,
-      COUNT(*) AS photoCount,
-      COALESCE(SUM(fileSize), 0) AS totalSize,
-      MIN(${DAY_SQL('photos')}) AS dateFrom,
-      MAX(${DAY_SQL('photos')}) AS dateTo,
-      SUM(CASE WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN 1 ELSE 0 END) AS gpsCount,
-      SUM(CASE WHEN locationName IS NOT NULL AND locationName <> '' THEN 1 ELSE 0 END) AS namedCount,
-      SUM(isFinal) AS editedCount
-    FROM photos GROUP BY scanRoot
-  `).all() as any[]
+type Root = string | null
+type Summary = Pick<LibraryInfo, 'root' | 'photoCount' | 'totalSize' | 'dateFrom' | 'dateTo' |
+  'gpsCount' | 'namedCount' | 'editedCount'> & Pick<LibraryMaintSummary,
+  'thumbhashBytes' | 'heicEligible' | 'previewEligible' | 'previewBytes'>
 
-  const coverMap = libraryCovers(stats.map((s) => s.root ?? null))
-  const bucketMap = placeBucketsByRoot()
+// 首次读取时才监听。临时表随连接销毁，事务回滚也会撤销标记。
+// 重新定位要同时刷新新旧根，NULL 根与空字符串分开。
+function createListCache(db: ReturnType<typeof getDB>) {
+  db.exec(`
+    CREATE TEMP TABLE library_dirty (root TEXT, kind TEXT);
+    CREATE UNIQUE INDEX library_dirty_key ON library_dirty(kind, root IS NULL, IFNULL(root, ''));
+  `)
+  const fields = ['id', 'scanRoot', 'fileSize', 'dateTaken', 'tzOffset', 'latitude', 'longitude',
+    'locationName', 'isFinal', 'placeGroupId', 'rating', 'aspectRatio', 'thumbnailUrl', 'previewUrl',
+    'mimeType', 'width', 'height', 'storageKey', 'thumbhash', 'previewKey', 'previewSize']
+  for (const event of ['INSERT', 'DELETE', 'UPDATE']) {
+    const refs = event === 'UPDATE' ? ['OLD', 'NEW'] : [event === 'INSERT' ? 'NEW' : 'OLD']
+    function watch(table: string, roots: string[], when = '') {
+      db.exec(`CREATE TEMP TRIGGER lib_${table}_${event} AFTER ${event} ON main.${table} ${when} BEGIN
+        ${roots.map(root => `INSERT INTO library_dirty VALUES (${root}, '${table}') ON CONFLICT DO NOTHING;`).join(' ')}
+      END`)
+    }
+    watch('photos', refs.map(r => r + '.scanRoot'), event === 'UPDATE'
+      ? 'WHEN ' + fields.map(f => `OLD.${f} IS NOT NEW.${f}`).join(' OR ') : '')
+    for (const table of ['trash', 'library_covers']) {
+      watch(table, refs.map(r => `(SELECT scanRoot FROM photos WHERE id = ${r}.photoId)`))
+    }
+    watch('place_groups', ['NULL'])
+  }
+  return { db, version: -1, stats: new Map<Root, Summary>(), covers: new Map<Root, LibraryCover[]>(),
+    buckets: null as ReturnType<typeof placeBucketsByRoot> | null, modes: new Map<Root, string>(),
+    missing: [] as string[] }
+}
+
+let cache: ReturnType<typeof createListCache> | undefined
+function libraryStats() {
+  const db = getDB()
+  if (cache?.db !== db) cache = createListCache(db)
+  const state = cache
+  // 其他连接写入不会触发本连接的临时触发器。
+  const version = db.pragma('data_version', { simple: true }) as number
+  const full = version !== state.version
+  const dirty = db.prepare('SELECT root, kind FROM library_dirty').all() as { root: Root; kind: string }[]
+  const roots = new Set<Root>()
+  if (full) {
+    state.stats.clear()
+    state.covers.clear()
+    state.modes.clear()
+    state.buckets = null
+  }
+  for (const { root, kind } of dirty) {
+    if (kind !== 'place_groups') state.covers.delete(root)
+    if (kind === 'photos' || kind === 'place_groups') state.buckets = null
+    if (kind === 'photos') {
+      roots.add(root)
+      state.stats.delete(root)
+      state.modes.delete(root)
+    }
+  }
+  if (full || roots.size) {
+    const where = full ? '' : "WHERE scanRoot IN (SELECT root FROM library_dirty WHERE kind = 'photos')" +
+      (roots.has(null) ? ' OR scanRoot IS NULL' : '')
+    const rows = db.prepare(`
+      SELECT scanRoot AS root,
+        COUNT(*) AS photoCount,
+        COALESCE(SUM(fileSize), 0) AS totalSize,
+        MIN(${DAY_SQL('photos')}) AS dateFrom,
+        MAX(${DAY_SQL('photos')}) AS dateTo,
+        SUM(CASE WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN 1 ELSE 0 END) AS gpsCount,
+        SUM(CASE WHEN locationName IS NOT NULL AND locationName <> '' THEN 1 ELSE 0 END) AS namedCount,
+        SUM(isFinal) AS editedCount,
+        COALESCE(SUM(CASE WHEN photos.thumbhash IS NOT NULL AND photos.thumbhash != '' THEN LENGTH(photos.thumbhash) ELSE 0 END), 0) AS thumbhashBytes,
+        COALESCE(SUM(CASE WHEN photos.mimeType = 'image/heic' THEN 1 ELSE 0 END), 0) AS heicEligible,
+        COALESCE(SUM(CASE WHEN ${previewEligibleSql('photos')} THEN 1 ELSE 0 END), 0) AS previewEligible,
+        COALESCE(SUM(CASE WHEN photos.previewKey IS NOT NULL THEN COALESCE(photos.previewSize, 0) ELSE 0 END), 0) AS previewBytes
+      FROM photos ${where} GROUP BY scanRoot
+    `).all() as Summary[]
+    for (const row of rows) state.stats.set(row.root, row)
+  }
+  if (dirty.length) db.exec('DELETE FROM library_dirty')
+  state.version = version
+  return state
+}
+
+export async function listLibraries(refreshStorage = true): Promise<LibraryInfo[]> {
+  const state = libraryStats()
+  const stats = [...state.stats.values()]
+  const missing = getMissingThumbIds(refreshStorage)
+  if (missing !== state.missing) {
+    state.covers.clear()
+    state.missing = missing
+  }
+  const changed = stats.filter(({ root }) => {
+    const mode = getPreviewMode(root)
+    if (state.covers.has(root) && state.modes.get(root) === mode) return false
+    state.modes.set(root, mode)
+    state.covers.delete(root)
+    return true
+  })
+  const coverMap = state.covers
+  if (changed.length) {
+    for (const [root, covers] of libraryCovers(changed.map(s => s.root), missing)) coverMap.set(root, covers)
+  }
+  const bucketMap = state.buckets ??= placeBucketsByRoot()
 
   const list: LibraryInfo[] = await Promise.all(stats.map(async (s) => {
     const root: string | null = s.root ?? null
@@ -291,22 +379,9 @@ const NOT_COUNTED: Record<keyof CacheCounts, null> = {
 }
 
 /** 全部图库的维护完成度（批量管理表、关系图、列表共用）：总数查数据库，已有张数取后台硬盘统计，不在请求里扫硬盘 */
-export function listLibraryMaintSummary(): LibraryMaintSummary[] {
-  const db = getDB()
-  const rows = db
-    .prepare(
-      `SELECT p.scanRoot AS root,
-         COUNT(*) AS photoCount,
-         COALESCE(SUM(CASE WHEN p.thumbhash IS NOT NULL AND p.thumbhash != '' THEN LENGTH(p.thumbhash) ELSE 0 END), 0) AS thumbhashBytes,
-         COALESCE(SUM(CASE WHEN p.mimeType = 'image/heic' THEN 1 ELSE 0 END), 0) AS heicEligible,
-         COALESCE(SUM(CASE WHEN ${previewEligibleSql('p')} THEN 1 ELSE 0 END), 0) AS previewEligible,
-         COALESCE(SUM(CASE WHEN p.previewKey IS NOT NULL THEN COALESCE(p.previewSize, 0) ELSE 0 END), 0) AS previewBytes
-       FROM photos p
-       GROUP BY p.scanRoot`,
-    )
-    .all() as any[]
-
-  const counts = getLibraryStorage().snapshot?.counts
+export function listLibraryMaintSummary(refreshStorage = true): LibraryMaintSummary[] {
+  const rows = [...libraryStats().stats.values()]
+  const counts = getLibraryStorage(refreshStorage).snapshot?.counts
   return rows.map((r) => ({
     root: r.root ?? null,
     photoCount: Number(r.photoCount ?? 0),

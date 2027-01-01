@@ -100,16 +100,26 @@ function fill(picked: Candidate[], pool: Candidate[]) {
 function autoCovers(roots: (string | null)[], missing: string): Map<string | null, Candidate[]> {
   const out = new Map<string | null, Candidate[]>(roots.map((r) => [r, []]))
   for (const tier of TIERS) {
-    if ([...out.values()].every((c) => c.length >= COVER_SLOTS)) break
-    const rows = getDB().prepare(`
-      SELECT * FROM (
-        SELECT ${COLUMNS}, ROW_NUMBER() OVER (PARTITION BY scanRoot ORDER BY ${EXTREME}, ${tier.order}) AS rn
-        FROM photos WHERE ${tier.where} AND ${USABLE}
-      ) WHERE rn <= ${POOL} ORDER BY rn
-    `).all({ missing }) as Candidate[]
-    const pools = groupBy(rows, (r) => r.root)
-    for (const [root, picked] of out) {
-      const pool = pools.get(root) ?? []
+    const needed = [...out.keys()].filter(root => out.get(root)!.length < COVER_SLOTS)
+    if (!needed.length) break
+    // 多库共用一次扫描。窗口只排序行号，入选后才读取封面详情。
+    const rows = needed.length === 1
+      ? getDB().prepare(`
+          SELECT ${COLUMNS} FROM photos
+          WHERE scanRoot IS @root AND ${tier.where} AND ${USABLE}
+          ORDER BY ${EXTREME}, ${tier.order} LIMIT ${POOL}
+        `).all({ root: needed[0], missing })
+      : getDB().prepare(`
+          WITH ranked AS (
+            SELECT rowid AS rid, ROW_NUMBER() OVER (PARTITION BY scanRoot ORDER BY ${EXTREME}, ${tier.order}) AS rn
+            FROM photos WHERE ${tier.where} AND ${USABLE}
+              AND (scanRoot IN (SELECT value FROM json_each(@roots)) OR (@unassigned AND scanRoot IS NULL))
+          )
+          SELECT ${COLUMNS} FROM ranked JOIN photos ON photos.rowid = ranked.rid
+          WHERE rn <= ${POOL} ORDER BY rn
+        `).all({ roots: JSON.stringify(needed), unassigned: Number(needed.includes(null)), missing })
+    for (const [root, pool] of groupBy(rows as Candidate[], r => r.root)) {
+      const picked = out.get(root)!
       fill(picked, pool.filter((c) => !c.extreme))
       fill(picked, pool.filter((c) => c.extreme))
     }
@@ -128,8 +138,8 @@ function pinsByLibrary(missing: string): Map<string, Pin[]> {
 }
 
 /** 各图库的封面。照片不够 9 张时有几张给几张，同一张照片不会出现两次 */
-export function libraryCovers(roots: (string | null)[]): Map<string | null, LibraryCover[]> {
-  const missing = JSON.stringify(getMissingThumbIds())
+export function libraryCovers(roots: (string | null)[], missingIds = getMissingThumbIds()): Map<string | null, LibraryCover[]> {
+  const missing = JSON.stringify(missingIds)
   const pins = pinsByLibrary(missing)
   const out = new Map<string | null, LibraryCover[]>()
   for (const [root, auto] of autoCovers(roots, missing)) {

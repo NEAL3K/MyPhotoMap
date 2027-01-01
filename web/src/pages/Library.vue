@@ -475,7 +475,7 @@ import {
 } from '../components/library/aiWires'
 import { actAi } from '../components/ai/connection'
 import { taskNames } from '../components/ai/models'
-import { recheckAi, useAi } from '../composables/ai'
+import { recheckAi, aiState as aiNow } from '../composables/ai'
 import { aiApi, type AiTask } from '../utils/aiApi'
 import {
   applyLibraryStates,
@@ -631,7 +631,6 @@ function onPickView(v: 'list' | 'graph') {
   if (maintView.value === v) return
   slotOn.value = null
   setView(v)
-  if (v === 'graph') void loadMaintSummary()
 }
 
 // 批量移除确认框当前要移除的图库
@@ -832,8 +831,11 @@ const sumDiskFiles = (p: StorageParts) => p.thumbs.files + p.miniThumbs.files + 
 const waitText = computed(() => (storage.failed.value ? ui('缓存读取失败') : ui('统计缓存中…')))
 // 服务器每次统计完成，张数和占用空间一起换成新的
 watch(() => storage.snapshot.value?.computedAt, () => {
-  // 缩略图补回或丢失会改变封面，图库列表也一起重读（里面会读图库汇总）
-  if (alive.value) void reloadList()
+  // 硬盘统计仅在缺失缩略图变化时影响封面。
+  if (alive.value && listLoaded) {
+    if (storage.snapshot.value?.missingVersion !== coverVersion) void reloadList()
+    else if (storage.snapshot.value?.startedAt !== countedAt.value) void loadMaintSummary()
+  }
   for (const c of Object.values(coverState)) {
     if (c.failed) Object.assign(c, { failed: false, retry: c.retry + 1 })
   }
@@ -895,23 +897,30 @@ const settledScans = ref(new Set<string>())
 const listFailures = ref(0)
 const unread = computed(() => unreadScans(tasks.value, settledScans.value))
 
-type ListRead = { libraries: LibraryInfo[]; coverLayout: CoverLayout; finished: string[] }
+type SummaryRead = { items: LibraryMaintSummary[]; countedAt: string | null }
+let coverVersion: number | undefined
+type ListRead = { libraries: LibraryInfo[]; coverLayout: CoverLayout; finished: string[]; summary: SummaryRead; missingVersion: number }
 async function readLibraries(): Promise<ListRead> {
   const finished = finishedScanIds(tasks.value)
   try {
     // 超时算读取失败，界面不能一直等着
-    const res = await fetch('/api/libraries', { signal: AbortSignal.timeout(10000) })
+    const res = await fetch('/api/libraries?summary=1', { signal: AbortSignal.timeout(10000) })
     if (!res.ok) throw new Error(ui('请求失败（{0}）', res.status))
-    const data = (await res.json()) as { libraries: LibraryInfo[]; coverLayout: CoverLayout }
+    const data = (await res.json()) as Omit<ListRead, 'finished'>
     listFailures.value = 0
-    return { libraries: data.libraries ?? [], coverLayout: data.coverLayout, finished }
+    return { ...data, libraries: data.libraries ?? [], finished }
   } catch (e) {
     listFailures.value++
     throw e
   }
 }
 
-function setList({ libraries: list, coverLayout: layout, finished }: ListRead) {
+function setList({ libraries: list, coverLayout: layout, finished, summary, missingVersion }: ListRead) {
+  applySummary(summary)
+  coverVersion = missingVersion
+  const snap = storage.snapshot.value
+  if (snap && snap.missingVersion !== undefined && snap.missingVersion > missingVersion) void reloadList()
+  else if (snap && snap.startedAt > (summary.countedAt ?? '')) void loadMaintSummary()
   coverLayout.value = layout
   settledScans.value = new Set([...settledScans.value, ...finished])
   if (listLoaded) {
@@ -1442,7 +1451,6 @@ function toggleBatchView() {
   cancelRelocate()
   rescanOpen.value = false
   batchOpen.value = !batchOpen.value
-  if (batchOpen.value) void loadMaintSummary()
 }
 
 function onBatchSelect(l: LibraryInfo) {
@@ -1454,14 +1462,17 @@ async function loadMaintSummary() {
   try {
     const res = await fetch('/api/libraries/maint-summary')
     if (!res.ok) return
-    const data = (await res.json()) as { items: LibraryMaintSummary[]; countedAt: string | null }
-    // 几个请求同时在路上时，旧的回来得晚，不能盖掉新的
-    if (countedAt.value !== null && data.countedAt !== null && data.countedAt < countedAt.value) return
-    countedAt.value = data.countedAt
-    const map: Record<string, LibraryMaintSummary> = {}
-    for (const it of data.items ?? []) map[keyOf(it)] = it
-    loadedSummaries.value = map
+    applySummary(await res.json())
   } catch { /* 保持旧数据 */ }
+}
+
+function applySummary(data: SummaryRead) {
+  // 几个请求同时在路上时，旧的回来得晚，不能盖掉新的
+  if (countedAt.value !== null && data.countedAt !== null && data.countedAt < countedAt.value) return
+  countedAt.value = data.countedAt
+  const map: Record<string, LibraryMaintSummary> = {}
+  for (const it of data.items ?? []) map[keyOf(it)] = it
+  loadedSummaries.value = map
 }
 
 async function load() {
@@ -1470,7 +1481,6 @@ async function load() {
   try {
     setList(await readLibraries())
     if (!cur.value) selKey.value = displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
-    void loadMaintSummary()
   } catch (e: any) {
     error.value = e?.message || ui('加载图库失败')
   } finally {
@@ -1487,7 +1497,6 @@ const listReload = reloadGate(
     if (selKey.value !== null && !displayLibs.value.some((l) => sameRoot(l.root, selKey.value))) {
       selKey.value = displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
     }
-    void loadMaintSummary()
   },
 )
 const reloadList = () => listReload.run()
@@ -1995,7 +2004,6 @@ async function runWireChanges(
 }
 
 // ===== 智能识别的线 =====
-const { state: aiNow } = useAi()
 /** 「原图」到「智能识别」的线连着哪些图库，只影响显示，记在浏览器里 */
 const mainLines = ref(readMainLines(window.localStorage))
 function setMainLines(next: MainLines) {
@@ -2049,7 +2057,7 @@ async function onAiWire(plan: Extract<AiPlan, { type: 'apply' }>, wire: { from?:
   } }, 5000)
 }
 /** 关系图里连上、拉断「重复与相似」，或在卡片里改开关 */
-useDuplicates()
+const refreshDuplicates = useDuplicates()
 async function onDupAuto(libs: LibraryInfo[], on: boolean) {
   const changed = dupViews(libs).filter((v) => v.auto !== on)
   if (!changed.length) return
@@ -2557,7 +2565,6 @@ async function onRelocated(r: RelocateCheck) {
   selKey.value = r.newRoot
   await load()
   void storage.load()
-  void loadMaintSummary()
   showResult(ui('已改到新位置，相册、封面都保留了'))
 }
 
@@ -2775,11 +2782,17 @@ watch(() => route.query, ({ root, add, recognition }) => {
 }, { immediate: true })
 
 onMounted(() => {
-  void recheckAi()
   document.addEventListener('keydown', onKeydown)
-  storage.start()
   void loadScanThreads()
   void load().then(() => {
+    if (!alive.value) return
+    void recheckAi()
+    // 先让列表和封面发出图片请求，再启动占用统计和重复核对进度查询。
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!alive.value) return
+      storage.start()
+      void refreshDuplicates()
+    }))
     if (activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running')) scheduleReload(4000)
   })
 })

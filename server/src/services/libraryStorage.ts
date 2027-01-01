@@ -32,6 +32,7 @@ export type LibraryStorageItem = StorageParts & { root: string | null }
 export type StorageSnapshot = {
   /** 这一轮统计开始的时间：晚于某个操作结束时间的统计，一定包含它的结果 */
   startedAt: string
+  missingVersion?: number
   computedAt: string
   libraries: LibraryStorageItem[]
   /** 不属于任何图库的残留文件（照片记录已不在，文件还在） */
@@ -359,6 +360,8 @@ export const THROTTLE_MS = 5_000
 let snapshot: StorageSnapshot | null = null
 /** 最近一次统计里缩略图文件不在的照片（图库封面避开它们） */
 let missingThumbIds: string[] = []
+let missingVersion = 0
+export const missingThumbVersion = () => missingVersion
 let running: Promise<StorageSnapshot | null> | null = null
 let rerun = false
 /** 数据库正在重置：不开始新的统计 */
@@ -386,7 +389,12 @@ function startRun(): Promise<StorageSnapshot | null> {
     try {
       const scanned = await scanStorage()
       snapshot = scanned.snapshot
-      missingThumbIds = scanned.missingThumbs
+      const next = scanned.missingThumbs
+      if (next.length !== missingThumbIds.length || next.some((id, i) => id !== missingThumbIds[i])) {
+        missingThumbIds = next
+        missingVersion++
+      }
+      snapshot.missingVersion = missingVersion
       return snapshot
     } catch (e) {
       console.error('[Storage] 统计占用空间失败:', e)
@@ -410,15 +418,15 @@ function startRun(): Promise<StorageSnapshot | null> {
 }
 
 /** 读取缓存（立即返回，不等统计）。没有缓存或缓存过期时在后台开始统计 */
-export function getLibraryStorage(): StorageState {
+export function getLibraryStorage(refresh = true): StorageState {
   const stale = !snapshot || Date.now() - Date.parse(snapshot.computedAt) > STALE_MS
-  if (stale && !running) void startRun()
+  if (refresh && stale && !running) void startRun()
   return { computing: running !== null, snapshot }
 }
 
 /** 缩略图文件不在的照片 id，取最近一次后台统计；还没统计过时为空 */
-export function getMissingThumbIds(): string[] {
-  getLibraryStorage()
+export function getMissingThumbIds(refresh = true): string[] {
+  if (refresh) getLibraryStorage()
   return missingThumbIds
 }
 
@@ -510,6 +518,7 @@ export async function flushLibraryStorage(): Promise<void> {
 export function resetLibraryStorageCache(): void {
   snapshot = null
   missingThumbIds = []
+  missingVersion++
   if (throttleTimer) {
     clearTimeout(throttleTimer)
     throttleTimer = null

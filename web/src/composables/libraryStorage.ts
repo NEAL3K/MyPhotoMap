@@ -6,6 +6,7 @@ export type StorageParts = { thumbs: StorageBucket; miniThumbs: StorageBucket; p
 export type LibraryStorageItem = StorageParts & { root: string | null }
 export type StorageSnapshot = {
   startedAt: string
+  missingVersion?: number
   computedAt: string
   libraries: LibraryStorageItem[]
   /** 不属于任何图库的残留文件 */
@@ -43,6 +44,10 @@ export function useLibraryStorage(active: Ref<boolean>) {
       failed.value = false
       // 服务器说还在算：稍后再来确认一次（推送丢了也不会一直显示「统计中」）
       if (d.computing) scheduleRecheck()
+      else if (recheck) {
+        clearTimeout(recheck)
+        recheck = null
+      }
     } catch {
       failed.value = true
     }
