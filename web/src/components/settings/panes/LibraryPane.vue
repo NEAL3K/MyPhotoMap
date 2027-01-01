@@ -18,21 +18,35 @@
     <button type="button" class="act-btn" :aria-label="ui('选片夹设置')" @click="openPicks(true)">{{ ui('去设置') }}</button>
   </div>
   <div class="row row-block">
-    <span class="row-label">{{ ui('缓存上限') }}</span><HelpTip :text="[ui('只管「按需」的预览；「常驻」的不受影响'), ui('超出后先清掉最久没看的，默认 1 GB（1024 MB）')]" />
+    <span class="row-label">{{ ui('预览缓存上限') }}</span><HelpTip :text="[ui('只管「按需」的预览；「常驻」的不受影响'), ui('超出后先清掉最久没看的，默认 1 GB（1024 MB）')]" />
     <div class="cache-limit-row">
-      <div class="cache-presets" role="group" :aria-label="ui('缓存上限快捷档位')">
+      <div class="cache-presets" role="group" :aria-label="ui('预览缓存上限快捷档位')">
         <button v-for="p in CACHE_PRESETS" :key="p.mb" type="button" class="act-btn cache-chip"
           :class="{ active: cacheLimitMb === String(p.mb) }" :aria-pressed="cacheLimitMb === String(p.mb)"
           :disabled="cacheLimitBusy" @click="pickCachePreset(p.mb)">{{ p.label }}</button>
       </div>
       <div class="cache-custom">
         <input v-model="cacheLimitMb" class="text-input cache-input" type="number" min="16" step="64"
-          :aria-label="ui('自定义缓存上限（MB）')" :disabled="cacheLimitBusy" @blur="saveCacheLimit"
+          :aria-label="ui('自定义预览缓存上限（MB）')" :disabled="cacheLimitBusy" @blur="saveCacheLimit"
           @keydown.enter.prevent="saveCacheLimit" />
         <span class="cache-unit">MB</span>
       </div>
     </div>
     <p v-if="cacheLimitStatus" class="desc" :class="{ 'is-error': cacheLimitError }">{{ cacheLimitStatus }}</p>
+  </div>
+  <div class="row row-block">
+    <span class="row-label">{{ ui('画面相近 · 向量缓存上限') }}</span><HelpTip :text="[
+      ui('自动模式使用任务启动时可用内存的 5%，最高 1 GiB。也可选择固定上限。'),
+      ui('调低上限可以减少向量缓存占用的内存，计算可能变慢，分组结果不变。'),
+    ]" />
+    <div class="cache-presets cache-limit-row" role="group" :aria-label="ui('向量缓存上限')">
+      <button v-for="size in memory.choices" :key="size" type="button" class="act-btn cache-chip"
+        :class="{ active: memory.limitMiB === size }" :aria-pressed="memory.limitMiB === size"
+        :disabled="memoryBusy" @click="changeMemory(size)">
+        {{ size === 0 ? ui('自动（推荐）') : size === 1024 ? '1 GiB' : size + ' MiB' }}
+      </button>
+    </div>
+    <p class="desc" :class="{ 'is-error': memoryError }" aria-live="polite">{{ memoryError || ui('下次计算画面相近的照片时生效') }}</p>
   </div>
   <div class="row row-block scan-sliders">
     <ScanThreadSlider
@@ -74,6 +88,29 @@ import ResidenceSetting from './ResidenceSetting.vue'
 import ScanThreadSlider from '../../library/ScanThreadSlider.vue'
 import SliderRow from '../../library/SliderRow.vue'
 import { useScanThreads } from '../../../composables/scanThreads'
+
+const memory = ref<{ limitMiB: number | null; choices: number[] }>({ limitMiB: null, choices: [] })
+const memoryBusy = ref(false)
+const memoryError = ref('')
+async function changeMemory(limitMiB?: number) {
+  if (memoryBusy.value || limitMiB === memory.value.limitMiB) return
+  memoryBusy.value = true
+  memoryError.value = ''
+  try {
+    const response = await fetch('/api/config/picture-memory', limitMiB === undefined ? {} : {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ limitMiB }),
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    memory.value = await response.json()
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    memoryError.value = limitMiB === undefined ? ui('读取失败：{0}', reason) : ui('保存失败：{0}', reason)
+  } finally {
+    memoryBusy.value = false
+  }
+}
 
 const showResetModal = ref(false)
 
@@ -235,6 +272,7 @@ async function onScanThreadsChange(val: number) {
 onMounted(() => {
   void loadFolders()
   void loadCacheLimit()
+  void changeMemory()
   void loadScanThreads()
 })
 </script>
@@ -283,7 +321,7 @@ onMounted(() => {
 }
 
 .cache-presets {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }

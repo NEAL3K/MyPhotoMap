@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import { after, beforeEach, describe, it } from 'node:test'
 import type { AiModel } from '../src/services/ai/contracts'
 import type { AppEvent } from '../src/services/websocket'
@@ -492,6 +493,9 @@ describe('忽略与找回', () => {
     await seed()
     await ignore('b', 'a')
     assert.deepEqual(available('exact'), ['a-c', 'b-c'])
+    // 两次操作可能在同一毫秒完成。固定第一条的时间，明确验证按忽略时间倒序返回。
+    getDB().prepare('UPDATE compare_ignored SET ignoredAt = ? WHERE photoA = ? AND photoB = ?')
+      .run('2000-01-01T00:00:00.000Z', 'a', 'b')
     await ignore('d', 'a')
     assert.deepEqual(available('similar'), ['b-d', 'c-d'])
     assert.deepEqual((await ignoredPairs()).map((p) => [p.a, p.b, p.exact]), [['a', 'd', false], ['a', 'b', true]])
@@ -564,4 +568,94 @@ describe('忽略与找回', () => {
     await ignore('link', 'b')
     assert.deepEqual(run().exact, [])
   })
+})
+
+
+it('向量缓存按保存的上限生效，低内存分块增量保留同分顺序和分组', async t => {
+  const resume = await pauseComparison()
+  t.after(resume)
+  const { pictureSource, updatePictures } = await import('../src/services/comparePictures')
+  const { pictureMemoryLimit, setPictureMemoryLimit } = await import('../src/services/librarySettings')
+  const { modelKey } = await import('../src/services/ai/client')
+  const db = getDB()
+  const source = pictureSource()!
+  const insert = db.prepare("INSERT INTO ai_results(task,model,photoId,fingerprint,payload) VALUES ('clip',?,?,?,?)")
+  const rows = Array.from({ length: 600 }, (_, i) => {
+    const id = String(i).padStart(4, '0')
+    const payload = Buffer.from(new Float32Array([1, (i % 7) / 100]).buffer)
+    const row = Number(insert.run(modelKey(model), id, 'v', payload).lastInsertRowid)
+    return { id, row, version: 'v' }
+  })
+  const ctx = { signal: new AbortController().signal, cancelled: () => false, report() {} }
+  const previous = await updatePictures(source, rows.filter((_, i) => i % 3 === 0), id => id, undefined, ctx)
+  const free = t.mock.method(os, 'freemem', () => 1500000)
+  const prepare = db.prepare
+  let reads = 0
+  db.prepare = ((sql: string) => {
+    const statement = prepare.call(db, sql)
+    if (sql.startsWith(READ_VECTOR)) {
+      const get = statement.get.bind(statement)
+      statement.get = (...args: unknown[]) => { reads++; return get(...args) }
+    }
+    return statement
+  }) as typeof prepare
+  try {
+    setPictureMemoryLimit(32)
+    assert.equal(pictureMemoryLimit(), 32)
+    const all = await updatePictures(source, rows, id => id, previous.graph, ctx)
+    assert.equal(reads, rows.length)
+    assert.equal(free.mock.callCount(), 0)
+    reads = 0
+    setPictureMemoryLimit(0)
+    const progress: [number, number, string?][] = []
+    const limited = await updatePictures(source, rows, id => id, previous.graph, {
+      ...ctx, report: (done, total, phase) => progress.push([done, total, phase]),
+    })
+    const split = progress.findIndex(([, , phase]) => phase === 'similar')
+    for (const [phase, events, total] of [
+      ['vectors', progress.slice(0, split), rows.length],
+      ['similar', progress.slice(split), 400 * rows.length],
+    ] as const) {
+      assert.deepEqual(events[0], [0, total, phase])
+      assert.deepEqual(events.at(-1), [total, total, phase])
+      for (const [i, [done, count, stage]] of events.entries()) {
+        assert.equal(stage, phase)
+        assert.equal(count, total)
+        if (i) assert.ok(done >= events[i - 1][0])
+      }
+    }
+    assert.equal(free.mock.callCount(), 1)
+    assert.ok(reads > rows.length)
+    assert.deepEqual(limited, all)
+  } finally {
+    db.prepare = prepare
+    setPictureMemoryLimit(0)
+  }
+})
+
+it('只新增一张时，已比较的旧向量共用临时空间，不再申请第二片缓存', async t => {
+  const resume = await pauseComparison()
+  t.after(resume)
+  const { pictureSource, updatePictures } = await import('../src/services/comparePictures')
+  const { modelKey } = await import('../src/services/ai/client')
+  const wide = { ...model, dimension: 768 }
+  use(wide)
+  const source = pictureSource()!
+  const insert = getDB().prepare("INSERT INTO ai_results(task,model,photoId,fingerprint,payload) VALUES ('clip',?,?,?,?)")
+  const rows = Array.from({ length: 400 }, (_, i) => {
+    const id = String(i).padStart(4, '0')
+    const vector = new Float32Array(wide.dimension!)
+    vector[i % 100] = 1
+    const row = Number(insert.run(modelKey(wide), id, 'v', Buffer.from(vector.buffer)).lastInsertRowid)
+    return { id, row, version: 'v' }
+  })
+  const ctx = { signal: new AbortController().signal, cancelled: () => false, report() {} }
+  const previous = await updatePictures(source, rows.slice(0, -1), id => id, undefined, ctx)
+  const expected = await updatePictures(source, rows, id => id, undefined, ctx)
+  t.mock.method(os, 'freemem', () => 1024 ** 3)
+  const views = t.mock.method(Float32Array.prototype, 'subarray')
+  const actual = await updatePictures(source, rows, id => id, previous.graph, ctx)
+  const slabs = new Set(views.mock.calls.map(call => call.this.buffer))
+  assert.equal(slabs.size, 1)
+  assert.deepEqual(actual, expected)
 })

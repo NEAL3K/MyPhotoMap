@@ -456,6 +456,7 @@ onBeforeUnmount(() => {
 }
 
 .sd-scroll {
+  scrollbar-gutter: stable;
   height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
