@@ -436,6 +436,26 @@ const CASES: Record<string, Case> = {
     },
     bad: post('/api/ai/provider', { provider: 'mt' }),
   },
+  'POST /api/people/refresh': PEOPLE(
+    () => {
+      const model = faceModelKey(faceModel)
+      setSetting('faceModel', model)
+      saveFeature({ task: faceTask, model: faceModel, active: faceModel, chosen: null, error: null })
+      const pic = photo(PHOTO)!
+      writeResult(faceModel, pic, null, null)
+      const vec = new Float32Array(512)
+      vec[0] = 1
+      stageFaces(PHOTO, model, pic.fingerprint, { source: 'original', width: 400, height: 220 },
+        [{ box: { x: 0, y: 0, w: 1, h: 1 }, score: 1, vec, crop: null }])
+      return { url: '/api/people/refresh' }
+    },
+    () => {
+      const model = { ...faceModel, revision: 'unsupported' }
+      setSetting('faceModel', faceModelKey(model))
+      saveFeature({ task: faceTask, model, active: model, chosen: null, error: null })
+      return { url: '/api/people/refresh' }
+    },
+  ),
   'POST /api/people/again': {
     sends: ['ai-changed', 'people-changed'],
     ok: () => {

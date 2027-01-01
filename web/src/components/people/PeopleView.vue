@@ -296,7 +296,8 @@ let closed = false
 onBeforeUnmount(() => { closed = true })
 async function openPeople() {
   await load()
-  if (closed || props.windowed || personId.value !== null) return
+  // 列表和各个子页共用这次挂载，页内前进、返回和通知重读都不再整理。
+  if (closed || props.windowed) return
   const timer = window.setTimeout(() => { organizing.value = true }, 200)
   try {
     await refreshPeople()
