@@ -236,7 +236,8 @@ for (const cause of ['oom', 'worker-exit', 'device-unavailable', 'other', 'unsup
       await settled()
       await settled('ocr')
       assert.deepEqual(shared, [['clip', 'ocr'], ['clip', 'ocr']])
-      await until(() => releases >= 1)
+      // 首次回退后转为单项前释放一次，恢复加速后的任务结束还要再释放一次。
+      await until(() => releases === 2)
     } finally { unblock?.() }
   })
 }
@@ -297,6 +298,8 @@ test('加速：核对同一模型时同步容量和旧服务能力', async () =>
   resumeAi()
   await settled()
   assert.equal(ai.state().batch?.recommended, 'saver')
+  // 必须等这一轮的空闲释放送达，再切到旧服务，避免跨用例计数。
+  await until(() => releases === 2)
   const count = shared.length
   gpu = false
   insert('d')
