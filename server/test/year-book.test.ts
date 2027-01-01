@@ -241,12 +241,23 @@ describe('年度画册的统计', () => {
     assert.deepEqual(reads, ['a'])
   })
 
+  it('封面与单本共用年份范围，保留四位年份的前导零', () => {
+    add({ id: 'first', at: '0001-01-01T12:00:00' })
+    assert.deepEqual(yearBookCovers('0001,9999'), { '0001': 'first', '9999': null })
+    assert.equal(yearBook('0001').cover, 'first')
+  })
+
   it('接口：按年份读取，没有照片的年份返回 404', async () => {
     add({ id: 'a', at: '2024-01-01T10:00:00' })
     const server = express().use('/api/photos', photosRouter).listen(0, '127.0.0.1')
     await new Promise<void>((r) => server.once('listening', r))
     try {
       const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/photos/year`
+      for (const path of ['/0000', '/10000', '-covers?years=0000', '-covers?years=2024,0000', '-covers?years=10000']) {
+        const response = await fetch(base + path)
+        assert.equal(response.status, 400, path)
+        assert.match(await response.text(), /年份无效/)
+      }
       assert.deepEqual(await (await fetch(`${base}-covers?years=2024,2019`)).json(), { 2024: 'a', 2019: null })
       assert.equal((await (await fetch(`${base}/2024`)).json()).photos, 1)
       assert.equal((await fetch(`${base}/2019`)).status, 404)
@@ -272,6 +283,44 @@ describe('年度画册的界面', () => {
     assert.deepEqual(urls, [list, list, list])
     await loadYearBook('2023', 8, 'added')
     assert.deepEqual(urls, [list, list, list, '/api/photos/year/2023'])
+  })
+
+  it('临时失败后共用一次重试，成功后复用，离开页面不丢已完成的封面', async (t) => {
+    const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ 2024: 'ok' }))
+    request.mock.mockImplementationOnce(async () => new Response(null, { status: 503 }))
+    const controller = new AbortController()
+    const first = loadYearBookCovers('2024', 11, 'empty', controller.signal)
+    assert.equal(loadYearBookCovers('2024', 11, 'empty'), first)
+    assert.deepEqual(await first, { 2024: 'ok' })
+    controller.abort()
+    assert.equal(loadYearBookCovers('2024', 11, 'empty'), first)
+    assert.equal(request.mock.callCount(), 2)
+  })
+
+  it('断网只重试一次，失败不占缓存，参数错误不重试', async (t) => {
+    const request = t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('offline') })
+    await assert.rejects(loadYearBookCovers('2024', 12, 'empty'), /offline/)
+    assert.equal(request.mock.callCount(), 2)
+    request.mock.mockImplementation(async () => new Response(null, { status: 400 }))
+    await assert.rejects(loadYearBookCovers('2024', 12, 'empty'), /400/)
+    assert.equal(request.mock.callCount(), 3)
+  })
+
+  it('切换版本后旧请求不再重试，迟到的响应不能替换新封面', async (t) => {
+    const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ 2024: 'new' }))
+    request.mock.mockImplementationOnce(async () => new Response(null, { status: 503 }))
+    const failed = assert.rejects(loadYearBookCovers('2024', 13, 'empty'), /503/)
+    let finish!: (r: Response) => void
+    request.mock.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve }), 1)
+    const controller = new AbortController()
+    const old = loadYearBookCovers('2024', 14, 'empty', controller.signal)
+    controller.abort()
+    const current = loadYearBookCovers('2024', 15, 'empty')
+    finish(Response.json({ 2024: 'old' }))
+    await Promise.all([failed, old])
+    assert.equal(loadYearBookCovers('2024', 15, 'empty'), current)
+    assert.deepEqual(await current, { 2024: 'new' })
+    assert.equal(request.mock.callCount(), 3)
   })
 
   it('同年同版本复用请求，垃圾桶变动和恢复后都重读，迟到的请求不替换新缓存', async (t) => {

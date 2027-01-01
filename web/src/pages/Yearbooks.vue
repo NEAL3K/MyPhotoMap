@@ -52,17 +52,17 @@ const byId = computed(() => {
 })
 const coverOf = (year: string) => byId.value.get(covers.value[year] ?? '')
 watch([() => years.value.map((y) => y.year).join(), () => store.version, () => trash.rev], async ([list, version, trashRev], _, onCleanup) => {
-  let current = true
-  onCleanup(() => { current = false })
+  const request = new AbortController()
+  onCleanup(() => request.abort())
   if (!list) {
     covers.value = {}
     return
   }
   try {
-    const result = await loadYearBookCovers(list, version, trashRev)
-    if (current) covers.value = result
+    const result = await loadYearBookCovers(list, version, trashRev, request.signal)
+    if (!request.signal.aborted) covers.value = result
   } catch {
-    if (current) covers.value = {}
+    if (!request.signal.aborted) covers.value = {}
   }
 }, { immediate: true })
 

@@ -312,9 +312,16 @@ function selectCover(shots: Shot[], loadQuality?: (s: Shot) => void) {
   return { use, isUsed, spread, visible, few, ends, timed, lit, nearest, bursts, longest, early, late, cover }
 }
 
+function validYear(yearInput: unknown) {
+  const year = Number(yearInput)
+  if (!Number.isInteger(year) || year < 1 || year > 9999) throw new ApiError(400, '年份无效')
+  return year
+}
+
 export function yearBookCovers(input: unknown) {
   if (typeof input !== 'string' || !/^\d{4}(,\d{4})*$/.test(input)) throw new ApiError(400, '年份无效')
   const years = [...new Set(input.split(','))]
+  years.forEach(validYear)
   const rows = new Map(years.map((year) => [year, [] as Row[]]))
   for (const row of readRows(years, false)) if (row.day) rows.get(row.day.slice(0, 4))!.push(row)
   const quality = getDB().prepare(`
@@ -336,9 +343,8 @@ export function yearBookCovers(input: unknown) {
 }
 
 export function yearBook(yearInput: unknown): YearBook {
-  const year = Number(yearInput)
-  if (!Number.isInteger(year) || year < 1 || year > 9999) throw new ApiError(400, '年份无效')
-  const shots = prepareShots(readRows([String(year)], true).filter((r) => r.day))
+  const year = validYear(yearInput)
+  const shots = prepareShots(readRows([String(year).padStart(4, '0')], true).filter((r) => r.day))
   if (!shots.length) throw new ApiError(404, '这一年没有照片')
 
   const { use, isUsed, spread, visible, few, ends, timed, lit, nearest, bursts, longest, early, late, cover } = selectCover(shots)

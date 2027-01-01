@@ -26,16 +26,35 @@ export interface YearBookData extends YearTally {
   finalPicks: string[]
 }
 
-let covers: { key: string; data: Promise<Record<string, string | null>> } | undefined
-export function loadYearBookCovers(years: string, version: number, trashRev: string) {
+type Covers = Record<string, string | null>
+let covers: { key: string; data: Promise<Covers> } | undefined
+
+export function loadYearBookCovers(years: string, version: number, trashRev: string, signal?: AbortSignal) {
   const key = `${years}@${version}@${trashRev}`
   if (covers?.key === key) return covers.data
-  const data = fetch(`/api/photos/year-covers?years=${years}`).then(async (res) => {
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    return (await res.json()) as Record<string, string | null>
+
+  const url = `/api/photos/year-covers?years=${years}`
+  let retryable = true
+  async function read(): Promise<Covers> {
+    const res = await fetch(url, { signal })
+    if (!res.ok) {
+      retryable = res.status >= 500 || res.status === 408 || res.status === 429
+      throw new Error(`HTTP ${res.status}`)
+    }
+    return res.json()
+  }
+
+  // 网络中断和服务端临时失败只重试一次。切走或换版本后不再补发旧请求。
+  const data: Promise<Covers> = read().catch(async (error) => {
+    if (signal?.aborted || !retryable) throw error
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    if (signal?.aborted || covers?.data !== data) throw error
+    return read()
   })
   covers = { key, data }
-  data.catch(() => { if (covers?.data === data) covers = undefined })
+  const discard = () => { if (covers?.data === data) covers = undefined }
+  signal?.addEventListener('abort', discard, { once: true })
+  data.then(() => signal?.removeEventListener('abort', discard), discard)
   return data
 }
 
