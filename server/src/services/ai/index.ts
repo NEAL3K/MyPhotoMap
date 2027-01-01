@@ -249,9 +249,9 @@ function releaseWhenIdle() {
   if (!service) return
   // 等已排队的交互先完成，再核对是否有新任务接手。新任务使用同一通道，不会与释放交错。
   setImmediate(() => {
-    if (resident !== service || activeRun || queued.size) return
+    if (resident !== service || activeRun || queued.size || refreshTimer || hasActiveTask(libraryWork)) return
     void background(new AbortController().signal, async () => {
-      if (resident === service && !activeRun && !queued.size) await releaseResident()
+      if (resident === service && !activeRun && !queued.size && !refreshTimer && !hasActiveTask(libraryWork)) await releaseResident()
     })
   })
 }
@@ -489,7 +489,8 @@ export function watchAi() {
   function refresh() {
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => {
-      if (!suspended) { resumeAi(); aiChanged() }
+      refreshTimer = undefined
+      if (!suspended) { resumeAi(); releaseWhenIdle(); aiChanged() }
     }, 300)
     refreshTimer.unref()
   }
@@ -515,6 +516,7 @@ export function watchAi() {
 export function suspendAi() {
   suspended = true
   clearTimeout(refreshTimer)
+  refreshTimer = undefined
   stopRetries()
   clearTimeout(awayTimer)
   awayTimer = undefined

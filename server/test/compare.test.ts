@@ -11,11 +11,11 @@ import { useTempHome } from './helpers'
 const home = useTempHome()
 const { closeDB, getDB, prepareDB } = await import('../src/db')
 const { compareView, ignoredPairs, ignorePair, restorePair } = await import('../src/services/compare')
-const { pace, pauseComparison, watchComparison } = await import('../src/services/compareLibrary')
+const { comparisonStatus, updateComparison, pace, pauseComparison, watchComparison } = await import('../src/services/compareLibrary')
 const { findIdentical, sameBytes, digestOf } = await import('../src/services/fileContent')
 const { similarGroups } = await import('../src/services/similarPairs')
 const { loadFeature, photo, removeResults, saveFeature, saveSwitches, writeResult } = await import('../src/services/ai/store')
-const { cancelTask, listTasks, onTaskChange } = await import('../src/services/tasks')
+const { setBackgroundRecognition, enqueueTask, cancelTask, listTasks, onTaskChange } = await import('../src/services/tasks')
 const { broadcastEvent } = await import('../src/services/websocket')
 const { purgeDeletedPhotos } = await import('../src/services/deletedPhotos')
 
@@ -41,7 +41,7 @@ function addPhoto(id: string, name: string, library = root) {
     .run(id, file(name), library, '2026-05-01 10:00:00', fs.statSync(file(name)).size)
 }
 
-// 搜图的识别结果直接写进库里：夹角小的画面相近，不调用识别服务
+// 搜图的识别结果直接写进库里：夹角小的画面相似，不调用识别服务
 const model: AiModel = { task: 'clip', modelName: 'test', revision: '1', preprocessing: 'rgb', dimension: 2, normalization: 'l2', device: 'cpu', ready: true }
 const use = (m: AiModel) => saveFeature({ ...loadFeature('clip'), model: m, active: m })
 const see = (id: string, angle: number, m = model) =>
@@ -81,6 +81,13 @@ const READ_VECTOR = 'SELECT payload FROM ai_results'
 const FILES_CHECKED = 'SELECT 1 FROM photos p'
 const sorted = (groups: string[][]) => groups.map((g) => [...g].sort()).sort()
 const run = () => compareView().run!
+const pending = () => !!getDB().prepare("SELECT 1 FROM compare_runs WHERE mode LIKE 'pending-%'").get()
+async function complete(action: () => void, status = 'done') {
+  const done = Promise.withResolvers<TaskInfo>()
+  const stop = onTaskChange(t => { if (t.kind === 'compare' && t.finishedAt && t.status === status) done.resolve(t) })
+  const timeout = setTimeout(() => done.reject(Error('核对没有结束')), 3000)
+  try { action(); return await done.promise } finally { clearTimeout(timeout); stop() }
+}
 // 用可选成员和已忽略关系还原测试中明确列出的可选项，实际界面无需枚举。
 function available(type: 'exact' | 'similar') {
   const result = run()
@@ -120,7 +127,7 @@ it('重开保留扫描和搜图待办，启动通知不更新，下次扫描才�
   await update()
   const old = run().at
   see('b', 0)
-  assert.equal(run().pending, true)
+  assert.equal(comparisonStatus()[0].changed, true)
   add('c', 'one')
   broadcastEvent({ type: 'photos-changed' })
   unwatch()
@@ -130,17 +137,17 @@ it('重开保留扫描和搜图待办，启动通知不更新，下次扫描才�
   broadcastEvent({ type: 'ai-changed' })
   await new Promise(resolve => setTimeout(resolve, 30))
   assert.equal(run().at, old)
-  assert.equal(run().pending, true)
-  assert.equal(run().total, 2)
+  assert.equal(pending(), true)
+  assert.deepEqual([run().checked, run().total], [2, 3])
   await update()
-  assert.equal(run().pending, false)
+  assert.equal(pending(), false)
   assert.equal(run().total, 3)
   assert.equal(run().analysed, 2)
   see('c', 0)
   broadcastEvent({ type: 'ai-changed', clipFinished: true })
   assert(listTasks().some(t => t.kind === 'compare' && t.status === 'running'))
   await new Promise(resolve => setTimeout(resolve, 40))
-  assert.equal(run().pending, false)
+  assert.equal(pending(), false)
 })
 
 it('人物主项共享写入按图库合并，关闭扫描后更新仍可手动跨库核对', async () => {
@@ -150,15 +157,6 @@ it('人物主项共享写入按图库合并，关闭扫描后更新仍可手动�
   const other = file('second')
   const events: TaskInfo[] = []
   const off = onTaskChange(t => { if (t.kind === 'compare' && t.status === 'queued') events.push(t) })
-  async function complete(action: () => void) {
-    const done = Promise.withResolvers<TaskInfo>()
-    const stop = onTaskChange(t => { if (t.kind === 'compare' && t.finishedAt) done.resolve(t) })
-    const timeout = setTimeout(() => done.reject(Error('核对没有结束')), 2000)
-    try {
-      action()
-      assert.equal((await done.promise).status, 'done')
-    } finally { clearTimeout(timeout); stop() }
-  }
   try {
     add('a', 'same')
     add('b', 'second')
@@ -168,8 +166,8 @@ it('人物主项共享写入按图库合并，关闭扫描后更新仍可手动�
     enqueueTask({ kind: 'scan', target: other, run: async () => ({ added: 1 }) })
     await complete(() => { enqueueTask({ kind: 'scan', target: root, run: async () => ({ added: 2 }) }) })
     assert.deepEqual(events.map(t => t.target), [root])
-    assert.equal(run().total, 2)
-    assert.equal(run().pending, true)
+    assert.deepEqual([run().checked, run().total], [2, 3])
+    assert.equal(pending(), true)
     setBackgroundRecognition('facial-recognition')
     for (const id of ['a', 'b']) {
       see(id, 0)
@@ -187,7 +185,7 @@ it('人物主项共享写入按图库合并，关闭扫描后更新仍可手动�
     assert.deepEqual(comparisonStatus().map(l => [l.exact, l.similar]), [[2, 2], [0, 0]])
     await complete(() => { updateComparison(other) })
     assert.deepEqual(sorted(run().exact), [['a', 'c']])
-    assert.equal(run().pending, false)
+    assert.equal(pending(), false)
     assert.equal(comparisonStatus().find(l => l.root === other)?.auto, false)
   } finally {
     off()
@@ -436,7 +434,9 @@ describe('更新中途出问题', () => {
     const tasks = listTasks().length
     await new Promise((r) => setTimeout(r, 50))
     assert.equal(listTasks().length, tasks)
-    await update({ type: 'ai-changed' })
+    broadcastEvent({ type: 'ai-changed', clipFinished: true })
+    assert.equal(listTasks().length, tasks)
+    await update()
     assert.deepEqual([sorted(run().similar), run().analysed], [[['a', 'b', 'c', 'near']], 4])
   })
 
@@ -450,9 +450,12 @@ describe('更新中途出问题', () => {
       off()
       cancelTask(t.id)
     })
-    await update({ type: 'ai-changed' }, 'cancelled')
+    await update({ type: 'photos-changed' }, 'cancelled')
     assert.deepEqual(sorted(run().exact), [['a', 'b']])
-    await update({ type: 'ai-changed' })
+    const stopped = listTasks()[0].id
+    broadcastEvent({ type: 'ai-changed', clipFinished: true })
+    assert.equal(listTasks()[0].id, stopped)
+    await update()
     assert.deepEqual([sorted(run().exact), run().analysed], [all, 4])
   })
 
@@ -505,7 +508,7 @@ describe('更新中途出问题', () => {
 })
 
 describe('忽略与找回', () => {
-  /** a、b、c 三份相同，d 与它们画面相近 */
+  /** a、b、c 三份相同，d 与它们画面相似 */
   async function seed() {
     for (const id of ['a', 'b', 'c']) add(id, 'same', 0)
     add('d', 'near', 0.1)
@@ -592,4 +595,128 @@ describe('忽略与找回', () => {
     await ignore('link', 'b')
     assert.deepEqual(run().exact, [])
   })
+})
+
+it('旧索引没有图库路径时按当前归属补入向量，清除不受其他库开关或后台识别影响', async () => {
+  const { setFeatureDisabled } = await import('../src/services/librarySettings')
+  const other = file('other')
+  add('a', 'one')
+  add('b', 'two', 0, 'other/b.jpg', other)
+  await update()
+  getDB().exec("UPDATE compare_runs SET data=json_remove(data,'$.checked[0].root','$.checked[1].root') WHERE mode='library-index-v1'")
+  see('a', 0)
+  await complete(() => broadcastEvent({ type: 'ai-changed', completedRoot: root }))
+  assert.deepEqual(sorted(run().similar), [['a', 'b']])
+  setFeatureDisabled(other, 'compare', true)
+  try {
+    setBackgroundRecognition('ocr')
+    removeResults('clip', ['a'])
+    broadcastEvent({ type: 'ai-changed' })
+    await new Promise(r => setTimeout(r, 15))
+    await complete(() => setBackgroundRecognition(undefined))
+    assert.deepEqual([run().similar, run().analysed], [[], 1])
+  } finally { setBackgroundRecognition(undefined); setFeatureDisabled(other, 'compare', false) }
+})
+
+it('跨库文件大小在盘上改变后用实测大小比较，读取结果不再统计搜图签名', async () => {
+  const other = file('other')
+  add('a', 'same')
+  add('b', 'shorter', undefined, 'other/b.jpg', other)
+  await update()
+  put('other/b.jpg', 'same')
+  await complete(() => updateComparison(other))
+  await complete(() => updateComparison(root))
+  const db = getDB()
+  const prepare = db.prepare
+  try {
+    db.prepare = ((sql: string) => {
+      assert.doesNotMatch(sql, /FROM ai_results/i)
+      return prepare.call(db, sql)
+    }) as typeof prepare
+    assert.deepEqual(sorted(run().exact), [['a', 'b']])
+    assert.equal(run().checked, 2)
+  } finally { db.prepare = prepare }
+})
+
+it('单库画面比较失败仍发布文件，停止后相同通知不会重试', async () => {
+  add('a', 'a', 0)
+  add('b', 'b', 0)
+  await update()
+  add('c', 'a', 0)
+  when(READ_VECTOR, () => { throw Error('test') })
+  await complete(() => updateComparison(root), 'failed')
+  assert.deepEqual(sorted(run().exact), [['a', 'c']])
+  assert.deepEqual(sorted(run().similar), [['a', 'b']])
+  const seen: string[] = []
+  const off = onTaskChange(t => { if (t.kind === 'compare' && t.status === 'queued') seen.push(t.id) })
+  try {
+    broadcastEvent({ type: 'ai-changed', clipFinished: true })
+    await complete(() => cancelTask(updateComparison(root).id), 'cancelled')
+    broadcastEvent({ type: 'ai-changed', clipFinished: true })
+    assert.equal(seen.length, 1)
+  } finally { off() }
+})
+
+it('扫描子目录后更新父图库，停止扫描也恢复因让路中断的手动任务', async () => {
+  const { setFeatureDisabled } = await import('../src/services/librarySettings')
+  add('a', 'same', undefined, 'sub/a.jpg')
+  add('b', 'same')
+  await complete(() => enqueueTask({ kind: 'scan', target: file('sub'), run: async () => {} }))
+  assert.deepEqual(sorted(run().exact), [['a', 'b']])
+  setFeatureDisabled(root, 'compare', true)
+  try {
+    add('c', 'same')
+    await complete(() => {
+      const manual = updateComparison(root)
+      enqueueTask({ kind: 'scan', target: root, run: async ctx => {
+        broadcastEvent({ type: 'trash-changed' })
+        cancelTask(listTasks().find(t => t.kind === 'scan' && t.status === 'running')!.id)
+        return { cancelled: ctx.cancelled() }
+      } })
+      assert(listTasks().find(t => t.id === manual.id)?.cancelling)
+    })
+    assert.deepEqual(sorted(run().exact), [['a', 'b', 'c']])
+  } finally { setFeatureDisabled(root, 'compare', false) }
+})
+
+it('扫描期间从垃圾桶恢复另一库的照片，扫描失败后也更新跨库分组', async () => {
+  add('a', 'same')
+  add('b', 'same', undefined, 'second/b.jpg', file('second'))
+  getDB().exec("INSERT INTO trash (photoId, addedAt) VALUES ('b', '')")
+  await update()
+  assert.equal(run().total, 1)
+  await complete(() => enqueueTask({ kind: 'scan', target: root, run: async () => {
+    getDB().exec('DELETE FROM trash')
+    broadcastEvent({ type: 'trash-changed' })
+    throw Error('test')
+  } }))
+  assert.deepEqual(sorted(run().exact), [['a', 'b']])
+  assert.equal(run().total, 2)
+})
+
+it('单库待办跟随目录迁移，移除图库时清理', async () => {
+  const { moveLibrarySettings, deleteLibrarySettings, pendingKey } = await import('../src/services/librarySettings')
+  const next = file('moved')
+  getDB().prepare('INSERT INTO compare_runs VALUES (?, ?)').run(pendingKey(root), 'true')
+  moveLibrarySettings(root, next)
+  assert.deepEqual(getDB().prepare('SELECT mode FROM compare_runs').pluck().all(), [pendingKey(next)])
+  deleteLibrarySettings(next)
+  assert.equal(pending(), false)
+})
+
+it('隔离数据库重置后重新扫描，重新发布文件分组', async () => {
+  const { PATHS } = await import('../src/config')
+  const { resetDatabase } = await import('../src/services/reset')
+  const { scanOnce } = await import('../src/services/scan')
+  const { default: sharp } = await import('sharp')
+  for (const dir of [PATHS.DATA_DIR, PATHS.THUMBS_BASE_PATH]) assert.match(dir, /photomap-test-/)
+  const jpg = await sharp({ create: { width: 32, height: 32, channels: 3, background: '#abcdef' } }).jpeg().toBuffer()
+  put('a.jpg', jpg)
+  put('b.jpg', jpg)
+  assert.equal((await resetDatabase()).success, true)
+  await complete(() => enqueueTask({ kind: 'scan', target: root, run: async () => {
+    const result = await scanOnce(root, () => {}, 1)
+    return { added: result.added }
+  } }))
+  assert.deepEqual([run().total, run().checked, run().exact[0]?.length], [2, 2, 2])
 })

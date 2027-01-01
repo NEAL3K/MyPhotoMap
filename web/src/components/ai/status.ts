@@ -97,12 +97,13 @@ export function cellText(f: AiFeature, l: AiLibraryStatus): string {
 }
 
 /** 有照片没识别到的原因，用在只写张数的地方。正常识别中或全部识别完时为空 */
-export function gapReason(state: AiState | undefined, task: AiTask): string {
+export function gapReason(state: AiState | undefined, task: AiTask, lib?: { root: string | null }): string {
   const f = featureOf(state, task)
   if (!f) return ''
-  const none = modelView(f)
+  const row = lib && rowOf(f, lib)
+  const none = modelView(row ? { ...f, libraries: [row] } : f)
   if (none) return none.text
-  const { on, total, left, failed } = totalsOf(f)
+  const { on, total, left, failed } = totalsOf(f, row ? [row] : undefined)
   const name = ui(taskNames[task])
   if (!on) return ui('{0}未开启', name)
   if (left && state!.paused) return ui('识别已暂停')

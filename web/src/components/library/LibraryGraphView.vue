@@ -599,12 +599,12 @@ const dupNode = computed(() => {
   const list = dups.value
   const busy = list.filter((v) => v.task)
   const left = list.reduce((s, v) => s + v.left, 0)
-  const sum = (k: 'processed' | 'total') => busy.reduce((s, v) => s + v.task![k], 0)
-  const running = busy.some((v) => v.state === 'running')
+  const current = busy.find(v => v.state === 'running')
+  const running = !!current
   const byHand = list.length && !list.some((v) => v.auto) ? ui('手动更新') + ' · ' : ''
-  const sub = running ? ui('正在核对 {0}%', Math.floor((sum('processed') / Math.max(1, sum('total'))) * 100)) : busy.length ? ui('排队中')
-    : byHand + (!left ? ui('已完成') : !list.some(v => v.actionable) ? ui('等待搜图') : list.length === 1 ? list[0].short : ui('{0} 张未核对', left.toLocaleString()))
-  return { sub, running, progress: sum('total') ? sum('processed') / sum('total') : 0, dot: !list.length ? null : !left ? 'ok' : list.some((v) => v.tone === 'warn') ? 'warn' : 'muted' }
+  const sub = current ? current.short : busy.length ? ui('排队中')
+    : byHand + (!left ? ui('已完成') : list.length === 1 ? list[0].short : !list.some(v => v.actionable) ? list.find(v => v.left)!.short : ui('{0} 张未核对', left.toLocaleString()))
+  return { sub, running, progress: current?.progress ?? 0, dot: !list.length ? null : !left ? 'ok' : list.some((v) => v.tone === 'warn') ? 'warn' : 'muted' }
 })
 const setDup = (on: boolean) => emit('dup-auto', targetLibs.value, on)
 const wireOf = (k: TargetKey) => (k === 'dup' ? dupWire.value : isAiNode(k) ? aiWires.value[k] : wireStates.value[k])

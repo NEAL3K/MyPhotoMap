@@ -14,7 +14,7 @@ export type Graph = { model: string; nodes: Record<string, Node> }
 const LIMIT = 8
 
 /**
- * 分数到这条线才列为画面相近，各模型的分数不能通用。只用来决定列不列出来，不代表是同一张照片。
+ * 分数到这条线才列为画面相似，各模型的分数不能通用。只用来决定列不列出来，不代表是同一张照片。
  * EmbeddingGemma 2 用 54 张公开照片在 FP16 · 70 上量过：重新压缩、裁到八成、调色、调暗的版本全部在 0.90 以上，
  * 缩到三分之一、裁到六成的约 95%，黑白的有 76%；1,431 对不同的照片只有 4 对到线，都是同一题材。另外几款还没有这样量过
  */
@@ -35,9 +35,9 @@ export function pictureSource() {
 export function pictureRows(source: ReturnType<typeof pictureSource>) {
   if (!source) return []
   const q = selection('clip', source.model)
-  return getDB().prepare(`SELECT p.id, r.rowid AS row, r.fingerprint AS version ${q.sql}
+  return getDB().prepare(`SELECT p.id, p.scanRoot AS root, r.rowid AS row, r.fingerprint AS version ${q.sql}
     AND r.payload IS NOT NULL AND length(r.payload)=? ORDER BY p.id`)
-    .all(...q.params, source.dimension * 4) as {id: string; row: number; version: string}[]
+    .all(...q.params, source.dimension * 4) as {id: string; root: string | null; row: number; version: string}[]
 }
 
 function insert(hits: Hit[], id: string, score: number) {

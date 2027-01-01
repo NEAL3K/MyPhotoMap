@@ -38,13 +38,6 @@ const view = computed(() => dupView(props.library))
 
 <style scoped>
 .panel { grid-column: 1 / -1; }
-/* 从直达地址过来时闪一下 */
-.panel.found { animation: found 2.4s ease-out; }
-@keyframes found {
-  0%, 60% { box-shadow: 0 0 0 2px var(--sg-accent); }
-  100% { box-shadow: 0 0 0 2px transparent; }
-}
-
 header {
   display: flex;
   align-items: center;

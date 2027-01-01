@@ -69,20 +69,23 @@ export interface TaskContext {
   signal: AbortSignal
 }
 
-// 协作让路时保留原任务编号和取消语义，等扫描结束重新取待处理项。
-export const yieldToScan = Symbol('yieldToScan')
+// 协作让路时保留原任务编号和取消语义，等其他读盘任务结束重新取待处理项。
+export const yieldToLibraryWork = Symbol('yieldToLibraryWork')
 export interface TaskSpec {
   kind: TaskKind
   target: string | null
   /** 任务本体；返回结果摘要。取消时正常返回已完成部分的摘要即可；任务其实已全部做完时，结果里写 cancelled: false */
-  run: (ctx: TaskContext) => Promise<Record<string, unknown> | void | typeof yieldToScan>
+  run: (ctx: TaskContext) => Promise<Record<string, unknown> | void | typeof yieldToLibraryWork>
 }
 
 type Entry = { info: TaskInfo; spec: TaskSpec; cancelRequested: boolean; abort: AbortController }
 
 export const libraryWork = (Object.keys(LANE_OF) as TaskKind[]).filter(kind => LANE_OF[kind] === 'disk')
 
-// 后台识别收到排队通知即中止，等已经开始的解码退出再交出车道。
+const otherWork = libraryWork.filter(kind => kind !== 'faces')
+export const shouldYieldFaces = () => hasActiveTask(otherWork)
+
+// 后台识别停止派发，等在途请求收尾再交出车道。
 let recognition: string | undefined
 export function backgroundRecognition() { return recognition }
 export function setBackgroundRecognition(task: string | undefined) {
@@ -251,7 +254,7 @@ function pump() {
     let free = LANE_LIMIT[lane] - running
     for (const e of entries) {
       if (free <= 0) break
-      if (e.info.kind === 'faces' && hasActiveTask('scan')) continue
+      if (e.info.kind === 'faces' && shouldYieldFaces()) continue
       if (e.info.status === 'queued' && LANE_OF[e.info.kind] === lane) {
         free--
         void start(e)
@@ -278,7 +281,7 @@ async function start(entry: Entry) {
 
   try {
     let result = await spec.run(ctx)
-    if (result === yieldToScan) {
+    if (result === yieldToLibraryWork) {
       if (!entry.cancelRequested) {
         info.status = 'queued'
         info.startedAt = null

@@ -1130,3 +1130,23 @@ test('重置期间拒绝新推理，不读取临时主库', async () => {
   await settled()
   assert.equal(calls.length, 4)
 })
+
+test('加速跨库识别为分组让路时复用模型，最后一次收尾才释放', async () => {
+  gpu = true
+  const unwatch = watchAi()
+  const boundaries: (string | null)[] = []
+  const off = onAppEvent(event => {
+    if (event.type !== 'ai-changed' || event.completedRoot === undefined) return
+    boundaries.push(event.completedRoot)
+    enqueueTask({ kind: 'compare', target: event.completedRoot, run: async () => {} })
+  })
+  try {
+    await connect(clip, ocr)
+    await settled()
+    await settled('ocr')
+    await until(() => releases > 0)
+    assert.equal(boundaries.length, 2)
+    assert.equal(shared.length, 2)
+    assert.equal(releases, 1)
+  } finally { off(); unwatch() }
+})

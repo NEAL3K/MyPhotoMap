@@ -25,7 +25,7 @@ import type { Box } from './faceGroup'
 import { getFaceModel, peopleCounts, placeFaces, setFaceModel } from './people'
 import { imageSource } from './raw'
 import { screenPreviewPath } from './screenPreview'
-import { hasActiveTask, yieldToScan, cancelTask, enqueueTask, findActiveTask, onTaskChange, type TaskContext, type TaskInfo } from './tasks'
+import { shouldYieldFaces, yieldToLibraryWork, cancelTask, enqueueTask, findActiveTask, onTaskChange, type TaskContext, type TaskInfo } from './tasks'
 import { broadcastEvent } from './websocket'
 
 /** 送去分析的画面长边。识别服务找脸时会再缩小，这个尺寸够合照里的小脸取特征 */
@@ -223,7 +223,7 @@ export function startFaceTask(rebuild = false): TaskInfo | null {
     }),
   }).task
 
-  async function run(ctx: TaskContext): Promise<Record<string, unknown> | typeof yieldToScan | void> {
+  async function run(ctx: TaskContext): Promise<Record<string, unknown> | typeof yieldToLibraryWork | void> {
     timing = new RecognitionTiming()
     const { model } = await checkFaceService(service!)
     const db = getDB()
@@ -255,7 +255,7 @@ export function startFaceTask(rebuild = false): TaskInfo | null {
     }
     let fatal: unknown = null
     let yielding = false
-    for await (const o of mapInOrder(photos, CONCURRENCY, (p) => analyse(service!, p, ctx.signal), { stop: () => ctx.cancelled() || fatal !== null || (yielding ||= hasActiveTask('scan')) })) {
+    for await (const o of mapInOrder(photos, CONCURRENCY, (p) => analyse(service!, p, ctx.signal), { stop: () => ctx.cancelled() || fatal !== null || (yielding ||= shouldYieldFaces()) })) {
       if (ctx.cancelled() || fatal !== null) continue
       if (runningRoot !== o.photo.root) {
         runningRoot = o.photo.root
@@ -289,7 +289,7 @@ export function startFaceTask(rebuild = false): TaskInfo | null {
     // 停下来或中途断开时，已经分析好的也分好组
     if (!replace) await group()
     if (fatal) throw fatal
-    if (yielding && !ctx.cancelled()) return yieldToScan
+    if (yielding && !ctx.cancelled()) return yieldToLibraryWork
     if (replace && !ctx.cancelled()) {
       const rows = db.prepare(`SELECT p.id, s.error FROM photos p JOIN face_scans s ON s.photoId=p.id
         WHERE s.model=? AND s.fingerprint=${FINGERPRINT} AND ${s.where}`)

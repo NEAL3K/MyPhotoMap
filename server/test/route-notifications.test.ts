@@ -407,7 +407,7 @@ const CASES: Record<string, Case> = {
 
   'POST /api/compare/libraries': {
     sends: ['compare-changed'],
-    ok: () => ({ url: '/api/compare/libraries', body: { database: currentDatabaseId(), roots: [root], auto: false } }),
+    ok: () => ({ url: '/api/compare/libraries', body: { database: currentDatabaseId(), roots: [root] } }),
     bad: () => ({ url: '/api/compare/libraries', body: { database: currentDatabaseId(), roots: [root], auto: 'no' } }),
   },
   'POST /api/compare/ignored': { sends: ['compare-changed'], ok: comparePair, bad: post('/api/compare/ignored', { a: PHOTO, b: 'none' }) },
@@ -599,6 +599,13 @@ async function send(method: string, request: () => Request | Promise<Request>) {
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await res.text()
+  if (url === '/api/compare/libraries' && res.ok) {
+    const deadline = Date.now() + 15_000
+    while (hasActiveTask('compare')) {
+      assert.ok(Date.now() < deadline, '分组未在规定时间内结束')
+      await new Promise(r => setTimeout(r, 20))
+    }
+  }
   if (url === '/api/people/again' && res.ok) {
     // 接口只负责登记。等任务收尾和最后一轮进度推送，避免下一次 seed 在识别途中改库。
     const deadline = Date.now() + 15_000
