@@ -374,6 +374,10 @@ export function estimateOnDemandEviction(overrides: PreviewModeOverrides): { evi
   return { evicted: victims.length, freedBytes, limitBytes }
 }
 
+// 单图生成和缓存淘汰不发全库通知。下次读取排版索引时校验地址版本。
+export let previewUrlRevision = 0
+export function notePreviewChange() { previewUrlRevision++ }
+
 export function evictOnDemandPreviews(): { evicted: number; freedBytes: number } {
   const { victims, freedBytes } = planOnDemandEviction()
   if (!victims.length) return { evicted: 0, freedBytes: 0 }
@@ -381,6 +385,7 @@ export function evictOnDemandPreviews(): { evicted: number; freedBytes: number }
   for (const c of victims) {
     removeScreenPreview(c.previewKey)
     clear.run(c.id)
+    notePreviewChange()
   }
   invalidateLibraryStorage()
   return { evicted: victims.length, freedBytes }
@@ -403,6 +408,7 @@ async function doEnsure(photoId: string, force = false, markViewed = false, batc
     if (row.previewKey) {
       removeScreenPreview(row.previewKey)
       db.prepare('UPDATE photos SET previewKey = NULL, previewUrl = NULL, previewSize = NULL, previewLastViewedAt = NULL WHERE id = ?').run(photoId)
+      notePreviewChange()
     }
     return { status: 'not-needed' }
   }
@@ -436,6 +442,7 @@ async function doEnsure(photoId: string, force = false, markViewed = false, batc
       viewedAt,
       photoId,
     )
+    if (row.previewUrl !== url) notePreviewChange()
     // 「查看时生成」模式下生成了新预览：检查是否超出全局缓存上限
     if (getPreviewMode(row.scanRoot ?? null) === 'on-demand') {
       evictOnDemandPreviews()

@@ -42,6 +42,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFilterFields } from '../../composables/photoFields'
 import { ui, isEnglish } from '../../composables/uiText'
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import type { Photo } from '@/stores/photos'
@@ -139,6 +140,7 @@ const containerRef = ref<HTMLElement>()
 // 使用单列表 + rAF 平滑滚动与循环复用，避免关键帧重置带来的闪跳
 const itemsRow1 = ref<Array<{ photo: Photo; uid: number }>>([])
 const itemsRow2 = ref<Array<{ photo: Photo; uid: number }>>([])
+useFilterFields(() => [...itemsRow1.value, ...itemsRow2.value].map(item => item.photo), 'card')
 const uidCounter = ref(0)
 const requiredCountRow1 = ref<number>(8)
 const requiredCountRow2 = ref<number>(8)

@@ -8,7 +8,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RouterView, useRoute } from 'vue-router'
+import { RouterView, useRoute, useRouter } from 'vue-router'
 import SideNav from './components/nav/SideNav.vue'
 import SettingsCenter from './components/SettingsCenter.vue'
 import { usePhotosStore } from './stores/photos'
@@ -18,7 +18,12 @@ const route = useRoute()
 const showNav = computed(() => route.matched.length > 0 && !route.meta.noNav)
 
 // 照片数据的改动通知只在这里订阅一次
-usePhotosStore().startSync()
+const photos = usePhotosStore()
+photos.startSync()
+// 首次路由尚未解析时先发画廊索引请求，避免排在全局状态统计之后。其他页面仍按需读取。
+const router = useRouter()
+const initial = router.resolve(router.options.history.location)
+if (initial.matched.some(record => record.path === '/' || record.path === '/gallery')) void photos.fetchAll()
 useTrashStore().startSync()
 </script>
 
