@@ -194,7 +194,7 @@ async function merge(who: PersonSummary[], into: number) {
     if (merging.value) mergeError.value = text
     else notify(text, true)
   }
-  if (!(await run(() => mergePeople(who.map((p) => p.id), into), ui('已合并 {0} 位人物', who.length), onError))) return
+  if (!(await run(() => mergePeople(who.map((p) => p.id), into), ui('已合并 {0} 位人物', who.length), { onError }))) return
   merging.value = null
   allRef.value?.clear()
   hiddenRef.value?.clear()

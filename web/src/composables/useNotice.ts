@@ -1,8 +1,30 @@
-import { ui } from './uiText'
+import { englishLabel, ui } from './uiText'
+import { ignoreViewerKey, matchesUndo, shortcutOverlayOpen } from './shortcuts'
 import { onScopeDispose, ref, watch } from 'vue'
 
-export type NoticeAction = { label: string; run: () => void }
+export type NoticeAction = { label: string; run: () => void | Promise<unknown> }
 export type Notice = { id: number; text: string; error: boolean; action?: NoticeAction }
+
+/** 提示按钮的点击和按键共用一次执行。提示替换或消失时，旧按钮随组件卸载。 */
+export function noticeButton(props: { action: NoticeAction; disabled?: boolean }) {
+  let busy = false
+  async function run() {
+    if (busy || props.disabled) return
+    busy = true
+    try { await props.action.run() } finally { busy = false }
+  }
+  function onKey(e: KeyboardEvent) {
+    if (e.repeat || ignoreViewerKey(e) || !matchesUndo(e) || props.disabled) return
+    // 提示保留出现时的语言。中途切换语言也按按钮上的字判断。
+    if (props.action.label !== '撤销' && props.action.label !== englishLabel('撤销')) return
+    // 整页对照和垃圾桶的文件选项没有 dialog / menu 角色。
+    if (shortcutOverlayOpen() || document.querySelector('.cv.tool-page, .file-menu .drop, .mode-picker .panel, .help-tip-bubble')) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    void run()
+  }
+  return { run, onKey }
+}
 
 /** 一条会自动消失的短提示（加入 / 移出相册后的反馈）；配合 AlbumToast 显示 */
 export function useNotice(ms = 3200, actionMs = ms * 2, paused?: () => boolean) {
@@ -39,7 +61,7 @@ export function useNotice(ms = 3200, actionMs = ms * 2, paused?: () => boolean) 
     clear()
     const id = ++seq
     const button = action && { label: action.label, run: () => {
-      if (notice.value?.id === id && !paused?.()) action.run()
+      if (notice.value?.id === id && !paused?.()) return action.run()
     } }
     notice.value = { id, text, error, action: button }
     // 错误、带按钮的多留一会儿，方便读完、来得及点

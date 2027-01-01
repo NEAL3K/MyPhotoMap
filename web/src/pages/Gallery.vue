@@ -1004,16 +1004,17 @@ const putPhotos = (plan: PutPlan, remember?: ConfirmChoice) => changePhotos(asyn
   return { text: ui('已放进垃圾桶 {0} 张', added.length) + putTail(plan.files, missed), undo: added.length ? () => trash.putBack(added) : undefined }
 })
 
-/** 一次改选中的照片，改完给出结果和「撤销」。keep：改完还选着，可以接着改，等筛选结果更新时也能改。run 没有返回结果时不提示 */
-async function changePhotos(run: () => Promise<{ text: string; undo?: () => Promise<unknown> } | undefined>, keep = false) {
+/** 打星和改标签后保留勾选。按提交时选中的张数决定是否给「撤销」，即使实际只改了一张。 */
+async function changePhotos(run: () => Promise<{ text: string; undo?: () => Promise<unknown> } | undefined>, markIds?: string[]) {
   pendingPut.value = null
-  if (keep ? tagsBlocked.value : readOnly.value) return
+  if (markIds ? tagsBlocked.value : readOnly.value) return
   moving.value = true
   try {
     const done = await run()
     if (!done) return
     const { text, undo } = done
-    if (!keep) exitSelectMode()
+    if (!markIds) exitSelectMode()
+    else if (markIds.length === 1) return notify(text)
     notify(text, false, undo && {
       label: ui('撤销'),
       run: async () => {
@@ -1053,7 +1054,7 @@ function ratePicked(n: number) {
       text: rating ? ui('{0} 张改成 {1} 星', count, rating) : ui('已清除 {0} 张的星级', count),
       undo: count ? () => undoMarks(count, store.setRatings(previous)) : undefined,
     }
-  }, true)
+  }, ids)
 }
 // ---- 给选中的照片加标签：点了马上改，小窗口一直开着 ----
 const tagPicker = ref<InstanceType<typeof TagPicker>>()
@@ -1082,7 +1083,7 @@ function tagPicked(tag: string, on: boolean) {
       text: on ? ui('已给 {0} 张加上「{1}」', count, tag) : ui('已从 {0} 张去掉「{1}」', count, tag),
       undo: () => undoMarks(count, store.restoreTags(previous)),
     }
-  }, true)
+  }, ids)
 }
 // ---- 加入选片夹 ----
 const pickOpen = ref(false)

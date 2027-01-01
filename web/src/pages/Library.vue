@@ -429,8 +429,8 @@
     <Transition name="wire-toast-fade">
       <div v-if="wireToast" class="wire-toast" role="status" aria-live="polite">
         <span class="wire-toast-text">{{ wireToast.text }}</span>
-        <button v-if="wireToast.canUndo" type="button" class="wire-toast-undo"
-          :disabled="graphOpBusy" @click="undoWireToast">{{ ui('撤销') }}</button>
+        <ToastAction v-if="wireToast.canUndo" class="wire-toast-undo"
+          :disabled="graphOpBusy" :action="{ label: ui('撤销'), run: undoWireToast }" />
       </div>
     </Transition>
   </ToolPage>
@@ -441,6 +441,7 @@ import { ui, isEnglish } from '../composables/uiText'
 import { displayError } from '../locales/errors'
 import { useRoute, useRouter } from 'vue-router'
 import ToolPage from '../components/page/ToolPage.vue'
+import ToastAction from '../components/album/ToastAction.vue'
 import PageTabs from '../components/page/PageTabs.vue'
 import LibraryCovers from '../components/library/LibraryCovers.vue'
 import CoverPicker from '../components/library/CoverPicker.vue'

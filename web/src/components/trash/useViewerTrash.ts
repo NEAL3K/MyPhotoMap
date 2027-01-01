@@ -57,11 +57,7 @@ export function useViewerTrash(o: {
   const askedFiles = ref<TrashFiles>('both')
   // 从图标里出来的动画期间，先不显示照片本身
   const returning = ref(false)
-  // 这次看图放进去的，按先后；离开大图就清空
-  const done = ref<string[]>([])
-  const forgetPut = new Map<string, () => void>()
   const result = o.compare ? o.notify : showResult
-  const canUndo = computed(() => !o.review?.() && done.value.some((id) => trash.has(id)))
 
   const shownImage = () =>
     o.frameRef?.value?.querySelector<HTMLImageElement>('.base-img.loaded') ?? o.frameRef?.value?.querySelector<HTMLImageElement>('.thumb-img') ?? null
@@ -121,14 +117,10 @@ export function useViewerTrash(o: {
     if (animate && !o.isLow?.value && img && o.frameRef?.value && canRef.value) void genie(img, o.frameRef.value.getBoundingClientRect(), canRef.value)
     putting = true
     const saving = trash.add({ ids: [id], files: as })
-    const forget = o.record({ key: viewKey(p) }, saving, r => {
+    o.record({ key: viewKey(p) }, saving, r => {
       const addedAt = r.addedAt[id]
       return addedAt ? async () => (await trash.putBack([id], { addedAt, files: as })).ids.includes(id) : null
     })
-    if (!o.compare) {
-      done.value = [...done.value.filter((x) => x !== id), id]
-      forgetPut.set(id, forget)
-    }
     if (o.compare) o.compare(id)
     else if (o.photos && o.index) {
       const next = o.photos().slice(o.index.value + 1).find(p => !trash.has(p.id))
@@ -140,7 +132,6 @@ export function useViewerTrash(o: {
       result(ui('已放进垃圾桶') + putTail(as))
       await rememberConfirm(remember)
     } catch (e) {
-      done.value = done.value.filter((x) => x !== id)
       result(ui('放进垃圾桶失败：{0}', (e as Error).message), true)
     } finally {
       putting = false
@@ -152,44 +143,11 @@ export function useViewerTrash(o: {
     if (!p) return
     const id = p.id
     void comeBack(id)
-    done.value = done.value.filter((x) => x !== id)
     try {
       const saving = trash.putBack([id])
-      const forget = recordRestore(o.record, viewKey(p), saving)
-      const input = await saving
-      if (o.compare) return o.notify(ui('已恢复'))
-      o.notify(ui('已恢复'), false, { label: ui('撤销'), run: async () => {
-        try {
-          if (o.readOnly?.()) return
-          await trash.add(input)
-          forget()
-          o.notify(ui('已撤销'))
-        } catch (e) {
-          o.notify(ui('撤销失败：{0}', (e as Error).message), true)
-        }
-      } })
-    } catch (e) {
-      o.notify(ui('恢复失败：{0}', (e as Error).message), true)
-    }
-  }
-
-  async function undo() {
-    const id = [...done.value].reverse().find((x) => trash.has(x))
-    if (o.readOnly?.() || !id || o.review?.() || asking.value) return
-    const found = o.photos?.().find(p => p.id === id)
-    if (found && o.select) {
-      o.select(viewKey(found))
-      void comeBack(id)
-    }
-    await restore(id)
-  }
-
-  async function restore(id: string) {
-    done.value = done.value.filter((x) => x !== id)
-    try {
-      await trash.putBack([id])
-      forgetPut.get(id)?.()
-      forgetPut.delete(id)
+      recordRestore(o.record, viewKey(p), saving)
+      await saving
+      o.notify(ui('已恢复'))
     } catch (e) {
       o.notify(ui('恢复失败：{0}', (e as Error).message), true)
     }
@@ -295,7 +253,6 @@ export function useViewerTrash(o: {
       blockedNotice = null
     }
     if (start) stop()
-    if (!id) { done.value = []; forgetPut.clear() }
   })
   watch(() => o.readOnly?.(), (blocked) => {
     if (!blocked) return
@@ -304,5 +261,5 @@ export function useViewerTrash(o: {
   })
   onUnmounted(stop)
 
-  return { trash, files, item, pair, switchTo, changeFiles, askedFiles, canRef, inTrash, asking, returning, canUndo, dragging, over, ghost, toggle, ask, put, undo, onPointerDown }
+  return { trash, files, item, pair, switchTo, changeFiles, askedFiles, canRef, inTrash, asking, returning, dragging, over, ghost, toggle, ask, put, onPointerDown }
 }

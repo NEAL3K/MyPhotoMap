@@ -123,17 +123,21 @@ export async function releasePeople(): Promise<void> {
 
 export type Notify = (text: string, error?: boolean, action?: { label: string; run: () => void }) => void
 
-/** 移动、拆分、合并这类操作：同一时间只做一件；成功后给「撤销」，失败写明原因 */
+/** 同一时间只做一件。showUndo 只控制提示里的按钮，所有操作照常记入历史。 */
 export function usePeopleActions(notify: Notify) {
   const busy = peopleBusy
 
   /** onError：失败时自己显示原因（如写在打开的窗口里），不写就用提示 */
-  async function run(work: () => Promise<OpResult>, done: string | ((result: OpResult) => string), onError?: (text: string) => void): Promise<OpResult | null> {
+  async function run(
+    work: () => Promise<OpResult>, done: string | ((result: OpResult) => string),
+    { onError, showUndo = true }: { onError?: (text: string) => void; showUndo?: boolean } = {},
+  ): Promise<OpResult | null> {
     if (busy.value) return null
     busy.value = true
     try {
       const result = await work()
-      notify(typeof done === 'string' ? done : done(result), false, { label: ui('撤销'), run: () => void undo(result.opId) })
+      const text = typeof done === 'string' ? done : done(result)
+      notify(text, false, showUndo ? { label: ui('撤销'), run: () => undo(result.opId) } : undefined)
       return result
     } catch (e) {
       const text = (e as Error).message

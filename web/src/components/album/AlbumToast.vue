@@ -4,13 +4,14 @@
       role="status" aria-live="polite">
       <span class="toast-text">{{ notice.text }}</span>
       <!-- 淡出的按钮保留原来的回调，不读取已经清空或替换的 notice。 -->
-      <button v-if="notice.action" type="button" class="toast-act" v-on="{ click: notice.action.run }">{{ notice.action.label }}</button>
+      <ToastAction v-if="notice.action" class="toast-act" :action="notice.action" />
     </div>
   </Transition>
 </template>
 
 <script setup lang="ts">
 import type { Notice } from '../../composables/useNotice'
+import ToastAction from './ToastAction.vue'
 
 // variant：gallery 用画廊页的主题变量（日 / 夜），viewer 固定深色，album 用相册页的主题变量
 defineProps<{ notice: Notice | null; variant: 'gallery' | 'viewer' | 'album' }>()

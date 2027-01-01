@@ -63,7 +63,7 @@ export function useViewerPeople(photoId: Ref<string | null>, wanted: () => strin
     if (!target || !id || busy.value) return
     pickError.value = ''
     const work = () => (target.face ? assignFaces([target.face.ref], to) : addPhotoPerson(id, to))
-    const done = await run(work, target.face ? ui('已移到「{0}」', nameOf(to)) : ui('已添加「{0}」', nameOf(to)), (text) => { pickError.value = text })
+    const done = await run(work, target.face ? ui('已移到「{0}」', nameOf(to)) : ui('已添加「{0}」', nameOf(to)), { onError: text => { pickError.value = text } })
     if (done) picking.value = null
   }
   function openPick(face: PhotoFace | null) {

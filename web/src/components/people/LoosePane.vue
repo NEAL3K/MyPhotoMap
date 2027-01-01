@@ -83,7 +83,7 @@ async function create() {
 async function move(to: Destination) {
   const name = 'name' in to ? to.name : 'personId' in to ? props.people.find((p) => p.id === to.personId)?.name : null
   const done = withSkipped(name ? ui('已移到「{0}」', name) : ui('已移动'))
-  if (!(await run(() => assignFaces(picked.value, to), done, (text) => { pickError.value = text }))) return
+  if (!(await run(() => assignFaces(picked.value, to), done, { onError: text => { pickError.value = text } }))) return
   picking.value = false
   clear()
 }
