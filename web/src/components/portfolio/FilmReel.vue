@@ -3,15 +3,17 @@
   <div ref="reelEl" class="reel" :aria-label="ui('作品胶片')" @wheel="onWheel" @scroll.passive="onScroll"
     @pointerdown.passive="cancel" @touchstart.passive="cancel">
     <div class="track" :style="{ width: `${trackW}px`, paddingLeft: `${pad}px` }">
-      <template v-for="(it, i) in items" :key="it.id">
+      <FilmBatch v-for="batch in batches" :key="batch[0].index" v-memo="[batch, marks]" :frames="batch" :marks="marks"
+        v-slot="{ item: it, index: i, active, trashed }">
         <!-- 换天分隔：竖排的月.日（只在传了 divider 时出现） -->
         <span v-if="it.divider" class="day-div" aria-hidden="true"><i>{{ it.divider }}</i></span>
-        <button type="button" class="fr" :aria-current="i === index"
+        <button type="button" class="fr" :aria-current="active"
           :aria-label="it.label" @click="emit('select', i)">
           <!-- 只用缩略图；远处的画格滚到附近才加载 -->
-          <img v-if="it.thumb" :src="it.thumb" alt="" loading="lazy" decoding="async" draggable="false" />
+          <img v-if="it.thumb" :class="{ trashed }" :src="it.thumb" alt="" loading="lazy" decoding="async" draggable="false" />
+          <TrashTag v-if="trashed" small />
         </button>
-      </template>
+      </FilmBatch>
       <!-- 对焦框：套在当前画格上，随胶片一起滚动；切换后脉冲一次 -->
       <div ref="afEl" class="af-frame" :style="{ left: `${pad + (lefts[index] ?? 0) + FW / 2}px` }" aria-hidden="true">
         <i></i><i></i><i></i><i></i><b></b>
@@ -21,16 +23,22 @@
 </template>
 
 <script setup lang="ts">
+import FilmBatch from '../gallery/FilmBatch.vue'
+import { useFilmFrames } from '../gallery/useFilmFrames'
+import TrashTag from '../trash/TrashTag.vue'
 import { ui } from '../../composables/uiText'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 
 const props = defineProps<{
   // thumb 必须是缩略图地址；divider 非空时在这一格前加一道换天分隔，内容为分隔上的文字
-  items: { id: string | number; thumb?: string; label: string; divider?: string }[]
+  items: { id: string; thumb?: string; label: string; divider?: string }[]
   index: number
+  marks: ReadonlySet<string>
 }>()
 const emit = defineEmits<{ (e: 'select', i: number): void }>()
+
+const batches = useFilmFrames(() => props.items, () => props.index)
 
 const FW = 93 // 画格宽（约 3:2）
 const GAP = 10
@@ -137,7 +145,10 @@ watch(() => props.index, () => {
   background-repeat: repeat-x;
 }
 
+.fr img.trashed { filter: var(--trash-filter); }
+
 .fr {
+  position: relative;
   flex: 0 0 93px;
   padding: 0;
   border: none;

@@ -4,14 +4,12 @@
         <div v-if="restoringViewer && !photo" class="viewer photo-view restore-background" aria-hidden="true"></div>
         <Transition name="viewer" :css="!restoringViewer" @after-leave="releaseScrollLock">
             <PhotoView v-if="photo" ref="viewRef" class="viewer" tabindex="-1" @focusin="nestedKeys.remember"
-                :class="{ nested, 'tools-on': toolsOn, 'top-on': topShown, 'bar-open': tools.bar.value, 'full-still': tools.still.value, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }"
+                :class="{ nested, 'tools-on': toolsOn, 'top-on': topShown, 'bar-open': tools.bar.value, 'full-still': tools.still.value, 'info-open': infoOpen, returning }"
                 full-window :top-shown="topShown" @back="close" role="dialog" aria-modal="true"
                 :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="viewKey(photo)" :thumb-tip="pick ? pickTip : undefined" :group-sequences="groupSequences" :open-from="openFrom"
-                :gallery-scope="galleryScope"
+                :gallery-scope="galleryScope" :review="review"
                 @pointerdown.capture="onViewerPointerDown" :panel-open="panelOpen" @toggle-tools="tools.toggle" @compare="openComparison" :inert="!!comparison" @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #frame-overlay="{ raw }">
-                    <!-- 和对照里的小图一样：放进垃圾桶的照片变灰变暗，中间印着垃圾桶 -->
-                    <TrashIcon v-if="inTrash && !review" class="trash-mark" />
                     <TextBoxes v-if="textOn && textPanel && !raw" :lines="textPanel.lines" :selected="textPanel.selected" @pick="textPanel.pick" />
                     <FaceBoxes v-if="people.data.value && !raw" :faces="people.data.value.faces" :active="people.active.value" @pick="people.active.value = $event" />
                 </template>
@@ -1499,25 +1497,7 @@ const postProcess = computed(() => {
 html[data-motion='low'] .rate :deep(.star-row button:hover svg) { transform: none; }
 
 /* ---- 垃圾桶 ---- */
-/* 垃圾桶里的照片变灰变暗，中间印着图标（和对照里的小图一样）；从图标里出来的动画放完之前先不显示 */
-.viewer.in-trash :deep(:is(.img, .tile-layer, .live-video)) {
-    filter: grayscale(1) brightness(0.45);
-}
-
-.trash-mark {
-    position: absolute;
-    inset: 0;
-    width: 104px;
-    height: 104px;
-    margin: auto;
-    color: #fff;
-    stroke-width: 1.3;
-    /* 跟着照片移动，大小不跟着放大 */
-    transform: scale(calc(1 / var(--photo-scale)));
-    filter: drop-shadow(0 2px 12px #0009);
-    pointer-events: none;
-}
-
+/* 从桶里恢复时，倒放结束前只显示动画。 */
 .viewer.returning :deep(.frame) {
     visibility: hidden;
 }

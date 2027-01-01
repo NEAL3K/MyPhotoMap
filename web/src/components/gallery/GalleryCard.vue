@@ -1,5 +1,5 @@
 <template>
-    <a class="card" :class="{ 'is-seq': !!seq, pair: seq?.members.length === 2, selecting: selectMode, selected: selectMode && selected, trashed: allInTrash }"
+    <a class="card" :class="{ 'is-seq': !!seq, pair: seq?.members.length === 2, selecting: selectMode, selected: selectMode && selected, trashed: trashed === 'all' }"
         :style="box && { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` }"
         :data-pid="p.id" :data-pick="pick?.key"
         :href="pick ? undefined : p.originalUrl" :target="pick ? undefined : '_blank'"
@@ -33,8 +33,7 @@
                     </span>
                 </div>
             </div>
-            <!-- 在垃圾桶里，不是整张删除的写明删哪个；一组连拍 / 包围只写其中有几张 -->
-            <TrashTag v-if="trashed" :count="seq ? trashed : undefined" :files="trash.byId.get(p.id)?.files" />
+            <TrashTag v-if="trashed" :count="trashed === 'all' ? undefined : trashed" />
             <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
             <SelectionMark v-if="selectMode" :selected="!!selected" :partial="partial" />
             <!-- 已加入选片夹；一组连拍 / 包围写其中有几张 -->
@@ -86,6 +85,7 @@ function timeOf(p: { dateTaken?: string }) {
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ui } from '../../composables/uiText'
 import type { Photo } from '../../stores/photos'
+import { trashMark } from '../../utils/trashFiles'
 import { useTrashStore } from '../../stores/trash'
 import type { PhotoCard } from '../../utils/groupPhotosByDate'
 import type { ViewPhoto } from '../../utils/pickFolders'
@@ -129,10 +129,9 @@ const long = computed(() => isLongPhoto(p.value))
 const format = computed(() => pick.value ? pickFormat(pick.value) : !p.value.fileKind ? '' : p.value.fileKind === 'raw' ? 'RAW' : 'JPG + RAW')
 const members = computed(() => seq.value?.members ?? [p.value])
 
-// 卡片里有几张在垃圾桶里；全部都在时整张卡片变淡
+// 卡片里有几张在垃圾桶里；全部都在时封面变灰
 const trash = useTrashStore()
-const trashed = computed(() => (trash.count ? members.value.filter((m) => trash.byId.has(m.id)).length : 0))
-const allInTrash = computed(() => trashed.value === members.value.length)
+const trashed = computed(() => trash.count ? trashMark(members.value, trash.byId) : 0)
 const pickedCount = computed(() => (picked.value.size ? members.value.filter((m) => picked.value.has(m.id)).length : 0))
 /** 一组连拍 / 包围写整组用到的标签 */
 const tags = computed(() => [...new Set(members.value.flatMap((m) => m.userTags ?? []))])
@@ -483,7 +482,13 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
     filter: brightness(0.5) saturate(0.65);
 }
 
-/* ---- 右下角的垃圾桶标记和图片变淡在 trash/trashMark.css，选片标记用同一种样子，放在左下角 ---- */
+/* 只有整组都在垃圾桶里时才处理封面和背后的照片。 */
+.card.trashed :is(.lazy-img, .thumb-ph),
+.card.trashed .stack-layer img {
+    filter: var(--trash-filter);
+}
+
+/* 选片标记与部分在垃圾桶里的张数共用角标样式。 */
 .trash-tag.picked-tag {
     pointer-events: auto;
     left: 8px;
@@ -515,7 +520,6 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
 .picked-tag ~ .star-tag ~ .overlay { padding-left: 92px; }
 .is-seq .picked-tag ~ .star-tag ~ .overlay { padding-left: 114px; }
 .trash-tag:not(.picked-tag, .star-tag) ~ .overlay { padding-right: 42px; }
-.trash-tag.named ~ .overlay { padding-right: 116px; }
 
 .card[role="button"] { cursor: pointer; }
 .card[role="button"]:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 3px; }

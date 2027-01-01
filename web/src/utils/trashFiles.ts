@@ -1,5 +1,12 @@
 import { ui, isEnglish } from '../composables/uiText'
 
+/** 单张或整组在垃圾桶里用居中标记，部分成员在里面才显示张数。 */
+export function trashMark(members: readonly { id: string }[], trash: { has(id: string): boolean }) {
+  let count = 0
+  for (const photo of members) if (trash.has(photo.id)) count++
+  return count && count === members.length ? 'all' : count
+}
+
 /** 要删的文件：整张 / 只删 JPG（实况视频跟着它走）/ 只删 RAW */
 export type TrashFiles = 'both' | 'jpg' | 'raw'
 const KINDS = ['jpg', 'heic', 'raw', 'other', 'mov'] as const

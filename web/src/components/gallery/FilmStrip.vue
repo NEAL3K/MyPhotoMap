@@ -1,29 +1,35 @@
 <template>
     <div ref="el" class="filmstrip" @wheel="smooth.onWheel" @scroll.passive="smooth.onScroll"
         @pointerdown.passive="smooth.cancel" @touchstart.passive="smooth.cancel">
-        <template v-for="it in items" :key="viewKey(it.p)">
+        <FilmBatch v-for="batch in items" :key="batch[0].index" :frames="batch" :marks="marks"
+            v-slot="{ item: p, active, count, trashed }">
             <button class="film-thumb"
-                :class="{ active: it.active, stacked: !!it.run }"
-                :data-active="it.active || undefined" v-tooltip.top.dark="tip ? tip(it.p) : it.p.title"
-                :tabindex="$slots.thumb && !it.active ? -1 : undefined" @click="emit('select', viewKey(it.p))">
-                <img :src="it.p.thumbnailUrl" alt="" loading="lazy" />
-                <span v-if="it.run" class="film-count">{{ it.run.end - it.run.start + 1 }}</span>
+                :class="{ active, stacked: !!count }"
+                :data-active="active || undefined" v-tooltip.top.dark="tip ? tip(p) : p.title"
+                :tabindex="$slots.thumb && !active ? -1 : undefined" @click="emit('select', viewKey(p))">
+                <img :class="{ trashed }" :src="p.thumbnailUrl" alt="" loading="lazy" />
+                <TrashTag v-if="trashed" small />
+                <span v-if="count" class="film-count">{{ count }}</span>
             </button>
             <!-- 使用方叠在缩略图上的内容（如勾选圆圈），宽高与缩略图相同 -->
-            <slot v-if="$slots.thumb" name="thumb" :photo="it.p" :active="it.active" />
-        </template>
+            <slot v-if="$slots.thumb" name="thumb" :photo="p" :active="active" />
+        </FilmBatch>
     </div>
 </template>
 
 <script setup lang="ts">
 /** 大图底部的小图。单独一个组件：整个画廊有几千张时，大图别处变化不用把它们重画一遍 */
 import { ref } from 'vue'
+import FilmBatch from './FilmBatch.vue'
+import type { FilmFrame } from './useFilmFrames'
+import TrashTag from '../trash/TrashTag.vue'
 import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 import type { Photo } from '../../stores/photos'
 import { viewKey } from '../../utils/pickFolders'
 
 defineProps<{
-    items: { p: Photo; active: boolean; run: { start: number; end: number } | null }[]
+    items: FilmFrame<Photo>[][]
+    marks: ReadonlySet<string>
     tip?: (p: Photo) => string
 }>()
 const emit = defineEmits<{ select: [id: string] }>()
@@ -94,6 +100,8 @@ defineExpose({ el, scrollToX: smooth.scrollToX })
     border-color: #fff;
     opacity: 1;
 }
+
+.film-thumb img.trashed { filter: var(--trash-filter); }
 
 .film-thumb img {
     display: block;

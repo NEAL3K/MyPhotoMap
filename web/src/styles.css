@@ -35,6 +35,7 @@
 }
 
 :root {
+  --trash-filter: grayscale(1) brightness(.45);
   /*
     字体规则：
     - 全站默认继承 --font-kaiti（霞鹜文楷），新组件不需要再写 font-family。

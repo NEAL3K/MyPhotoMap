@@ -1,26 +1,32 @@
 <template>
-  <span class="trash-tag" :class="{ named: name }" role="img" :aria-label="count != null ? ui('{0} 张在垃圾桶里', count) : [ui('在垃圾桶里'), name].filter(Boolean).join(' · ')">
-    <TrashIcon width="14" height="14" /><template v-if="count != null">{{ count }}</template><span v-else-if="name" class="name">{{ name }}</span>
+  <span v-if="count != null" class="trash-tag" role="img" :aria-label="ui('{0} 张在垃圾桶里', count)">
+    <TrashIcon width="14" height="14" />{{ count }}
+  </span>
+  <span v-else class="trash-stamp" :class="{ small }" role="img" :aria-label="ui('在垃圾桶里')">
+    <TrashIcon />
   </span>
 </template>
 
 <script setup lang="ts">
-/** 照片右下角的垃圾桶标记，画廊的卡片和相册内页共用。不是整张删除的写明删哪个；一组连拍 / 包围只写其中有几张 */
-import { computed } from 'vue'
 import { ui } from '../../composables/uiText'
-import { filesLabel, type TrashFiles } from '../../utils/trashFiles'
 import TrashIcon from './TrashIcon.vue'
 
-const props = defineProps<{ files?: TrashFiles; count?: number }>()
-const name = computed(() => (props.files && props.files !== 'both' ? filesLabel(props.files) : ''))
+// 只有部分成员在垃圾桶里的组才用右下角的张数。
+defineProps<{ count?: number; small?: boolean }>()
 </script>
 
 <style scoped src="./trashMark.css"></style>
 <style scoped>
-.name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.trash-stamp {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 44px;
+  height: 44px;
+  color: white;
+  filter: drop-shadow(0 0 2px #000);
+  pointer-events: none;
 }
+.trash-stamp.small { width: 26px; height: 26px; }
+.trash-stamp svg { display: block; width: 100%; height: 100%; }
 </style>

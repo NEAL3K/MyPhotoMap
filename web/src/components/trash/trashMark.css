@@ -1,11 +1,3 @@
-/* 照片在垃圾桶里的样子，画廊的卡片和相册内页的格子共用：图片变淡，右下角标出 */
-.card.trashed .lazy-img,
-.card.trashed .stack-layer img,
-.cell.trashed img.is-loaded {
-    opacity: 0.32;
-    filter: grayscale(0.6);
-}
-
 .trash-tag {
     position: absolute;
     right: 8px;

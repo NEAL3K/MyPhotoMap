@@ -74,8 +74,8 @@
 
     <!-- 看大图：通用查看器，底部换成带齿孔和组间分隔的胶片条（按天排布时是换天日期，其余是分组简称） -->
     <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" :open-from="openFrom" @exit="onViewerExit">
-      <template #filmstrip="{ index, select }">
-        <FilmReel :items="reelItems" :index="index" @select="select" />
+      <template #filmstrip="{ index, select, marks }">
+        <FilmReel :marks="marks" :items="reelItems" :index="index" @select="select" />
       </template>
     </PhotoViewer>
   </div>

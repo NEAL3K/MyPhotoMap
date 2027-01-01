@@ -2,7 +2,7 @@
     <div class="photo-view dark" :class="{ 'has-source': !fullWindow && (!!photo?.fileKind || live), 'custom-strip': !!$slots.filmstrip }">
         <div v-if="photo" ref="mainViewRef" class="main-view">
             <!-- 双击照片缩放，点箭头附近翻页，点空白切换两栏 -->
-            <div ref="stageRef" class="stage" @pointerdown.capture="startClick" @pointermove.capture="trackClick" @click.capture="onStageClick" :class="{ zoomed: isZoomed, scaled: scale > 1, dragging: isDragging }">
+            <div ref="stageRef" class="stage" @pointerdown.capture="startClick" @pointermove.capture="trackClick" @click.capture="onStageClick" :class="{ trashed: trashMarks.has(photo.id), zoomed: isZoomed, scaled: scale > 1, dragging: isDragging }">
                 <div ref="innerRef" class="stage-inner">
                     <!-- 缩略图 → 屏幕尺寸预览 → 原图：缩略图先占位，预览画出来后淡入覆盖；
                          原图只在放大到比预览更清晰时才加载，同样等画出来再淡入 -->
@@ -122,7 +122,8 @@
                             @pointerdown.passive="seqSmooth.cancel" @touchstart.passive="seqSmooth.cancel">
                             <button v-for="m in shownMembers" :key="m.id" class="seq-thumb" :class="{ active: m.id === photoId }"
                                 :data-active="m.id === photoId || undefined" v-tooltip.top.dark="m.title" @click="select(m.id)">
-                                <img :src="m.thumbnailUrl" alt="" loading="lazy" />
+                                <img :class="{ trashed: trashMarks.has(m.id) }" :src="m.thumbnailUrl" alt="" loading="lazy" />
+                                <TrashTag v-if="trashMarks.has(m.id)" small />
                             </button>
                         </div>
                     </div>
@@ -131,10 +132,10 @@
                 <slot name="strip-start" />
                 <!-- 底部胶片条：使用方可用 #filmstrip 插槽换成自己的条（如相册的齿孔胶片），不传时用下面的默认条。
                      默认条里一组连拍 / 包围只占一格（当前所在的组显示当前成员，其余显示封面） -->
-                <slot name="filmstrip" :photo="photo" :index="index" :select="selectIndex">
+                <slot name="filmstrip" :marks="trashMarks" :photo="photo" :index="index" :select="selectIndex">
                     <!-- 单独一个组件：缩放、拖动、上下栏进出时，几千张小图不跟着重画 -->
-                    <FilmStrip v-if="!$slots.thumb" ref="filmRef" :items="filmItems" :tip="thumbTip" @select="select" />
-                    <FilmStrip v-else ref="filmRef" :items="filmItems" :tip="thumbTip" @select="select">
+                    <FilmStrip v-if="!$slots.thumb" ref="filmRef" :items="filmItems" :marks="trashMarks" :tip="thumbTip" @select="select" />
+                    <FilmStrip v-else ref="filmRef" :items="filmItems" :marks="trashMarks" :tip="thumbTip" @select="select">
                         <template #thumb="t"><slot name="thumb" v-bind="t" /></template>
                     </FilmStrip>
                 </slot>
@@ -152,8 +153,10 @@ import { ui } from '../../composables/uiText'
  * 看图：背景、缩略图 → 预览 → 原图、缩放与瓦片、对焦点、翻页、JPG / RAW 切换、底部胶片条。
  * 照片查看器（PhotoViewer.vue）和「地点」界面共用；顶栏按钮、胶片条上的附加内容由使用方用插槽补上
  */
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, useSlots } from 'vue'
 import FilmStrip from './FilmStrip.vue'
+import { useFilmFrames, useFilmTrash } from './useFilmFrames'
+import TrashTag from '../trash/TrashTag.vue'
 import LiveIcon from './LiveIcon.vue'
 import LiveVideo from './LiveVideo.vue'
 import { useLivePlay } from './useLivePlay'
@@ -173,6 +176,7 @@ import { matches } from '../../composables/shortcuts'
 
 const props = defineProps<{
     fullWindow?: boolean
+    review?: boolean
     // 整个窗口看图时，上面那一排图标在不在
     topShown?: boolean
     // 按下时有面板打开，这次点击只关闭面板
@@ -248,29 +252,9 @@ const shownMembers = computed(() => {
     return run ? props.photos.slice(run.start, run.end + 1) : []
 })
 
-// 主胶片条的格子：每组只留一格
-interface FilmItem {
-    p: Photo
-    active: boolean
-    run: SeqRun | null
-}
-const filmItems = computed<FilmItem[]>(() => {
-    const { runs, runOf } = seqRuns.value
-    const items: FilmItem[] = []
-    for (let i = 0; i < props.photos.length; i++) {
-        const r = runOf[i]
-        if (r < 0) {
-            items.push({ p: props.photos[i], active: i === index.value, run: null })
-            continue
-        }
-        const run = runs[r]
-        const cur = index.value >= run.start && index.value <= run.end
-        // 组内只在代表位置生成一格：当前所在的组用当前成员，其余用封面
-        const rep = cur ? index.value : run.cover
-        if (i === rep) items.push({ p: props.photos[i], active: cur, run })
-    }
-    return items
-})
+// 相册有自己的胶片条，不再创建第二套画格。插槽由打开看图的入口决定。
+const filmItems = useSlots().filmstrip ? [] : useFilmFrames(() => props.photos, () => index.value, () => seqRuns.value.runs)
+const trashMarks = useFilmTrash(() => !props.review)
 
 function select(id: string) {
     emit('select', id)
@@ -930,6 +914,10 @@ defineExpose({ bottomRef, frameRef, files, rawProblem, isZoomed, isDragging, res
     margin-bottom: calc(-1 * var(--v-seq-h));
 }
 
+.stage.trashed :is(.img, .tile-layer, .live-video) {
+    filter: var(--trash-filter);
+}
+
 /* 还原时目标倍数立即回到 1，交互跟随目标，但舞台要裁到实际画面缩回为止。 */
 .stage.scaled {
     overflow: hidden;
@@ -1358,7 +1346,10 @@ defineExpose({ bottomRef, frameRef, files, rawProblem, isZoomed, isDragging, res
 .compare-run:hover { background: var(--tool-ink); color: var(--tool-inverse); }
 .compare-run:focus-visible { outline: 2px solid var(--v-text); }
 
+.seq-thumb img.trashed { filter: var(--trash-filter); }
+
 .seq-thumb {
+    position: relative;
     flex: none;
     width: 56px;
     height: 46px;

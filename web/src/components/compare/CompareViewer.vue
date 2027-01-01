@@ -537,7 +537,7 @@ onUnmounted(() => {
 }
 .cv :deep(.page-bar) { background: var(--c-surface); border-color: #ffffff12; }
 .cv .feedback { top: calc(var(--bar-h) + 12px); bottom: auto; }
-.stage.trashed .frame { opacity: .35; }
+.stage.trashed :deep(.picture) { filter: var(--trash-filter); }
 .stage.ended .frame, .caption.ended { visibility: hidden; }
 .finished {
   position: absolute;
