@@ -309,7 +309,7 @@ tag 名只写版本号，纪念意义放在 Release 标题里，比如 `v0.1.0 �
 
 ### 发布方式
 
-每个版本在 `NEAL3K/MyPhotoMap` 发**一份 Release**：一份说明里既有给使用者看的功能、安装方法和校验值，也有开发进展，安装包传在同一个 Release 上。打包、上传前检查、说明的写法和命令见 [docs/install.md](../docs/install.md) 第 7 节，照着做。
+每个版本在 `NEAL3K/MyPhotoMap` 发**一份 Release**，安装包传在同一个 Release 上。说明写给普通用户看，几句话讲清软件做了什么、怎么安装；不写没测过什么、已知限制这类防御性的说明，不写开发进展和校验值（GitHub 会在文件旁边自动显示 SHA-256）。打包、上传前检查、说明的写法和命令见 [docs/install.md](../docs/install.md) 第 7 节，照着做。
 
 ---
 

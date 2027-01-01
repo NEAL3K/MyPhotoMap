@@ -84,15 +84,16 @@
 
 ## 7. 维护：发布新版本
 
-每个版本在 `NEAL3K/MyPhotoMap` 发一份 Release，源码、说明和安装包都在这里。说明只写一份，先写给使用者看的部分，再写开发进展：
+每个版本在 `NEAL3K/MyPhotoMap` 发一份 Release，源码、说明和安装包都在这里。上传的文件是安装包、更新包和版本清单。
 
-| 部分 | 写给谁 | 写什么 |
-|---|---|---|
-| 功能、安装方法 | 使用者 | 有什么功能、怎么安装 |
-| 开发进展 | 开发者 | 交付了什么、工作方式的变化、下一步 |
-| 校验值 | 使用者 | 安装包的 SHA-256 |
+说明写给普通用户看，几句话就够，只写两件事：
 
-上传的文件是安装包、更新包和版本清单。打包时生成的 `packaging/dist/release-notes.md` 是这份说明的底稿。仓库和 Release 都是公开的，说明和附件里不能出现的内容见 `AgentDocs/WORKFLOW.md` 第 11 节。
+- **软件做了什么**：先用一句话概括这一版，再按用途分几组，每条一句写用户现在能做什么。不写实现方式和内部名称。
+- **怎么安装**：下载哪个文件、怎么运行；从旧版本升级要先做什么、数据会不会保留。
+
+不写防御性的说明，比如没测过什么、已知限制；也不写开发进展和校验值。GitHub 会在每个文件旁边自动显示 SHA-256。写法可以参照 [v0.5.0 的说明](https://github.com/NEAL3K/MyPhotoMap/releases/tag/v0.5.0)。
+
+打包时生成的 `packaging/dist/release-notes.md` 可以当底稿，但其中的「开发进展」「文件说明」「校验值」几节要删掉。仓库和 Release 都是公开的，说明和附件里不能出现的内容见 `AgentDocs/WORKFLOW.md` 第 11 节。
 
 下面的命令在仓库根目录的 PowerShell 里运行。先记下版本号：
 
@@ -159,13 +160,7 @@ Test-Path "$env:USERPROFILE\mpm-release-test\app.sqlite3"   # 应为 True
 
 ### 7.3 发布 Release
 
-先取安装包的 SHA-256，写进说明的校验值部分：
-
-```powershell
-(Get-FileHash ".\packaging\dist\MyPhotoMap-Setup-$v.exe" -Algorithm SHA256).Hash.ToLower()
-```
-
-然后打 tag，带上三个文件发布：
+打 tag，带上三个文件发布：
 
 ```powershell
 git tag -a "v$v" -m "v$v"
