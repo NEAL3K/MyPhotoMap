@@ -6,11 +6,11 @@
   --bar-visible-h: 0px;
 }
 
-.viewer:has(.seq-row) {
+.viewer.has-sequence :is(.sidebar, .trash-bar, .status, .star-flash, .nav-btn) {
   --bar-h-viewer: calc(var(--v-film-h) + var(--v-seq-h));
 }
 
-/* 只写在用得到的几处。写在最外层时，底部几千张小图每次都要跟着重算样式，点下去会顿一下 */
+/* 底栏高度只写在用得到的几处，避免小图跟着重算样式 */
 .viewer.bar-open :is(.sidebar, .trash-bar, .status, .star-flash) {
   --bar-visible-h: var(--bar-h-viewer);
 }

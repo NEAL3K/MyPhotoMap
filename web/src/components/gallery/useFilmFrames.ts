@@ -1,48 +1,37 @@
-import { computed, shallowReactive, watch } from 'vue'
+import { shallowReactive, watch } from 'vue'
 import { trashMark } from '../../utils/trashFiles'
 import { useTrashStore } from '../../stores/trash'
 
 type Entry = { id: string }
-type Run = { start: number; end: number; cover: number }
-export type FilmFrame<T extends Entry> = {
-  index: number
-  cover: T
-  members?: T[]
-  current?: T
-}
+export type FilmRun = { start: number; end: number; cover: number }
 
-// 每段只渲染相邻的几十格。翻页只改前后两格，列表或分组变化才重新分段。
-const BATCH = 48
-export function useFilmFrames<T extends Entry>(
-  photos: () => T[], index: () => number, runs: () => Run[] = () => [],
-) {
-  const layout = computed(() => {
-    const list = photos()
-    const groups = runs()
-    const batches: FilmFrame<T>[][] = []
-    const byIndex: FilmFrame<T>[] = []
+// 列表变化时建立照片和画格的对应关系。没有连拍时序号相同，不用建表。
+export function filmLayout<T extends Entry>(photos: T[], runs: FilmRun[] = []) {
+  const frames: (number | FilmRun)[] = []
+  const positions: number[] = []
+  if (runs.length) {
     let group = 0
-    let batch: FilmFrame<T>[] = []
-    for (let i = 0; i < list.length;) {
-      const run = groups[group]?.start === i ? groups[group++] : undefined
-      const frame = shallowReactive<FilmFrame<T>>({
-        index: i, cover: list[run?.cover ?? i], members: run && list.slice(i, run.end + 1),
-      })
-      if (batch.length === BATCH) batch = []
-      if (!batch.length) batches.push(batch)
-      batch.push(frame)
+    for (let i = 0; i < photos.length;) {
+      const run = runs[group]?.start === i ? runs[group++] : undefined
+      const position = frames.push(run ?? i) - 1
       const end = run?.end ?? i
-      while (i <= end) byIndex[i++] = frame
+      while (i <= end) positions[i++] = position
     }
-    return { batches, byIndex }
-  })
-  watch([layout, index], ([{ byIndex }, i], [, previous]) => {
-    const before = byIndex[previous]
-    const next = byIndex[i]
-    if (before && before !== next) before.current = undefined
-    if (next) next.current = photos()[i]
-  }, { immediate: true })
-  return computed(() => layout.value.batches)
+  }
+  const position = (index: number) => positions[index] ?? index
+  function frame(i: number, index: number, ids: ReadonlySet<string>) {
+    const item = frames[i] ?? i
+    const active = position(index) === i
+    const run = typeof item === 'number' ? null : item
+    const cover = typeof item === 'number' ? item : item.cover
+    const photo = photos[active ? index : cover]
+    // 当前组按正在看的成员判断，其他组按整组判断。只读取实际要画的格子。
+    const trashed = run && !active
+      ? trashMark(photos.slice(run.start, run.end + 1), ids) === 'all'
+      : ids.has(photo.id)
+    return { i, photo, active, trashed, count: run ? run.end - run.start + 1 : 0 }
+  }
+  return { count: frames.length || photos.length, position, frame }
 }
 
 // 垃圾桶每次同步会换掉整张表。按照片编号增减标记，避免唤醒全部胶片格。
@@ -54,10 +43,4 @@ export function useFilmTrash(enabled: () => boolean) {
     if (items) for (const id of items.keys()) if (!old?.has(id)) ids.add(id)
   }, { immediate: true })
   return ids
-}
-
-export function frameInTrash(frame: FilmFrame<Entry>, ids: ReadonlySet<string>) {
-  // 当前组用正在看的成员；其余组只在整组都进桶时标记封面。
-  if (!frame.current && frame.members) return trashMark(frame.members, ids) === 'all'
-  return ids.has((frame.current ?? frame.cover).id)
 }

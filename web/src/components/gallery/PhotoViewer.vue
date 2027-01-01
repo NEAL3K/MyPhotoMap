@@ -6,7 +6,7 @@
             <PhotoView v-if="photo" ref="viewRef" class="viewer" tabindex="-1" @focusin="nestedKeys.remember"
                 :class="{ nested, 'tools-on': toolsOn, 'top-on': topShown, 'bar-open': tools.bar.value, 'full-still': tools.still.value, 'info-open': infoOpen, returning }"
                 full-window :top-shown="topShown" @back="close" role="dialog" aria-modal="true"
-                :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="viewKey(photo)" :thumb-tip="pick ? pickTip : undefined" :group-sequences="groupSequences" :open-from="openFrom"
+                :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-index="index" :thumb-tip="pick ? pickTip : undefined" :group-sequences="groupSequences" :open-from="openFrom"
                 :gallery-scope="galleryScope" :review="review"
                 @pointerdown.capture="onViewerPointerDown" :panel-open="panelOpen" @toggle-tools="tools.toggle" @compare="openComparison" :inert="!!comparison" @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #frame-overlay="{ raw }">
@@ -435,7 +435,18 @@ const emit = defineEmits<{
 
 // 看图部分：图片加载、缩放、翻页、胶片条都在里面
 const viewRef = ref<InstanceType<typeof PhotoView> | null>(null)
-const index = computed(() => (props.photoId ? props.photos.findIndex((p) => viewKey(p) === props.photoId) : -1))
+// 同一张照片在挑片文件夹里可以出现多次。翻页按条目定位，原片和成片链接按照片定位。
+const positions = computed(() => {
+    const byKey = new Map<string, number>()
+    const byId = new Map<string, ViewPhoto>()
+    props.photos.forEach((p, i) => {
+        const key = viewKey(p)
+        if (!byKey.has(key)) byKey.set(key, i)
+        if (!byId.has(p.id)) byId.set(p.id, p)
+    })
+    return { byKey, byId }
+})
+const index = computed(() => props.photoId ? positions.value.byKey.get(props.photoId) ?? -1 : -1)
 const photo = computed<ViewPhoto | null>(() => (index.value >= 0 ? props.photos[index.value] : null))
 // 正在看的这张从列表里没了（图库被移除、数据库重置）：退出看图，回到列表
 watch(photo, (next, prev) => {
@@ -456,7 +467,7 @@ function openComparison(members: Photo[]) {
 }
 function closeComparison(id?: string) {
     comparison.value = null
-    if (id && props.photos.some(p => p.id === id)) select(id)
+    if (id && positions.value.byId.has(id)) select(id)
 }
 watch(() => props.photoId, id => {
     if (!id) {
@@ -982,7 +993,7 @@ function onKeydown(e: KeyboardEvent) {
         modePicker.value?.close()
         stay()
         void history.undo(undoBlocked, ({ key }) => {
-            if (props.photos.some(p => viewKey(p) === key)) select(key)
+            if (positions.value.byKey.has(key)) select(key)
         }, notify)
     }
     else if (!viewRef.value?.handleKey(e)) return
@@ -1347,7 +1358,7 @@ function formatDelay(from: number | null, to?: string | null) {
 
 // 跳转目标必须在查看器当前的照片列表里，否则切过去会失效，此时不显示卡片
 function linkTarget(id: string) {
-    return props.photos.find((x) => x.id === id)
+    return positions.value.byId.get(id)
 }
 
 interface LinkCard { id: string; title: string; sub: string; thumbnailUrl?: string }

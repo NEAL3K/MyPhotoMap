@@ -1,41 +1,48 @@
 <template>
-    <div ref="el" class="filmstrip" @wheel="smooth.onWheel" @scroll.passive="smooth.onScroll"
-        @pointerdown.passive="smooth.cancel" @touchstart.passive="smooth.cancel">
-        <FilmBatch v-for="batch in items" :key="batch[0].index" :frames="batch" :marks="marks"
-            v-slot="{ item: p, active, count, trashed }">
-            <button class="film-thumb"
-                :class="{ active, stacked: !!count }"
-                :data-active="active || undefined" v-tooltip.top.dark="tip ? tip(p) : p.title"
-                :tabindex="$slots.thumb && !active ? -1 : undefined" @click="emit('select', viewKey(p))">
-                <img :class="{ trashed }" :src="p.thumbnailUrl" alt="" loading="lazy" />
-                <TrashTag v-if="trashed" small />
-                <span v-if="count" class="film-count">{{ count }}</span>
-            </button>
-            <!-- 使用方叠在缩略图上的内容（如勾选圆圈），宽高与缩略图相同 -->
-            <slot v-if="$slots.thumb" name="thumb" :photo="p" :active="active" />
-        </FilmBatch>
+    <div ref="el" class="filmstrip" :class="{ sequence }" @wheel="onWheel" @scroll.passive="onScroll"
+        @focusin="onFocus" @pointerdown.passive="cancel" @touchstart.passive="cancel">
+        <div class="film-track" role="list" :style="{ width: track.width + 'px' }">
+            <div v-for="{ i, photo: p, active, count, trashed } in visible" :key="i" class="film-cell"
+                role="listitem" :aria-posinset="i + 1" :aria-setsize="track.count" :data-film-index="i"
+                :style="{ left: track.left(i) + 'px', width: track.size + 'px' }">
+                <button type="button" class="film-thumb" :class="{ active, stacked: !!count }"
+                    :data-active="active || undefined" :aria-current="active" v-tooltip.top.dark="tip ? tip(p) : p.title"
+                    :tabindex="$slots.thumb && !active ? -1 : undefined" @click="emit('select', viewKey(p))">
+                    <img :class="{ trashed }" :src="p.thumbnailUrl" :alt="p.title || ''" loading="lazy" />
+                    <TrashTag v-if="trashed" small />
+                    <span v-if="count" class="film-count">{{ count }}</span>
+                </button>
+                <slot v-if="$slots.thumb" name="thumb" :photo="p" :active="active" />
+            </div>
+        </div>
     </div>
 </template>
 
 <script setup lang="ts">
-/** 大图底部的小图。单独一个组件：整个画廊有几千张时，大图别处变化不用把它们重画一遍 */
-import { ref } from 'vue'
-import FilmBatch from './FilmBatch.vue'
-import type { FilmFrame } from './useFilmFrames'
+import { computed, ref } from 'vue'
+import { filmLayout, type FilmRun } from './useFilmFrames'
+import { filmTrack, useFilmWindow } from './useFilmWindow'
 import TrashTag from '../trash/TrashTag.vue'
-import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 import type { Photo } from '../../stores/photos'
 import { viewKey } from '../../utils/pickFolders'
 
-defineProps<{
-    items: FilmFrame<Photo>[][]
+const props = defineProps<{
+    photos: Photo[]
+    index: number
+    runs?: FilmRun[]
+    sequence?: boolean
+    scope?: string
     marks: ReadonlySet<string>
     tip?: (p: Photo) => string
 }>()
 const emit = defineEmits<{ select: [id: string] }>()
 const el = ref<HTMLElement | null>(null)
-const smooth = useSmoothHScroll(el)
-defineExpose({ el, scrollToX: smooth.scrollToX })
+const layout = computed(() => filmLayout(props.photos, props.runs))
+const { track, indices, onFocus, onScroll, onWheel, cancel } = useFilmWindow(
+    el, () => filmTrack(layout.value.count, props.sequence),
+    () => layout.value.position(props.index), () => props.scope, () => props.index,
+)
+const visible = computed(() => indices.value.map(i => layout.value.frame(i, props.index, props.marks)))
 </script>
 
 <style scoped>
@@ -44,10 +51,7 @@ defineExpose({ el, scrollToX: smooth.scrollToX })
     z-index: 1;
     flex: none;
     height: var(--v-film-h);
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    padding: 0 12px;
+    overflow-anchor: none;
     overflow-x: auto;
     overflow-y: hidden;
     background: var(--c-surface);
@@ -56,9 +60,32 @@ defineExpose({ el, scrollToX: smooth.scrollToX })
     scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
+.filmstrip.sequence {
+    flex: 1;
+    min-width: 0;
+    height: var(--v-seq-h);
+    background: none;
+    box-shadow: none;
+}
+
+.film-track {
+    position: relative;
+    height: 100%;
+}
+
+.film-cell {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
 .film-thumb {
+    position: relative;
     flex: none;
-    width: 64px;
+    width: 100%;
     height: 56px;
     padding: 0;
     border: 2px solid transparent;
@@ -70,9 +97,7 @@ defineExpose({ el, scrollToX: smooth.scrollToX })
     transition: opacity 0.2s ease, border-color 0.2s ease;
 }
 
-.film-thumb {
-    position: relative;
-}
+.sequence .film-thumb { height: 46px; }
 
 .film-thumb:hover {
     opacity: 0.85;

@@ -1,11 +1,11 @@
 <template>
-  <section ref="mid" class="pe-mid" :class="{ glide, dragging }" :style="{ '--y': `${top}px` }" :aria-label="ui('照片')">
+  <section ref="mid" class="pe-mid" :class="{ glide, dragging }" :aria-label="ui('照片')">
     <!-- 地图铺满中间，照片盖在它的下半部。拖横条只移动照片这一层 -->
-    <div class="pe-map-frame"><slot /></div>
+    <div class="pe-map-frame" :style="{ '--y': `${top}px` }"><slot /></div>
     <button type="button" class="pe-map-only" :aria-pressed="shut" :aria-label="mapOnlyLabel" v-tooltip.bottom="mapOnlyLabel" @click="toggleCurtain">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="shut ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'" /></svg>
     </button>
-    <div class="pe-curtain">
+    <div class="pe-curtain" :style="{ top: `${top}px` }">
       <div class="pe-bar" role="separator" aria-orientation="horizontal" tabindex="0" :aria-label="ui('照片区高度')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="shown"
         @pointerdown="onPointerDown" @keydown="onKey"><i></i></div>
       <div ref="countRow" class="pe-count-row" :inert="shut">
@@ -43,7 +43,7 @@
     </div>
     <dialog ref="dialog" class="pe-lightbox" :aria-label="ui('看大图')" @close="finishViewing">
     <PhotoView v-if="viewing && photoId" :key="setKey" ref="viewRef" class="pe-view" tabindex="-1" role="group" :aria-label="isEnglish ? `Photo ${index + 1} of ${photos.length}` : `第 ${index + 1} 张，共 ${photos.length} 张`"
-      :photos="views" :photo-id="photoId" :thumb-tip="(p) => byId.get(p.id)?.label ?? ''" @select="(id) => (wanted = id)" @notice="(text, error) => emit('notice', text, error)">
+      :photos="views" :photo-index="index" :thumb-tip="(p) => byId.get(p.id)?.label ?? ''" @select="(id) => (wanted = id)" @notice="(text, error) => emit('notice', text, error)">
       <template #actions>
         <div v-if="current" class="pe-caption">
           <strong v-tooltip.bottom="current.name || ''">{{ current.name || ui(UNNAMED_PLACE) }}</strong>

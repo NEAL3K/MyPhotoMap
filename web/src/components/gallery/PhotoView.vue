@@ -1,5 +1,5 @@
 <template>
-    <div class="photo-view dark" :class="{ 'has-source': !fullWindow && (!!photo?.fileKind || live), 'custom-strip': !!$slots.filmstrip }">
+    <div class="photo-view dark" :class="{ 'has-source': !fullWindow && (!!photo?.fileKind || live), 'custom-strip': !!$slots.filmstrip, 'has-sequence': !!curRun }">
         <div v-if="photo" ref="mainViewRef" class="main-view">
             <!-- 双击照片缩放，点箭头附近翻页，点空白切换两栏 -->
             <div ref="stageRef" class="stage" @pointerdown.capture="startClick" @pointermove.capture="trackClick" @click.capture="onStageClick" :class="{ trashed: trashMarks.has(photo.id), zoomed: isZoomed, scaled: scale > 1, dragging: isDragging }">
@@ -118,14 +118,8 @@
                             <span>{{ SEQ_LABELS[curRun.kind] }} · {{ index - curRun.start + 1 }} / {{ curRun.end - curRun.start + 1 }}</span>
                             <button type="button" class="compare-run" :aria-label="ui('对照')" @click="emit('compare', shownMembers)">{{ ui('对照') }}</button>
                         </div>
-                        <div ref="seqStripRef" class="seq-strip" @wheel="seqSmooth.onWheel" @scroll.passive="seqSmooth.onScroll"
-                            @pointerdown.passive="seqSmooth.cancel" @touchstart.passive="seqSmooth.cancel">
-                            <button v-for="m in shownMembers" :key="m.id" class="seq-thumb" :class="{ active: m.id === photoId }"
-                                :data-active="m.id === photoId || undefined" v-tooltip.top.dark="m.title" @click="select(m.id)">
-                                <img :class="{ trashed: trashMarks.has(m.id) }" :src="m.thumbnailUrl" alt="" loading="lazy" />
-                                <TrashTag v-if="trashMarks.has(m.id)" small />
-                            </button>
-                        </div>
+                        <FilmStrip sequence :photos="shownMembers" :index="index - curRun.start" :marks="trashMarks"
+                            :scope="galleryScope" @select="select" />
                     </div>
                 </slot>
 
@@ -133,9 +127,9 @@
                 <!-- 底部胶片条：使用方可用 #filmstrip 插槽换成自己的条（如相册的齿孔胶片），不传时用下面的默认条。
                      默认条里一组连拍 / 包围只占一格（当前所在的组显示当前成员，其余显示封面） -->
                 <slot name="filmstrip" :marks="trashMarks" :photo="photo" :index="index" :select="selectIndex">
-                    <!-- 单独一个组件：缩放、拖动、上下栏进出时，几千张小图不跟着重画 -->
-                    <FilmStrip v-if="!$slots.thumb" ref="filmRef" :items="filmItems" :marks="trashMarks" :tip="thumbTip" @select="select" />
-                    <FilmStrip v-else ref="filmRef" :items="filmItems" :marks="trashMarks" :tip="thumbTip" @select="select">
+                    <!-- 单独一个组件：缩放、拖动、上下栏进出时，小图不跟着重画 -->
+                    <FilmStrip v-if="!$slots.thumb" :photos="photos" :runs="seqRuns.runs" :index="index" :scope="galleryScope" :marks="trashMarks" :tip="thumbTip" @select="select" />
+                    <FilmStrip v-else :photos="photos" :runs="seqRuns.runs" :index="index" :scope="galleryScope" :marks="trashMarks" :tip="thumbTip" @select="select">
                         <template #thumb="t"><slot name="thumb" v-bind="t" /></template>
                     </FilmStrip>
                 </slot>
@@ -153,10 +147,9 @@ import { ui } from '../../composables/uiText'
  * 看图：背景、缩略图 → 预览 → 原图、缩放与瓦片、对焦点、翻页、JPG / RAW 切换、底部胶片条。
  * 照片查看器（PhotoViewer.vue）和「地点」界面共用；顶栏按钮、胶片条上的附加内容由使用方用插槽补上
  */
-import { ref, computed, watch, nextTick, onMounted, onUnmounted, useSlots } from 'vue'
+import { ref, toRef, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import FilmStrip from './FilmStrip.vue'
-import { useFilmFrames, useFilmTrash } from './useFilmFrames'
-import TrashTag from '../trash/TrashTag.vue'
+import { useFilmTrash } from './useFilmFrames'
 import LiveIcon from './LiveIcon.vue'
 import LiveVideo from './LiveVideo.vue'
 import { useLivePlay } from './useLivePlay'
@@ -170,7 +163,6 @@ import { viewKey, type ViewPhoto } from '../../utils/pickFolders'
 import type { Photo, SequenceKind } from '../../stores/photos'
 import type { GalleryScope } from '../../utils/galleryViewer'
 import { useMotion } from '../../composables/motion'
-import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { matches } from '../../composables/shortcuts'
 
@@ -182,7 +174,7 @@ const props = defineProps<{
     // 按下时有面板打开，这次点击只关闭面板
     panelOpen?: () => boolean
     photos: Photo[]
-    photoId: string
+    photoIndex: number
     // 把列表里相邻、属于同一组连拍 / 包围曝光的照片当作一组：显示组内胶片条，主胶片条里一组只占一格
     groupSequences?: boolean
     galleryScope?: GalleryScope
@@ -203,8 +195,9 @@ const emit = defineEmits<{
 
 const { isLow } = useMotion()
 
-const index = computed(() => props.photos.findIndex((p) => viewKey(p) === props.photoId))
+const index = toRef(props, 'photoIndex')
 const photo = computed<ViewPhoto | null>(() => props.photos[index.value] ?? null)
+const photoId = computed(() => photo.value ? viewKey(photo.value) : null)
 const hasPrev = computed(() => index.value > 0)
 const hasNext = computed(() => index.value >= 0 && index.value < props.photos.length - 1)
 
@@ -252,8 +245,6 @@ const shownMembers = computed(() => {
     return run ? props.photos.slice(run.start, run.end + 1) : []
 })
 
-// 相册有自己的胶片条，不再创建第二套画格。插槽由打开看图的入口决定。
-const filmItems = useSlots().filmstrip ? [] : useFilmFrames(() => props.photos, () => index.value, () => seqRuns.value.runs)
 const trashMarks = useFilmTrash(() => !props.review)
 
 function select(id: string) {
@@ -402,7 +393,7 @@ const baseSrc = ref<string | null>(null)
 // 没命中（第一张、跳转、快翻）才保留从缩略图淡入到预览的过渡
 const baseInstant = ref(false)
 
-watch(() => [props.photoId, props.photos, brokenPreviewId.value, photo.value?.fileKind] as const, ([curId], old) => {
+watch(() => [photoId.value, props.photos, brokenPreviewId.value, photo.value?.fileKind] as const, ([curId], old) => {
     const p = photo.value
     // 换张默认看 JPG，选片夹仅加入 RAW 时直接看 RAW。
     if (curId !== old?.[0] || !canSwitch.value) rawOn.value = rawShown.value = rawOnly(p)
@@ -505,7 +496,7 @@ function onOriginalLoad(e: Event) {
     })
 }
 
-watch([() => props.photoId, () => rawOnly(photo.value)], ([id], [previous]) => {
+watch([photoId, () => rawOnly(photo.value)], ([id], [previous]) => {
     // 同一张由仅 RAW 补齐为两种格式时，仍保留当前 RAW 画面。
     if (id === previous && canSwitch.value && rawShown.value) return
     baseLoaded.value = false
@@ -550,10 +541,6 @@ function oneToOneScale(frameWidth: number, ratio = window.devicePixelRatio) {
 const dpr = ref(window.devicePixelRatio)
 function onWindowResize() {
     dpr.value = window.devicePixelRatio
-    if (props.galleryScope) {
-        centerFilm(false)
-        if (curRun.value) centerActive(seqStripRef.value, false, seqSmooth.scrollToX)
-    }
 }
 
 // 最大缩放：不小于 4 倍和对焦放大倍数，且原图可放大到 MAX_PIXEL_ZOOM
@@ -714,44 +701,6 @@ const frameStyle = computed(() => {
     return { '--ratio': String(ratio), ...(raw ? { '--max-w': `${raw.width / dpr.value}px` } : {}) }
 })
 
-// ---- 胶片条：当前项保持居中；滚轮与居中都走平滑滚动（带惯性，与相册胶片条同一套） ----
-const filmRef = ref<InstanceType<typeof FilmStrip> | null>(null)
-function centerFilm(smooth: boolean) {
-    const film = filmRef.value
-    if (film) centerActive(film.el, smooth, film.scrollToX)
-}
-
-// 把条内的当前项滚到正中：目标 = 当前格中心 − 条宽 / 2
-// 用屏幕坐标换算（不受内边距、粘性标签影响），并除以祖先的缩放比例（查看器进场动画期间可能带缩放）
-function centerActive(strip: HTMLElement | null, smooth: boolean, scrollToX: (x: number, smooth: boolean) => void) {
-    const el = strip?.querySelector<HTMLElement>('[data-active]')
-    if (!strip || !el) return
-    const s = strip.getBoundingClientRect()
-    const r = el.getBoundingClientRect()
-    const k = strip.offsetWidth ? s.width / strip.offsetWidth : 1
-    const center = (r.left - s.left + r.width / 2) / k + strip.scrollLeft
-    scrollToX(center - strip.clientWidth / 2, smooth)
-}
-
-// 刚打开时直接定位到当前项，之后切换照片才平滑滚动
-watch(() => [index.value, props.galleryScope] as const, async ([i, scope], old) => {
-    if (i < 0) return
-    const opening = !old || old[0] < 0 || old[1] !== scope
-    await nextTick()
-    centerFilm(!opening && !isLow.value)
-}, { immediate: true })
-
-// ---- 组内胶片条：当前成员保持居中（逻辑同主胶片条）----
-const seqStripRef = ref<HTMLElement | null>(null)
-const seqSmooth = useSmoothHScroll(seqStripRef)
-watch(() => [index.value, curRun.value?.start ?? -1, props.galleryScope] as const, async ([i, start, scope], old) => {
-    if (i < 0 || start < 0) return
-    // 刚打开、或刚进入另一组时直接定位（此时条还在展开，平滑滚动没有意义）
-    const entering = !old || old[1] !== start || old[2] !== scope
-    await nextTick()
-    centerActive(seqStripRef.value, !entering && !isLow.value, seqSmooth.scrollToX)
-}, { immediate: true })
-
 // ---- 信息卡片开关：照片舞台 FLIP ----
 // 卡片展开时只有 .stage 让出右侧宽度（顶栏与底部胶片条保持全宽不重排）。
 // 若直接过渡 .stage 的 margin-right，每帧都要重排并按新尺寸重新栅格化几千万像素的原图。
@@ -862,7 +811,6 @@ defineExpose({ bottomRef, frameRef, files, rawProblem, isZoomed, isDragging, res
     --v-stage-pad-x: calc(var(--v-nav-edge) + var(--v-nav-size) + 16px);
     /* 地点小窗口的标题行 */
     --v-source-h: 0px;
-    --v-stage-pad-top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
     --v-film-h: 84px;
     /* 组内胶片条高度（含上下留白） */
     --v-seq-h: 62px;
@@ -894,6 +842,9 @@ defineExpose({ bottomRef, frameRef, files, rawProblem, isZoomed, isDragging, res
     flex-direction: column;
 }
 
+.photo-view :is(.stage, .nav-btn) {
+    --v-stage-pad-top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
+}
 
 .stage {
     position: relative;
@@ -1291,7 +1242,6 @@ defineExpose({ bottomRef, frameRef, files, rawProblem, isZoomed, isDragging, res
     pointer-events: auto;
 }
 
-/* ---- 胶片条 ---- */
 /* ---- 组内胶片条（连拍 / 包围曝光） ---- */
 .seq-row {
     background: var(--v-upper);
@@ -1302,21 +1252,6 @@ defineExpose({ bottomRef, frameRef, files, rawProblem, isZoomed, isDragging, res
     height: var(--v-seq-h);
     position: relative;
     z-index: 2;
-}
-
-.seq-strip {
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: var(--v-seq-h);
-    padding: 0 12px 0 0;
-    flex: 1;
-    min-width: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
 .seq-label {
@@ -1345,39 +1280,6 @@ defineExpose({ bottomRef, frameRef, files, rawProblem, isZoomed, isDragging, res
 }
 .compare-run:hover { background: var(--tool-ink); color: var(--tool-inverse); }
 .compare-run:focus-visible { outline: 2px solid var(--v-text); }
-
-.seq-thumb img.trashed { filter: var(--trash-filter); }
-
-.seq-thumb {
-    position: relative;
-    flex: none;
-    width: 56px;
-    height: 46px;
-    padding: 0;
-    border: 2px solid transparent;
-    border-radius: 6px;
-    overflow: hidden;
-    background: rgba(255, 255, 255, 0.06);
-    cursor: pointer;
-    opacity: 0.55;
-    transition: opacity 0.2s ease, border-color 0.2s ease;
-}
-
-.seq-thumb:hover {
-    opacity: 0.85;
-}
-
-.seq-thumb.active {
-    border-color: #fff;
-    opacity: 1;
-}
-
-.seq-thumb img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-}
 
 @media (max-width: 900px) {
     .photo-view {

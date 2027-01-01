@@ -6,7 +6,7 @@ import { onUnmounted, type Ref } from 'vue'
 //
 // 用法：把 onWheel 绑到 @wheel（不能是 passive），onScroll 绑到 @scroll.passive，
 // 再把 cancel 绑到 @pointerdown.passive / @touchstart.passive，按下就立即停止补间。
-export function useSmoothHScroll(elRef: Ref<HTMLElement | null>) {
+export function useSmoothHScroll(elRef: Ref<HTMLElement | null>, onStep?: () => void) {
   let target = 0
   let raf = 0
   let animating = false
@@ -39,6 +39,7 @@ export function useSmoothHScroll(elRef: Ref<HTMLElement | null>) {
     const d = target - el.scrollLeft
     if (Math.abs(d) < 0.6) {
       el.scrollLeft = target
+      onStep?.()
       animating = false
       lastTs = 0
       return
@@ -47,20 +48,22 @@ export function useSmoothHScroll(elRef: Ref<HTMLElement | null>) {
     lastTs = ts
     const ease = 1 - Math.exp(-dt * 12)
     el.scrollLeft += d * ease
+    onStep?.()
     raf = requestAnimationFrame(step)
   }
 
   // 滚到横向位置 x（自动夹在可滚范围内）；smooth 为 false 或低动效模式时直接跳到位
-  function scrollToX(x: number, smooth: boolean) {
+  function scrollToX(x: number, smooth: boolean, limit = maxScroll()) {
     const el = elRef.value
     if (!el) return
-    target = Math.min(maxScroll(), Math.max(0, x))
+    target = Math.min(limit, Math.max(0, x))
     if (!smooth || isLow()) {
       if (raf) cancelAnimationFrame(raf)
       raf = 0
       animating = false
       lastTs = 0
       el.scrollLeft = target
+      onStep?.()
       return
     }
     // 立即标记 animating，同一帧内连续滚轮就能基于 target 累加而不会丢事件

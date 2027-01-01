@@ -556,7 +556,7 @@ html.dark .pe-root.tool-page {
   background: var(--pe-panel);
 }
 
-.pe-mid .pe-view.has-source {
+.pe-mid .pe-view.has-source :is(.stage, .nav-btn, .pe-caption) {
   --v-source-h: 40px;
 }
 
@@ -1256,7 +1256,7 @@ html[data-motion='low'] .pe-root .pe-icon {
 
 .pe-curtain {
   position: absolute;
-  inset: var(--y) 0 0;
+  inset: auto 0 0;
   z-index: 4;
   display: flex;
   flex-direction: column;

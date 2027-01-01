@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, nextTick, ref, watchEffect } from 'vue'
-import { frameInTrash, useFilmFrames, useFilmTrash } from '../../web/src/components/gallery/useFilmFrames'
+import { filmLayout, useFilmTrash } from '../../web/src/components/gallery/useFilmFrames'
+import { filmIndices, filmTrack, reelTrack } from '../../web/src/components/gallery/useFilmWindow'
+import { nextRange, type CardRange } from '../../web/src/components/gallery/cardWindow'
 import { useTrashStore } from '../../web/src/stores/trash'
 import { trashMark, blockedText, deletion, fileCounts, filesText, isPairItem, switchFiles, type FileCounts } from '../../web/src/utils/trashFiles'
 
@@ -61,77 +63,104 @@ describe('JPG 和 RAW 删除哪个', () => {
 })
 
 describe('垃圾桶照片标记', () => {
-  it('部分在桶里只写张数，整组都在才标封面，组内翻页跟随当前成员', async t => {
-    const scope = effectScope()
-    t.after(() => scope.stop())
-    const list = ['a', 'b', 'c', 'd'].map(id => ({ id }))
-    const members = list.slice(1)
-    const index = ref(0)
-    const batches = scope.run(() => useFilmFrames(() => list, () => index.value, () => [{ start: 1, end: 3, cover: 2 }]))!
-    const [single, group] = batches.value[0]
+  it('部分在桶里只写张数，整组都在才标封面，组内翻页跟随当前成员', () => {
+    const list = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id }))
+    const members = list.slice(1, 4)
+    const layout = filmLayout(list, [{ start: 1, end: 3, cover: 2 }])
+    assert.equal(layout.count, 3)
+    assert.deepEqual(list.map((_, i) => layout.position(i)), [0, 1, 1, 1, 2])
     const ids = new Set(['c'])
-    assert.equal(trashMark([single.cover], ids), 0)
+    const group = (index: number) => layout.frame(1, index, ids)
+    assert.equal(trashMark([layout.frame(0, 0, ids).photo], ids), 0)
     assert.equal(trashMark(members, ids), 1)
-    assert.equal(group.cover.id, 'c')
-    assert.equal(frameInTrash(group, ids), false)
-    index.value = 2
-    await nextTick()
-    assert.equal(frameInTrash(group, ids), true)
-    index.value = 1
-    await nextTick()
-    assert.equal(group.current?.id, 'b')
-    assert.equal(frameInTrash(group, ids), false)
-    index.value = 0
-    await nextTick()
+    assert.equal(group(0).photo.id, 'c')
+    assert.equal(group(0).count, 3)
+    assert.equal(group(0).trashed, false)
+    assert.equal(group(2).trashed, true)
+    assert.equal(group(1).photo.id, 'b')
+    assert.equal(group(1).trashed, false)
     ids.add('b').add('d')
     assert.equal(trashMark(members, ids), 'all')
-    assert.equal(frameInTrash(group, ids), true)
-    assert.equal(group.current, undefined)
+    assert.equal(group(4).trashed, true)
+    assert.equal(group(4).active, false)
   })
 
-  it('3140 张小图只更新受影响的段，同步相同编号不重画，审核时清除标记', async t => {
-    setActivePinia(createPinia())
-    const trash = useTrashStore()
-    const scope = effectScope()
-    t.after(() => scope.stop())
-    const index = ref(0)
-    const review = ref(false)
-    const photos = Array.from({ length: 3140 }, (_, i) => ({ id: String(i) }))
-    let renders = 0
-    const marks = scope.run(() => {
-      const batches = useFilmFrames(() => photos, () => index.value)
-      const ids = useFilmTrash(() => !review.value)
-      for (const batch of batches.value) watchEffect(() => {
-        renders++
-        for (const frame of batch) frameInTrash(frame, ids)
-      })
-      return ids
-    })!
-    renders = 0
-    index.value = 3139
-    await nextTick()
-    assert.equal(renders, 2)
-    trash.items = [{ id: '120', files: 'raw', kinds: [], remove: [], error: null }]
-    await nextTick()
-    assert.equal(renders, 3)
-    assert.equal(marks.has('120'), true)
-    trash.items = [{ ...trash.items[0], files: 'jpg' }]
-    await nextTick()
-    assert.equal(renders, 3)
-    trash.items = []
-    await nextTick()
-    assert.equal(renders, 4)
-    assert.equal(marks.size, 0)
-    trash.items = [{ id: '120', files: 'both', kinds: [], remove: [], error: null }]
-    await nextTick()
-    assert.equal(marks.size, 1)
-    review.value = true
-    await nextTick()
-    assert.equal(marks.size, 0)
-    assert.equal(renders, 6)
-    trash.items = [{ id: '121', files: 'both', kinds: [], remove: [], error: null }]
-    await nextTick()
-    assert.equal(marks.size, 0)
-    assert.equal(renders, 6)
+  it('保留两端留白、组内间距和相册换天分隔，首尾画格能居中', () => {
+    assert.equal(filmTrack(3).width, 12 + 64 * 3 + 6 * 2 + 12)
+    assert.equal(filmTrack(3, true).width, 56 * 3 + 6 * 2 + 12)
+    const reel = reelTrack([{}, { divider: '1.2' }, {}], 1200)
+    assert.equal(reel.left(0) + reel.size / 2, 600)
+    assert.equal(reel.left(1) - reel.left(0), 93 + 10 + 26 + 10)
+    assert.equal(reel.left(2) + reel.size / 2, reel.width - 600)
   })
+
+  for (const total of [3140, 31400]) {
+    it(`${total} 张时快速跳转只保留附近几屏、首尾、当前和键盘焦点`, () => {
+      const width = 1440
+      const items = Array.from({ length: total }, (_, i) => ({ divider: i % 20 ? undefined : '1.2' }))
+      for (const track of [filmTrack(total), filmTrack(total, true), reelTrack(items, width)]) {
+        let range: CardRange | null = null
+        for (const left of [0, track.width / 2, track.width - width, 500, 0]) {
+          range = nextRange(range, -left, width, track.width)
+          const indices = filmIndices(track, range, 333, 700)
+          assert.ok(indices.length <= Math.ceil(7 * width / track.size) + 7)
+          for (const i of [0, total - 1, 333, 699, 700, 701]) assert.ok(indices.includes(i))
+          for (let i = track.first(left); i < total && track.left(i) < left + width; i++) {
+            assert.ok(indices.includes(i))
+          }
+        }
+      }
+    })
+
+    it(`${total} 张时翻页和垃圾桶同步只读取附近小图，审核不显示标记`, async t => {
+      setActivePinia(createPinia())
+      const trash = useTrashStore()
+      const scope = effectScope()
+      t.after(() => scope.stop())
+      const index = ref(0)
+      const review = ref(false)
+      const layout = filmLayout(Array.from({ length: total }, (_, i) => ({ id: String(i) })))
+      const track = filmTrack(total)
+      const range = nextRange(null, 0, 1440, track.width)
+      const mounted = filmIndices(track, range, index.value, -1).length
+      assert.ok(mounted <= 7 * 1440 / track.size + 7)
+      let reads = 0
+      const marks = scope.run(() => {
+        const ids = useFilmTrash(() => !review.value)
+        watchEffect(() => {
+          for (const i of filmIndices(track, range, index.value, -1)) {
+            layout.frame(i, index.value, ids)
+            reads++
+          }
+        })
+        return ids
+      })!
+      async function checkReads(visible: boolean) {
+        await nextTick()
+        assert.equal(reads, visible ? mounted : 0)
+        reads = 0
+      }
+      await checkReads(true)
+      index.value = 1
+      await checkReads(true)
+      trash.items = [{ id: '120', files: 'raw', kinds: [], remove: [], error: null }]
+      await checkReads(false)
+      assert.equal(marks.has('120'), true)
+      trash.items = [{ ...trash.items[0], id: '1' }]
+      await checkReads(true)
+      trash.items = [{ ...trash.items[0], files: 'jpg' }]
+      await checkReads(false)
+      trash.items = []
+      await checkReads(true)
+      assert.equal(marks.size, 0)
+      trash.items = [{ id: '1', files: 'both', kinds: [], remove: [], error: null }]
+      await checkReads(true)
+      review.value = true
+      await checkReads(true)
+      assert.equal(marks.size, 0)
+      trash.items = [{ id: '2', files: 'both', kinds: [], remove: [], error: null }]
+      await checkReads(false)
+      assert.equal(marks.size, 0)
+    })
+  }
 })
