@@ -6,7 +6,7 @@ import type { AiFailure, AiModel, AiModule, FaceResult } from './ai/contracts'
 import { aiChanged, aiLibrary, assertAiAvailable, peopleProgress, providerChanged, recognitionFeature, registerAiModule } from './ai'
 import { isPaused, loadFeature, rootProgress, selection, switching } from './ai/store'
 import { checkFaceService, getFaceService, normalizeEmbedding, PREFERRED_MODEL } from './faceClient'
-import { groupPublished, publishFaces, staged, stageFaces, type FoundFace } from './faceResults'
+import { groupInBackground, groupPublished, publishFaces, staged, stageFaces, type FoundFace } from './faceResults'
 import { analyseAgain, faceCounts, faceProgress, mtLibraries, peopleProvider, peopleStatus, prepareFaces, resumeFaceTask, savePeopleProvider, stopFaceTask,
   usingLocalFaces, watchFaceTask } from './faceTask'
 import { clearAnalysis, getFaceModel, photoFaces } from './people'
@@ -118,14 +118,14 @@ async function publishPending() {
       await new Promise(resolve => setImmediate(resolve))
     }
   } finally {
-    if (after) await groupPublished()
+    await groupPublished()
   }
 }
 
 export function registerPeopleAi() {
   registerAiModule(faceTask, peopleModule)
   watchFaceTask(() => { if (!isPaused()) aiLibrary.setPaused(true) }, () => aiChanged(true))
-  void groupPublished()
+  groupInBackground()
 }
 
 /** 只读照片与失败记录。普通浏览不会调用推理服务。 */

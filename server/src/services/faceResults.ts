@@ -84,13 +84,18 @@ export function publishFaces(model: string, selected: string[], deferGrouping = 
   for (const r of rows) bind(r.photoId, model, r.fingerprint)
   db.prepare(`UPDATE face_scans SET needsGrouping=1 WHERE ${where} AND error IS NULL`).run(...args)
   bumpFaces()
-  if (!deferGrouping) queueMicrotask(() => void groupPublished())
+  if (!deferGrouping) queueMicrotask(groupInBackground)
 }
 
 // 分组沿用原来的时间片，不在激活事务里做全库两两比对。重启时从未分完的照片继续。
 let grouping: Promise<void> | undefined
 export function groupPublished() {
-  return grouping ??= Promise.resolve().then(groupPending).finally(() => { grouping = undefined })
+  return grouping ??= Promise.resolve().then(groupPending)
+}
+
+// 后台整理失败只记日志；主动刷新时让调用方收到错误。
+export function groupInBackground() {
+  void groupPublished().catch(() => console.warn('[Faces] 人物分组失败，下次刷新或重启后重试'))
 }
 
 async function groupPending() {
@@ -113,7 +118,7 @@ async function groupPending() {
       }
       broadcastEvent({ type: 'people-changed' })
     }
-  } catch {
-    console.warn('[Faces] 人物分组失败，重启后重试')
+  } finally {
+    grouping = undefined
   }
 }

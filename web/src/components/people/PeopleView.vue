@@ -228,7 +228,9 @@ const openPhoto = (face: FaceItem, faces: FaceItem[]) => openIn(face.photoId, fa
 const running = computed(() => status.value?.status === 'running' || status.value?.status === 'queued')
 const progress = computed(() => {
   const s = status.value!
-  return s.status === 'queued' ? ui('排队中') : ui('正在识别，刷新后显示新的人物')
+  if (s.status === 'queued') return ui('排队中')
+  if (s.provider === 'ai') return ui('正在识别，刷新后显示新的人物')
+  return s.total ? ui('正在识别 {0} / {1}', s.analysed + s.failed, s.total) : ui('准备中…')
 })
 const failure = computed(() => status.value?.status === 'waiting' && status.value.error ? displayError(status.value.error) : '')
 
@@ -302,7 +304,7 @@ async function openPeople() {
   try {
     await refreshPeople()
   } catch (e) {
-    notify(ui('读取失败：{0}', (e as Error).message), true)
+    notify(ui('整理新识别的人脸失败：{0}', (e as Error).message), true)
   } finally {
     window.clearTimeout(timer)
     organizing.value = false
