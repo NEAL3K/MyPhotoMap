@@ -801,6 +801,26 @@ test('正在识别时关闭，在途的一张不写入，其他图库继续', as
   } finally { release() }
 })
 
+test('普通识别进度和完成只更新任务，换完模型后完整通知一次', async t => {
+  await connect(clip, next)
+  const events: { progressOnly?: boolean; clipFinished?: boolean; completedRoot?: string | null }[] = []
+  const revisions: string[] = []
+  const off = onAppEvent(event => {
+    if (event.type !== 'ai-changed') return
+    events.push(event)
+    if (!('progressOnly' in event)) revisions.push(ai.activeModel('clip')!.revision)
+  })
+  t.after(() => { off() })
+  await settled()
+  assert.ok(events.some(e => e.completedRoot !== undefined))
+  assert.ok(events.some(e => e.clipFinished))
+  assert.ok(events.every(e => e.progressOnly === true))
+  ai.chooseModel('clip', next)
+  await settled()
+  assert.deepEqual(revisions, ['1', '2'])
+  assert.equal(events.filter(e => !e.progressOnly).length, 2)
+})
+
 test('换模型时旧结果还能搜，已关闭的图库里识别过的照片也一起换，换到一半全部关闭时继续用原来的', async () => {
   await connect(clip)
   await settled()

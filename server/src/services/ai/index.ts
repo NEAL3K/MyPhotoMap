@@ -54,7 +54,7 @@ let awayTimer: NodeJS.Timeout | undefined
 function notifyAi(progressOnly: boolean, clipFinished = false) {
   clearTimeout(progressTimer)
   progressTimer = undefined
-  broadcastEvent({ type: 'ai-changed', clipFinished, progressOnly })
+  broadcastEvent({ type: 'ai-changed', clipFinished, ...(progressOnly && { progressOnly }) })
 }
 
 export function aiChanged(progress = false) {
@@ -385,7 +385,10 @@ async function batch(task: AiTask, signal: AbortSignal, run: Run) {
     saveFeature({ ...f, active: model })
     dropUnselected({ ...f, active: model })
   })()
-  if (switching(f)) stop(`use:${task}`)
+  if (switching(f)) {
+    stop(`use:${task}`)
+    aiChanged()
+  }
 }
 
 function clearRetry(task: AiTask) {

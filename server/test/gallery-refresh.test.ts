@@ -2,17 +2,21 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { createPinia, setActivePinia } from 'pinia'
-import { createRenderer } from 'vue'
-import { refreshTextSearch, useAllSearch } from '../../web/src/components/gallery/find/useAllSearch'
+import { createRenderer, ref } from 'vue'
+import { usePhotosStore } from '../../web/src/stores/photos'
+import { refreshGallery, useAllSearch } from '../../web/src/components/gallery/find/useAllSearch'
 import { useGalleryText } from '../../web/src/components/ocr/useGalleryText'
 import { subscribeAiEvents } from '../../web/src/composables/appEvents'
 
 test('识别进度和完成只更新任务，手动刷新和内容修改重查当前搜索', async t => {
   setActivePinia(createPinia())
+  const store = usePhotosStore()
   const calls: string[] = []
+  let fail = false
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     if (url === '/api/session') return Response.json({ token: 'test' })
     calls.push(url)
+    if (url === '/api/photos') return fail ? new Response(null, { status: 503 }) : Response.json([{ id: 'a' }])
     return Response.json({ names: [], texts: [], items: [], coverage: { total: 1, searchable: 1, unavailable: 0 } })
   })
   let socket!: FakeSocket
@@ -55,12 +59,25 @@ test('识别进度和完成只更新任务，手动刷新和内容修改重查�
     socket.sendEvent({ progressOnly: true, clipFinished: true })
     await setImmediate()
     assert.deepEqual(calls, [path])
-    refreshTextSearch(all, text)
-    await setImmediate()
-    assert.deepEqual(calls, [path, path])
+    await refreshGallery(store, ref(false), all, text)
+    assert.deepEqual(calls, [path, '/api/photos', path])
     socket.sendEvent({})
     await setImmediate()
-    assert.deepEqual(calls, [path, path, path])
+    assert.deepEqual(calls, [path, '/api/photos', path, path])
+    await t.test(path + ' 读取照片失败时不搜索，重试成功后恢复原搜索且不留错误', async () => {
+      calls.length = 0
+      fail = true
+      await refreshGallery(store, ref(false), all, text)
+      assert.equal(store.loadFailed, true)
+      assert.deepEqual(calls, ['/api/photos'])
+      fail = false
+      await refreshGallery(store, ref(false), all, text)
+      assert.equal(store.loadFailed, false)
+      assert.deepEqual(calls, ['/api/photos', '/api/photos', path])
+      assert.equal(search.query.value, '公园')
+      assert.equal(search.error.value, '')
+      assert.ok(search.found.value)
+    })
     search.clear()
   }
   assert.equal(updates, 6)
