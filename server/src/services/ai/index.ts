@@ -6,7 +6,7 @@ import { hasActiveTask, onTaskChange, type TaskKind } from '../tasks'
 import { broadcastEvent, onAppEvent } from '../websocket'
 import { connectionStatus } from './connection'
 import { release, type AiConnection, AiError, messages, modelKey } from './client'
-import { aiTasks, type BatchMode, type AiFailure, type AiFeature, type AiLibrary, type AiLibraryState, type AiModel, type AiPicture, type AiTask, type ModelId, type ModelOption } from './contracts'
+import { aiTasks, type FallbackReason, type BatchMode, type AiFailure, type AiFeature, type AiLibrary, type AiLibraryState, type AiModel, type AiPicture, type AiTask, type ModelId, type ModelOption } from './contracts'
 import { immichProtocol } from './immich'
 import { background, check, encode, inferPhoto, inferShared, serial, signalFor, stop } from './inference'
 import { forgetModels, linkStatus, onLinkChange, refreshLink, relink, watchLink } from './link'
@@ -233,7 +233,59 @@ function stopRetries() {
   retries.clear()
 }
 
-type Run = { shared?: AiConnection; legacy: boolean }
+// 回退和界面共用同一轮状态。手动重新选档时清空，已提交的分项结果照常复用。
+type Run = { fallback?: FallbackReason; failures: number }
+let activeRun: Run | undefined
+let resident: AiConnection | undefined
+
+// 只在推理通道内调用。清空引用后不再对后续任务重复发释放请求。
+async function releaseResident() {
+  const service = resident
+  resident = undefined
+  if (service) await release(service).catch(() => {})
+}
+
+function releaseWhenIdle() {
+  const service = resident
+  if (!service) return
+  // 等已排队的交互先完成，再核对是否有新任务接手。新任务使用同一通道，不会与释放交错。
+  setImmediate(() => {
+    if (resident !== service || activeRun || queued.size) return
+    void background(new AbortController().signal, async () => {
+      if (resident === service && !activeRun && !queued.size) await releaseResident()
+    })
+  })
+}
+
+async function sharePhoto(models: AiModel[], p: Photo, picture: AiPicture, root: string, first: boolean, run: Run) {
+  const combined = AbortSignal.any(models.map(m => signalFor(m.task)))
+  const current = models[0].task
+  const saved = new Set<AiTask>()
+  const fallback = (reason: FallbackReason) => {
+    if (combined.aborted) return
+    run.fallback = reason
+    aiChanged()
+  }
+  try {
+    await inferShared(models, p, picture, combined, first, fallback, service => { resident = service }, task => {
+      saved.add(task)
+      clearRetry(task)
+      // 一张照片只给当前计速的项目记一次，其他项独立通知进度。
+      if (task === current) timing.record(rootOf(root))
+      aiChanged(true)
+    })
+    run.failures = 0
+  } catch (e) {
+    if (combined.aborted) return []
+    const code = failureOf(e)
+    if (code === 'cancelled' || (!saved.has(current) && !samePhoto(p, models[0]))) return []
+    if (code !== 'image') forgetModels()
+    run.failures = code === 'protocol' ? run.failures + 1 : 0
+    if (!run.fallback && run.failures >= BAD_IN_ROW) fallback('other')
+  }
+  return models.filter(m => !saved.has(m.task))
+}
+
 async function batch(task: AiTask, signal: AbortSignal, run: Run) {
   const { model, error } = loadFeature(task)
   if (!model || error) return
@@ -254,41 +306,46 @@ async function batch(task: AiTask, signal: AbortSignal, run: Run) {
         aiChanged()
       }
       after = ids[ids.length - 1]
-      const fast = !run.legacy && batchState()?.mode === 'fast'
+      const fast = batchState()?.mode === 'fast'
       const page = preparePage(ids, id => plannedPhoto(model, id), signal)
       for await (const item of page) {
         if (!item) continue
-        await background(signal, async () => {
+        const { p, picture } = item
+        const retry = await background(signal, async () => {
           if (hasActiveTask(libraryWork)) return
-          const { p, picture } = item
-          if (fast && !run.legacy && picture && samePhoto(p, model)) {
-            // 以当前项的待处理页为准。其他项有独立的游标和完成判定，只搭配尚未写入的结果。
+          if (fast && !run.fallback && linkStatus().gpuResidency && picture && samePhoto(p, model)) {
             const models = [model]
             for (const other of order) {
               if (other === task || !queued.has(other)) continue
               const next = loadFeature(other).model
               if (next && samePhoto(p, next)) models.push(next)
             }
-            const combined = AbortSignal.any(models.map(m => signalFor(m.task)))
-            try {
-              await inferShared(models, p, picture, combined, first, () => {
-                fallback = run.legacy = true
-                aiChanged()
-              }, service => { run.shared = service })
-              for (const m of models) clearRetry(m.task)
-              timing.record(rootOf(root))
-              aiChanged(true)
-              return
-            } catch {
-              check(signal)
-              if (combined.aborted || !samePhoto(p, model)) return
-              // 联合请求失败时用单项流程定位错误，不能把其他项的失败记到当前照片上。
-              run.legacy = true
-              forgetModels()
-            }
+            return sharePhoto(models, p, picture, root, first, run)
           }
+          if (resident && (!fast || run.fallback)) await releaseResident()
           await infer(task, model, p, picture, root, signal, first)
         })
+        // 只补当前照片仍缺的项。每次重试前重新让交互先走，模型或文件变化后不写旧结果。
+        for (const next of retry ?? []) {
+          check(signal)
+          if (hasActiveTask(libraryWork)) return
+          await background(signal, async () => {
+            if (hasActiveTask(libraryWork) || !samePhoto(p, next)) return
+            if (run.fallback && resident) await releaseResident()
+            if (next === model) return infer(task, model, p, picture, root, signal, first)
+            if (!queued.has(next.task)) return
+            const other = loadFeature(next.task).model
+            if (!other || modelKey(other) !== modelKey(next)) return
+            try {
+              await inferPhoto(next.task, next, p, AbortSignal.any([signal, signalFor(next.task)]), { prepared: picture })
+              clearRetry(next.task)
+              aiChanged(true)
+            } catch {
+              // 仍未成功的配套项目留在自己的队列中处理，不能把错误记到当前项。
+              check(signal)
+            }
+          })
+        }
         if (hasActiveTask(libraryWork)) return
         first = false
         if (away.has(root)) break
@@ -356,20 +413,15 @@ async function infer(task: AiTask, model: AiModel, p: Photo, picture: AiPicture 
 const failureOf = (error: unknown): AiFailure => error instanceof AiError ? error.code : 'storage'
 
 async function drain() {
-  if (running || suspended || !queued.size) return
-  const run: Run = { legacy: false }
-  fallback = false
+  if (activeRun || suspended || !queued.size) return
+  const run: Run = { failures: 0 }
+  activeRun = run
   try {
     await drainQueue(run)
   } finally {
-    if (run.shared) {
-      const service = run.shared
-      void serial(new AbortController().signal, () => release(service)).catch(() => {})
-    }
-    if (fallback) {
-      fallback = false
-      aiChanged()
-    }
+    activeRun = undefined
+    releaseWhenIdle()
+    if (run.fallback) aiChanged()
   }
 }
 
@@ -518,7 +570,6 @@ const memory: Record<string, number> = {
   buffalo_l: 1.3, 'embeddinggemma-2-70-fp16': 2, 'embeddinggemma-2-70-q8': 1.5,
   'siglip2-b16-224-fp16': 0.9, 'PP-OCRv6_medium': 1.2, 'PP-OCRv6_small': 0.8, 'PP-OCRv5_server': 1.9,
 }
-let fallback = false
 function batchState() {
   const { connected, gpuResidency, gpuMemoryGb } = linkStatus()
   if (!connected || !gpuResidency) return null
@@ -532,7 +583,9 @@ function batchState() {
   const recommended: BatchMode = total + 1.5 <= (gpuMemoryGb ?? 0) ? 'fast' : 'saver'
   const saved = getSetting('aiBatchMode')
   const mode: BatchMode = saved === 'fast' || saved === 'saver' ? saved : recommended
-  return { mode, recommended, vramGb: mode === 'fast' ? total : Math.max(0, ...sizes), fallback }
+  const fallbackReason = activeRun?.fallback
+  return { mode, recommended, vramGb: mode === 'fast' ? total : Math.max(0, ...sizes),
+    fallback: !!fallbackReason, fallbackReason }
 }
 
 export const aiLibrary: AiLibrary = {
@@ -546,7 +599,10 @@ export const aiLibrary: AiLibrary = {
     assertAiAvailable()
     if (mode !== 'saver' && mode !== 'fast') throw new ApiError(400, '识别操作无效')
     setSetting('aiBatchMode', mode)
-    fallback = false
+    if (activeRun) {
+      activeRun.fallback = undefined
+      activeRun.failures = 0
+    }
     for (const task of order) halt(task)
     resumeAi()
     aiChanged()

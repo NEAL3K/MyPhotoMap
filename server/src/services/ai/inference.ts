@@ -2,8 +2,8 @@ import { getDB } from '../../db'
 import { analysisJpeg } from '../faceTask'
 import { connection } from './connection'
 import { type AiConnection, predictShared, predict, AiError, deviceOf } from './client'
-import type { AiModel, AiPicture, AiResults, AiTask } from './contracts'
-import { forgetModels, needsRecheck, verifyModel } from './link'
+import type { AiModel, AiPicture, AiResults, AiTask, FallbackReason } from './contracts'
+import { forgetModels, linkStatus, needsRecheck, verifyModel } from './link'
 import { moduleOf } from './modules'
 import { checkFile, preparePicture } from './prepare'
 import { loadFeature, samePhoto, writeResult, type Photo } from './store'
@@ -68,7 +68,8 @@ async function inferChecked<T extends AiTask>(
 
 // 同一张照片只发送一次，逐项复用原有的版本核对、插件处理和写入事务。
 export async function inferShared(models: AiModel[], p: Photo, picture: AiPicture, signal: AbortSignal,
-  first: boolean, onFallback: () => void, used: (service: AiConnection) => void) {
+  first: boolean, onFallback: (reason: FallbackReason) => void, used: (service: AiConnection) => void,
+  saved: (task: AiTask) => void) {
   const service = await connection()
   if (service.protocol) throw new AiError('model')
   const checks = []
@@ -76,6 +77,7 @@ export async function inferShared(models: AiModel[], p: Photo, picture: AiPictur
   await checkFile(p)
   check(signal)
   if (models.some(m => !samePhoto(p, m))) throw new AiError('cancelled')
+  if (!linkStatus().gpuResidency) throw new AiError('model')
   used(service)
   const result = await predictShared(service, models, picture, signal, onFallback)
   if (checks.some(c => needsRecheck(service, c))) {
@@ -83,7 +85,14 @@ export async function inferShared(models: AiModel[], p: Photo, picture: AiPictur
   }
   for (const model of models) {
     check(signal)
-    await finishPhoto(model.task, model, p, signal, picture, result(model), true, true)
+    try {
+      await finishPhoto(model.task, model, p, signal, picture, result(model), true, true)
+      saved(model.task)
+    } catch (e) {
+      check(signal)
+      // 一个项目格式有误，其余有效结果仍可独立保存。缺项交给调用方逐项重试。
+      if (!(e instanceof AiError) || e.code !== 'protocol') throw e
+    }
   }
 }
 

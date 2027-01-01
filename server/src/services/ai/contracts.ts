@@ -70,6 +70,7 @@ export type AiConnectionStatus = {
   address: string; configured: boolean; source: 'auto' | 'env' | 'manual' | 'none'
   immich: ReturnType<typeof immichStatus>
 }
+export type FallbackReason = 'oom' | 'worker-exit' | 'device-unavailable' | 'other' | 'unsupported'
 export type BatchMode = 'fast' | 'saver'
 export type AiState = AiConnectionStatus & {
   connected: boolean
@@ -78,7 +79,7 @@ export type AiState = AiConnectionStatus & {
   /** 上次连接失败的原因 */
   failure: { code: AiFailure; message: string } | null
   paused: boolean
-  batch: { mode: BatchMode; recommended: BatchMode; vramGb: number; fallback: boolean } | null
+  batch: { mode: BatchMode; recommended: BatchMode; vramGb: number; fallback: boolean; fallbackReason?: FallbackReason } | null
   preparation: ReturnType<typeof getAiPreparation>
   /** 正在识别哪一项哪个图库 */
   running: { task: AiTask; root: string | null } | null

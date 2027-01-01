@@ -63,8 +63,10 @@ export async function verifyModel(service: AiConnection, model: AiModel, signal:
   })
   if (signal.aborted) throw new AiError('cancelled')
   const checked = remember(service, info.models)
-  if (!service.protocol && (!link.connected || JSON.stringify(link.models) !== JSON.stringify(info.models))) {
-    apply({ ...link, connected: true, connecting: false, failure: null, models: info.models })
+  if (!service.protocol) {
+    const { models, gpuResidency, gpuMemoryGb } = info
+    const failure = link.failure === 'location_missing' ? link.failure : null
+    apply({ ...link, connected: true, connecting: false, failure, models, gpuResidency, gpuMemoryGb })
   }
   if (!checked.ready.has(key)) throw new AiError('model')
   checked.used = true

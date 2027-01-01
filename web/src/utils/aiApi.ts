@@ -70,8 +70,8 @@ export type AiState = {
   failure: { code: AiFailure; message: string } | null
   paused: boolean
   preparation: { photos: number; recommended: number; memoryGb: number; options: number[] }
-  /** 几项识别怎么用显存。没有能用的独立显卡时为 null。fallback：加速识别放不下，本次改用节省显存 */
-  batch: { mode: 'saver' | 'fast'; recommended: 'saver' | 'fast'; vramGb: number; fallback: boolean } | null
+  /** 几项识别怎么用显存。没有能用的独立显卡时为 null。fallback：本轮改用节省显存，只有 oom 表示显存不足 */
+  batch: { mode: 'saver' | 'fast'; recommended: 'saver' | 'fast'; vramGb: number; fallback: boolean; fallbackReason?: string } | null
   running: { task: AiTask; root: string | null } | null
   features: AiFeature[]
 }

@@ -27,7 +27,7 @@
         </template>
       </SegmentedControl>
       <span class="end muted" role="status">
-        <span v-if="state.batch.fallback" class="link"><i aria-hidden="true"></i>{{ ui('显存不足，本次改用节省显存') }}</span>
+        <span v-if="state.batch.fallback" class="link"><i aria-hidden="true"></i>{{ state.batch.fallbackReason === 'oom' ? ui('显存不足，本次改用节省显存') : ui('加速不可用，本次改用节省显存') }}</span>
         <template v-else-if="state.batch.vramGb">{{ ui('约占 {0} GB 显存', state.batch.vramGb.toFixed(1)) }}</template>
       </span>
       <p v-if="batchError" class="desc is-error" role="alert">{{ ui('保存失败：{0}', displayError(batchError)) }}</p>
@@ -87,8 +87,8 @@ async function savePreparation(photos: number) {
 const modes = computed(() => [{ value: 'saver' as const, label: ui('节省显存') }, { value: 'fast' as const, label: ui('加速识别') }])
 const batchTips = computed(() => [
   ui('节省显存：识别完一项再换下一项，显存里只留一个模型。'),
-  ui('加速识别：已开启的几项，模型都留在显存里。每批照片只读取一次，依次识别各项。显存不足时，本次自动改用节省显存，已识别的结果保留。'),
-  ui('识别结束约 1 分钟后释放显存。平时浏览照片不加载模型。'),
+  ui('加速识别：同一张照片有多项待识别时，共用准备好的画面。显存不足时，本次改用节省显存，保留已识别的结果。'),
+  ui('加速识别结束后，空闲时释放模型。平时浏览照片不加载模型。'),
 ])
 const savingBatch = ref(false)
 const batchError = ref('')

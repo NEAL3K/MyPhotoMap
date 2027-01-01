@@ -5,7 +5,7 @@ import { cleanFaceKey, normalizeFaceAddress } from '../faceClient'
 import { immichModel, immichProtocol, immichSample, selectedModels, type ImmichConnection } from './immich'
 import { createAccountAgent, VERIFY_MS } from './peer'
 import {
-  aiTasks, modelSourceRoles, type AiCapabilities, type AiModel, type AiFailure, type AiPicture, type AiResults,
+  aiTasks, modelSourceRoles, type FallbackReason, type AiCapabilities, type AiModel, type AiFailure, type AiPicture, type AiResults,
   type AiTask, type ModelDownload, type ModelInfo, type ModelSource, type OcrResult,
 } from './contracts'
 
@@ -35,7 +35,7 @@ export function withDevice<T extends AiResults[AiTask]>(result: T, device: unkno
 
 /** 直接使用本机套接字，不使用系统代理、不跟随重定向，从不转发服务原文。 */
 type Endpoint = '/v1/release' | '/ping' | '/v1/capabilities' | '/predict' | '/v1/models' | '/v1/models/download' | '/v1/models/cancel'
-async function request(service: AiConnection, path: Endpoint, signal?: AbortSignal, form?: FormData | ModelDownload, meta?: { device?: unknown; shared?: boolean; fallback?: boolean }): Promise<unknown> {
+async function request(service: AiConnection, path: Endpoint, signal?: AbortSignal, form?: FormData | ModelDownload, meta?: { device?: unknown; shared?: boolean; fallback?: FallbackReason }): Promise<unknown> {
   const url = new URL(path, normalizeFaceAddress(service.address))
   const headers: Record<string, string> = {}
   if (service.protocol) {
@@ -66,7 +66,13 @@ async function request(service: AiConnection, path: Endpoint, signal?: AbortSign
       sockets.set(service, res.socket)
       const status = res.statusCode
       if (meta && !service.protocol) meta.device = res.headers['x-photomap-ai-device']
-      if (meta?.shared) meta.fallback = res.headers['x-photomap-ai-residency'] === 'fallback'
+      if (meta?.shared && status === 200) {
+        const residency = res.headers['x-photomap-ai-residency']
+        const reason = res.headers['x-photomap-ai-fallback-reason']
+        if (residency === 'fallback') {
+          meta.fallback = reason === 'oom' || reason === 'worker-exit' || reason === 'device-unavailable' ? reason : 'other'
+        } else if (residency !== 'shared') meta.fallback = 'unsupported'
+      }
       const management = path === '/v1/models/download' || path === '/v1/models/cancel'
       const failed = status !== 200 && !(management && status === 202)
       if (failed && (status === 401 || status === 403)) {
@@ -213,17 +219,17 @@ export function release(service: AiConnection) {
 }
 
 export async function predictShared(service: AiConnection, models: AiModel[], input: AiPicture, signal: AbortSignal,
-  onFallback: () => void) {
+  onFallback: (reason: FallbackReason) => void) {
   const form = new FormData()
   form.append('entries', JSON.stringify(Object.fromEntries(models.map(m => [m.task, entry(m)]))))
   form.append('image', new Blob([new Uint8Array(input.jpeg)], { type: 'image/jpeg' }), 'image.jpg')
-  const meta = { shared: true, fallback: false, device: undefined }
+  const meta: { shared: true; fallback?: FallbackReason; device?: unknown } = { shared: true }
   try {
     const response = record(await request(service, '/predict', signal, form, meta))
     valid(response.imageWidth === input.width && response.imageHeight === input.height)
     return (model: AiModel) => parseResult(service, model.task, model, response, meta)
   } finally {
-    if (meta.fallback && !signal.aborted) onFallback()
+    if (meta.fallback && !signal.aborted) onFallback(meta.fallback)
   }
 }
 
