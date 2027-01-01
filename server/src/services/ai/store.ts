@@ -117,8 +117,11 @@ export function plan(f: Feature): Clause {
 
 // 模型、照片版本有效性、垃圾桶共用同一选择条件。版本变更由 ai_version 同事务清除。
 export function selection(task: AiTask, model: AiModel | null, scope: Clause = { where: '1', params: [] }) {
+  return resultSelection(FROM_PHOTOS, task, model, scope)
+}
+function resultSelection(from: string, task: AiTask, model: AiModel | null, scope: Clause) {
   return {
-    sql: `FROM ${FROM_PHOTOS} LEFT JOIN ai_results r ON r.task=? AND r.model=? AND r.photoId=p.id WHERE ${eligible} AND ${scope.where}`,
+    sql: `FROM ${from} LEFT JOIN ai_results r ON r.task=? AND r.model=? AND r.photoId=p.id WHERE ${eligible} AND ${scope.where}`,
     params: [task, model && modelKey(model), ...scope.params],
   }
 }
@@ -131,7 +134,8 @@ export function count(f: Feature): Counts {
 }
 /** 按图库计数，与开关无关 */
 export function countByRoot(task: AiTask, model: AiModel | null) {
-  const q = selection(task, model)
+  // 按图库统计不接受地点筛选，省去每张照片对 place_groups 的查找。
+  const q = resultSelection('photos p', task, model, { where: '1', params: [] })
   const rows = getDB().prepare(`SELECT ${ROOT} root, ${COUNTS} ${q.sql} GROUP BY 1`).all(...q.params) as (Counts & { root: string })[]
   return new Map(rows.map(r => [r.root, r]))
 }
