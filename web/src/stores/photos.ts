@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import type { PhotoMark, PhotoPlacePatch } from '../composables/appEvents'
-import { awaitingReconnect, subscribeAppEvents } from '../composables/appEvents'
+import { awaitingReconnect, subscribeAppEvents, subscribeTaskEvents } from '../composables/appEvents'
 import { coalesce, isFullChange, mergePhotos, patchPhotos, transientReadError } from '../utils/photoSync'
 import { countTags, type TagCount } from '../utils/photoTags'
 import type { FocalBandKey, LightSlotKey, OrientationKey } from '../utils/suggestionsApi'
@@ -51,6 +51,8 @@ export interface PhotoExif {
 }
 
 export interface Photo {
+  hasExposure?: boolean
+  layoutOnly?: boolean
   pickVersion?: string
   id: string
   title?: string
@@ -282,16 +284,31 @@ export async function requestPhotos(ids?: string[]): Promise<Photo[]> {
 }
 
 async function readPhotos(ids?: string[]) {
-  const res = await fetch(ids ? `/api/photos?ids=${ids.map(encodeURIComponent).join(',')}` : '/api/photos')
+  if (ids && !ids.length) return { items: [], databaseId: null }
+  const res = ids ? await fetch(`/api/photos?ids=${ids.map(encodeURIComponent).join(',')}`)
+    : await fetch('/api/photos', { headers: { 'X-PhotoMap-Layout': '1' } })
   if (!res.ok) throw Object.assign(new Error(await res.text().catch(() => res.statusText)), { status: res.status })
-  const data = await res.json()
+  const payload = await res.json()
+  const layout = !ids && Array.isArray(payload?.columns) && Array.isArray(payload.rows)
+  const marks = new Map<string, PhotoMark>((payload?.marks ?? []).map((mark: PhotoMark) => [mark.id, mark]))
+  const data = layout ? payload.rows.map((row: unknown[]) => {
+    if (!Array.isArray(row) || row.length !== payload.columns.length) throw new Error('Invalid layout row')
+    const item: Record<string, unknown> = { layoutOnly: true }
+    for (let i = 0; i < row.length; i++) item[payload.columns[i]] = row[i]
+    // 模板由服务端提供，避免逐张传重复的图库路径、预览地址前后缀。
+    if (typeof item.scanRoot === 'number') item.scanRoot = payload.roots[item.scanRoot]
+    if (item.originalUrl === 1) item.originalUrl = item.thumbnailUrl
+    if (item.previewUrl === 1) item.previewUrl = payload.screen.join(encodeURIComponent(String(item.id)))
+    if (marks.size) Object.assign(item, marks.get(String(item.id)))
+    return item
+  }) : payload
   if (!Array.isArray(data)) throw new Error('Invalid photo list')
   const idsSeen = new Set<string>()
   for (const photo of data) {
     if (typeof photo?.id !== 'string' || !photo.id || idsSeen.has(photo.id)) throw new Error('Invalid photo id')
     idsSeen.add(photo.id)
   }
-  return { items: parsePhotos(data), databaseId: res.headers.get('X-PhotoMap-Database') }
+  return { items: layout ? data as Photo[] : parsePhotos(data), databaseId: res.headers.get('X-PhotoMap-Database') }
 }
 
 export function parsePhotos(data: unknown[]): Photo[] {
@@ -325,6 +342,7 @@ export const usePhotosStore = defineStore('photos', {
     refreshing: false,
     mustVerify: false,
     databaseId: null as string | null, // 整库重读成功后才更新，失效和暂时断线期间留作比较
+    layoutRevision: 0,
     libraryRevision: 0, // 清库、移除图库、访问失效时，连同在途的筛选请求一起作废
     version: 0, // 照片数据变过几次（重新读取、成片标记、星级、标签、地名）；按条件筛选的结果据此重新查询
   }),
@@ -341,6 +359,12 @@ export const usePhotosStore = defineStore('photos', {
     startSync() {
       if (syncing) return
       syncing = true
+      // 补缩略图只发任务通知。用户已经打开照片时，完成或取消后更新已写入的地址。
+      subscribeTaskEvents(e => {
+        if (e.type !== 'task') return
+        const task = e.task as { kind: string; status: string; processed: number }
+        if (task.kind === 'thumb' && task.processed && ['done', 'failed', 'cancelled'].includes(task.status)) this.reload()
+      })
       subscribeAppEvents((e) => {
         if (e.type === 'albums-changed') {
           if (e.photos) this.applyMarks(e.photos)
@@ -379,6 +403,7 @@ export const usePhotosStore = defineStore('photos', {
       this.loadFailed = true
       this.refreshing = false
       this.items = []
+      this.layoutRevision++
       this.libraryRevision++
     },
     // 断线重连、扫描清理期间又发起了普通刷新，也必须等一次完整读取成功才能确认图库有效。
@@ -402,6 +427,7 @@ export const usePhotosStore = defineStore('photos', {
             this.libraryRevision++
           }
           this.items = replaced ? fresh : mergePhotos(this.items, fresh)
+          this.layoutRevision++
           this.mustVerify = false
           this.loadFailed = false
           this.error = null
@@ -575,7 +601,7 @@ export const usePhotosStore = defineStore('photos', {
       return result
     },
     /**
-     * 从后端加载全部照片信息（带加载状态，页面首次读取和手动刷新用）
+     * 从后端加载排版索引（带加载状态，页面首次读取和手动刷新用）
      */
     async fetchAll(discardOnFailure = false) {
       this.loading = true

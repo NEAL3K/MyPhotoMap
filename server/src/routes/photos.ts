@@ -1,3 +1,4 @@
+import { editedPhotos, photoIndex, unpackIndex } from '../services/photoIndex'
 import { randomUUID } from 'node:crypto'
 import { Router, type Request, type Response } from 'express'
 import { requireToken } from '../middleware/auth'
@@ -9,7 +10,7 @@ import { DAY_SQL, TAKEN_SQL, validateFilter } from '../services/photoFilter'
 import { generateScreenPreview, planScreenPreview, withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
 import { isLiveVideoPath } from '../services/livePhotos'
 import { imageSource, isRawPath, loadRawImage, photoFiles, rawLabels, RAW_MIME } from '../services/raw'
-import { photoLabels } from '../services/filterDefs'
+import { parseExifObject, photoLabels } from '../services/filterDefs'
 import { timeMayBeFromName } from '../services/captureTime'
 import { acquireTileSource, releaseTileSource, renderTile, TileError, tileKey } from '../services/tiles'
 import { searchPhotos } from '../services/gallerySearch'
@@ -22,10 +23,12 @@ import { broadcastEvent, type PhotoMark } from '../services/websocket'
 export const photosRouter = Router()
 
 // 反向关系：哪些成片的 originalPhotoId 指向这张原片。一次查询得到 原片 id -> 成片 id 列表
-function editedIdsByOriginal(): Map<string, string[]> {
+function editedIdsByOriginal(ids?: string[]): Map<string, string[]> {
+  const indexed = ids && editedPhotos(ids)
+  if (indexed) return indexed
   const rows = getDB()
-    .prepare(`SELECT id, originalPhotoId FROM photos WHERE originalPhotoId IS NOT NULL ORDER BY ${TAKEN_SQL('photos')} ASC, id ASC`)
-    .all() as { id: string; originalPhotoId: string }[]
+    .prepare(`SELECT id, originalPhotoId FROM photos WHERE originalPhotoId IS NOT NULL ${ids ? 'AND originalPhotoId IN (SELECT value FROM json_each(?))' : ''} ORDER BY ${TAKEN_SQL('photos')} ASC, id ASC`)
+    .all(...(ids ? [JSON.stringify(ids)] : [])) as { id: string; originalPhotoId: string }[]
   const map = new Map<string, string[]>()
   for (const r of rows) {
     const list = map.get(r.originalPhotoId)
@@ -35,8 +38,8 @@ function editedIdsByOriginal(): Map<string, string[]> {
   return map
 }
 
-function withEditedIds<T extends { id: string }>(rows: T[]): (T & { editedPhotoIds: string[] })[] {
-  const map = editedIdsByOriginal()
+function withEditedIds<T extends { id: string }>(rows: T[], ids?: string[]): (T & { editedPhotoIds: string[] })[] {
+  const map = editedIdsByOriginal(ids)
   return rows.map((r) => {
     // 界面只看 isLivePhoto。视频的路径和核对记录不随整库照片发出去
     const { mainStamp, rawStamp, livePhotoVideoUrl, livePhotoVideoKey, liveCheck, ...photo } = r as any
@@ -47,17 +50,63 @@ function withEditedIds<T extends { id: string }>(rows: T[]): (T & { editedPhotoI
   }) as any
 }
 
-photosRouter.get('/', (req, res) => {
+photosRouter.get('/', route(async (req, res) => {
+  res.set('Vary', 'X-PhotoMap-Layout')
+  if (req.query.ids !== undefined || req.header('X-PhotoMap-Layout') !== '1') return fullPhotos(req, res)
+  const index = await photoIndex()
+  res.set('X-PhotoMap-Database', index.databaseId).vary('Accept-Encoding').type('json')
+  if (req.headers['accept-encoding'] && req.acceptsEncodings('gzip')) {
+    res.set('Content-Encoding', 'gzip').send(index.compressed)
+  } else res.send(await unpackIndex(index.compressed))
+}))
+
+// 卡片不取 EXIF。相册的临时筛选与轨迹匹配只读取指定范围的派生信息。
+photosRouter.post('/fields', route((req, res) => {
+  const { ids, scope } = req.body ?? {}
+  if (!Array.isArray(ids) || !ids.length || ids.length > 256 || ids.some(id => typeof id !== 'string')) {
+    throw new ApiError(400, '照片范围无效')
+  }
+  const filter = scope === 'filter' || scope === 'track'
+  const fields = filter
+    ? `dateTaken,width,height,aspectRatio,
+       CASE WHEN json_valid(exif) THEN json_object(
+         'Make',json_extract(exif,'$.Make'),'Model',json_extract(exif,'$.Model'),
+         'LensMake',json_extract(exif,'$.LensMake'),'LensModel',json_extract(exif,'$.LensModel'),
+         'FocalLength',json_extract(exif,'$.FocalLength'),'ExposureTime',json_extract(exif,'$.ExposureTime')
+       ) END AS exif${scope === 'track' ? ',bodySerial,timePending,timeFromFile,tzInferred,tzOffset,storageKey' : ''}`
+    : scope === 'compare' ? `storageKey,rawKey,fileSize,CASE WHEN json_valid(exif) THEN json_object(
+        'ImageWidth',json_extract(exif,'$.ImageWidth'),'ImageHeight',json_extract(exif,'$.ImageHeight'),
+        'Orientation',json_extract(exif,'$.Orientation')) END AS exif`
+    : scope === 'link' ? 'software,creatorTool'
+    : scope === 'pick' ? 'storageKey' : 'thumbnailHash,thumbhash'
+  const rows = getDB().prepare(`SELECT id,title,miniThumbnailUrl,${fields} FROM photos WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as any[]
+  if (scope === 'compare') {
+    return res.set('X-PhotoMap-Database', currentDatabaseId()!).json(rows.map(row => ({
+      id: row.id, title: row.title, storageKey: row.storageKey, fileSize: row.fileSize, ...rawLabels(row),
+    })))
+  }
+  res.set('X-PhotoMap-Database', currentDatabaseId()!).json(!filter ? rows : rows.map(row => {
+    const { id, title, miniThumbnailUrl, bodySerial, timePending, timeFromFile, tzInferred, storageKey, exif } = row
+    if (scope === 'filter') return { id, title, miniThumbnailUrl, ...photoLabels(row) }
+    return { id, title, miniThumbnailUrl, bodySerial, timePending, timeFromFile, tzInferred, storageKey,
+      ...photoLabels(row), timeMayBeFromName: timeMayBeFromName(row),
+      hasExposure: !!parseExifObject(exif)?.ExposureTime }
+  }))
+}))
+
+function fullPhotos(req: Request, res: Response) {
   const db = getDB()
-  const ids = (req.query.ids as string | undefined)?.split(',').map((s) => s.trim()).filter(Boolean)
+  if (req.query.ids !== undefined && typeof req.query.ids !== 'string') throw new ApiError(400, '照片范围无效')
+  const ids = req.query.ids?.split(',').map((s) => s.trim()).filter(Boolean)
+  if (req.query.ids !== undefined && !ids?.length) return res.json([])
   if (ids && ids.length) {
     const placeholders = ids.map(() => '?').join(',')
     const rows = db.prepare(`SELECT ${pickColumns} WHERE p.id IN (${placeholders})`).all(...ids)
-    return res.json(withEditedIds(rows as { id: string }[]))
+    return res.set('X-PhotoMap-Database', currentDatabaseId()!).json(withEditedIds(rows as { id: string }[], ids))
   }
   const rows = db.prepare(`SELECT ${pickColumns} ORDER BY ${TAKEN_SQL('p')} DESC, p.rowid DESC`).all()
   res.set('X-PhotoMap-Database', currentDatabaseId()!).json(withEditedIds(rows as { id: string }[]))
-})
+}
 
 photosRouter.get('/locations', (_req, res) => {
   const db = getDB()
@@ -350,5 +399,5 @@ photosRouter.get('/:id', (req, res) => {
   const db = getDB()
   const row = db.prepare(`SELECT ${pickColumns} WHERE p.id = ?`).get(req.params.id)
   if (!row) return res.status(404).json({ error: 'Not found' })
-  res.json(withEditedIds([row as { id: string }])[0])
+  res.json(withEditedIds([row as { id: string }], [req.params.id])[0])
 })

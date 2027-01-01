@@ -3,7 +3,7 @@ import { getDB } from '../db'
 import { samePath } from '../utils/folderPath'
 import { libraryRootClause as rootClause, libraryScopeKey as scopeKey, resolveRootOpt as normalizeRoot } from './libraryRoot'
 const sameRoot = samePath
-import { ensureScreenPreview, previewEligibleSql, removeScreenPreview, removeStaleTempPreviews, screenPreviewPath } from './screenPreview'
+import { ensureScreenPreview, notePreviewChange, previewEligibleSql, removeScreenPreview, removeStaleTempPreviews, screenPreviewPath } from './screenPreview'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
 import { TAKEN_SQL } from './photoFilter'
@@ -171,7 +171,10 @@ export function deleteLibraryPreviews(root?: string | null): { deletedFiles: num
       clear.run(r.id)
     }
   })()
-  if (rows.length > 0) invalidateLibraryStorage()
+  if (rows.length > 0) {
+    notePreviewChange()
+    invalidateLibraryStorage()
+  }
   return { deletedFiles, freedBytes }
 }
 

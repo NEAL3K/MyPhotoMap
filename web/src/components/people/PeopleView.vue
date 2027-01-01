@@ -96,7 +96,7 @@ const hidden = computed(() => known.value.filter((p) => p.hidden))
 const historyOpen = ref(false)
 
 // 没有开启过，也没有人物
-const fresh = computed(() => !!status.value && !status.value.enabled && !status.value.hasFaces && !status.value.counts.people)
+const fresh = computed(() => !!status.value && !status.value.enabled && !status.value.hasFaces && !status.value.hasPeople)
 
 // ---- 正在看哪里：总览、一个人，或从菜单打开的零散人脸和已隐藏的人物 ----
 type Place = 'all' | 'loose' | 'hidden'
@@ -258,8 +258,8 @@ async function resume() {
 const menuItems = computed<RowMenuItem[]>(() => {
   const s = status.value!
   const items: RowMenuItem[] = []
-  if (s.counts.loose && place.value !== 'loose') items.push({ label: ui('零散人脸'), action: () => open('loose') })
-  if (s.counts.hidden && place.value !== 'hidden') items.push({ label: ui('已隐藏的人物'), action: () => open('hidden') })
+  if (s.hasLoose && place.value !== 'loose') items.push({ label: ui('零散人脸'), action: () => open('loose') })
+  if (s.hasHidden && place.value !== 'hidden') items.push({ label: ui('已隐藏的人物'), action: () => open('hidden') })
   if (items.length) items.push({ divider: true })
   if (s.ready && s.enabled && s.hasFaces && !running.value) items.push({ label: ui('重新识别'), action: () => openAsk('again') })
   items.push({ label: ui('识别设置'), action: () => openSettings('ai') })

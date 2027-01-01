@@ -1,8 +1,9 @@
 import type { NoticeAction } from './useNotice'
 import type { RecordNotice } from '../components/gallery/viewerHistory'
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { fetchStatus, redoOp, returnToOp, undoOp, type OpResult, type PeopleStatus, type TravelResult } from '../utils/peopleApi'
-import { subscribeAiEvents, subscribeAppEvents, subscribePeopleEvents } from './appEvents'
+import { aiState } from './ai'
+import { subscribeAppEvents, subscribePeopleEvents } from './appEvents'
 import { ui } from './uiText'
 
 /** 人物识别的状态和变化通知：人物窗口、大图和设置共用同一份 */
@@ -17,6 +18,8 @@ let seq = 0
 let timer: number | undefined
 
 export async function refreshStatus(): Promise<void> {
+  clearTimeout(timer)
+  timer = undefined
   const mine = ++seq
   try {
     const next = await fetchStatus()
@@ -30,30 +33,30 @@ export async function refreshStatus(): Promise<void> {
 
 function changed() {
   peopleRev.value++
-  void refreshStatus()
-}
-/** 识别的进度、开关变了：只重读状态，人物清单没有变。通知很密，合并成半秒一次 */
-function progressed() {
   timer ??= window.setTimeout(() => {
     timer = undefined
     void refreshStatus()
   }, 500)
 }
 
-/** 组件挂载期间跟踪人物的变化；照片增减也会影响人物 */
-export function usePeople() {
-  if (users++ === 0) {
-    stops = [subscribePeopleEvents(changed), subscribeAiEvents(progressed), subscribeAppEvents((e) => { if (e.type === 'photos-changed') changed() }), watchPresses()]
-    void refreshStatus()
-  }
-  onUnmounted(() => {
-    if (--users) return
-    for (const stop of stops) stop()
-    stops = []
-    clearTimeout(timer)
-    timer = undefined
-  })
-  return { status: peopleStatus, rev: peopleRev, error: peopleError }
+/** 大图关闭期间不订阅人物状态。识别进度、开关和可用性跟随共用的 AI 状态。 */
+export function usePeople(active: () => boolean = () => true) {
+  watch(active, (open, _, cleanup) => {
+    if (!open) return
+    if (users++ === 0) {
+      stops = [subscribePeopleEvents(changed), subscribeAppEvents(e => { if (e.type === 'photos-changed') changed() }), watchPresses()]
+      void refreshStatus()
+    }
+    cleanup(() => {
+      if (--users) return
+      for (const stop of stops) stop()
+      stops = []
+      clearTimeout(timer)
+      timer = undefined
+    })
+  }, { immediate: true })
+  const status = computed(() => peopleStatus.value && { ...peopleStatus.value, ...aiState.value?.people })
+  return { status, rev: peopleRev, error: peopleError }
 }
 
 /** 读一份跟着人物变化更新的清单；连续变化时只用最后一次的结果，读取失败时保留上次的内容 */

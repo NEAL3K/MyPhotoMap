@@ -1296,10 +1296,21 @@ function countLoose(): number {
   )
 }
 
-export function peopleCounts(): { people: number; hidden: number; loose: number } {
-  const all = listPeople()
-  const hidden = all.filter((p) => p.hidden).length
-  return { people: all.length - hidden, hidden, loose: countLoose() }
+// 菜单只关心是否存在。人工指定的归属优先；没有对应识别结果的标记也保留。
+export function peoplePresence() {
+  const db = getDB()
+  const model = getFaceModel()
+  const listed = db.prepare(`SELECT 1 FROM people p JOIN people r ON r.id=p.rootId
+    WHERE r.id=r.rootId AND r.hidden=@hidden AND (
+      length(r.name)>0
+      OR EXISTS (SELECT 1 FROM face_marks k WHERE k.personId=p.id AND ${visible('k')})
+      OR EXISTS (SELECT 1 FROM faces f LEFT JOIN face_marks k ON k.id=f.markId
+        WHERE f.personId=p.id AND k.personId IS NULL AND f.model=@model AND ${visible('f')})
+    ) LIMIT 1`)
+  const hasLoose = !!db.prepare(`SELECT 1 FROM face_marks m WHERE ${LOST} LIMIT 1`).get()
+    || !!db.prepare(`SELECT 1 FROM faces f LEFT JOIN face_marks k ON k.id=f.markId
+      WHERE f.model=? AND f.personId IS NULL AND k.personId IS NULL AND ${visible('f')} LIMIT 1`).get(model)
+  return { hasPeople: !!listed.get({ model, hidden: 0 }), hasHidden: !!listed.get({ model, hidden: 1 }), hasLoose }
 }
 
 export type PhotoFace = FaceItem & {
