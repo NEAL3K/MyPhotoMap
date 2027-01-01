@@ -28,7 +28,8 @@
           {{ ui('已移出 {0} 张', album.manualRemovedCount) }}
         </button>
         <AlbumLayoutMenu v-model="layoutMode" />
-        <AlbumFilterPopover v-model="filter" :photos="photos" :facets="facets" :active-n="activeN" :matched="matchedCount"
+        <span v-if="filterFieldsFailed" role="alert">{{ ui('读取照片失败') }}</span>
+        <AlbumFilterPopover v-else-if="!fillingFilters" v-model="filter" :photos="photos" :facets="facets" :active-n="activeN" :matched="matchedCount"
           :total="photos.length" @clear="clearFilter" />
         <!-- 相册菜单（相册设置、删除相册）：只有真正的相册才有，预览页和散页没有 -->
         <button v-if="album" ref="moreBtn" type="button" class="more-btn" aria-haspopup="menu" :aria-label="ui('更多操作')" @click="openMenu">
@@ -90,6 +91,7 @@ import { ui, photoUnit, isEnglish } from '../../composables/uiText'
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
+import { useFilterFields } from '../../composables/photoFields'
 import { usePhotosStore, type Photo } from '../../stores/photos'
 import { undoAlbumMove, type AlbumSummary, type SplitResult } from '../../utils/albumsApi'
 import AlbumActions from './AlbumActions.vue'
@@ -316,11 +318,14 @@ onBeforeUnmount(() => {
 const filter = ref(emptyFilter())
 const onlyEdited = computed(() => filter.value.onlyEdited)
 const layoutMode = ref<LayoutMode>('day')
+const { loading: fillingFilters, failed: filterFieldsFailed } = useFilterFields(() => props.photos)
 const facets = computed(() => computeFacets(props.photos))
 const activeN = computed(() => activeCount(filter.value))
 
 // 相册内容变了（照片被移出、地点被改）后，去掉已经不存在的已选项
-watch(facets, (f) => { filter.value = pruneFilter(filter.value, f) })
+watch([facets, fillingFilters], ([f, loading]) => {
+  if (!loading && !filterFieldsFailed.value) filter.value = pruneFilter(filter.value, f)
+})
 
 function clearFilter() {
   filter.value = emptyFilter()

@@ -40,10 +40,10 @@ export const ignorePair = (pair: Omit<IgnoredPair, 'exact'> & { database: string
 export const restorePair = (database: string, a: string, b: string) => mutate('DELETE', '/api/compare/ignored', { database, a, b })
 
 const folderKey = (p: string) => pathCompareKey(p).replace(/\/?$/, '/')
-export const fileNameOf = (photo: Photo) => photo.storageKey?.split('/').pop() || photo.title || ''
+export const fileNameOf = (photo: Photo) => photo.storageKey?.split(/[\\/]/).pop() || photo.title || ''
 /** 照片所在的文件夹：从图库名往下写，如「相机 / 2026 / 05」 */
 export function folderLabel(photo: Photo): string {
-  const dir = normalizeFolderPath((photo.storageKey ?? '').replace(/\/[^/]*$/, '') || '/')
+  const dir = normalizeFolderPath((photo.storageKey ?? '').replace(/\\/g, '/').replace(/\/[^/]*$/, '') || '/')
   const root = normalizeFolderPath(photo.scanRoot ?? '')
   const fits = root && (isWindowsPath(root) ? dir.toLowerCase() === root.toLowerCase() || dir.toLowerCase().startsWith(folderKey(root)) : dir === root || dir.startsWith(folderKey(root)))
   if (!fits) return dir
