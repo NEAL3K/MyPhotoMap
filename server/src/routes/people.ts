@@ -8,7 +8,7 @@ import {
 } from '../services/people'
 import { aiChanged } from '../services/ai'
 import { AiError } from '../services/ai/client'
-import { photoRecognition, prepareRecognitionStatus, recognitionStatus, recognizeAgain } from '../services/peopleAi'
+import { refreshPeople, photoRecognition, prepareRecognitionStatus, recognitionStatus, recognizeAgain } from '../services/peopleAi'
 import { ApiError, route } from '../utils/apiError'
 
 export const peopleRouter = Router()
@@ -48,6 +48,11 @@ peopleRouter.put('/service', requireToken, guard(async (req, res) => {
   res.json({ address: service.address, hasKey: true, model })
   aiChanged()
   void resumeFaceTask().catch(() => {})
+}))
+
+peopleRouter.post('/refresh', requireToken, guard(async (_req, res) => {
+  await refreshPeople()
+  res.json({})
 }))
 
 // ---- 情况、重新识别、清理 ----

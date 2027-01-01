@@ -72,6 +72,7 @@ export const fetchStatus = () => get<PeopleStatus>('/status')
 export const analyseAgain = () => send<PeopleStatus>('POST', '/again')
 export const clearPeople = () => send<PeopleStatus>('POST', '/clear', { what: 'names' })
 
+export const refreshPeople = () => send<void>('POST', '/refresh')
 export const fetchPeople = () => get<PersonSummary[]>('/')
 export const fetchPerson = (id: number) => get<PersonDetail>(`/${id}`)
 export const fetchLoose = (limit: number) => get<{ total: number; items: LooseFace[] }>(`/loose?limit=${limit}`)
