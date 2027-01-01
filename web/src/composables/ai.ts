@@ -39,12 +39,19 @@ export async function changeAi(work: Promise<AiState>): Promise<void> {
 }
 
 /** 打开看识别情况的页面时马上检测一次服务，平时后端隔几分钟才查。没连上时原因已在状态里，不另外提示 */
-export const recheckAi = () => changeAi(aiApi.refresh()).catch(() => {})
+export function recheckAi() {
+  // 图库页首次挂载也会检查连接，返回值已经包含完整状态。
+  clearTimeout(timer)
+  timer = undefined
+  return changeAi(aiApi.refresh()).catch(() => refreshAi())
+}
 
 /** 组件挂载期间跟踪变化 */
 export function useAi() {
-  if (users++ === 0) stop = subscribeAiEvents(later)
-  void refreshAi()
+  if (users++ === 0) {
+    stop = subscribeAiEvents(later)
+    timer = window.setTimeout(refreshAi, 0)
+  }
   onUnmounted(() => {
     if (--users) return
     stop?.()

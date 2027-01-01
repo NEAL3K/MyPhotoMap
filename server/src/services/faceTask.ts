@@ -15,6 +15,7 @@ import { ApiError } from '../utils/apiError'
 import { heicPreviewFileName } from '../utils/cacheNames'
 import { mapInOrder } from '../utils/concurrency'
 import { checkFaceService, detectFaces, FaceServiceError, getFaceService, hasFaceAddress, type DetectedFace, type FaceService } from './faceClient'
+import { progressCounts } from './ai/progressCounts'
 import { fingerprint } from './ai/schema'
 import type { Clause, AiLibraryStatus } from './ai/contracts'
 import { RecognitionTiming } from './ai/timing'
@@ -22,7 +23,7 @@ import { eligible, enabledRoots, inRoots, isPaused, loadFeature, ROOT, rootOf, s
 import { publishFaces, saveFaces, staged, stageFaces, type FoundFace } from './faceResults'
 export { saveFaces, type FoundFace } from './faceResults'
 import type { Box } from './faceGroup'
-import { getFaceModel, peopleCounts, placeFaces, setFaceModel } from './people'
+import { getFaceModel, peoplePresence, placeFaces, setFaceModel } from './people'
 import { imageSource } from './raw'
 import { screenPreviewPath } from './screenPreview'
 import { shouldYieldFaces, yieldToLibraryWork, cancelTask, enqueueTask, findActiveTask, onTaskChange, type TaskContext, type TaskInfo } from './tasks'
@@ -70,18 +71,18 @@ function scopeSql(previous = ''): Clause {
 
 const FINGERPRINT = fingerprint('p')
 // 已有 MT 数据沿用旧判断，不强制升级后重新识别。后续画面变更由 face_version 同步失效。
-const CURRENT = `s.fingerprint IN (${FINGERPRINT}, (COALESCE(p.fileSize,'') || ':' || COALESCE(p.lastModified,'')))`
+const currentScan = (p: string) => `s.fingerprint IN (${fingerprint(p)}, (COALESCE(${p}.fileSize,'') || ':' || COALESCE(${p}.lastModified,'')))`
 // 失败只记在暂存行，原有成功记录仍可供查看、对位。旧版把失败直接记在正式行。
-const SCANS = `FROM photos p LEFT JOIN face_scans s ON s.photoId=p.id AND s.model=?
-  LEFT JOIN face_scans retry ON retry.photoId=p.id AND retry.model=? AND retry.error IS NOT NULL`
+const scans = (model: string, retry: string) => `FROM photos p LEFT JOIN face_scans s ON s.photoId=p.id AND s.model=${model}
+  LEFT JOIN face_scans retry ON retry.photoId=p.id AND retry.model=${retry} AND retry.error IS NOT NULL`
 const FAILED = '(s.error IS NOT NULL OR retry.error IS NOT NULL)'
 
 type PhotoRow = { id: string; storageKey: string; previewKey: string | null; fingerprint: string; root: string }
 
 function pendingPhotos(model: string, s = scopeSql(), rebuild = false): PhotoRow[] {
   return getDB().prepare(
-    `SELECT p.id, p.storageKey, p.previewKey, ${FINGERPRINT} AS fingerprint, ${ROOT} AS root ${SCANS}
-     WHERE ${s.where} AND (s.photoId IS NULL OR ${FAILED} OR NOT (${CURRENT}))
+    `SELECT p.id, p.storageKey, p.previewKey, ${FINGERPRINT} AS fingerprint, ${ROOT} AS root ${scans('?', '?')}
+     WHERE ${s.where} AND (s.photoId IS NULL OR ${FAILED} OR NOT (${currentScan('p')}))
      ORDER BY p.scanRoot IS NULL, lower(p.scanRoot), p.dateTaken DESC, p.id`,
   ).all(rebuild ? staged(model) : model, staged(model), ...s.params) as PhotoRow[]
 }
@@ -89,13 +90,15 @@ function pendingPhotos(model: string, s = scopeSql(), rebuild = false): PhotoRow
 export type PeopleStatus = {
   /** 有没有识别结果 */
   hasFaces: boolean
-  counts: { people: number; hidden: number; loose: number }
+  hasPeople: boolean
+  hasHidden: boolean
+  hasLoose: boolean
 }
 
 export function peopleStatus(): PeopleStatus {
   return {
     hasFaces: !!getDB().prepare('SELECT 1 FROM face_scans WHERE model=? AND error IS NULL LIMIT 1').get(getFaceModel()),
-    counts: peopleCounts(),
+    ...peoplePresence(),
   }
 }
 
@@ -105,13 +108,19 @@ let timing = new RecognitionTiming()
 let lastError = ''
 /** 正在使用的结果，按图库计数 */
 export function faceCounts() {
+  return faceProgress().read()
+}
+export function faceProgress() {
   const model = getFaceModel()
-  const rows = getDB().prepare(
-    `SELECT ${ROOT} AS root, COUNT(*) AS total, COALESCE(SUM(NOT ${FAILED} AND (${CURRENT})), 0) AS analysed,
-     COALESCE(SUM(s.error IS NULL AND (${CURRENT})), 0) AS usable,
-     COALESCE(SUM(${FAILED}), 0) AS failed ${SCANS} WHERE ${eligible} GROUP BY 1`,
-  ).all(model, staged(model)) as { root: string; total: number; analysed: number; usable: number; failed: number }[]
-  return new Map(rows.map(r => [r.root, r]))
+  type Row = { root: string; total: number; analysed: number; usable: number; failed: number }
+  return progressCounts<Row>('face_scans', 'faces', model, staged(model), ROOT, p => {
+    // 未扫描的照片不需要读 EXIF 来核对版本。
+    const current = `CASE WHEN s.photoId IS NOT NULL THEN ${currentScan(p)} ELSE 0 END`
+    return {
+      total: 'count(*)', analysed: `COALESCE(SUM(NOT ${FAILED} AND (${current})),0)`,
+      usable: `COALESCE(SUM(s.error IS NULL AND (${current})),0)`, failed: `COALESCE(SUM(${FAILED}),0)`,
+    }
+  }, (_, version, retry) => `${scans(version, retry)} WHERE ${eligible}`)
 }
 /** 用 MT Photos AI 识别时，每个图库的情况 */
 export function mtLibraries(roots?: string[]) {
