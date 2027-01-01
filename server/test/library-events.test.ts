@@ -143,6 +143,14 @@ describe('移除图库', () => {
 })
 
 describe('更改图库位置', () => {
+  // 重置结束后会延迟启动自动分组，避免它抢在用例安排的扫描前触发忙碌保护。
+  let resumeComparison: () => void
+  before(async () => {
+    const { pauseComparison } = await import('../src/services/compareLibrary')
+    resumeComparison = await pauseComparison()
+  })
+  after(() => resumeComparison())
+
   // 只暂停指定的磁盘检查。请求若提前结束，直接报错，不靠延时猜测核对进度。
   async function pauseRelocate(t: TestContext, file: string, check = false) {
     fs.mkdirSync(newRoot, { recursive: true })
