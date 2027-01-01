@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import type { PhotoMark, PhotoPlacePatch } from '../composables/appEvents'
-import { awaitingReconnect, subscribeAppEvents } from '../composables/appEvents'
+import { awaitingReconnect, subscribeAppEvents, subscribeTaskEvents } from '../composables/appEvents'
 import { coalesce, isFullChange, mergePhotos, patchPhotos, transientReadError } from '../utils/photoSync'
 import { countTags, type TagCount } from '../utils/photoTags'
 import type { FocalBandKey, LightSlotKey, OrientationKey } from '../utils/suggestionsApi'
@@ -359,6 +359,12 @@ export const usePhotosStore = defineStore('photos', {
     startSync() {
       if (syncing) return
       syncing = true
+      // 补缩略图只发任务通知。用户已经打开照片时，完成或取消后更新已写入的地址。
+      subscribeTaskEvents(e => {
+        if (e.type !== 'task') return
+        const task = e.task as { kind: string; status: string; processed: number }
+        if (task.kind === 'thumb' && task.processed && ['done', 'failed', 'cancelled'].includes(task.status)) this.reload()
+      })
       subscribeAppEvents((e) => {
         if (e.type === 'albums-changed') {
           if (e.photos) this.applyMarks(e.photos)

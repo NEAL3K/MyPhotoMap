@@ -229,7 +229,6 @@ if (!upgradeBlocked) {
 // 启动服务器
 // 只监听本机回环地址：API 密钥可经接口修改，不对局域网开放
 // 首次准备失败仍可启动，画廊重新读取时会重试。
-if (!upgradeBlocked) await photoIndex().catch(e => console.error('[Gallery] 排版索引准备失败', e))
 httpServer.listen(APP.PORT, '127.0.0.1', () => {
   const addr = httpServer.address()
   const port = typeof addr === 'object' && addr ? addr.port : APP.PORT
@@ -237,6 +236,7 @@ httpServer.listen(APP.PORT, '127.0.0.1', () => {
   console.log(`WebSocket server ready on ws://localhost:${port}/ws/events`)
   if (staticWebMounted) console.log(`Static web mounted from ${PATHS.WEB_DIST_DIR}`)
   writeRuntimeFile(port)
+  if (!upgradeBlocked) void photoIndex().catch(e => console.error('[Gallery] 排版索引准备失败', e))
   if (!upgradeBlocked) void catchUpCaptureTimes().catch((e) => console.error('[upgrade] 补读拍摄时间失败：', e))
   if (!upgradeBlocked) void resumeFaceTask().catch((e) => console.error('[Faces] 接着分析人物失败：', e))
 })

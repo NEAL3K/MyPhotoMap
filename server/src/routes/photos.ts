@@ -1,4 +1,4 @@
-import { editedPhotos, photoIndex } from '../services/photoIndex'
+import { editedPhotos, photoIndex, unpackIndex } from '../services/photoIndex'
 import { randomUUID } from 'node:crypto'
 import { Router, type Request, type Response } from 'express'
 import { requireToken } from '../middleware/auth'
@@ -52,12 +52,12 @@ function withEditedIds<T extends { id: string }>(rows: T[], ids?: string[]): (T 
 
 photosRouter.get('/', route(async (req, res) => {
   res.set('Vary', 'X-PhotoMap-Layout')
-  if (req.header('X-PhotoMap-Layout') !== '1') return fullPhotos(req, res)
+  if (req.query.ids !== undefined || req.header('X-PhotoMap-Layout') !== '1') return fullPhotos(req, res)
   const index = await photoIndex()
   res.set('X-PhotoMap-Database', index.databaseId).vary('Accept-Encoding').type('json')
   if (req.headers['accept-encoding'] && req.acceptsEncodings('gzip')) {
     res.set('Content-Encoding', 'gzip').send(index.compressed)
-  } else res.send(index.body)
+  } else res.send(await unpackIndex(index.compressed))
 }))
 
 // 卡片不取 EXIF。相册的临时筛选与轨迹匹配只读取指定范围的派生信息。
@@ -74,8 +74,17 @@ photosRouter.post('/fields', route((req, res) => {
          'LensMake',json_extract(exif,'$.LensMake'),'LensModel',json_extract(exif,'$.LensModel'),
          'FocalLength',json_extract(exif,'$.FocalLength'),'ExposureTime',json_extract(exif,'$.ExposureTime')
        ) END AS exif${scope === 'track' ? ',bodySerial,timePending,timeFromFile,tzInferred,tzOffset,storageKey' : ''}`
+    : scope === 'compare' ? `storageKey,rawKey,fileSize,CASE WHEN json_valid(exif) THEN json_object(
+        'ImageWidth',json_extract(exif,'$.ImageWidth'),'ImageHeight',json_extract(exif,'$.ImageHeight'),
+        'Orientation',json_extract(exif,'$.Orientation')) END AS exif`
+    : scope === 'link' ? 'software,creatorTool'
     : scope === 'pick' ? 'storageKey' : 'thumbnailHash,thumbhash'
   const rows = getDB().prepare(`SELECT id,title,miniThumbnailUrl,${fields} FROM photos WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as any[]
+  if (scope === 'compare') {
+    return res.set('X-PhotoMap-Database', currentDatabaseId()!).json(rows.map(row => ({
+      id: row.id, title: row.title, storageKey: row.storageKey, fileSize: row.fileSize, ...rawLabels(row),
+    })))
+  }
   res.set('X-PhotoMap-Database', currentDatabaseId()!).json(!filter ? rows : rows.map(row => {
     const { id, title, miniThumbnailUrl, bodySerial, timePending, timeFromFile, tzInferred, storageKey, exif } = row
     if (scope === 'filter') return { id, title, miniThumbnailUrl, ...photoLabels(row) }
@@ -87,7 +96,8 @@ photosRouter.post('/fields', route((req, res) => {
 
 function fullPhotos(req: Request, res: Response) {
   const db = getDB()
-  const ids = (req.query.ids as string | undefined)?.split(',').map((s) => s.trim()).filter(Boolean)
+  if (req.query.ids !== undefined && typeof req.query.ids !== 'string') throw new ApiError(400, '照片范围无效')
+  const ids = req.query.ids?.split(',').map((s) => s.trim()).filter(Boolean)
   if (req.query.ids !== undefined && !ids?.length) return res.json([])
   if (ids && ids.length) {
     const placeholders = ids.map(() => '?').join(',')

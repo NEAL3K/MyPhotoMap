@@ -1,12 +1,12 @@
 import { setImmediate as yieldTurn } from 'node:timers/promises'
-import { gzip } from 'node:zlib'
+import { gzip, gunzip } from 'node:zlib'
 import { promisify } from 'node:util'
 import Database from 'better-sqlite3'
 import { currentDatabaseId, getDB } from '../db'
 import { rawKindOf } from '../utils/rawFile'
 import { takenMs } from './days'
 import { getPreviewMode } from './librarySettings'
-import { onDemandPreviewUrl, planScreenPreview } from './screenPreview'
+import { onDemandPreviewUrl, planScreenPreview, previewUrlRevision } from './screenPreview'
 import { pickVersion } from './picks'
 import { parseTags } from './tags'
 import { onAppEvent, type PhotoMark } from './websocket'
@@ -15,7 +15,7 @@ import { onAppEvent, type PhotoMark } from './websocket'
 const fields = [
   'id','dateTaken','tzOffset','width','height','aspectRatio','seqGroupId','seqKind','seqIndex',
   'rating','isFinal','isLivePhoto','mimeType','originalPhotoId',
-  'thumbnailUrl','originalUrl','previewUrl','latitude','longitude','manualLat','geoLat','geoLng','placeGroupId','locationName','placeOriginalName','scanRoot','placeOverride','manualName',
+  'thumbnailUrl','originalUrl','previewUrl','latitude','longitude','manualLat','geoLat','geoLng','placeGroupId','locationName','city','country','placeOriginalName','scanRoot','placeOverride','manualName',
 ] as const
 const columns = [...fields, 'userTags','fileKind','pickVersion']
 const query = `SELECT p.rowid AS pos, ${fields.map(k => 'p.' + k).join(',')},
@@ -24,11 +24,13 @@ const query = `SELECT p.rowid AS pos, ${fields.map(k => 'p.' + k).join(',')},
   WHERE p.rowid>? ORDER BY p.rowid LIMIT 512`
 type Row = Parameters<typeof pickVersion>[0] & Record<typeof fields[number], any> & { pos: number; userTags: string | null }
 const compress = promisify(gzip)
-type Index = { databaseId: string; body: Buffer; compressed: Buffer }
+export const unpackIndex = promisify(gunzip)
+type Index = { databaseId: string; compressed: Buffer }
 let cached: Promise<Index> | undefined
 let owner: ReturnType<typeof getDB> | undefined
 let edits: Map<string, string[]> | undefined
 const marks = new Map<string, Partial<PhotoMark>>()
+let previewRevision = 0
 let revision = 0
 let encodedRevision = 0
 let encoded: Promise<Index> | undefined
@@ -56,7 +58,7 @@ onAppEvent(e => {
     revision++
   }
   if (e.type === 'photos-changed' ||
-      (e.type === 'task' && e.task.kind === 'scan' && !['running','queued'].includes(e.task.status))) invalidatePhotoIndex()
+      (e.type === 'task' && ['scan', 'thumb', 'preview', 'heic'].includes(e.task.kind) && !['running','queued'].includes(e.task.status))) invalidatePhotoIndex()
 })
 
 async function build(db: ReturnType<typeof getDB>, current: () => boolean): Promise<Index | null> {
@@ -117,12 +119,16 @@ async function build(db: ReturnType<typeof getDB>, current: () => boolean): Prom
   const compressed = await compress(body, { level: 1 })
   if (!current()) return null
   edits = reverse
-  return { databaseId, body, compressed }
+  return { databaseId, compressed }
 }
 
 export function photoIndex(): Promise<Index> {
   const db = getDB()
-  if (owner !== db) { owner = db; invalidatePhotoIndex() }
+  if (owner !== db || previewRevision !== previewUrlRevision) {
+    owner = db
+    previewRevision = previewUrlRevision
+    invalidatePhotoIndex()
+  }
   if (!cached) {
     const pending: Promise<Index> = Promise.resolve().then(() => build(db, () => cached === pending))
       .then(result => result && cached === pending ? result : photoIndex())
@@ -136,10 +142,11 @@ export function photoIndex(): Promise<Index> {
     encoded = base.then(async index => {
       if (cached !== base || revision !== at) return photoIndex()
       const suffix = Buffer.from(',"marks":' + JSON.stringify([...marks.values()]) + '}')
-      const body = Buffer.concat([index.body.subarray(0, -1), suffix])
+      const original = await unpackIndex(index.compressed)
+      const body = Buffer.concat([original.subarray(0, -1), suffix])
       const compressed = await compress(body, { level: 1 })
       if (cached !== base || revision !== at) return photoIndex()
-      return { databaseId: index.databaseId, body, compressed }
+      return { databaseId: index.databaseId, compressed }
     }).catch(err => {
       if (cached === base && revision === at) encoded = undefined
       throw err
