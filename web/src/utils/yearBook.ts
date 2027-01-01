@@ -26,7 +26,20 @@ export interface YearBookData extends YearTally {
   finalPicks: string[]
 }
 
-// 每年留一份，「年度画册」页的封面和打开的画册共用。
+let covers: { key: string; data: Promise<Record<string, string | null>> } | undefined
+export function loadYearBookCovers(years: string, version: number, trashRev: string) {
+  const key = `${years}@${version}@${trashRev}`
+  if (covers?.key === key) return covers.data
+  const data = fetch(`/api/photos/year-covers?years=${years}`).then(async (res) => {
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return (await res.json()) as Record<string, string | null>
+  })
+  covers = { key, data }
+  data.catch(() => { if (covers?.data === data) covers = undefined })
+  return data
+}
+
+// 只缓存打开过的画册。
 // 放进垃圾桶和恢复只改变清单版本，不改变照片版本。重开画册时也要核对两者。
 const loaded = new Map<string, { key: string; data: Promise<YearBookData> }>()
 export function loadYearBook(year: string, version: number, trashRev: string): Promise<YearBookData> {

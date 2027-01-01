@@ -14,7 +14,7 @@ import { placeholderStyle } from '../../utils/thumbhash'
 import { afterPaint } from '../gallery/afterPaint'
 import { queueImage } from './imageQueue'
 
-const props = defineProps<{ photo: Photo }>()
+const props = defineProps<{ photo: Photo; thumbnailOnly?: boolean }>()
 
 const THUMB_WIDTH = 460 // 缩略图的宽度（server/src/services/thumbnail.ts）
 
@@ -37,7 +37,7 @@ function drop() {
 function plan() {
   const el = root.value
   const url = props.photo.previewUrl
-  if (!el || !near.value || !url || release) return
+  if (props.thumbnailOnly || !el || !near.value || !url || release) return
   // 裁切显示时按盖满方框需要的宽度算
   const need = Math.max(el.clientWidth, el.clientHeight * (props.photo.aspectRatio || 1.5)) * window.devicePixelRatio
   if (need <= THUMB_WIDTH * 1.1) return
@@ -64,7 +64,7 @@ onMounted(() => {
     broken.value = false
     if (near.value) plan()
     else drop()
-  }, { root: root.value!.closest('.yb-strip'), rootMargin: '60% 100%' })
+  }, { root: root.value!.closest('.yb-strip'), rootMargin: props.thumbnailOnly ? '0px' : '60% 100%' })
   seen.observe(root.value!)
   sized = new ResizeObserver(plan)
   sized.observe(root.value!)

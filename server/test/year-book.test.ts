@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import { after, beforeEach, describe, it } from 'node:test'
 import express from 'express'
 import { useTempHome } from './helpers'
-import { burstIndex, leader, loadYearBook } from '../../web/src/utils/yearBook'
+import { burstIndex, leader, loadYearBook, loadYearBookCovers } from '../../web/src/utils/yearBook'
 
 const home = useTempHome()
 
 const { getDB, prepareDB } = await import('../src/db')
-const { yearBook } = await import('../src/services/yearBook')
+const { yearBook, yearBookCovers } = await import('../src/services/yearBook')
 const { sunsetMinute } = await import('../src/utils/sunset')
 const { photosRouter } = await import('../src/routes/photos')
 
@@ -198,12 +198,56 @@ describe('年度画册的统计', () => {
     assert.deepEqual(b.finalPicks.map(dayOf), b.finalPicks.map(dayOf).sort())
   })
 
+  it('批量封面按完整画册选图，缺机身仍可凭预览胜出，同分按时刻再按编号取第一张', () => {
+    add({ id: 'small', at: '2023-01-01T08:00:00', camera: 'X' })
+    add({ id: 'large', at: '2023-01-01T09:00:00', big: true })
+    add({ id: 'later', at: '2024-01-01T11:00:00', final: true, big: true })
+    for (const id of ['b', 'a']) add({ id, at: '2024-01-01T10:00:00', final: true, big: true })
+    db.exec("UPDATE photos SET exif = NULL WHERE id = 'a'")
+    const covers = yearBookCovers('2024,2023,2022')
+    assert.deepEqual(covers, { 2024: 'a', 2023: 'large', 2022: null })
+    for (const y of [2023, 2024]) assert.equal(covers[y], yearBook(y).cover)
+  })
+
+  it('封面剪枝保留可能靠机身加分胜出的照片，排除已占用的首尾、钟点照和垃圾桶照片', () => {
+    for (let i = 1; i <= 16; i++) {
+      add({ id: pad(i), at: `2024-02-${pad(i)}T${pad(i + 4)}:00:00`, big: true, camera: i === 1 || i === 3 || i === 16 ? undefined : 'X' })
+    }
+    // 首尾为 01、16，最早和最晚有机身的是 02、15。03 缺机身，04 已放进垃圾桶。
+    db.exec("INSERT INTO trash (photoId, addedAt) VALUES ('04', '2024-03-01T00:00:00.000Z')")
+    assert.equal(yearBook(2024).cover, '05')
+    assert.deepEqual(yearBookCovers('2024'), { 2024: '05' })
+  })
+
+  it('首张拿满加分后，不再为同分候选查询机身和预览，也不在候选查询里读取完整 EXIF', (t) => {
+    for (const id of ['a', 'b', 'c']) {
+      add({ id, at: '2024-01-01T10:00:00', final: true, big: true, camera: 'X', fileTime: true })
+    }
+    const prepare = db.prepare.bind(db)
+    const reads: unknown[] = []
+    t.mock.method(db, 'prepare', (sql: string) => {
+      const statement = prepare(sql)
+      if (sql.includes('FROM json_each')) assert.doesNotMatch(sql, /exif|previewUrl|mimeType/i)
+      if (sql.includes('json_valid(exif)')) {
+        const get = statement.get.bind(statement)
+        t.mock.method(statement, 'get', (id: string) => {
+          reads.push(id)
+          return get(id)
+        })
+      }
+      return statement
+    })
+    assert.deepEqual(yearBookCovers('2024'), { 2024: 'a' })
+    assert.deepEqual(reads, ['a'])
+  })
+
   it('接口：按年份读取，没有照片的年份返回 404', async () => {
     add({ id: 'a', at: '2024-01-01T10:00:00' })
     const server = express().use('/api/photos', photosRouter).listen(0, '127.0.0.1')
     await new Promise<void>((r) => server.once('listening', r))
     try {
       const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/photos/year`
+      assert.deepEqual(await (await fetch(`${base}-covers?years=2024,2019`)).json(), { 2024: 'a', 2019: null })
       assert.equal((await (await fetch(`${base}/2024`)).json()).photos, 1)
       assert.equal((await fetch(`${base}/2019`)).status, 404)
     } finally {
@@ -213,6 +257,23 @@ describe('年度画册的统计', () => {
 })
 
 describe('年度画册的界面', () => {
+  it('列表只批量请求封面，返回复用，变更后刷新，打开单本才读该年详情', async (t) => {
+    const urls: string[] = []
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      urls.push(url)
+      return Response.json({ 2024: 'a', 2023: 'b' })
+    })
+    const list = '/api/photos/year-covers?years=2024,2023'
+    await loadYearBookCovers('2024,2023', 7, 'empty')
+    await loadYearBookCovers('2024,2023', 7, 'empty')
+    assert.deepEqual(urls, [list])
+    await loadYearBookCovers('2024,2023', 8, 'empty')
+    await loadYearBookCovers('2024,2023', 8, 'added')
+    assert.deepEqual(urls, [list, list, list])
+    await loadYearBook('2023', 8, 'added')
+    assert.deepEqual(urls, [list, list, list, '/api/photos/year/2023'])
+  })
+
   it('同年同版本复用请求，垃圾桶变动和恢复后都重读，迟到的请求不替换新缓存', async (t) => {
     let finish!: (r: Response) => void
     const delayed = new Promise<Response>((resolve) => { finish = resolve })

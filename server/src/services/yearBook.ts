@@ -2,7 +2,7 @@ import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
 import { sunsetMinute } from '../utils/sunset'
-import { hourOf, minuteOf, parseOffsetMinutes, takenMs } from './days'
+import { hourOf, minuteOf, parseOffsetMinutes } from './days'
 import { photoLabels } from './filterDefs'
 import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { photoPreviewUrl } from './screenPreview'
@@ -17,30 +17,32 @@ import { photoPreviewUrl } from './screenPreview'
 
 type Row = {
   id: string
+  ms: number | null
   dateTaken: string
   tzOffset: string | null
   tzInferred: number | null
   fileTime: number
-  day: string
+  day: string | null
   width: number | null
   height: number | null
-  mimeType: string | null
-  scanRoot: string | null
-  previewUrl: string | null
+  mimeType?: string | null
+  scanRoot?: string | null
+  previewUrl?: string | null
   isFinal: number
-  country: string | null
-  city: string | null
+  country?: string | null
+  city?: string | null
   locationName: string | null
   geoLat: number | null
   geoLng: number | null
   seqGroupId: string | null
   seqKind: string | null
   seqIndex: number | null
-  exif: string | null
+  exif?: string | null
   trashed: number
 }
 
 type Shot = Row & {
+  day: string
   ms: number
   /** 钟点，从零点起的分钟数；只有文件时间的为 null */
   minute: number | null
@@ -92,16 +94,28 @@ export type YearBook = YearTally & {
 const FEW = 12 // 不超过这么多张时，器材、焦距、钟点这些页说明不了什么，整年一页放完
 const SAME_SPOT_METERS = 200
 
-function readYear(year: number): Shot[] {
-  const rows = getDB()
+function readRows(years: string[], details: boolean): Row[] {
+  // 每年走 dateTaken 索引，逐个范围取数，避免按年重复扫库。
+  const fields = details ? 'p.country, p.city, p.exif, p.mimeType, p.scanRoot, p.previewUrl,' : ''
+  return getDB()
     .prepare(
       `SELECT p.id, p.dateTaken, p.tzOffset, p.tzInferred, (COALESCE(p.timeFromFile, 0) = 1 OR COALESCE(p.timePending, 0) = 1) AS fileTime,
-         ${DAY_SQL()} AS day, p.width, p.height, p.mimeType, p.scanRoot, p.previewUrl, p.isFinal, p.country, p.city, p.locationName,
-         p.geoLat, p.geoLng, p.seqGroupId, p.seqKind, p.seqIndex, p.exif, EXISTS (SELECT 1 FROM trash t WHERE t.photoId = p.id) AS trashed
-       FROM photos p WHERE ${DAY_SQL()} BETWEEN ? AND ? ORDER BY ${TAKEN_SQL()}, p.id`,
+         ${DAY_SQL()} AS day, ${TAKEN_SQL()} AS ms, p.width, p.height, p.isFinal, p.locationName,
+         p.geoLat, p.geoLng, p.seqGroupId, p.seqKind, p.seqIndex, ${fields} EXISTS (SELECT 1 FROM trash t WHERE t.photoId = p.id) AS trashed
+       FROM json_each(?) y CROSS JOIN photos p
+       WHERE p.dateTaken >= y.value || '-01-01' AND p.dateTaken < y.value || '-13'
+       ORDER BY ms, p.id`,
     )
-    .all(`${year}-01-01`, `${year}-12-31`) as Row[]
+    .all(JSON.stringify(years)) as Row[]
+}
 
+const PREVIEW_BONUS = 4
+const CAMERA_BONUS = 2
+function qualityBonus(row: Row, camera: string | null) {
+  return (photoPreviewUrl(row) ? PREVIEW_BONUS : 0) + (camera ? CAMERA_BONUS : 0)
+}
+
+function prepareShots(rows: Row[], details = true): Shot[] {
   // 每天每组连拍里最前面的一帧
   const heads = new Map<string, Row>()
   const burstKey = (r: Row) => (r.seqKind === 'burst' && r.seqGroupId ? `${r.day} ${r.seqGroupId}` : null)
@@ -112,15 +126,15 @@ function readYear(year: number): Shot[] {
     if (!head || (r.seqIndex ?? Infinity) < (head.seqIndex ?? Infinity)) heads.set(k, r)
   }
 
-  const shots = rows.map((r) => {
-    const labels = photoLabels(r)
+  const shots = rows.map((r): Shot => {
+    const labels = details ? photoLabels(r) : null
     const k = burstKey(r)
     const once = !k || heads.get(k) === r
     const ratio = r.width && r.height ? r.width / r.height : 0
     // 成片最先，其次是有高像素预览的（大图才清楚）、相机拍的（截图没有机型）；过长过宽的图和连拍的后续帧靠后
     const score =
-      (r.isFinal ? 8 : 0) + (photoPreviewUrl(r) ? 4 : 0) + (labels.cameraName ? 2 : 0) + (once ? 1 : 0) - (ratio < 0.4 || ratio > 2.6 ? 16 : 0)
-    return { ...r, minute: r.fileTime ? null : minuteOf(r.dateTaken), ms: takenMs(r.dateTaken, r.tzOffset) ?? 0, camera: labels.cameraName, lens: labels.lensName, mm: labels.focalMm, once, score, scene: '' }
+      (r.isFinal ? 8 : 0) + (labels ? qualityBonus(r, labels.cameraName) : 0) + (once ? 1 : 0) - (ratio < 0.4 || ratio > 2.6 ? 16 : 0)
+    return { ...r, day: r.day!, minute: r.fileTime ? null : minuteOf(r.dateTaken), ms: r.ms ?? 0, camera: labels?.cameraName ?? null, lens: labels?.lensName ?? null, mm: labels?.focalMm ?? null, once, score, scene: '' }
   })
   markScenes(shots)
   return shots
@@ -211,7 +225,7 @@ function picker() {
     }
     return out
   }
-  return { use, isUsed, spread }
+  return { use, isUsed, spread, value }
 }
 
 function tally(shots: Shot[]): YearTally {
@@ -249,22 +263,88 @@ const clockText = (minute: number | undefined) =>
 
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000)
 
-export function yearBook(yearInput: unknown): YearBook {
-  const year = Number(yearInput)
-  if (!Number.isInteger(year) || year < 1 || year > 9999) throw new ApiError(400, '年份无效')
-  const shots = readYear(year)
-  if (!shots.length) throw new ApiError(404, '这一年没有照片')
-
-  const { use, isUsed, spread } = picker()
-  const ids = (list: Shot[]) => list.map((s) => s.id)
-
-  const total = tally(shots)
+function selectCover(shots: Shot[], loadQuality?: (s: Shot) => void) {
+  const { use, isUsed, spread, value } = picker()
   const visible = shots.filter((s) => !s.trashed)
   const few = shots.length <= FEW
-  const ends = visible.length > 1 && total.days > 1 ? [visible[0], visible[visible.length - 1]] : []
+  const ends = visible.length > 1 && shots.some((s) => s.day !== shots[0].day) ? [visible[0], visible[visible.length - 1]] : []
 
   // 封面不用全景和长图，撑不起一页
   const shapely = shots.filter((s) => s.width && s.height && s.width / s.height > 0.6 && s.width / s.height < 1.9)
+  const timed = clocked(shots)
+  // 一天从凌晨 4 点算起：半夜拍的归到前一晚，才说得上「最晚」
+  const lateness = (s: Timed) => (s.minute + 1440 - 240) % 1440
+  const byLateness = timed.filter((s) => !s.trashed).sort((a, b) => lateness(a) - lateness(b))
+
+  const lit = timed.flatMap((s) => {
+    const offset = s.tzInferred ? null : parseOffsetMinutes(s.tzOffset)
+    if (offset === null || s.geoLat === null || s.geoLng === null) return []
+    const at = sunsetMinute(s.day, offset, s.geoLat, s.geoLng)
+    if (at === null) return []
+    return [{ s, minutes: s.minute - at }]
+  })
+  const nearest = lit.filter((x) => !x.s.trashed && Math.abs(x.minutes) <= 30).sort((a, b) => Math.abs(a.minutes) - Math.abs(b.minutes))[0]
+
+  const bursts = [...groupBy(shots, (s) => (s.seqKind === 'burst' ? s.seqGroupId : null)).values()].filter((g) => g.length > 1)
+  const longest = bursts.length ? bursts.reduce((best, g) => (g.length > best.length ? g : best)) : null
+
+  // ---- 配图：条件定死的先占，再是封面，各主题和每月第一张（可选的少的先选），成片墙，每月其余的，最后是日历 ----
+  const hasCamera = (s: Shot) => {
+    loadQuality?.(s)
+    return !!s.camera
+  }
+  const early = byLateness.find(hasCamera)
+  const late = byLateness.reverse().find(hasCamera)
+  if (!few) use(...new Set([...ends, early, late, nearest?.s, longest?.find((s) => !s.trashed)].filter((s) => s !== undefined)))
+  // spread 的第一张只比较 value，同分保留先拍的。即使拿满机身和预览加分
+  // 也无法超过当前封面的候选，无需再查这两项。
+  const pool = shapely.some((s) => !s.trashed) ? shapely : shots
+  let best: Shot | undefined
+  let top = -Infinity
+  for (const s of pool) {
+    if (s.trashed || value(s) + PREVIEW_BONUS + CAMERA_BONUS <= top) continue
+    loadQuality?.(s)
+    const rank = value(s)
+    if (rank > top) [best, top] = [s, rank]
+  }
+  const cover = best ? [best] : []
+  use(...cover)
+  return { use, isUsed, spread, visible, few, ends, timed, lit, nearest, bursts, longest, early, late, cover }
+}
+
+export function yearBookCovers(input: unknown) {
+  if (typeof input !== 'string' || !/^\d{4}(,\d{4})*$/.test(input)) throw new ApiError(400, '年份无效')
+  const years = [...new Set(input.split(','))]
+  const rows = new Map(years.map((year) => [year, [] as Row[]]))
+  for (const row of readRows(years, false)) if (row.day) rows.get(row.day.slice(0, 4))!.push(row)
+  const quality = getDB().prepare(`
+    SELECT mimeType, scanRoot, previewUrl,
+      CASE WHEN json_valid(exif) THEN json_object('Make', exif -> '$.Make', 'Model', exif -> '$.Model') END AS exif
+    FROM photos WHERE id = ?`)
+  const loaded = new Set<Shot>()
+  const loadQuality = (s: Shot) => {
+    if (loaded.has(s)) return
+    loaded.add(s)
+    Object.assign(s, quality.get(s.id))
+    s.camera = photoLabels(s).cameraName
+    s.score += qualityBonus(s, s.camera)
+  }
+  return Object.fromEntries(years.map((year) => {
+    const shots = prepareShots(rows.get(year)!, false)
+    return [year, selectCover(shots, loadQuality).cover[0]?.id ?? null]
+  }))
+}
+
+export function yearBook(yearInput: unknown): YearBook {
+  const year = Number(yearInput)
+  if (!Number.isInteger(year) || year < 1 || year > 9999) throw new ApiError(400, '年份无效')
+  const shots = prepareShots(readRows([String(year)], true).filter((r) => r.day))
+  if (!shots.length) throw new ApiError(404, '这一年没有照片')
+
+  const { use, isUsed, spread, visible, few, ends, timed, lit, nearest, bursts, longest, early, late, cover } = selectCover(shots)
+  const ids = (list: Shot[]) => list.map((s) => s.id)
+
+  const total = tally(shots)
   const byMonth = groupBy(shots, (s) => Number(s.day.slice(5, 7)))
   const byDay = [...groupBy(shots, (s) => s.day)].sort(([a], [b]) => (a < b ? -1 : 1))
   const calendar = byDay.map(([day, list]) => {
@@ -313,35 +393,13 @@ export function yearBook(yearInput: unknown): YearBook {
   if (most) want(most[1], (id) => { focalPicks.most = id })
 
   const topPlaces = byPlace.slice(0, 6).map(({ list, ...n }) => {
-    const place: YearPlace = { name: list[0].locationName!, city: list[0].city, ...n, pick: null }
+    const place: YearPlace = { name: list[0].locationName!, city: list[0].city ?? null, ...n, pick: null }
     want(list, (id) => { place.pick = id })
     return place
   })
 
-  const timed = clocked(shots)
   const again = revisits(timed, want)
   const byHour = groupBy(timed, (s) => hourOf(s.dateTaken))
-  // 一天从凌晨 4 点算起：半夜拍的归到前一晚，才说得上「最晚」
-  const lateness = (s: Timed) => (s.minute + 1440 - 240) % 1440
-  const byLateness = timed.filter((s) => !s.trashed && s.camera).sort((a, b) => lateness(a) - lateness(b))
-
-  const lit = timed.flatMap((s) => {
-    const offset = s.tzInferred ? null : parseOffsetMinutes(s.tzOffset)
-    if (offset === null || s.geoLat === null || s.geoLng === null) return []
-    const at = sunsetMinute(s.day, offset, s.geoLat, s.geoLng)
-    if (at === null) return []
-    return [{ s, minutes: s.minute - at }]
-  })
-  const nearest = lit.filter((x) => !x.s.trashed && Math.abs(x.minutes) <= 30).sort((a, b) => Math.abs(a.minutes) - Math.abs(b.minutes))[0]
-
-  const bursts = [...groupBy(shots, (s) => (s.seqKind === 'burst' ? s.seqGroupId : null)).values()].filter((g) => g.length > 1)
-  const longest = bursts.length ? bursts.reduce((best, g) => (g.length > best.length ? g : best)) : null
-
-  // ---- 配图：条件定死的先占，再是封面，各主题和每月第一张（可选的少的先选），成片墙，每月其余的，最后是日历 ----
-  const [early, late] = [byLateness[0], byLateness[byLateness.length - 1]]
-  if (!few) use(...new Set([...ends, early, late, nearest?.s, longest?.find((s) => !s.trashed)].filter((s) => s !== undefined)))
-  const cover = spread(shapely.some((s) => !s.trashed) ? shapely : shots, 1)
-  use(...cover)
   const monthShots = Array.from({ length: 12 }, (_, i) => byMonth.get(i + 1) ?? [])
   const monthFirst = monthShots.map((list) => {
     const first: Shot[] = []
@@ -442,7 +500,7 @@ function revisits(shots: Shot[], want: Want): YearBook['revisits'] {
     .slice(0, 4)
     .map(({ list, days, span }) => {
       const chosen = [days[0], days[days.length - 1]] // 隔得最久的两天
-      return { name: list[0].locationName!, city: list[0].city, days: days.length, span, shots: chosen.map(([day, l]) => {
+      return { name: list[0].locationName!, city: list[0].city ?? null, days: days.length, span, shots: chosen.map(([day, l]) => {
         const shot = { id: l[0].id, day }
         want(l, (id) => { shot.id = id })
         return shot
