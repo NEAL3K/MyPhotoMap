@@ -114,11 +114,11 @@ export function faceCounts() {
   return new Map(rows.map(r => [r.root, r]))
 }
 /** 用 MT Photos AI 识别时，每个图库的情况 */
-export function mtLibraries() {
+export function mtLibraries(roots?: string[]) {
   const counts = faceCounts()
   const connected = !!getFaceService()
   const task = findActiveTask('faces')
-  const libraries = [...switches(faceTaskId)].map(([root, enabled]): AiLibraryStatus & { pending: number } => {
+  const libraries = [...switches(faceTaskId, roots)].map(([root, enabled]): AiLibraryStatus & { pending: number } => {
     const { total = 0, analysed = 0, failed = 0, usable = 0 } = counts.get(root) ?? {}
     const pending = Math.max(0, total - analysed - failed)
     const state = !enabled ? 'off' : !pending && !(task && runningRoot === root) ? 'done' : isPaused() ? 'paused'

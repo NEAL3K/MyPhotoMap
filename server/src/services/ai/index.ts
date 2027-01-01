@@ -124,7 +124,7 @@ function missing(f: Feature) {
 function featureState(task: AiTask, roots: string[]): AiFeature {
   const f = loadFeature(task)
   const link = linkStatus()
-  const other = external(task)
+  const other = external(task, roots)
   if (other) return { task, provider: 'mt', model: null, options: [], switching: false, ...other }
   const options = modelOptions(task)
   const chosen = f.chosen ?? f.model ?? options[0] ?? null
@@ -146,10 +146,11 @@ function featureState(task: AiTask, roots: string[]): AiFeature {
     switching: switching(f), error: code ? failure(code) : null, ...timing.progress(libraries) }
 }
 /** 正在用别的服务识别时，它的进度在 external 里 */
-function runningNow() {
+function runningNow(features: AiFeature[]) {
   if (running) return running
-  for (const task of order) {
-    const lib = external(task)?.libraries.find(l => l.state === 'running')
+  for (const { task, provider, libraries } of features) {
+    if (provider !== 'mt') continue
+    const lib = libraries.find(l => l.state === 'running')
     if (lib) return { task, root: lib.root }
   }
   return null
@@ -570,11 +571,14 @@ const memory: Record<string, number> = {
   buffalo_l: 1.3, 'embeddinggemma-2-70-fp16': 2, 'embeddinggemma-2-70-q8': 1.5,
   'siglip2-b16-224-fp16': 0.9, 'PP-OCRv6_medium': 1.2, 'PP-OCRv6_small': 0.8, 'PP-OCRv5_server': 1.9,
 }
-function batchState() {
+function batchState(features?: AiFeature[]) {
   const { connected, gpuResidency, gpuMemoryGb } = linkStatus()
   if (!connected || !gpuResidency) return null
   const sizes = order.flatMap(task => {
-    if (external(task) || ![...switches(task).values()].some(Boolean)) return []
+    // 读取状态时复用各图库保存的开关，不能用受模型可用性影响的 enabled。
+    const feature = features?.find(f => f.task === task)
+    if (feature ? feature.provider === 'mt' || !feature.libraries.some(l => l.saved)
+      : external(task) || ![...switches(task).values()].some(Boolean)) return []
     const { model, chosen } = loadFeature(task)
     const selected = chosen ?? model
     return selected ? [memory[selected.modelName] ?? 2] : []
@@ -594,8 +598,9 @@ export const aiLibrary: AiLibrary = {
     const { connected, connecting, failure: code } = linkStatus()
     // 三项共用本次读取的图库列表，下次读取仍能看到新增或移除的图库。
     const roots = libraryRoots()
+    const features = order.map(task => featureState(task, roots))
     return { ...connectionStatus(), connected, connecting, failure: code && failure(code), paused: isPaused(),
-      batch: batchState(), preparation: getAiPreparation(), running: runningNow(), features: order.map(task => featureState(task, roots)) }
+      batch: batchState(features), preparation: getAiPreparation(), running: runningNow(features), features }
   },
   setBatch(mode) {
     assertAiAvailable()

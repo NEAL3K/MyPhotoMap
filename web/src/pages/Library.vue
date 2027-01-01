@@ -2724,7 +2724,7 @@ watch(
 )
 
 const offFinished = onTaskFinished(async (t) => {
-  // 识别期间分组会频繁更新，不影响图库列表和缓存统计。
+  // 分组结束不影响图库列表和缓存统计。
   if (!alive.value || t.kind === 'compare') return
   await reloadList()
   if (t.kind === 'scan' && t.target && sameRoot(selKey.value, t.target) && !displayLibs.value.some((l) => sameRoot(l.root, t.target))) {
