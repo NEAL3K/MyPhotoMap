@@ -1,12 +1,12 @@
 <template>
-  <section v-if="view" id="duplicates" class="panel" aria-label="重复与相似">
+  <section v-if="view" id="duplicates" class="panel" :aria-label="ui('重复与相似')">
     <header>
-      <h3>重复与相似</h3>
+      <h3>{{ ui('重复与相似') }}</h3>
       <HelpTip :text="DUP_TIP" />
-      <span class="auto">扫描后更新<HelpTip :text="AUTO_TIP" /></span>
-      <AiSwitch class="large" :on="view.auto" :label="`${view.name}：扫描后更新重复与相似`" @change="setDupAuto([library], $event)" />
-      <button v-if="view.task" type="button" class="act-btn" @click="askCancel(view.task)">停止</button>
-      <button v-else-if="view.actionable" type="button" class="act-btn" @click="updateDup([library])">更新</button>
+      <span class="auto">{{ ui('扫描后更新') }}<HelpTip :text="AUTO_TIP" /></span>
+      <AiSwitch class="large" :on="view.auto" :label="ui('{0}：扫描后更新重复与相似', view.name)" @change="setDupAuto([library], $event)" />
+      <button v-if="view.task" type="button" class="act-btn" @click="askCancel(view.task)">{{ ui('停止') }}</button>
+      <button v-else-if="view.actionable" type="button" class="act-btn" @click="updateDup([library])">{{ ui('更新') }}</button>
     </header>
     <div class="cells">
       <div v-for="x in view.items" :key="x.kind" class="cell">
@@ -21,6 +21,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 /** 图库页列表里和「智能识别」同级的一行：文件完全相同、画面相似各核对到哪。开关和更新同时管这两项，放在标题旁边 */
 import { computed } from 'vue'
 import { AUTO_TIP, DUP_TIP, dupView, recheckMenu, setDupAuto, updateDup } from '../../composables/duplicates'

@@ -1,20 +1,20 @@
 <template>
-  <section class="card" role="region" aria-label="重复与相似 详情">
+  <section class="card" role="region" :aria-label="ui('重复与相似 详情')">
     <header>
-      <h5>重复与相似</h5><HelpTip :text="DUP_TIP" />
-      <button type="button" class="close" aria-label="收起详情卡片" @click="emit('close')">
+      <h5>{{ ui('重复与相似') }}</h5><HelpTip :text="DUP_TIP" />
+      <button type="button" class="close" :aria-label="ui('收起详情卡片')" @click="emit('close')">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
       </button>
     </header>
 
     <div class="line">
-      <span class="name">扫描后更新<HelpTip :text="AUTO_TIP" /></span>
-      <em v-if="all">{{ on === views.length ? `全部 ${on} 个图库` : on ? `${on} / ${views.length} 个图库` : '' }}</em>
+      <span class="name">{{ ui('扫描后更新') }}<HelpTip :text="AUTO_TIP" /></span>
+      <em v-if="all">{{ on === views.length ? ui('全部 {0} 个图库', on) : on ? ui('{0} / {1} 个图库', on, views.length) : '' }}</em>
       <template v-if="one">
-        <button v-if="one.task" type="button" class="act-btn" @click="askCancel(one.task)">停止</button>
-        <button v-else-if="one.actionable" type="button" class="act-btn" @click="updateDup(libs)">更新</button>
+        <button v-if="one.task" type="button" class="act-btn" @click="askCancel(one.task)">{{ ui('停止') }}</button>
+        <button v-else-if="one.actionable" type="button" class="act-btn" @click="updateDup(libs)">{{ ui('更新') }}</button>
       </template>
-      <AiSwitch :on="on === views.length" :some="on > 0" label="扫描后更新重复与相似" @change="emit('auto', libs, $event)" />
+      <AiSwitch :on="on === views.length" :some="on > 0" :label="ui('扫描后更新重复与相似')" @change="emit('auto', libs, $event)" />
     </div>
 
     <!-- 一个图库：两项各写进度 -->
@@ -31,19 +31,20 @@
       <div v-for="v in views" :key="v.root" class="line">
         <span class="name" v-tooltip.overflow="v.name">{{ v.name }}</span>
         <em v-tooltip="v.tip">{{ v.short }}<AiTick v-if="v.state === 'done'" /></em>
-        <button v-if="v.task" type="button" class="act-btn row-act" @click="askCancel(v.task)">停止</button>
-        <button v-else-if="v.actionable" type="button" class="act-btn row-act" @click="updateDup([v])">更新</button>
-        <AiSwitch :on="v.auto" :label="`${v.name}：扫描后更新重复与相似`" @change="emit('auto', libs.filter(l => l.root === v.root), $event)" />
+        <button v-if="v.task" type="button" class="act-btn row-act" @click="askCancel(v.task)">{{ ui('停止') }}</button>
+        <button v-else-if="v.actionable" type="button" class="act-btn row-act" @click="updateDup([v])">{{ ui('更新') }}</button>
+        <AiSwitch :on="v.auto" :label="ui('{0}：扫描后更新重复与相似', v.name)" @change="emit('auto', libs.filter(l => l.root === v.root), $event)" />
       </div>
     </div>
 
     <footer v-if="all && gaps.length > 1">
-      <button type="button" class="act-btn" @click="updateDup(libs)">全部更新</button>
+      <button type="button" class="act-btn" @click="updateDup(libs)">{{ ui('全部更新') }}</button>
     </footer>
   </section>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 /** 关系图里「重复与相似」的卡片。一个图库时写这个图库的情况，「全部图库」时每个图库一行 */
 import { computed } from 'vue'
 import { AUTO_TIP, DUP_TIP, dupViews, recheckMenu, updateDup } from '../../composables/duplicates'

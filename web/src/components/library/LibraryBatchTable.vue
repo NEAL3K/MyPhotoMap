@@ -33,7 +33,7 @@
             <th class="col-stat">{{ ui('迷你缩略图') }}</th>
             <th class="col-stat">{{ ui('占位图') }}</th>
             <th class="col-num">{{ ui('缓存合计') }}</th>
-            <th class="col-ai">重复与相似<small>扫描后更新</small></th>
+            <th class="col-ai">{{ ui('重复与相似') }}<small>{{ ui('扫描后更新') }}</small></th>
             <th v-for="f in features" :key="f.task" class="col-ai">
               {{ ui(taskNames[f.task]) }}
               <template v-if="modelView(f)">
@@ -88,7 +88,7 @@
                 <template v-if="v">
                   <AiTick v-if="v.state === 'done'" />
                   <span v-else v-tooltip="v.tip">{{ v.short }}</span>
-                  <AiSwitch class="large" :on="v.auto" :label="`${v.name}：扫描后更新重复与相似`"
+                  <AiSwitch class="large" :on="v.auto" :label="ui('{0}：扫描后更新重复与相似', v.name)"
                     v-tooltip="shared(l) ? ui('同时修改 {0} 个图库', pickedLibs.length) : ''" @change="setDupAuto(shared(l) ? pickedLibs : [l], $event)" />
                 </template>
               </template>
@@ -119,7 +119,7 @@
         <button type="button" class="act-btn" :aria-label="ui('重新扫描所选图库')"
           :disabled="busy || scanPlan.disabled" @click="emit('batch-scan', scanPlan.scannable)">{{ ui('重新扫描') }}</button>
       </span>
-      <button v-if="dupGaps.length" type="button" class="act-btn" v-tooltip="`${dupGaps.reduce((s, v) => s + v.left, 0).toLocaleString()} 张未核对`" @click="updateDup(pickedLibs)">更新重复与相似</button>
+      <button v-if="dupGaps.length" type="button" class="act-btn" v-tooltip="ui('{0} 张未核对', dupGaps.reduce((s, v) => s + v.left, 0).toLocaleString())" @click="updateDup(pickedLibs)">{{ ui('更新重复与相似') }}</button>
       <LibraryActionMenu :label="ui('补齐')" primary :aria-label="ui('补齐缺失的缓存')" :empty-label="ui('已全部齐全')"
         :items="fillItems" :all-label="ui('全部补齐（{0} 张）', plan.fillTotal.toLocaleString())" :notes="notes"
         :disabled="busy" @pick="onFillPick" />

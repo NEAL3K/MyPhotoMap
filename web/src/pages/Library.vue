@@ -2065,7 +2065,7 @@ async function onDupAuto(libs: LibraryInfo[], on: boolean) {
   const changed = dupViews(libs).filter((v) => v.auto !== on)
   if (!changed.length) return
   if (!await setDupAuto(changed, on)) return
-  showWireToast({ text: on ? '重复与相似：扫描后更新' : '重复与相似：手动更新', canUndo: true, undo: async () => {
+  showWireToast({ text: on ? ui('重复与相似：扫描后更新') : ui('重复与相似：手动更新'), canUndo: true, undo: async () => {
     if (!await setDupAuto(changed, !on)) return
     showWireToast({ text: ui('已撤销'), canUndo: false }, 2200)
   } }, 5000)
@@ -2516,7 +2516,7 @@ function itemStatus(l: LibraryInfo) {
     : t.kind === 'preview' ? ui('预览')
     : t.kind === 'mini-thumb' ? ui('迷你缩略图')
     : t.kind === 'thumbhash' ? ui('占位图')
-    : t.kind === 'compare' ? '核对'
+    : t.kind === 'compare' ? ui('核对')
     : ui('查询地名')
   if (t.status === 'queued') return ui('{0}排队中', name)
   if (t.cancelling) return ui('正在停止…')

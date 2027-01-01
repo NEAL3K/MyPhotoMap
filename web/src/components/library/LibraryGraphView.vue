@@ -601,9 +601,9 @@ const dupNode = computed(() => {
   const left = list.reduce((s, v) => s + v.left, 0)
   const sum = (k: 'processed' | 'total') => busy.reduce((s, v) => s + v.task![k], 0)
   const running = busy.some((v) => v.state === 'running')
-  const byHand = list.length && !list.some((v) => v.auto) ? '手动更新 · ' : ''
-  const sub = running ? `正在核对 ${Math.floor((sum('processed') / Math.max(1, sum('total'))) * 100)}%` : busy.length ? '排队中'
-    : byHand + (!left ? '已完成' : !list.some(v => v.actionable) ? '等待搜图' : list.length === 1 ? list[0].short : `${left.toLocaleString()} 张未核对`)
+  const byHand = list.length && !list.some((v) => v.auto) ? ui('手动更新') + ' · ' : ''
+  const sub = running ? ui('正在核对 {0}%', Math.floor((sum('processed') / Math.max(1, sum('total'))) * 100)) : busy.length ? ui('排队中')
+    : byHand + (!left ? ui('已完成') : !list.some(v => v.actionable) ? ui('等待搜图') : list.length === 1 ? list[0].short : ui('{0} 张未核对', left.toLocaleString()))
   return { sub, running, progress: sum('total') ? sum('processed') / sum('total') : 0, dot: !list.length ? null : !left ? 'ok' : list.some((v) => v.tone === 'warn') ? 'warn' : 'muted' }
 })
 const setDup = (on: boolean) => emit('dup-auto', targetLibs.value, on)
@@ -938,8 +938,8 @@ const nodes = computed<NodeSpec[]>(() => {
       aria: ui('地名：点击管理查询'), off: isWireDisconnected('geocode', ws), ring: { on: a.geo.running, progress: a.geo.progress }, dot: a.geo.dotTone,
     },
     {
-      key: 'dup', accent: 'sc-dup', ...at(col2, 5.5), title: '重复与相似', sub: dupNode.value.sub,
-      aria: `重复与相似，${dupNode.value.sub}${dupWire.value.visible ? '，扫描后更新' : ''}`, off: false, manual: !dupWire.value.visible,
+      key: 'dup', accent: 'sc-dup', ...at(col2, 5.5), title: ui('重复与相似'), sub: dupNode.value.sub,
+      aria: dupWire.value.visible ? ui('重复与相似，{0}，扫描后更新', dupNode.value.sub) : ui('重复与相似，{0}', dupNode.value.sub), off: false, manual: !dupWire.value.visible,
       ring: { on: dupNode.value.running, progress: dupNode.value.progress }, dot: dupNode.value.dot,
     },
     {

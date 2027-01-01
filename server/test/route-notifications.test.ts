@@ -404,6 +404,11 @@ const CASES: Record<string, Case> = {
   },
   'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
 
+  'POST /api/compare/libraries': {
+    sends: ['compare-changed'],
+    ok: () => ({ url: '/api/compare/libraries', body: { database: currentDatabaseId(), roots: [root], auto: false } }),
+    bad: () => ({ url: '/api/compare/libraries', body: { database: currentDatabaseId(), roots: [root], auto: 'no' } }),
+  },
   'POST /api/compare/ignored': { sends: ['compare-changed'], ok: comparePair, bad: post('/api/compare/ignored', { a: PHOTO, b: 'none' }) },
   'DELETE /api/compare/ignored': {
     sends: ['compare-changed'],
