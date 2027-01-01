@@ -60,7 +60,7 @@ function bind(photoId: string, model: string, fingerprint: string) {
 }
 
 /** 在激活事务中只替换本轮成功的照片。切回缓存时按最新人工记录重新对位。 */
-export function publishFaces(model: string, selected: string[]) {
+export function publishFaces(model: string, selected: string[], deferGrouping = false) {
   const db = getDB()
   const switching = getFaceModel() !== model
   if (!switching && !selected.length) return
@@ -84,14 +84,21 @@ export function publishFaces(model: string, selected: string[]) {
   for (const r of rows) bind(r.photoId, model, r.fingerprint)
   db.prepare(`UPDATE face_scans SET needsGrouping=1 WHERE ${where} AND error IS NULL`).run(...args)
   bumpFaces()
-  queueMicrotask(() => void groupPublished())
+  if (!deferGrouping) queueMicrotask(groupInBackground)
 }
 
 // 分组沿用原来的时间片，不在激活事务里做全库两两比对。重启时从未分完的照片继续。
-let grouping = false
-export async function groupPublished() {
-  if (grouping) return
-  grouping = true
+let grouping: Promise<void> | undefined
+export function groupPublished() {
+  return grouping ??= Promise.resolve().then(groupPending)
+}
+
+// 后台整理失败只记日志；主动刷新时让调用方收到错误。
+export function groupInBackground() {
+  void groupPublished().catch(() => console.warn('[Faces] 人物分组失败，下次刷新或重启后重试'))
+}
+
+async function groupPending() {
   try {
     const db = getDB()
     for (;;) {
@@ -99,17 +106,19 @@ export async function groupPublished() {
       const rows = db.prepare('SELECT photoId,scannedAt FROM face_scans WHERE model=? AND needsGrouping=1')
         .all(model) as { photoId: string; scannedAt: string }[]
       if (!rows.length) break
-      const ids = db.prepare(`SELECT f.id FROM faces f JOIN face_scans s ON f.photoId=s.photoId AND s.model=f.model
-        WHERE f.model=? AND s.needsGrouping=1 ORDER BY score DESC`).pluck().all(model) as number[]
+      const ids = db.prepare(`SELECT f.id FROM face_scans s CROSS JOIN faces f ON f.photoId=s.photoId AND s.model=f.model
+        WHERE s.model=? AND s.needsGrouping=1 ORDER BY score DESC, f.id`).pluck().all(model) as number[]
       await placeFaces(ids, { scope: new Set(rows.map(r => r.photoId)), cancelled: () => getFaceModel() !== model })
       if (getFaceModel() !== model) continue
       const done = db.prepare('UPDATE face_scans SET needsGrouping=0 WHERE model=? AND photoId=? AND scannedAt=?')
-      db.transaction(() => { for (const r of rows) done.run(model, r.photoId, r.scannedAt) })()
+      for (let i = 0; i < rows.length; i += 256) {
+        const batch = rows.slice(i, i + 256)
+        db.transaction(() => { for (const r of batch) done.run(model, r.photoId, r.scannedAt) })()
+        if (i + batch.length < rows.length) await new Promise(resolve => setImmediate(resolve))
+      }
       broadcastEvent({ type: 'people-changed' })
     }
-  } catch {
-    console.warn('[Faces] 人物分组失败，重启后重试')
   } finally {
-    grouping = false
+    grouping = undefined
   }
 }
