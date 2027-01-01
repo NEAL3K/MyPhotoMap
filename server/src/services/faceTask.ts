@@ -228,7 +228,7 @@ export function startFaceTask(rebuild = false): TaskInfo | null {
       throw e
     }).finally(() => {
       runningRoot = null
-      broadcastEvent({ type: 'ai-changed' })
+      broadcastEvent({ type: 'ai-changed', progressOnly: true })
     }),
   }).task
 
@@ -268,7 +268,7 @@ export function startFaceTask(rebuild = false): TaskInfo | null {
       if (ctx.cancelled() || fatal !== null) continue
       if (runningRoot !== o.photo.root) {
         runningRoot = o.photo.root
-        broadcastEvent({ type: 'ai-changed' })
+        broadcastEvent({ type: 'ai-changed', progressOnly: true })
       }
       if (o.error instanceof FaceServiceError) {
         fatal = o.error

@@ -105,7 +105,14 @@ test('连续扫描合并请求，读取期间收到结束通知会补读，移�
     reads.push(count)
     await wait
   }, () => moving)
-  for (let i = 0; i < 3000; i++) queue.notify(task('scan', 'running'))
+  for (const kind of ['scan', 'geocode']) {
+    for (let i = 0; i < 10; i++) {
+      queue.notify(task(kind, 'running'))
+      t.mock.timers.tick(1000)
+    }
+  }
+  assert.deepEqual(reads, [])
+  queue.notify(task('scan'))
   t.mock.timers.tick(250)
   assert.deepEqual(reads, [1])
   count = 3200

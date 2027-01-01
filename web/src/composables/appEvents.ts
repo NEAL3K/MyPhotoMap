@@ -130,7 +130,7 @@ function connect() {
       for (const h of [...compareHandlers]) h(msg as CompareEvent)
     } else if (msg?.type === 'ai-changed') {
       for (const h of [...aiHandlers]) h(msg as AiEvent)
-      window.dispatchEvent(new Event('mpm-ai-changed'))
+      if (!msg.progressOnly) window.dispatchEvent(new Event('mpm-ai-changed'))
     } else if (msg?.type === 'people-changed') {
       for (const h of [...peopleHandlers]) h(msg as PeopleEvent)
     } else if (msg?.type === 'storage-changed') {

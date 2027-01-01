@@ -50,14 +50,16 @@ let progressTimer: NodeJS.Timeout | undefined
 let refreshTimer: NodeJS.Timeout | undefined
 let awayTimer: NodeJS.Timeout | undefined
 
-export function aiChanged(progress = false, clipFinished = false) {
-  if (progress) {
-    progressTimer ??= setTimeout(() => aiChanged(), 1000)
-    return
-  }
+// 后台识别的进度和结束只更新任务状态。手动改动仍由 aiChanged 通知结果页。
+function notifyAi(progressOnly: boolean, clipFinished = false) {
   clearTimeout(progressTimer)
   progressTimer = undefined
-  broadcastEvent({ type: 'ai-changed', clipFinished })
+  broadcastEvent({ type: 'ai-changed', clipFinished, progressOnly })
+}
+
+export function aiChanged(progress = false) {
+  if (progress) progressTimer ??= setTimeout(() => notifyAi(true), 1000)
+  else notifyAi(false)
 }
 export function assertAiAvailable() {
   if (suspended) throw new AiError('cancelled')
@@ -264,7 +266,7 @@ async function sharePhoto(models: AiModel[], p: Photo, picture: AiPicture, root:
   const fallback = (reason: FallbackReason) => {
     if (combined.aborted) return
     run.fallback = reason
-    aiChanged()
+    notifyAi(true)
   }
   try {
     await inferShared(models, p, picture, combined, first, fallback, service => { resident = service }, task => {
@@ -304,7 +306,7 @@ async function batch(task: AiTask, signal: AbortSignal, run: Run) {
         if (await isAway(root)) break
         check(signal)
         running = { task, root: rootOf(root) }
-        aiChanged()
+        notifyAi(true)
       }
       after = ids[ids.length - 1]
       const fast = batchState()?.mode === 'fast'
@@ -361,7 +363,7 @@ async function batch(task: AiTask, signal: AbortSignal, run: Run) {
       publish(task)
       // 加速模式的人物、文本主项也可能写入搜图结果。只在本库交完后通知一次。
       if (!away.has(root) && !hasActiveTask(libraryWork) && (task === 'clip' || !pending(loadFeature('clip'), root, '').length)) {
-        broadcastEvent({ type: 'ai-changed', completedRoot: rootOf(root) })
+        broadcastEvent({ type: 'ai-changed', progressOnly: true, completedRoot: rootOf(root) })
         if (hasActiveTask(libraryWork)) return
       }
     }
@@ -432,7 +434,7 @@ async function drain() {
   } finally {
     activeRun = undefined
     releaseWhenIdle()
-    if (run.fallback) aiChanged()
+    if (run.fallback) notifyAi(true)
   }
 }
 
@@ -463,7 +465,7 @@ async function drainQueue(run: Run) {
         try { publish(task) } catch { /* 下次识别时再换上 */ }
         watchAway()
       }
-      aiChanged(false, task === 'clip' && !signal.aborted && !suspended && !hasActiveTask(libraryWork) && !queued.has(task))
+      notifyAi(true, task === 'clip' && !signal.aborted && !suspended && !hasActiveTask(libraryWork) && !queued.has(task))
     }
   }
 }

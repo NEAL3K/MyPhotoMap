@@ -61,3 +61,9 @@ export function useAllSearch() {
   return { query, found, busy, error, active, folded, whole, search, clear, retry: load,
     fold: (key: string) => toggle(folded, key), showAll: (key: string) => toggle(whole, key) }
 }
+
+// 文件名筛选和搜图跟随照片版本更新，只有这两种搜索需要在手动刷新时另查一次。
+export function refreshTextSearch(all: ReturnType<typeof useAllSearch>, text: import('../../ocr/useGalleryText').GalleryTextSearch) {
+  if (all.active.value) void all.retry()
+  else if (text.active.value) void text.retry()
+}

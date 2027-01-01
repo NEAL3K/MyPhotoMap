@@ -48,7 +48,7 @@ export type AppEvent =
   | { type: 'trash-changed' }
   | { type: 'compare-changed' }
   | { type: 'people-changed' }
-  | { type: 'ai-changed'; clipFinished?: boolean; completedRoot?: string | null }
+  | { type: 'ai-changed'; progressOnly?: boolean; clipFinished?: boolean; completedRoot?: string | null }
   | { type: 'task'; task: TaskInfo }
 
 const eventClients = new Set<WebSocket>()

@@ -281,7 +281,7 @@ import SceneDialog from '../components/scenes/SceneDialog.vue'
 import { useScenes } from '../components/scenes/useScenes'
 import FindPhotos from '../components/gallery/find/FindPhotos.vue'
 import { useFindPhotos } from '../components/gallery/find/useFindPhotos'
-import { PARTS, useAllSearch } from '../components/gallery/find/useAllSearch'
+import { PARTS, refreshTextSearch, useAllSearch } from '../components/gallery/find/useAllSearch'
 import BackPill from '../components/gallery/find/BackPill.vue'
 import PillButton from '../components/gallery/find/PillButton.vue'
 import ResultPart from '../components/gallery/find/ResultPart.vue'
@@ -1602,6 +1602,7 @@ function leaveSearch() {
 
 // 成功读取会更新 store.version，由同一处刷新筛选和分面。
 function refresh() {
+  if (!finder.active.value) refreshTextSearch(all, text)
   return store.fetchAll()
 }
 

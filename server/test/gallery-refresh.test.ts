@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { createPinia, setActivePinia } from 'pinia'
+import { createRenderer } from 'vue'
+import { refreshTextSearch, useAllSearch } from '../../web/src/components/gallery/find/useAllSearch'
+import { useGalleryText } from '../../web/src/components/ocr/useGalleryText'
+import { subscribeAiEvents } from '../../web/src/composables/appEvents'
+
+test('识别进度和完成只更新任务，手动刷新和内容修改重查当前搜索', async t => {
+  setActivePinia(createPinia())
+  const calls: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === '/api/session') return Response.json({ token: 'test' })
+    calls.push(url)
+    return Response.json({ names: [], texts: [], items: [], coverage: { total: 1, searchable: 1, unavailable: 0 } })
+  })
+  let socket!: FakeSocket
+  class FakeSocket {
+    constructor() { socket = this }
+    onmessage!: (event: { data: string }) => void
+    sendEvent(fields: object) { this.onmessage({ data: JSON.stringify({ type: 'ai-changed', ...fields }) }) }
+    close() {}
+  }
+  const previous = globalThis.WebSocket
+  const window = Object.assign(new EventTarget(), { location: { protocol: 'http:', host: 'localhost' } })
+  Object.assign(globalThis, { window, WebSocket: FakeSocket })
+  const renderer = createRenderer<object, object>({
+    createElement: () => ({}), createText: () => ({}), createComment: () => ({}),
+    insert() {}, remove() {}, setText() {}, setElementText() {}, patchProp() {},
+    parentNode: () => null, nextSibling: () => null,
+  })
+  let all!: ReturnType<typeof useAllSearch>, text!: ReturnType<typeof useGalleryText>
+  let updates = 0
+  const off = subscribeAiEvents(() => { updates++ })
+  const app = renderer.createApp({
+    setup() {
+      all = useAllSearch()
+      text = useGalleryText()
+      return () => null
+    },
+  })
+  t.after(() => {
+    app.unmount()
+    off()
+    globalThis.WebSocket = previous
+    Reflect.deleteProperty(globalThis, 'window')
+  })
+  app.mount({})
+  for (const [search, path] of [[all, '/api/photos/search'], [text, '/api/ocr/gallery']] as const) {
+    calls.length = 0
+    search.search('公园')
+    await setImmediate()
+    socket.sendEvent({ progressOnly: true })
+    socket.sendEvent({ progressOnly: true, clipFinished: true })
+    await setImmediate()
+    assert.deepEqual(calls, [path])
+    refreshTextSearch(all, text)
+    await setImmediate()
+    assert.deepEqual(calls, [path, path])
+    socket.sendEvent({})
+    await setImmediate()
+    assert.deepEqual(calls, [path, path, path])
+    search.clear()
+  }
+  assert.equal(updates, 6)
+})
