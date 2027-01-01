@@ -183,6 +183,8 @@ export const settingsText = {
   '速度': 'Speed',
   '解码': 'Decode',
   '内存': 'Memory',
+  '向量': 'Vector',
+  '相似': 'Similar',
   '显存': 'GPU memory',
   '显卡': 'Graphics card',
   '外地': 'Away',

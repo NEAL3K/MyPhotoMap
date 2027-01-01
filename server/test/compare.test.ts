@@ -424,6 +424,9 @@ describe('忽略与找回', () => {
     await seed()
     await ignore('b', 'a')
     assert.deepEqual(available('exact'), ['a-c', 'b-c'])
+    // 两次操作可能在同一毫秒完成。固定第一条的时间，明确验证按忽略时间倒序返回。
+    getDB().prepare('UPDATE compare_ignored SET ignoredAt = ? WHERE photoA = ? AND photoB = ?')
+      .run('2000-01-01T00:00:00.000Z', 'a', 'b')
     await ignore('d', 'a')
     assert.deepEqual(available('similar'), ['b-d', 'c-d'])
     assert.deepEqual((await ignoredPairs()).map((p) => [p.a, p.b, p.exact]), [['a', 'd', false], ['a', 'b', true]])
