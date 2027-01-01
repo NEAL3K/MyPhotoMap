@@ -100,10 +100,11 @@
  */
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { ui } from '../../../composables/uiText'
+import { useFilterFields } from '../../../composables/photoFields'
 import { usePhotosStore, type Photo } from '../../../stores/photos'
 import { trackNeighbors, GpxError, type GpxErrorCode, type GpxTrack } from '../../../utils/gpx'
 import { readGpx } from '../../../utils/gpxFile'
-import { zoneKey, fillExpectation, hasReliableTime, keepReady, trackPhotos, matchPhoto, photoInstant, reviewPhotos, visibleGpxSaves, zoneOf, type GpxSave, type PhotoMatch, type SkipReason } from '../../../utils/gpxPhotos'
+import { zoneKey, fillExpectation, hasReliableTime, keepReady, trackCandidates, orderTrackPhotos, matchPhoto, photoInstant, reviewPhotos, visibleGpxSaves, zoneOf, type GpxSave, type PhotoMatch, type SkipReason } from '../../../utils/gpxPhotos'
 import { instantWallTime, localWallTime, parseOffsetMinutes, photoDayKey } from '../../../utils/localDay'
 import { isUnplaced, photoPoint } from '../../../utils/photoPoint'
 import { fillPlaces, restoreFill, type FillExpect, type FillItem } from '../../../utils/placesApi'
@@ -129,7 +130,9 @@ const fileRef = ref<HTMLInputElement | null>(null)
 const footer = ref<HTMLElement | null>(null)
 
 const picked = ref(new Set<string>())
-const photos = computed(() => track.value ? trackPhotos(store.items, track.value) : [])
+const candidates = computed(() => track.value ? trackCandidates(store.items, track.value) : [])
+const { loading: readingTimes, failed: timesFailed } = useFilterFields(() => candidates.value, 'track')
+const photos = computed(() => readingTimes.value || timesFailed.value ? [] : orderTrackPhotos(candidates.value))
 
 // ---- 轨迹文件：换文件时停掉上一次读取，迟到的结果不会覆盖新文件 ----
 const track = shallowRef<GpxTrack | null>(null)
@@ -255,8 +258,8 @@ function photoLabel(p: Photo) {
   return [p.title || p.id, hasReliableTime(p) && stamp(p.dateTaken), resultText(p, results.value.get(p.id))].filter(Boolean).join(' · ')
 }
 const scope = computed(() => {
-  if (store.loading) return ui('读取中…')
-  if (store.error) return ui('读取照片失败')
+  if (store.loading || readingTimes.value) return ui('读取中…')
+  if (store.error || timesFailed.value) return ui('读取照片失败')
   if (!photos.value.length) return ui('没有符合条件的照片')
   return ui('图库 {0} 张', photos.value.length)
 })

@@ -43,7 +43,7 @@
                 <div v-if="hasNext" class="nav-zone nav-zone-next" aria-hidden="true" @mousedown.prevent @click="go(1)"></div>
 
                 <div v-if="fullWindow && rawNote" class="status" role="status">{{ rawNote }}</div>
-                <div v-else-if="!baseLoaded && !baseFailed" class="status">{{ ui('图片加载中…') }}</div>
+                <div v-else-if="!baseLoaded && !baseFailed" :key="photoId" class="status waiting-image">{{ ui('图片加载中…') }}</div>
                 <div v-else-if="baseFailed" class="status">{{ rawShown ? rawFailure : ui('原图无法显示，当前为缩略图') }}</div>
                 <button v-if="isZoomed" class="status zoom-indicator" @click="resetZoom()">
                     {{ scalePercent }}% · {{ ui('还原') }}
@@ -174,6 +174,7 @@ const props = defineProps<{
     // 按下时有面板打开，这次点击只关闭面板
     panelOpen?: () => boolean
     photos: Photo[]
+    currentDetail?: ViewPhoto
     photoIndex: number
     // 把列表里相邻、属于同一组连拍 / 包围曝光的照片当作一组：显示组内胶片条，主胶片条里一组只占一格
     groupSequences?: boolean
@@ -510,7 +511,7 @@ watch([photoId, () => rawOnly(photo.value)], ([id], [previous]) => {
 // ---- 缩放 / 平移 ----
 // 放大区域边长占整图宽高的比例
 const FOCUS_ZOOM_SIZE = 0.2
-const focusPoint = computed(() => photo.value?.exif?.FocusPoint ?? null)
+const focusPoint = computed(() => (props.currentDetail ?? photo.value)?.exif?.FocusPoint ?? null)
 
 const stageRef = ref<HTMLElement | null>(null)
 const frameRef = ref<HTMLElement | null>(null)
@@ -1049,6 +1050,12 @@ defineExpose({ bottomRef, frameRef, files, rawProblem, isZoomed, isDragging, res
     font-size: 14px;
     pointer-events: none;
 }
+
+.waiting-image {
+    visibility: hidden;
+    animation: show-wait 0s 800ms forwards;
+}
+@keyframes show-wait { to { visibility: visible; } }
 
 .zoom-indicator {
     bottom: calc(56px + var(--v-seq-h));

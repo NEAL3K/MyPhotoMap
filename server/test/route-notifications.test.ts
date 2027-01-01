@@ -76,6 +76,7 @@ const SILENT: Record<string, string> = {
   'POST /api/scenes/query': '只读取画廊范围内的场景分类与排除',
   'POST /api/ocr/photo': '只查本机识别结果和订正',
   'POST /api/ocr/gallery': '只查画廊条件下识别过的文字或未搜索的照片编号',
+  'POST /api/photos/fields': '只读：按指定照片编号读取卡片、相册筛选、轨迹或选片字段',
   'POST /api/photos/search': '只按名字和识别出来的字查照片编号',
   'POST /api/ocr/extract': '临时提取，不保存',
   'POST /api/ocr/save': '单张识别由核心写入时通知，复用结果不通知；实际推理及通知见 ocr.test.ts',

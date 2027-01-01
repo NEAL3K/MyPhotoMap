@@ -22,7 +22,7 @@
 /** 搜索框左边的类型下拉。用不了的写明原因，点它打开能处理的地方，不切换过去 */
 import { nextTick, ref } from 'vue'
 import { usePopoverDismiss } from '../../composables/popoverDismiss'
-import { refreshAi, useAi } from '../../composables/ai'
+import { useAi } from '../../composables/ai'
 import { openRecognition } from '../../composables/settingsControl'
 import { ui } from '../../composables/uiText'
 import { SEARCH_KINDS, type SearchKind } from './searchBox'
@@ -42,7 +42,6 @@ usePopoverDismiss(open, root, btn)
 const items = () => Array.from(list.value?.querySelectorAll('button') ?? [])
 async function show() {
   open.value = true
-  void refreshAi()
   await nextTick()
   items().find((b) => b.ariaChecked === 'true')?.focus()
 }

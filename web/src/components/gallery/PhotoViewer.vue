@@ -6,7 +6,7 @@
             <PhotoView v-if="photo" ref="viewRef" class="viewer" tabindex="-1" @focusin="nestedKeys.remember"
                 :class="{ nested, 'tools-on': toolsOn, 'top-on': topShown, 'bar-open': tools.bar.value, 'full-still': tools.still.value, 'info-open': infoOpen, returning }"
                 full-window :top-shown="topShown" @back="close" role="dialog" aria-modal="true"
-                :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-index="index" :thumb-tip="pick ? pickTip : undefined" :group-sequences="groupSequences" :open-from="openFrom"
+                :aria-label="photo.title || ui('照片查看')" :photos="photos" :current-detail="photo" :photo-index="index" :thumb-tip="pick ? pickTip : undefined" :group-sequences="groupSequences" :open-from="openFrom"
                 :gallery-scope="galleryScope" :review="review"
                 @pointerdown.capture="onViewerPointerDown" :panel-open="panelOpen" @toggle-tools="tools.toggle" @compare="openComparison" :inert="!!comparison" @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #frame-overlay="{ raw }">
@@ -197,6 +197,9 @@
 
                         <PhotoScenes :scenes="photoScenes" :read-only="readOnly" />
 
+                        <p v-if="detailFailed" role="alert">{{ ui('读取照片失败') }}</p>
+                        <div v-if="detailPending" aria-hidden="true" class="detail-space"></div>
+                        <template v-else-if="!detailFailed">
                         <section class="info-group">
                             <h3 class="group-title">{{ ui('基本信息') }}</h3>
                             <template v-for="row in basicRows" :key="row.label">
@@ -316,6 +319,7 @@
                                 </svg>
                             </button>
                         </section>
+                        </template>
                     </div>
                 </aside>
             </PhotoView>
@@ -353,6 +357,7 @@ import { copyText } from '../../utils/copyText'
 import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
+import { useFilterFields, useViewerDetails } from '../../composables/photoFields'
 import { usePhotosStore } from '../../stores/photos'
 import { compareWindow, personWindow, settingsOpen } from '../../composables/settingsControl'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
@@ -447,7 +452,7 @@ const positions = computed(() => {
     return { byKey, byId }
 })
 const index = computed(() => props.photoId ? positions.value.byKey.get(props.photoId) ?? -1 : -1)
-const photo = computed<ViewPhoto | null>(() => (index.value >= 0 ? props.photos[index.value] : null))
+const { photo, failed: detailFailed, pending: detailPending } = useViewerDetails(() => index.value >= 0 ? props.photos[index.value] : null)
 // 正在看的这张从列表里没了（图库被移除、数据库重置）：退出看图，回到列表
 watch(photo, (next, prev) => {
     if (!next && prev && props.photoId === viewKey(prev)) emit('update:photoId', null)
@@ -1373,6 +1378,13 @@ function linkTarget(id: string) {
     return positions.value.byId.get(id)
 }
 
+useFilterFields(() => {
+    const p = photo.value
+    if (!p) return []
+    const ids = p.originalPhotoId ? [p.originalPhotoId] : p.editedPhotoIds ?? []
+    return ids.flatMap(id => linkTarget(id) ?? [])
+}, 'link')
+
 interface LinkCard { id: string; title: string; sub: string; thumbnailUrl?: string }
 
 const postProcess = computed(() => {
@@ -1743,6 +1755,7 @@ html[data-motion='low'] .rate :deep(.star-row button:hover svg) { transform: non
 }
 
 /* 内部滚动区：细滚动条贴在卡片内侧，不碰圆角；滚到头不带动下面的页面 */
+.detail-space { min-height: 100%; }
 .sidebar-scroll {
     flex: 1 1 auto;
     min-height: 0;

@@ -8,6 +8,8 @@ export function prepareAi(db: Database.Database) {
   const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").pluck().all() as string[])
   db.transaction(() => {
     db.exec(`
+      CREATE INDEX IF NOT EXISTS ai_root_photo ON photos(COALESCE(scanRoot,''),id,rawNoPreview,storageKey);
+      CREATE INDEX IF NOT EXISTS ai_root_list ON photos(COALESCE(scanRoot,''));
       CREATE TABLE IF NOT EXISTS ai_features (
         task TEXT PRIMARY KEY, model TEXT, active TEXT, chosen TEXT, error TEXT
       );

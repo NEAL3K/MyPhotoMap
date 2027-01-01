@@ -60,6 +60,7 @@ type ImmichSupport = { protocol: typeof immichProtocol; supportedModels: string[
 export type ImmichConnection = { protocol: typeof immichProtocol; address: string; trustedOffline: true; installedModels: string[] }
 export type AiCapabilities = { protocolVersion: 1 | typeof immichProtocol }
 export type AiState = {
+  people: Pick<import('./peopleApi').PeopleStatus, 'enabled' | 'ready' | 'status' | 'error' | 'total' | 'analysed' | 'failed'>
   address: string
   configured: boolean
   source: 'auto' | 'env' | 'manual' | 'none'

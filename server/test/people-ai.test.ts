@@ -60,6 +60,9 @@ test('MT 与本机服务按图库开关，来回切换、重启、清除都保�
   saveFaceService(mock.mt)
   await relink()
   assert.equal(recognitionStatus().provider, 'mt', '已经在用 MT Photos AI 的不会自动换掉')
+  getDB().exec('DELETE FROM progress_face_scans')
+  resumeAi()
+  assert.equal(getDB().prepare('SELECT 1 FROM progress_face_scans').get(), undefined, '调度只判断是否由 MT 接管')
   assert.equal(mock.state.calls, 0)
   // 重置数据库只留下密钥，不能因此又变回 MT Photos AI
   getDB().exec("UPDATE settings SET key='kept' WHERE key='faceServiceAddress'")

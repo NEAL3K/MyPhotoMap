@@ -92,6 +92,8 @@ import { copyText } from '../utils/copyText'
 import { toDisplayPath } from '../utils/libraryName'
 import { filterPickTree, multipleLocations, pickTrail, pickTree, showFolderSearch, viewKey, type PickNode, type ViewPhoto } from '../utils/pickFolders'
 
+import { useFilterFields } from '../composables/photoFields'
+
 const store = usePhotosStore()
 const route = useRoute()
 const router = useRouter()
@@ -100,6 +102,8 @@ usePicked()
 
 // ---- 文件夹 ----
 const byId = computed(() => new Map(store.items.map(photo => [photo.id, photo])))
+useFilterFields(() => (pickDetails.value?.groups ?? []).flatMap(g =>
+  g.items.map(item => byId.value.get(item.id)).filter((p): p is Photo => !!p)), 'pick')
 const query = ref('')
 const onlyRepeated = ref(false)
 const selected = ref('')

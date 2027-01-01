@@ -8,7 +8,7 @@ import {
 } from '../services/people'
 import { aiChanged } from '../services/ai'
 import { AiError } from '../services/ai/client'
-import { photoRecognition, recognitionStatus, recognizeAgain } from '../services/peopleAi'
+import { photoRecognition, prepareRecognitionStatus, recognitionStatus, recognizeAgain } from '../services/peopleAi'
 import { ApiError, route } from '../utils/apiError'
 
 export const peopleRouter = Router()
@@ -53,15 +53,20 @@ peopleRouter.put('/service', requireToken, guard(async (req, res) => {
 // ---- 情况、重新识别、清理 ----
 
 // 开关、暂停、重试、清除识别结果和换服务都在 /api/ai，三项功能共用
-peopleRouter.get('/status', route((_req, res) => res.json({ ...recognitionStatus(), head: historyHead() })))
+peopleRouter.get('/status', route(async (_req, res) => {
+  await prepareRecognitionStatus(true)
+  res.json({ ...recognitionStatus(), head: historyHead() })
+}))
 peopleRouter.post('/again', requireToken, guard(async (_req, res) => {
   await recognizeAgain()
+  await prepareRecognitionStatus(true)
   res.json(recognitionStatus())
 }))
 // names：主人起的名字和所有整理
 peopleRouter.post('/clear', requireToken, route(async (req, res) => {
   if (req.body?.what !== 'names') throw new ApiError(400, '请求格式不正确')
   await clearPeople()
+  await prepareRecognitionStatus(true)
   res.json(recognitionStatus())
 }))
 

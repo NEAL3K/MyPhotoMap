@@ -4,7 +4,7 @@ import { matchTrack, type GpxTrack, type LinkProblem } from './gpx'
 import { parseOffsetMinutes, photoDayKey, takenMs } from './localDay'
 import { isUnplaced } from './photoPoint'
 
-type GpxPhoto = Pick<Photo, 'id' | 'dateTaken' | 'tzOffset' | 'tzInferred' | 'timeFromFile' | 'timePending' | 'timeMayBeFromName' | 'cameraName' | 'bodySerial' | 'exif'>
+type GpxPhoto = Pick<Photo, 'id' | 'dateTaken' | 'tzOffset' | 'tzInferred' | 'timeFromFile' | 'timePending' | 'timeMayBeFromName' | 'cameraName' | 'bodySerial' | 'exif' | 'hasExposure'>
 
 // 只有能辨认机身的照片才共用补充时区。同一型号可能来自不同机身。
 export const zoneKey = (p: GpxPhoto) => JSON.stringify(p.bodySerial ? [p.bodySerial, p.cameraName || null] : [p.id])
@@ -15,19 +15,28 @@ export const zoneKey = (p: GpxPhoto) => JSON.stringify(p.bodySerial ? [p.bodySer
  */
 export function hasReliableTime(p: GpxPhoto): boolean {
   if (!p.dateTaken || p.timeFromFile || p.timePending || p.timeMayBeFromName) return false
-  return !!(p.tzOffset || p.cameraName || p.exif?.ExposureTime)
+  return !!(p.tzOffset || p.cameraName || p.hasExposure || p.exif?.ExposureTime)
 }
 
 /** 只在本机按轨迹首尾 UTC 日期各放宽一天，容纳跨日时区。
  * 文件日期只用于把待跳过的照片列出来，能否填写仍由 matchPhoto 判断。 */
-export function trackPhotos(items: Photo[], track: GpxTrack): Photo[] {
+export function trackCandidates(items: Photo[], track: GpxTrack): Photo[] {
   const { t, order } = track
   const day = (i: number, delta: number) => new Date(t[order[i]] + delta * 86_400_000).toISOString().slice(0, 10)
   const first = day(0, -1), last = day(order.length - 1, 1)
+  return items.filter(photo => {
+    const date = photoDayKey(photo)
+    return !!date && date >= first && date <= last
+  })
+}
+
+export function trackPhotos(items: Photo[], track: GpxTrack): Photo[] {
+  return orderTrackPhotos(trackCandidates(items, track))
+}
+
+export function orderTrackPhotos(items: Photo[]): Photo[] {
   const rows: { photo: Photo; at: number }[] = []
   for (const photo of items) {
-    const date = photoDayKey(photo)
-    if (!date || date < first || date > last) continue
     const at = hasReliableTime(photo) ? takenMs(photo) : null
     rows.push({ photo, at: at ?? Infinity })
   }
