@@ -39,7 +39,7 @@
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
   | 智能识别的开关、批量识别方式与本轮回退、同时处理张数、暂停、换模型、连接状态、识别进度、清除结果 | `ai-changed`（`appEvents.ts` 的 `subscribeAiEvents`，重连也通知） | `web/src/composables/ai.ts` 的 `aiState` 重读一次，图库页、设置、搜索类型、人物页和左下角的进度都跟着变；画廊的搜图结果、照片文字和场景各自重读 |
-  | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、重新识别、清除、换用识别服务 | `people-changed`（识别过程中也会发） | 人物窗口和已打开的大图通过 `usePeople` 跟踪变化。普通识别进度不触发人物状态请求 |
+  | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、重新识别、清除、换用识别服务 | `people-changed`（识别过程中也会发） | 人物页、独立窗口和已打开的大图通过 `usePeople` 收到通知后重读当前列表或详情。普通识别进度不触发人物重读，通知重读也不触发整理 |
   | 加入选片夹（含中途失败）、改选片夹存放位置；扫描结束时库里有选片登记 | `picks-changed`（`routes/picks.ts`、`scan.ts`） | `web/src/composables/picks.ts` 的 `usePicked` 重新核对：画廊卡片标记、大图的加入按钮、选片夹窗口和设置示例；不带 `photos` 的 `photos-changed` 和重连同样重读 |
   | 后台任务（扫描、查地名、各类补齐、取消） | `task`。扫描清理照片记录或合并同名 JPEG 和 RAW 时，`scan.ts` 用 `removed` 统计撤下的记录，`cleaned` 只统计清理的缩略图。即使合并后清理旧缓存失败，`removed > 0` 时仍发一次带 `invalidated: true` 的 `photos-changed`。扫描和查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库页、相册各处。`SettingsCenter.vue` 收到扫描完成通知时，若 `removed > 0` 就不重复读取照片。足迹按扫描和查地名任务重读位置 |
 
@@ -218,7 +218,8 @@
 | 一张脸是谁、人物有几张照片、封面 | 整理过的归属 `face_marks.personId`，没有时用自动的 `faces.personId`，再经 `people.rootId`（合并后的人），由 `server/src/services/people.ts` 的 `listPeople`、`personDetail`、`photoFaces` 给出；张数按照片算，只算图库里还在的 | 人物窗口、查看器 | 行为：`people.test.ts` |
 | 有没有未隐藏的人物、隐藏的人物和零散人脸 | `people.ts` 的 `peoplePresence` 按 `listPeople`、`listLoose` 的条件判断是否存在。`faceTask.ts` 的 `peopleStatus` 另查当前模型有没有成功的扫描记录 | `/api/people/status` 返回 `hasPeople`、`hasHidden`、`hasLoose` 和 `hasFaces`，供人物窗口和大图菜单判断显示哪些入口 | 行为：`people.test.ts` |
 | 要合并的人物有没有同时出现在一张照片里 | `people.ts` 的 `sharedPhotos`，合并时后端用同一结果拦下 | 人物窗口合并前 | 行为：`people.test.ts` |
-| 人物识别开没开、进度（已识别 / 总数）、能不能重新识别 | `ai/index.ts` 的 `peopleProgress` 只合计开启了人物识别的图库，`aiLibrary.state()` 和 `peopleAi.ts` 的 `recognitionStatus` 共用。人物页进度取 `aiState.people`。MT 的分库张数取 `faceTask.ts` 的 `mtLibraries`。单张照片识别过没有用 `photoRecognition`。关闭图库后已保存的人物仍可读 | 人物页、大图人物面板、识别任务 | 行为：`people.test.ts`、`people-rebuild.test.ts`、`people-ai.test.ts` |
+| 人物识别开没开、进度（已识别 / 总数）、能不能重新识别 | `ai/index.ts` 的 `peopleProgress` 只合计开启了人物识别的图库，`aiLibrary.state()` 和 `peopleAi.ts` 的 `recognitionStatus` 共用。人物页的识别状态取 `aiState.people`，进度张数在后台任务中显示。MT 的分库张数取 `faceTask.ts` 的 `mtLibraries`。单张照片识别过没有用 `photoRecognition`。关闭图库后已保存的人物仍可读 | 人物页、大图人物面板、识别任务 | 行为：`people.test.ts`、`people-rebuild.test.ts`、`people-ai.test.ts` |
+| 刷新人物页时整理新识别的人脸 | `PeopleView.vue` 的 `openPeople` 在整页首次打开或刷新时调用 `peopleAi.ts` 的 `refreshPeople`，包括直接进入人物详情、零散人脸和已隐藏的人物。页内切换和独立小窗不触发。MyPhotoMap AI 有可用的新脸时，整理完成发 `people-changed`；MT Photos AI 沿用原有分批整理 | 人物页的整理提示、头像、照片张数和当前详情 | 行为：`people-refresh.test.ts`、`route-notifications.test.ts` |
 | 人物服务与生效模型 | 用哪种服务只读 `faceTask.ts` 的 `peopleProvider`，更换走 `peopleAi.ts` 的 `usePeopleProvider`。`people.ts` 的 `getFaceModel` 只指向已生效的结果。MyPhotoMap AI 的模型检查与分区用 `peopleAi.ts` 的 `checkModel` 和 `faceModelKey`。同名 MT 特征不得用于新服务。人物计划的 `ai-changed` 同步通知 `people-changed` | 设置、人物窗口、大图、识别与重新分组 | 行为：`people-ai.test.ts`、`route-notifications.test.ts` |
 | MT 识别服务地址是否允许、密钥是否有效、当前模型 | `server/src/services/faceClient.ts`：`normalizeFaceAddress`（只允许本机地址，不跟随重定向）、`checkFaceService`；密钥只在后端，接口只返回有没有 | 设置 → 智能识别 → 兼容连接、识别任务 | 行为：`face-client.test.ts` |
 | 大图里脸框和人物面板写什么名字 | `web/src/components/people/useViewerPeople.ts` 的 `faceLabel` | 脸框、人物面板 | — |
