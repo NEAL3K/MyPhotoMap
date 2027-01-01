@@ -100,6 +100,75 @@ beforeEach(() => {
 })
 
 describe('内容相同的文件', () => {
+  it('按字节数筛选，两个冷候选首块不同即停，相同只读一遍，相似组另补摘要', async t => {
+    const chunk = 1024 * 1024
+    const data = Buffer.alloc(2 * chunk + 7, 1)
+    for (const name of ['one/a.jpg', 'two/b.jpg', 'c.jpg', 'd.jpg']) {
+      const id = path.basename(name, '.jpg')
+      const bytes = id === 'c' || id === 'd' ? Buffer.alloc(3 * chunk, id.charCodeAt(0)) : data
+      put(name, bytes)
+      if (id === 'b') fs.utimesSync(file(name), 1, 1)
+      addPhoto(id, name)
+    }
+    add('e', 'unique')
+    add('f', 'similar')
+    add('g', 'also similar')
+    const reads = new Map<string, number>()
+    const count = (name: string, n: number) => reads.set(path.basename(name), (reads.get(path.basename(name)) ?? 0) + n)
+    const open = fs.promises.open
+    t.mock.method(fs.promises, 'open', async (...args: Parameters<typeof open>) => {
+      const handle = await open(...args)
+      const read = handle.read.bind(handle)
+      t.mock.method(handle, 'read', async (...params: Parameters<typeof read>) => {
+        const result = await read(...params)
+        count(String(args[0]), result.bytesRead)
+        return result
+      })
+      return handle
+    })
+    const stream = fs.createReadStream
+    t.mock.method(fs, 'createReadStream', (...args: Parameters<typeof stream>) => {
+      const input = stream(...args)
+      input.on('end', () => count(String(args[0]), input.bytesRead))
+      return input
+    })
+    await update()
+    assert.deepEqual(sorted(run().exact), [['a', 'b']])
+    assert.equal(run().files.a.digest, sha(data))
+    assert.deepEqual(Object.fromEntries(reads), { 'a.jpg': data.length, 'b.jpg': data.length, 'c.jpg': chunk, 'd.jpg': chunk })
+    reads.clear()
+    await update()
+    assert.equal(reads.size, 0)
+    see('f', 0)
+    see('g', 0.01)
+    await update({ type: 'ai-changed' })
+    assert.deepEqual(Object.fromEntries(reads), { 'f.jpg': 7, 'g.jpg': 12 })
+    reads.clear()
+    await update()
+    assert.equal(reads.size, 0)
+  })
+
+  it('库中大小不同，外部改写后按当前大小重新纳入候选', async () => {
+    add('a', 'first')
+    add('b', 'second')
+    await update()
+    fs.writeFileSync(file('b.jpg'), 'first')
+    await update()
+    assert.deepEqual(sorted(run().exact), [['a', 'b']])
+  })
+
+  it('外部改写后再加入另一图库的同内容文件，旧大小不影响查重', async () => {
+    add('b', 'original', undefined, 'two/b.jpg', file('two'))
+    await update()
+    fs.writeFileSync(file('two/b.jpg'), 'new')
+    await update()
+    add('a', 'new', undefined, 'one/a.jpg', file('one'))
+    add('c', 'xyz', undefined, 'one/c.jpg', file('one'))
+    await update()
+    assert.deepEqual(sorted(run().exact), [['a', 'b']])
+    assert.deepEqual(run().unchecked, [])
+  })
+
   it('大小相同、内容不同的不算；三份相同的归一组', async () => {
     const names = { a: 'same!', b: 'same!', c: 'other', d: 'same!', e: 'longer one' }
     const files = Object.entries(names).map(([id, data]) => ({ id, path: put(`${id}.jpg`, data) }))

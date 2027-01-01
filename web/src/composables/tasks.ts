@@ -16,6 +16,7 @@ export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thum
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
 
 export interface TaskInfo {
+  comparePhase?: 'files' | 'duplicates' | 'digests' | 'vectors' | 'similar'
   id: string
   kind: TaskKind
   /** 图库路径（与图库的 scanRoot 同写法），没有对象为 null */
@@ -81,7 +82,8 @@ function sortTasks(list: TaskInfo[]): TaskInfo[] {
 }
 
 function updateEta(t: TaskInfo) {
-  if (t.status !== 'running' || t.total <= 0) {
+  // 分组各阶段的工作量要到执行时才知道，当前阶段速度无法估算整项剩余时间。
+  if (t.kind === 'compare' || t.status !== 'running' || t.total <= 0) {
     samples.delete(t.id)
     if (etaSec.value[t.id] != null) etaSec.value = { ...etaSec.value, [t.id]: null }
     return
@@ -440,6 +442,13 @@ export function progressText(t: TaskInfo, eta: number | null | undefined): strin
   if (t.status === 'queued') return ui('排队中')
   if (t.cancelling) return ui('正在停止…')
   const pct = percentOf(t)
+  if (t.kind === 'compare' && t.comparePhase) {
+    const stage = {
+      files: ui('检查文件'), duplicates: ui('查找重复文件'), digests: ui('核对文件内容'),
+      vectors: ui('准备画面比较'), similar: ui('比较画面'),
+    }[t.comparePhase]
+    return pct === null ? stage : `${stage} ${pct}%`
+  }
   if (pct === null) return t.kind === 'scan' ? ui('正在统计文件…') : ui('准备中…')
   const e = etaText(eta)
   return e ? `${pct}% · ${e}` : `${pct}%`
