@@ -40,7 +40,10 @@ const LANE_LIMIT: Record<Lane, number> = { disk: 1, net: 1 }
 /** 保留最近完成的任务数量（只用来显示结果，不是历史页） */
 const KEEP_FINISHED = 8
 
+export type ComparePhase = 'files' | 'duplicates' | 'digests' | 'vectors' | 'similar'
+
 export interface TaskInfo {
+  comparePhase?: ComparePhase
   id: string
   kind: TaskKind
   /** 任务对象：图库路径（与图库的 scanRoot 同写法），没有对象为 null */
@@ -62,7 +65,7 @@ export interface TaskInfo {
 
 export interface TaskContext {
   /** 上报进度（总数未知传 0） */
-  report(processed: number, total: number): void
+  report(processed: number, total: number, comparePhase?: ComparePhase): void
   /** 是否已被要求取消；任务应在每个处理单元之间检查 */
   cancelled(): boolean
   /** 同一个取消请求的 AbortSignal 形式，方便传给支持 signal 的函数 */
@@ -270,7 +273,8 @@ async function start(entry: Entry) {
   emitNow(entry)
 
   const ctx: TaskContext = {
-    report(processed, total) {
+    report(processed, total, comparePhase) {
+      if (comparePhase) info.comparePhase = comparePhase
       info.processed = processed
       info.total = total
       emitProgress(entry)

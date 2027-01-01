@@ -137,3 +137,22 @@ test('画面相似按本图库说明搜图缺口，不混入其他图库的关�
   local.features[0].libraries[1].state = 'missing'
   assert.equal(gapReason(local, 'clip', { root: null }), '还没有下载模型')
 })
+
+test('全库和单库核对都显示当前阶段，列表和关系图共用进度，等待搜图不标黄', async () => {
+  const { duplicateStatus } = await import('../../web/src/composables/duplicates')
+  const lib = { root: 'C:/a', name: 'A' }
+  const status = { ...lib, auto: true, total: 10, exact: 0, similar: 0, available: 0, model: false }
+  const task = { id: 'test', kind: 'compare' as const, target: null, status: 'running' as const, cancelling: false,
+    processed: 4, total: 5, comparePhase: 'files' as const, createdAt: '', startedAt: '', finishedAt: null }
+  const global = duplicateStatus(lib, status, [task])
+  assert.equal(global.task, task)
+  assert.equal(global.short, '检查文件 80%')
+  assert.equal(global.items[0].text, global.short)
+  assert.equal(global.items[0].progress, 0.8)
+  const local = duplicateStatus(lib, status, [{ ...task, target: lib.root, comparePhase: 'duplicates', processed: 1 }])
+  assert.equal(local.short, '查找重复文件 20%')
+  assert.equal(local.progress, 0.2)
+  const waiting = duplicateStatus(lib, { ...status, exact: 10 }, [])
+  assert.equal(waiting.tone, '')
+  assert.equal(waiting.items[1].tone, '')
+})

@@ -178,6 +178,45 @@ test.after(() => {
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
+test('连接支持加速的服务后，批量模式和三项进度每次读取只查一次图库列表', async t => {
+  const { peopleModule } = await import('../src/services/peopleAi')
+  const { savePeopleProvider } = await import('../src/services/faceTask')
+  const unregister = registerAiModule('facial-recognition', peopleModule)
+  const db = getDB()
+  const prepare = db.prepare
+  t.after(() => {
+    db.prepare = prepare
+    unregister()
+    db.exec("DELETE FROM settings WHERE key='peopleProvider'")
+  })
+  gpu = true
+  ai.setPaused(true)
+  await connect(clip, ocr)
+  ai.setSwitch('clip', [other], false)
+  ai.setSwitch('ocr', [root, other], false)
+  let reads = 0
+  db.prepare = ((sql: string) => {
+    if (/SELECT DISTINCT .*scanRoot.* FROM photos p/i.test(sql)) reads++
+    return prepare.call(db, sql)
+  }) as typeof prepare
+  for (const provider of ['ai', 'mt'] as const) {
+    savePeopleProvider(provider)
+    reads = 0
+    const state = ai.state()
+    assert.equal(reads, 1)
+    assert.equal(state.connected, true)
+    assert.equal(state.batch?.vramGb, 2)
+    assert.equal(state.features.find(f => f.task === 'facial-recognition')?.provider, provider)
+    for (const f of state.features) {
+      assert.deepEqual(f.libraries.map(l => [l.root, l.total, l.analysed, l.saved]), [
+        [root, provider === 'mt' ? 2 : 1, 0, f.task !== 'ocr'],
+        [other, 1, 0, f.task === 'facial-recognition'],
+      ])
+    }
+    if (provider === 'ai') insert('c')
+  }
+})
+
 test('加速共享一张图，显存不足保留成功结果，下轮恢复加速', async () => {
   assert.equal(ai.state().batch, null)
   gpu = true

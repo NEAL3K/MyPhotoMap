@@ -57,11 +57,10 @@ export function libraryRoots() {
  * 每个图库的开关。唯一判断新图库开不开的地方：默认开启，有了模型就自动识别；
  * 只有用户手动关闭时才记成关闭，不会再自动打开。其他图库全都被手动关掉时，新图库也关闭
  */
-export function switches(task: AiTask): Map<string, boolean> {
+export function switches(task: AiTask, roots = libraryRoots()): Map<string, boolean> {
   const db = getDB()
   const saved = new Map((db.prepare('SELECT root,enabled FROM ai_switches WHERE task=?').all(task) as { root: string; enabled: number }[])
     .map(r => [r.root, !!r.enabled]))
-  const roots = libraryRoots()
   const known = roots.filter(r => saved.has(r))
   const enabled = !known.length || known.some(r => saved.get(r))
   const add = db.prepare('INSERT OR IGNORE INTO ai_switches(task,root,enabled) VALUES (?,?,?)')
@@ -118,8 +117,11 @@ export function plan(f: Feature): Clause {
 
 // 模型、照片版本有效性、垃圾桶共用同一选择条件。版本变更由 ai_version 同事务清除。
 export function selection(task: AiTask, model: AiModel | null, scope: Clause = { where: '1', params: [] }) {
+  return resultSelection(FROM_PHOTOS, task, model, scope)
+}
+function resultSelection(from: string, task: AiTask, model: AiModel | null, scope: Clause) {
   return {
-    sql: `FROM ${FROM_PHOTOS} LEFT JOIN ai_results r ON r.task=? AND r.model=? AND r.photoId=p.id WHERE ${eligible} AND ${scope.where}`,
+    sql: `FROM ${from} LEFT JOIN ai_results r ON r.task=? AND r.model=? AND r.photoId=p.id WHERE ${eligible} AND ${scope.where}`,
     params: [task, model && modelKey(model), ...scope.params],
   }
 }
@@ -132,7 +134,8 @@ export function count(f: Feature): Counts {
 }
 /** 按图库计数，与开关无关 */
 export function countByRoot(task: AiTask, model: AiModel | null) {
-  const q = selection(task, model)
+  // 按图库统计不接受地点筛选，省去每张照片对 place_groups 的查找。
+  const q = resultSelection('photos p', task, model, { where: '1', params: [] })
   const rows = getDB().prepare(`SELECT ${ROOT} root, ${COUNTS} ${q.sql} GROUP BY 1`).all(...q.params) as (Counts & { root: string })[]
   return new Map(rows.map(r => [r.root, r]))
 }

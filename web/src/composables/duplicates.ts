@@ -45,8 +45,11 @@ export function useDuplicates() {
 export type DupView = ReturnType<typeof dupView>
 export function dupView(lib: Lib) {
   const l = data.value?.libraries.find(x => x.root === lib.root)
-  if (!l) return null
-  const task = useTasks().activeTasks.value.find(t => t.kind === 'compare' && (t.target === null || t.target === l.root))
+  return l ? duplicateStatus(lib, l, useTasks().activeTasks.value) : null
+}
+
+export function duplicateStatus(lib: Lib, l: Status, tasks: TaskInfo[]) {
+  const task = tasks.find(t => t.kind === 'compare' && (t.target === null || t.target === l.root))
   const { total } = l
   const running = task?.status === 'running'
   const pct = running ? percentOf(task) : null

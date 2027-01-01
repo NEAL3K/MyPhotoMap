@@ -466,7 +466,7 @@ import LibraryMaintPanel, { type MaintGroupSpec, type MaintRowSpec } from '../co
 import ScanErrorList from '../components/library/ScanErrorList.vue'
 import ScanErrorToggle from '../components/library/ScanErrorToggle.vue'
 import DupRecheck from '../components/library/DupRecheck.vue'
-import { dupViews, setDupAuto, useDuplicates } from '../composables/duplicates'
+import { dupView, dupViews, setDupAuto, useDuplicates } from '../composables/duplicates'
 import LibraryBatchTable from '../components/library/LibraryBatchTable.vue'
 import LibraryGraphView from '../components/library/LibraryGraphView.vue'
 import {
@@ -2495,9 +2495,11 @@ function itemStatus(l: LibraryInfo) {
     taskOf('preview', l) ??
     taskOf('mini-thumb', l) ??
     taskOf('thumbhash', l) ??
-    geoTaskOf(l) ??
-    taskOf('compare', l)
-  if (!t) return ''
+    geoTaskOf(l)
+  if (!t) {
+    const view = dupView(l)
+    return view?.task ? view.short : ''
+  }
   const name =
     t.kind === 'scan' ? ui('扫描')
     : t.kind === 'thumb' ? ui('缩略图')
@@ -2505,7 +2507,6 @@ function itemStatus(l: LibraryInfo) {
     : t.kind === 'preview' ? ui('预览')
     : t.kind === 'mini-thumb' ? ui('迷你缩略图')
     : t.kind === 'thumbhash' ? ui('占位图')
-    : t.kind === 'compare' ? ui('核对')
     : ui('查询地名')
   if (t.status === 'queued') return ui('{0}排队中', name)
   if (t.cancelling) return ui('正在停止…')
@@ -2743,7 +2744,8 @@ watch(
 )
 
 const offFinished = onTaskFinished(async (t) => {
-  if (!alive.value) return
+  // 分组结束不影响图库列表和缓存统计。
+  if (!alive.value || t.kind === 'compare') return
   await reloadList()
   if (t.kind === 'scan' && t.target && sameRoot(selKey.value, t.target) && !displayLibs.value.some((l) => sameRoot(l.root, t.target))) {
     selKey.value = displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null

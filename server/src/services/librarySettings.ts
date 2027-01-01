@@ -20,6 +20,23 @@ const KEY_PREVIEW_MODES = 'libraryPreviewModes'
 const KEY_DISABLED_FEATURES = 'libraryDisabledFeatures'
 const KEY_LAST_SCAN_AT = 'libraryLastScanAt'
 const KEY_PREVIEW_CACHE_LIMIT = 'previewCacheLimitBytes'
+const KEY_PICTURE_MEMORY = 'pictureMemoryMiB'
+export const pictureMemoryChoices = [0, 32, 64, 128, 256, 512, 1024] as const
+export type PictureMemoryLimit = typeof pictureMemoryChoices[number]
+
+export function isPictureMemoryLimit(value: unknown): value is PictureMemoryLimit {
+  return pictureMemoryChoices.some(choice => choice === value)
+}
+
+export function pictureMemoryLimit(): PictureMemoryLimit {
+  const value = Number(getSetting(KEY_PICTURE_MEMORY))
+  return isPictureMemoryLimit(value) ? value : 0
+}
+
+export function setPictureMemoryLimit(value: PictureMemoryLimit) {
+  setSetting(KEY_PICTURE_MEMORY, String(value))
+}
+
 const KEY_SCAN_THREADS = 'scanThreadCount'
 const KEY_AI_PREPARATION = 'aiPreparationCount'
 const KEY_HEIC_DECODES = 'heicDecodeCount'

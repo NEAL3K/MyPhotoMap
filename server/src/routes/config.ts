@@ -9,6 +9,10 @@ import { getApiKeyStatus, getMapboxToken, setApiKey, deleteApiKeys, type KeyProv
 import { getEditedFolders, setEditedFolders, recomputeEditDetection } from '../services/editDetection'
 import { getResidence, setResidence } from '../services/residence'
 import {
+  isPictureMemoryLimit,
+  pictureMemoryChoices,
+  pictureMemoryLimit,
+  setPictureMemoryLimit,
   getCpuThreadInfo,
   getHeicDecodeChoice,
   getPreviewCacheLimitBytes,
@@ -126,6 +130,18 @@ configRouter.put('/scan-threads', route((req, res) => {
   if (threadCount !== undefined) setScanThreads(Number(threadCount))
   if (heicDecodeChoice !== undefined) setHeicDecodeChoice(Number(heicDecodeChoice))
   res.json(scanThreadSettings())
+}))
+
+function pictureMemoryConfig() {
+  return { limitMiB: pictureMemoryLimit(), choices: pictureMemoryChoices }
+}
+
+configRouter.get('/picture-memory', route((_req, res) => res.json(pictureMemoryConfig())))
+configRouter.put('/picture-memory', route((req, res) => {
+  const limit = req.body?.limitMiB
+  if (!isPictureMemoryLimit(limit)) return res.status(400).json({ error: '无效的向量缓存上限' })
+  setPictureMemoryLimit(limit)
+  res.json(pictureMemoryConfig())
 }))
 
 // 「查看时生成」高像素预览的全局缓存上限（默认 1 GB）

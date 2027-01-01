@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import { after, beforeEach, describe, it } from 'node:test'
 import type { AiModel } from '../src/services/ai/contracts'
 import type { AppEvent } from '../src/services/websocket'
@@ -195,6 +196,75 @@ it('人物主项共享写入按图库合并，关闭扫描后更新仍可手动�
 })
 
 describe('内容相同的文件', () => {
+  it('按字节数筛选，两个冷候选首块不同即停，相同只读一遍，相似组另补摘要', async t => {
+    const chunk = 1024 * 1024
+    const data = Buffer.alloc(2 * chunk + 7, 1)
+    for (const name of ['one/a.jpg', 'two/b.jpg', 'c.jpg', 'd.jpg']) {
+      const id = path.basename(name, '.jpg')
+      const bytes = id === 'c' || id === 'd' ? Buffer.alloc(3 * chunk, id.charCodeAt(0)) : data
+      put(name, bytes)
+      if (id === 'b') fs.utimesSync(file(name), 1, 1)
+      addPhoto(id, name)
+    }
+    add('e', 'unique')
+    add('f', 'similar')
+    add('g', 'also similar')
+    const reads = new Map<string, number>()
+    const count = (name: string, n: number) => reads.set(path.basename(name), (reads.get(path.basename(name)) ?? 0) + n)
+    const open = fs.promises.open
+    t.mock.method(fs.promises, 'open', async (...args: Parameters<typeof open>) => {
+      const handle = await open(...args)
+      const read = handle.read.bind(handle)
+      t.mock.method(handle, 'read', async (...params: Parameters<typeof read>) => {
+        const result = await read(...params)
+        count(String(args[0]), result.bytesRead)
+        return result
+      })
+      return handle
+    })
+    const stream = fs.createReadStream
+    t.mock.method(fs, 'createReadStream', (...args: Parameters<typeof stream>) => {
+      const input = stream(...args)
+      input.on('end', () => count(String(args[0]), input.bytesRead))
+      return input
+    })
+    await update()
+    assert.deepEqual(sorted(run().exact), [['a', 'b']])
+    assert.equal(run().files.a.digest, sha(data))
+    assert.deepEqual(Object.fromEntries(reads), { 'a.jpg': data.length, 'b.jpg': data.length, 'c.jpg': chunk, 'd.jpg': chunk })
+    reads.clear()
+    await update()
+    assert.equal(reads.size, 0)
+    see('f', 0)
+    see('g', 0.01)
+    await update({ type: 'ai-changed' })
+    assert.deepEqual(Object.fromEntries(reads), { 'f.jpg': 7, 'g.jpg': 12 })
+    reads.clear()
+    await update()
+    assert.equal(reads.size, 0)
+  })
+
+  it('库中大小不同，外部改写后按当前大小重新纳入候选', async () => {
+    add('a', 'first')
+    add('b', 'second')
+    await update()
+    fs.writeFileSync(file('b.jpg'), 'first')
+    await update()
+    assert.deepEqual(sorted(run().exact), [['a', 'b']])
+  })
+
+  it('外部改写后再加入另一图库的同内容文件，旧大小不影响查重', async () => {
+    add('b', 'original', undefined, 'two/b.jpg', file('two'))
+    await update()
+    fs.writeFileSync(file('two/b.jpg'), 'new')
+    await update()
+    add('a', 'new', undefined, 'one/a.jpg', file('one'))
+    add('c', 'xyz', undefined, 'one/c.jpg', file('one'))
+    await update()
+    assert.deepEqual(sorted(run().exact), [['a', 'b']])
+    assert.deepEqual(run().unchecked, [])
+  })
+
   it('大小相同、内容不同的不算；三份相同的归一组', async () => {
     const names = { a: 'same!', b: 'same!', c: 'other', d: 'same!', e: 'longer one' }
     const files = Object.entries(names).map(([id, data]) => ({ id, path: put(`${id}.jpg`, data) }))
@@ -523,6 +593,9 @@ describe('忽略与找回', () => {
     await seed()
     await ignore('b', 'a')
     assert.deepEqual(available('exact'), ['a-c', 'b-c'])
+    // 两次操作可能在同一毫秒完成。固定第一条的时间，明确验证按忽略时间倒序返回。
+    getDB().prepare('UPDATE compare_ignored SET ignoredAt = ? WHERE photoA = ? AND photoB = ?')
+      .run('2000-01-01T00:00:00.000Z', 'a', 'b')
     await ignore('d', 'a')
     assert.deepEqual(available('similar'), ['b-d', 'c-d'])
     assert.deepEqual((await ignoredPairs()).map((p) => [p.a, p.b, p.exact]), [['a', 'd', false], ['a', 'b', true]])
@@ -620,11 +693,11 @@ it('旧索引没有图库路径时按当前归属补入向量，清除不受其�
 
 it('跨库文件大小在盘上改变后用实测大小比较，读取结果不再统计搜图签名', async () => {
   const other = file('other')
-  add('a', 'same')
   add('b', 'shorter', undefined, 'other/b.jpg', other)
   await update()
   put('other/b.jpg', 'same')
   await complete(() => updateComparison(other))
+  add('a', 'same')
   await complete(() => updateComparison(root))
   const db = getDB()
   const prepare = db.prepare
@@ -704,6 +777,42 @@ it('单库待办跟随目录迁移，移除图库时清理', async () => {
   assert.equal(pending(), false)
 })
 
+it('另一库的扫描优先于排队的分组，扫描被取消后按原范围恢复', async () => {
+  add('a', 'same')
+  add('b', 'same')
+  const other = file('other')
+  setBackgroundRecognition('ocr')
+  try {
+    const queued = updateComparison(root)
+    assert.equal(queued.status, 'queued')
+    const scan = enqueueTask({ kind: 'scan', target: other, run: async () => {} }).task
+    assert.equal(listTasks().find(t => t.id === queued.id)?.status, 'cancelled')
+    const resumed = await complete(() => {
+      cancelTask(scan.id)
+      setBackgroundRecognition(undefined)
+    })
+    assert.equal(resumed.target, root)
+    assert.deepEqual(sorted(run().exact), [['a', 'b']])
+  } finally { setBackgroundRecognition(undefined) }
+})
+
+it('垃圾桶变更中断已关闭自动更新的手动核对后，仍按原范围完成', async () => {
+  const { setFeatureDisabled } = await import('../src/services/librarySettings')
+  add('a', 'same')
+  add('b', 'same')
+  setFeatureDisabled(root, 'compare', true)
+  try {
+    const resumed = await complete(() => {
+      const first = updateComparison(root)
+      broadcastEvent({ type: 'trash-changed' })
+      assert.equal(listTasks().find(t => t.id === first.id)?.cancelling, true)
+    })
+    assert.equal(resumed.target, root)
+    assert.deepEqual(sorted(run().exact), [['a', 'b']])
+    assert.equal(pending(), false)
+  } finally { setFeatureDisabled(root, 'compare', false) }
+})
+
 it('隔离数据库重置后重新扫描，重新发布文件分组', async () => {
   const { PATHS } = await import('../src/config')
   const { resetDatabase } = await import('../src/services/reset')
@@ -719,4 +828,93 @@ it('隔离数据库重置后重新扫描，重新发布文件分组', async () =
     return { added: result.added }
   } }))
   assert.deepEqual([run().total, run().checked, run().exact[0]?.length], [2, 2, 2])
+})
+
+it('向量缓存按保存的上限生效，低内存分块增量保留同分顺序和分组', async t => {
+  const resume = await pauseComparison()
+  t.after(resume)
+  const { pictureSource, updatePictures } = await import('../src/services/comparePictures')
+  const { pictureMemoryLimit, setPictureMemoryLimit } = await import('../src/services/librarySettings')
+  const { modelKey } = await import('../src/services/ai/client')
+  const db = getDB()
+  const source = pictureSource()!
+  const insert = db.prepare("INSERT INTO ai_results(task,model,photoId,fingerprint,payload) VALUES ('clip',?,?,?,?)")
+  const rows = Array.from({ length: 600 }, (_, i) => {
+    const id = String(i).padStart(4, '0')
+    const payload = Buffer.from(new Float32Array([1, (i % 7) / 100]).buffer)
+    const row = Number(insert.run(modelKey(model), id, 'v', payload).lastInsertRowid)
+    return { id, root, row, version: 'v' }
+  })
+  const ctx = { signal: new AbortController().signal, cancelled: () => false, report() {} }
+  const previous = await updatePictures(source, rows.filter((_, i) => i % 3 === 0), id => id, undefined, ctx)
+  const free = t.mock.method(os, 'freemem', () => 1500000)
+  const prepare = db.prepare
+  let reads = 0
+  db.prepare = ((sql: string) => {
+    const statement = prepare.call(db, sql)
+    if (sql.startsWith(READ_VECTOR)) {
+      const get = statement.get.bind(statement)
+      statement.get = (...args: unknown[]) => { reads++; return get(...args) }
+    }
+    return statement
+  }) as typeof prepare
+  try {
+    setPictureMemoryLimit(32)
+    assert.equal(pictureMemoryLimit(), 32)
+    const all = await updatePictures(source, rows, id => id, previous.graph, ctx)
+    assert.equal(reads, rows.length)
+    assert.equal(free.mock.callCount(), 0)
+    reads = 0
+    setPictureMemoryLimit(0)
+    const progress: [number, number, string?][] = []
+    const limited = await updatePictures(source, rows, id => id, previous.graph, {
+      ...ctx, report: (done, total, phase) => progress.push([done, total, phase]),
+    })
+    const split = progress.findIndex(([, , phase]) => phase === 'similar')
+    for (const [phase, events, total] of [
+      ['vectors', progress.slice(0, split), rows.length],
+      ['similar', progress.slice(split), 400 * rows.length],
+    ] as const) {
+      assert.deepEqual(events[0], [0, total, phase])
+      assert.deepEqual(events.at(-1), [total, total, phase])
+      for (const [i, [done, count, stage]] of events.entries()) {
+        assert.equal(stage, phase)
+        assert.equal(count, total)
+        if (i) assert.ok(done >= events[i - 1][0])
+      }
+    }
+    assert.equal(free.mock.callCount(), 1)
+    assert.ok(reads > rows.length)
+    assert.deepEqual(limited, all)
+  } finally {
+    db.prepare = prepare
+    setPictureMemoryLimit(0)
+  }
+})
+
+it('只新增一张时，已比较的旧向量共用临时空间，不再申请第二片缓存', async t => {
+  const resume = await pauseComparison()
+  t.after(resume)
+  const { pictureSource, updatePictures } = await import('../src/services/comparePictures')
+  const { modelKey } = await import('../src/services/ai/client')
+  const wide = { ...model, dimension: 768 }
+  use(wide)
+  const source = pictureSource()!
+  const insert = getDB().prepare("INSERT INTO ai_results(task,model,photoId,fingerprint,payload) VALUES ('clip',?,?,?,?)")
+  const rows = Array.from({ length: 400 }, (_, i) => {
+    const id = String(i).padStart(4, '0')
+    const vector = new Float32Array(wide.dimension!)
+    vector[i % 100] = 1
+    const row = Number(insert.run(modelKey(wide), id, 'v', Buffer.from(vector.buffer)).lastInsertRowid)
+    return { id, root, row, version: 'v' }
+  })
+  const ctx = { signal: new AbortController().signal, cancelled: () => false, report() {} }
+  const previous = await updatePictures(source, rows.slice(0, -1), id => id, undefined, ctx)
+  const expected = await updatePictures(source, rows, id => id, undefined, ctx)
+  t.mock.method(os, 'freemem', () => 1024 ** 3)
+  const views = t.mock.method(Float32Array.prototype, 'subarray')
+  const actual = await updatePictures(source, rows, id => id, previous.graph, ctx)
+  const slabs = new Set(views.mock.calls.map(call => call.this.buffer))
+  assert.equal(slabs.size, 1)
+  assert.deepEqual(actual, expected)
 })
