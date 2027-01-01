@@ -1,0 +1,106 @@
+import { computed, shallowRef, watch } from 'vue'
+import { parsePhotos, usePhotosStore, type Photo } from '../stores/photos'
+import type { ViewPhoto } from '../utils/pickFolders'
+
+type Scope = 'card' | 'filter' | 'track' | 'pick'
+async function fields(ids: string[], scope: Scope, database: string | null, signal?: AbortSignal): Promise<Photo[]> {
+  const response = await fetch('/api/photos/fields', {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, scope }),
+  })
+  if (!response.ok || response.headers.get('X-PhotoMap-Database') !== database) throw new Error('Photo fields unavailable')
+  return response.json()
+}
+
+// 虚拟行同一帧挂载的卡片共用一次读取，滚出视口的待处理项直接跳过。
+const waiting = new Set<Photo>()
+const ready = new WeakMap<Photo, number>()
+let running = false
+async function fillCards(store: ReturnType<typeof usePhotosStore>) {
+  if (running) return
+  running = true
+  try {
+    while (waiting.size) {
+      const revision = store.layoutRevision
+      const batch = [...waiting].slice(0, 128)
+      for (const p of batch) waiting.delete(p)
+      const byId = new Map(batch.map(p => [p.id, p]))
+      try {
+        const rows = await fields([...byId.keys()], 'card', store.databaseId)
+        if (revision !== store.layoutRevision) continue
+        for (const row of rows) {
+          const p = byId.get(row.id)
+          if (p) { Object.assign(p, row); ready.set(p, revision) }
+        }
+      } catch { /* 占位图和标题失败不影响缩略图，重新进入视口可重试 */ }
+    }
+  } finally { running = false }
+}
+export function useCardFields(read: () => Photo) {
+  const store = usePhotosStore()
+  watch([read, () => store.layoutRevision], ([p, revision], _, cleanup) => {
+    if (!p.layoutOnly || ready.get(p) === revision) return
+    waiting.add(p)
+    cleanup(() => waiting.delete(p))
+    queueMicrotask(() => void fillCards(store))
+  }, { immediate: true })
+}
+
+const hydrated = new WeakMap<Photo, Partial<Record<Scope, number>>>()
+// 只有相册成员或轨迹时间范围内的照片才需要本地筛选的派生值。
+export function useFilterFields(read: () => Photo[], scope: 'filter' | 'track' | 'pick' = 'filter') {
+  const store = usePhotosStore()
+  const loading = shallowRef(false)
+  const failed = shallowRef(false)
+  watch([read, () => store.layoutRevision], async ([items], _, cleanup) => {
+    const controller = new AbortController()
+    cleanup(() => controller.abort())
+    const { signal } = controller
+    const revision = store.layoutRevision
+    const pending = items.filter(p => p.layoutOnly && hydrated.get(p)?.[scope] !== revision)
+    failed.value = false
+    loading.value = !!pending.length
+    try {
+      for (let i = 0; i < pending.length; i += 256) {
+        const batch = new Map(pending.slice(i, i + 256).map(p => [p.id, p]))
+        const rows = await fields([...batch.keys()], scope, store.databaseId, signal)
+        if (rows.length !== batch.size) throw new Error('Incomplete photo fields')
+        if (signal.aborted || store.layoutRevision !== revision) return
+        for (const row of rows) {
+          const p = batch.get(row.id)
+          if (p) {
+            hydrated.set(p, { ...hydrated.get(p), [scope]: revision })
+            Object.assign(p, row)
+          }
+        }
+      }
+    } catch { if (!signal.aborted) failed.value = true }
+    finally { if (!signal.aborted) loading.value = false }
+  }, { immediate: true })
+  return { loading, failed }
+}
+
+// 详情只属于当前查看器，不写回整库。照片变化时立即切断旧响应，标记等可编辑字段仍以 store 为准。
+export function useViewerDetails(read: () => ViewPhoto | null) {
+  const store = usePhotosStore()
+  const detail = shallowRef<Photo>()
+  const failed = shallowRef(false)
+  watch([read, () => store.layoutRevision], async ([p], _, cleanup) => {
+    detail.value = undefined
+    failed.value = false
+    if (!p?.layoutOnly) return
+    const controller = new AbortController()
+    cleanup(() => controller.abort())
+    try {
+      const response = await fetch('/api/photos?ids=' + encodeURIComponent(p.id), { signal: controller.signal })
+      if (!response.ok || response.headers.get('X-PhotoMap-Database') !== store.databaseId) throw new Error()
+      const [row] = parsePhotos(await response.json())
+      if (row?.id !== p.id || row.pickVersion !== p.pickVersion) throw new Error()
+      if (!controller.signal.aborted) detail.value = row
+    } catch { if (!controller.signal.aborted) failed.value = true }
+  }, { immediate: true, flush: 'sync' })
+  const photo = computed(() => {
+    const p = read()
+    return p && detail.value?.id === p.id ? { ...detail.value, ...p, exif: detail.value.exif } : p
+  })
+  return { photo, failed, pending: computed(() => read()?.layoutOnly && !detail.value && !failed.value) }
+}

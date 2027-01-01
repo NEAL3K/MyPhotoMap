@@ -18,7 +18,10 @@ const route = useRoute()
 const showNav = computed(() => route.matched.length > 0 && !route.meta.noNav)
 
 // 照片数据的改动通知只在这里订阅一次
-usePhotosStore().startSync()
+const photos = usePhotosStore()
+photos.startSync()
+// 首次路由尚未解析时先发画廊索引请求，避免排在全局状态统计之后。其他页面仍按需读取。
+if (location.pathname === '/' || location.pathname === '/gallery') void photos.fetchAll()
 useTrashStore().startSync()
 </script>
 

@@ -48,6 +48,7 @@ import { onStorageChange, watchStorageTasks } from './services/libraryStorage'
 import { loopbackGuard, requireToken } from './middleware/auth'
 import { guardPickWrite, picksRouter } from './routes/picks'
 import { getToken, removeRuntimeFile, writeRuntimeFile } from './services/runtime'
+import { photoIndex } from './services/photoIndex'
 import { mountStaticWeb } from './services/staticWeb'
 
 const SERVER_BUILD_ID = crypto.randomBytes(8).toString('hex')
@@ -227,6 +228,8 @@ if (!upgradeBlocked) {
 
 // 启动服务器
 // 只监听本机回环地址：API 密钥可经接口修改，不对局域网开放
+// 首次准备失败仍可启动，画廊重新读取时会重试。
+if (!upgradeBlocked) await photoIndex().catch(e => console.error('[Gallery] 排版索引准备失败', e))
 httpServer.listen(APP.PORT, '127.0.0.1', () => {
   const addr = httpServer.address()
   const port = typeof addr === 'object' && addr ? addr.port : APP.PORT
