@@ -42,6 +42,7 @@
       </div>
     </div>
 
+    <PhotoPeek :host="rows.host.value" v-bind="rows.peek" />
     <PhotoViewer v-model:photo-id="viewerId" review :photos="current.photos" />
     <AlbumToast :notice="notice" variant="album" />
     <DialogShell v-if="directories" class="pick-shell" :title="ui('存放目录')" :width="420" @close="directories = false">
@@ -75,6 +76,7 @@ import AlbumToast from '../components/album/AlbumToast.vue'
 import DialogShell from '../components/album/DialogShell.vue'
 import FilterSearch from '../components/album/filter/FilterSearch.vue'
 import PhotoRows from '../components/gallery/PhotoRows.vue'
+import PhotoPeek from '../components/gallery/PhotoPeek.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import PickDirectory from '../components/gallery/PickDirectory.vue'
 import type { Part } from '../components/gallery/galleryRows'

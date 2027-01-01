@@ -179,7 +179,7 @@ import { useLivePlay } from './useLivePlay'
 import { liveVideoUrl } from '../../utils/liveVideo'
 import { usePanZoom } from './usePanZoom'
 import { useFocusMark } from '../../composables/focusMark'
-import { useImagePreload } from './useImagePreload'
+import { rawOnly, rawUrlOf, screenSource, useImagePreload } from './useImagePreload'
 import { useTileLayer } from './useTileLayer'
 import { afterPaint } from './afterPaint'
 import { viewKey, type ViewPhoto } from '../../utils/pickFolders'
@@ -371,11 +371,6 @@ watch(() => [photo.value?.id, photo.value?.fileKind, live.value] as const, async
 // 只选了配对中的 RAW 时，预读、放大和切图都沿用 RAW 预览链路，不回退到 JPG。
 const pick = computed(() => photo.value?.pick)
 const canSwitch = computed(() => photo.value?.fileKind === 'jpg+raw' && (!pick.value || !!(pick.value.jpg && pick.value.raw)))
-function rawOnly(p?: ViewPhoto | null) {
-    const item = p?.pick
-    return p?.fileKind === 'jpg+raw' && !!item?.raw && !item.jpg
-}
-const rawUrlOf = (id: string) => `/api/photos/${encodeURIComponent(id)}/raw`
 const viewingRaw = computed(() => rawOn.value || photo.value?.fileKind === 'raw')
 const rawNote = computed(() => {
     const raw = files.value?.raw
@@ -419,8 +414,7 @@ const hasPreview = computed(() => {
     if (rawShown.value) return !!rawSize.value && !!previewWidth.value && rawSize.value.width > previewWidth.value
     return !!photo.value?.previewUrl && brokenPreviewId.value !== photo.value.id
 })
-const baseUrlOf = (p: Photo | undefined) => p && rawOnly(p) ? `${rawUrlOf(p.id)}?screen=1`
-    : (p?.previewUrl && brokenPreviewId.value !== p.id ? p.previewUrl : p?.originalUrl) || null
+const baseUrlOf = (p: Photo | undefined) => screenSource(p, brokenPreviewId.value === p?.id)
 
 // ---- 预读 ----
 // 当前与前后各一张的「平时显示那一层」读进内存（预览很小，只预读预览，不预读原图），切到相邻照片时直接用内存里的解码结果；

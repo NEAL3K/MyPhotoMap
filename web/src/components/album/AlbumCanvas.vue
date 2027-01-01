@@ -26,7 +26,7 @@
         </div>
       </div>
       <!-- 照片：平铺在世界层，按照片 id 做 key，排布变化时同一张照片是同一个元素，位移才接得上 -->
-      <div v-for="c in cells" :key="c.id" class="cell" :class="{ picked: selecting && selected.has(c.id), trashed: trash.byId.has(c.id) }" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
+      <div v-for="c in cells" :key="c.id" class="cell" tabindex="-1" :class="{ picked: selecting && selected.has(c.id), trashed: trash.byId.has(c.id) }" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
         :style="[
           {
             transform: `translate(${c.x}px, ${c.y}px)`,
@@ -796,7 +796,23 @@ function pulsePhotos(ids: string[]) {
   }, 1750)
 }
 
-defineExpose({ focusPhoto, pulsePhotos })
+// 空格收回时保留画布的缩放，只有目标格在可见区域外才把它移回来。
+function revealPhoto(id: string) {
+  const el = cellEl(id)
+  const pos = cellPos.get(id)
+  if (!el || !pos) return null
+  const top = padT() - HEAD_GAP
+  const half = CELL * cam.k / 2
+  const x = cam.x + pos.cx * cam.k
+  const y = cam.y + pos.cy * cam.k
+  if (x - half < 0 || x + half > cw || y - half < top || y + half > ch) {
+    userMoved = true
+    animateTo({ k: cam.k, x: cw / 2 - pos.cx * cam.k, y: (top + ch) / 2 - pos.cy * cam.k }, 0)
+  }
+  return el
+}
+
+defineExpose({ focusPhoto, pulsePhotos, revealPhoto, rootEl })
 
 // ---------- 滚轮 ----------
 function onWheel(e: WheelEvent) {

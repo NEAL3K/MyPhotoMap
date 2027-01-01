@@ -220,6 +220,8 @@
     <PointAlbumPicker v-if="pointPicker" :key="pointPicker.id" :x="pointPicker.x" :y="pointPicker.y"
       :photo-ids="pointPicker.ids" @close="pointPicker = null" @notice="notify" />
 
+    <PhotoPeek :host="rows.host.value" :items="() => peekItems(rows.layout.value)" :reveal="revealPeek" :blocked="modePicker?.open" />
+
     <!-- 页内照片查看器 -->
     <PhotoViewer ref="viewer" v-model:photo-id="viewerPhotoId" :photos="viewerPhotos" :group-sequences="!undated"
       :find-similar="canFindSimilar" @similar="findSimilar($event)"
@@ -284,6 +286,8 @@ import ResultPart from '../components/gallery/find/ResultPart.vue'
 import PhotoRows from '../components/gallery/PhotoRows.vue'
 import SegmentedControl from '../components/settings/SegmentedControl.vue'
 import { useGalleryRows, type ScreenBox } from '../components/gallery/useGalleryRows'
+import PhotoPeek from '../components/gallery/PhotoPeek.vue'
+import { findPhotoCard, peekItems, type PeekItem } from '../components/gallery/photoPeek'
 import type { PhotoSize } from '../components/gallery/galleryRows'
 import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
@@ -893,9 +897,20 @@ const photoPlace = computed(() => {
   return map
 })
 
-const findCard = (id: string) =>
-  document.querySelector<HTMLElement>(`.gallery-content .card[data-pid="${CSS.escape(id)}"]${mixing.value && openedPart.value ? `[data-part="${openedPart.value}"]` : ''}`)
+const findCard = (id: string, part = mixing.value ? openedPart.value : undefined) =>
+  findPhotoCard(rows.host.value, id, part)
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
+
+async function revealPeek({ photo, part }: PeekItem) {
+  const box = rows.cardBox(photo.id, part)
+  if (!box) return null
+  if (box.top < line() || box.top + box.height > window.innerHeight - selectionHeight.value) {
+    rows.scrollBy(box.top + box.height / 2 - window.innerHeight / 2)
+    await nextFrame()
+    await nextTick()
+  }
+  return findCard(photo.id, part)
+}
 
 function centerOn(r: ScreenBox, instant: boolean) {
   const vh = window.innerHeight
