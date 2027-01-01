@@ -30,7 +30,7 @@ async function wallCards(description: string | null, emptyDescription: string | 
       SuggestionsDrawer: () => null,
     },
     setup: () => ({
-      ui, formatRange, loaded: true, error: '', summary: '', suggestionsReady: false, sug: {}, sugOpen: false, suggestTip: '建议',
+      ui, formatRange, loaded: true, error: '', summary: '', wallReady: false, albums: [album, empty], sug: {}, sugOpen: false, suggestTip: '建议',
       createOpen: false, toast: null, loose, shown: [album, empty], emptyAlbums: [empty],
       yearGroups: [{ key: '2025', label: '2025', albums: [album] }],
       thumbs: () => [], enterAttrs: () => ({}), enterOf: () => undefined,

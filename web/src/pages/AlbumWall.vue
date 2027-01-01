@@ -9,7 +9,7 @@
           <button type="button" class="head-btn" aria-haspopup="dialog" :aria-expanded="createOpen" @click="createOpen = true">{{ ui('新建相册') }}</button>
           <!-- 自动建议的入口：有没看过的新建议时数字显示为琥珀色 -->
           <button type="button" class="suggest" :class="{ 'has-new': sug.hasNew }" aria-haspopup="dialog" :aria-expanded="sugOpen"
-            v-tooltip.bottom="suggestTip" @click="suggestionsReady = sugOpen = true">
+            v-tooltip.bottom="suggestTip" @click="sugOpen = true">
             <span>{{ ui('建议') }}</span>
             <span v-if="sug.count" class="suggest-n">{{ sug.count }}</span>
           </button>
@@ -79,7 +79,7 @@
       </template>
 
       <AlbumCreateDialog v-if="createOpen" @close="createOpen = false" @done="onCreated" />
-      <SuggestionsDrawer v-if="suggestionsReady" v-model:open="sugOpen" @summary="sug = $event" />
+      <SuggestionsDrawer :wall-ready="wallReady" :albums="albums" v-model:open="sugOpen" @summary="sug = $event" />
       <AlbumActions ref="actions" @deleted="onDeleted" @saved="load()" @split="onSplit" />
 
       <Transition name="wall-toast-fade">
@@ -156,12 +156,15 @@ const error = ref('')
 // 每个相册墙实例只保留当前一次读取，变更后替换，背景也能拿到已完成的结果。
 const request = shallowRef<WallRequest>()
 provide(wallRequestKey, request)
-const suggestionsReady = ref(false)
+const wallReady = ref(false)
 let seq = 0
+let wallRead: AbortController | undefined
 async function load() {
   const mine = ++seq
   try {
-    request.value = Promise.all([fetchAlbums(), fetchLoose()])
+    wallRead?.abort()
+    wallRead = new AbortController()
+    request.value = Promise.all([fetchAlbums(wallRead.signal), fetchLoose(wallRead.signal)])
     const [a, l] = await request.value
     if (mine !== seq) return // 有更新的一次读取在进行，丢弃这次的结果
     // 销毁动画还没播完的相册服务端已经没有了：先留在列表里，播完再拿掉
@@ -204,11 +207,6 @@ async function load() {
   } catch (e: any) {
     if (mine !== seq) return
     error.value = e?.message || String(e)
-  } finally {
-    if (mine === seq && !suggestionsReady.value && !scheduled) {
-      scheduled = true
-      later(() => { suggestionsReady.value = true }, 350)
-    }
   }
 }
 
@@ -228,8 +226,50 @@ const later = (fn: () => void, ms: number) => {
 const offCreated = watchCreated(() => load()) // 相册墙在场时创建了相册：马上重新读取，不等服务端的变更通知
 const offUndo = watchAlbumUndo(onUndoEvent) // 建议面板撤销了收入：刚建的相册消失
 
-// 自动建议让首屏封面先读，主动打开时立即挂载。
-let scheduled = false
+// 只等首屏那一批封面。离屏相纸不参与，地址缺失或网络挂起也不能一直挡住建议。
+watch(() => loaded.value || !!error.value, (rendered, _, onCleanup) => {
+  if (!rendered || wallReady.value || !wallEl.value) return
+  const covers = wallEl.value.querySelectorAll<HTMLElement>('.stack:not(.is-empty) .depth-0')
+  let frame = 0
+  const timeout = window.setTimeout(finish, 5000)
+  const first = new IntersectionObserver(entries => {
+    first.disconnect()
+    const visible = entries.filter(e => e.isIntersecting).map(e => e.target)
+    const decoding = new WeakSet<HTMLImageElement>()
+    const decoded = new WeakSet<HTMLImageElement>()
+    function check() {
+      // 同一帧启动所有已加载封面的解码，避免逐张多等一帧。
+      const ready = visible.map(el => {
+        if (!el.isConnected) return true
+        const img = el.querySelector('img')
+        if (!img?.complete) return false
+        if (!img.naturalWidth) return true // 图片加载失败
+        if (!decoding.has(img)) {
+          decoding.add(img)
+          void img.decode().catch(() => {}).then(() => decoded.add(img))
+        }
+        return decoded.has(img) && img.classList.contains('is-ready') && getComputedStyle(img).opacity === '1' &&
+          getComputedStyle(el.parentElement!).opacity === '1'
+      }).every(Boolean)
+      if (ready) finish()
+      else frame = requestAnimationFrame(check)
+    }
+    frame = requestAnimationFrame(check)
+  })
+  function stop() {
+    first.disconnect()
+    cancelAnimationFrame(frame)
+    clearTimeout(timeout)
+  }
+  function finish() {
+    stop()
+    wallReady.value = true
+  }
+  if (covers.length) covers.forEach(el => first.observe(el))
+  else frame = requestAnimationFrame(finish)
+  onCleanup(stop)
+}, { flush: 'post' })
+
 onMounted(() => load())
 watch(() => store.libraryRevision, () => load())
 
@@ -284,6 +324,7 @@ function onIntersect(entries: IntersectionObserverEntry[]) {
 
 onBeforeUnmount(() => {
   seq++
+  wallRead?.abort()
   offCreated()
   offUndo()
   if (queue.length) markAlbumCreated(...queue) // 还没来得及播的留给下次回到相册墙

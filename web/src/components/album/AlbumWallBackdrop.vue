@@ -361,15 +361,15 @@ onMounted(() => {
   const tuningLoaded = loadSavedTuning()
   watch([request, () => tuning.value.cols], async ([current, cols], _, onCleanup) => {
     if (!current) return
-    let stale = false
+    const controller = new AbortController()
     let timer: number | undefined
     onCleanup(() => {
-      stale = true
+      controller.abort()
       clearTimeout(timer)
     })
     const result = await current.catch(() => null)
     await tuningLoaded
-    if (stale) return
+    if (controller.signal.aborted) return
     // 给首屏封面让路，也合并拖动列数滑块时的连续变化。
     timer = window.setTimeout(async () => {
       const groups: { id: number | 'loose'; photoCount: number }[] = (result?.[0] ?? [])
@@ -390,8 +390,8 @@ onMounted(() => {
         }
       }
       const targets = groups.flatMap((g, i) => quota[i] ? [`${g.id}:${quota[i]}`] : [])
-      const sample = await fetchBackdropSample(targets, total).catch(() => null)
-      if (stale || !sample) return
+      const sample = await fetchBackdropSample(targets, total, controller.signal).catch(() => null)
+      if (controller.signal.aborted || !sample) return
       const sig = groups.map(g => `${g.id}:${g.photoCount}`).join(',')
       baseCols.value = buildBase(sample, `v2|cols:${cols}|${sig}`, cols)
     }, 120)

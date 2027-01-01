@@ -236,7 +236,7 @@ import {
   type SuggestionGroup,
 } from '../../utils/suggestionsApi'
 
-const props = defineProps<{ open: boolean }>()
+const props = defineProps<{ open: boolean; wallReady: boolean; albums: AlbumSummary[] }>()
 const emit = defineEmits<{
   (e: 'update:open', v: boolean): void
   (e: 'summary', s: { count: number; hasNew: boolean; loaded: boolean }): void
@@ -289,10 +289,41 @@ function scopeOf(id: string): DraftScope {
 }
 
 let seq = 0
-async function reload() {
+let disposed = false
+let started = false
+let pending: Promise<void> | undefined
+let controller: AbortController | undefined
+let refreshTimer: number | undefined
+let dirty = false
+
+// 首次自动读取和主动打开走同一个入口。真正的变更发生在读取中时，只补读一次。
+function readNow(): Promise<void> {
+  if (disposed) return Promise.resolve()
+  if (pending) return pending
+  started = true
+  dirty = false
+  controller = new AbortController()
+  pending = readSuggestions(controller.signal).finally(() => {
+    pending = undefined
+    if (dirty && !disposed) return readNow()
+  })
+  return pending
+}
+
+// 本地操作与同一次写入的广播合并。首次读取前的变化自然会随首次查询取得。
+function reload() {
+  if (!started || disposed) return
+  clearTimeout(refreshTimer)
+  refreshTimer = window.setTimeout(() => {
+    if (pending) dirty = true
+    else void readNow()
+  }, 120)
+}
+
+async function readSuggestions(signal: AbortSignal) {
   const mine = ++seq
   try {
-    const [q, dis] = await Promise.all([querySuggestions(), fetchDismissed()])
+    const [q, dis] = await Promise.all([querySuggestions({}, signal), fetchDismissed(undefined, signal)])
     if (mine !== seq) return
     // 刚收入的建议正被抽走：等它抽完、版面补好位，再换新数据，免得卡片中途凭空消失
     while (pulling) {
@@ -332,9 +363,20 @@ function newKeys(groupsNew: SuggestionGroup[]): string[] {
   return groupsNew.flatMap((g) => g.drafts.map((d) => keyOf(g.preset.id, d.draftId))).filter((k) => !now.has(k))
 }
 
-reload()
+watch(() => props.wallReady, (ready, _, onCleanup) => {
+  if (!ready || started) return
+  const timer = window.setTimeout(() => { if (!started) void readNow() }, 350)
+  onCleanup(() => clearTimeout(timer))
+})
 
-useSuggestionEvents(() => reload())
+useSuggestionEvents(events => {
+  if (!started) return
+  // 星级、标签只会通过相册收纳条件影响建议覆盖。成片标记直接影响识别。
+  const relevant = events.some(e => e.type !== 'albums-changed' || !e.photos?.length ||
+    e.photos.some(mark => 'isFinal' in mark || props.albums.some(a =>
+      ('rating' in mark && a.filter?.rating != null) || ('userTags' in mark && a.filter?.tags?.length))))
+  if (relevant) reload()
+}, 0)
 
 // ---------- 入口的条数与“新建议”提示 ----------
 const SEEN_KEY = 'mpm:suggestions-seen'
@@ -778,7 +820,7 @@ watch(
   () => props.open,
   (v, was) => {
     if (v) {
-      if (was !== undefined && error.value) reload()
+      if (!started || error.value) void readNow()
       lastFocus = document.activeElement as HTMLElement | null
       window.addEventListener('keydown', onKey, true)
       nextTick(() => panelRef.value?.focus())
@@ -854,7 +896,7 @@ async function undoToast(undo: ToastUndo) {
     notifyAlbumUndo('done', undo.ids)
     while (pulling) await pulling
     say(undo.text)
-    await reload()
+    reload()
   } catch (e: any) {
     notifyAlbumUndo('fail', undo.ids)
     say(e?.message || ui('撤销失败'), true)
@@ -866,6 +908,10 @@ async function undoToast(undo: ToastUndo) {
 }
 
 onBeforeUnmount(() => {
+  disposed = true
+  seq++
+  clearTimeout(refreshTimer)
+  controller?.abort()
   window.removeEventListener('keydown', onKey, true)
   for (const t of timers.values()) clearTimeout(t)
   for (const c of ctrls.values()) c.abort()

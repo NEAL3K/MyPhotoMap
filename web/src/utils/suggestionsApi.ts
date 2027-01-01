@@ -323,8 +323,8 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
   return res.status >= 500 ? ui('{0}，请稍后再试', fallback) : fallback
 }
 
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url)
+async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { signal })
   if (!res.ok) throw new Error(await errorMessage(res, ui('读取失败')))
   return res.json() as Promise<T>
 }
@@ -454,8 +454,8 @@ export function mergeSuggestions(
 export const dismissSuggestion = (body: DraftScope & { draftId: string }) =>
   mutate<{ dismissed: DismissedSuggestion; draft: Draft }>('POST', '/api/suggestions/dismiss', body)
 
-export const fetchDismissed = (presetId?: string) =>
-  getJson<DismissedSuggestion[]>(`/api/suggestions/dismissed${presetId ? `?presetId=${enc(presetId)}` : ''}`)
+export const fetchDismissed = (presetId?: string, signal?: AbortSignal) =>
+  getJson<DismissedSuggestion[]>(`/api/suggestions/dismissed${presetId ? `?presetId=${enc(presetId)}` : ''}`, signal)
 
 export const restoreDismissed = (id: number) => mutate<{ restored: true; dismissed: DismissedSuggestion }>('DELETE', `/api/suggestions/dismissed/${id}`)
 
@@ -555,7 +555,7 @@ export const NO_RESIDENCE = (notice: string | null) => !!notice && notice.includ
 export type SuggestionEvent =
   | { type: 'presets-changed'; presetId?: string }
   | { type: 'suggestions-changed' }
-  | { type: 'albums-changed'; albumId?: number }
+  | { type: 'albums-changed'; albumId?: number; photos?: import('../composables/appEvents').PhotoMark[] }
   | { type: 'reconnected' }
 
 type Handler = (e: SuggestionEvent) => void

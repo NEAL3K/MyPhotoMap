@@ -6,6 +6,7 @@ export function useWallThumbnails() {
   const urls = shallowReactive(new Map<string, string>())
   const ids = new WeakMap<Element, string[]>()
   const visible = new Set<Element>()
+  const controller = new AbortController()
   const checked = new Set<string>()
   let revision = 0
   let scheduled = false
@@ -26,7 +27,7 @@ export function useWallThumbnails() {
         const missing = [...needed].filter(id => !checked.has(id))
         for (let i = 0; i < missing.length; i += 96) {
           const batch = missing.slice(i, i + 96)
-          const rows = await fetchWallThumbnails(batch).catch(() => null)
+          const rows = await fetchWallThumbnails(batch, controller.signal).catch(() => null)
           if (mine !== revision || !rows) break
           const fresh = new Map(rows.map(row => [row.id, row.thumbnailUrl]))
           for (const id of batch) {
@@ -66,6 +67,7 @@ export function useWallThumbnails() {
     },
   }
   onBeforeUnmount(() => {
+    controller.abort()
     observer.disconnect()
     visible.clear()
     revision++
