@@ -23,7 +23,7 @@ import { eligible, enabledRoots, inRoots, isPaused, loadFeature, ROOT, rootOf, s
 import { publishFaces, saveFaces, staged, stageFaces, type FoundFace } from './faceResults'
 export { saveFaces, type FoundFace } from './faceResults'
 import type { Box } from './faceGroup'
-import { getFaceModel, peopleCounts, placeFaces, setFaceModel } from './people'
+import { getFaceModel, peoplePresence, placeFaces, setFaceModel } from './people'
 import { imageSource } from './raw'
 import { screenPreviewPath } from './screenPreview'
 import { shouldYieldFaces, yieldToLibraryWork, cancelTask, enqueueTask, findActiveTask, onTaskChange, type TaskContext, type TaskInfo } from './tasks'
@@ -90,13 +90,15 @@ function pendingPhotos(model: string, s = scopeSql(), rebuild = false): PhotoRow
 export type PeopleStatus = {
   /** 有没有识别结果 */
   hasFaces: boolean
-  counts: { people: number; hidden: number; loose: number }
+  hasPeople: boolean
+  hasHidden: boolean
+  hasLoose: boolean
 }
 
 export function peopleStatus(): PeopleStatus {
   return {
     hasFaces: !!getDB().prepare('SELECT 1 FROM face_scans WHERE model=? AND error IS NULL LIMIT 1').get(getFaceModel()),
-    counts: peopleCounts(),
+    ...peoplePresence(),
   }
 }
 

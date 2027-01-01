@@ -73,6 +73,7 @@ export type AiConnectionStatus = {
 export type FallbackReason = 'oom' | 'worker-exit' | 'device-unavailable' | 'other' | 'unsupported'
 export type BatchMode = 'fast' | 'saver'
 export type AiState = AiConnectionStatus & {
+  people: ReturnType<typeof import('./index').peopleProgress>
   connected: boolean
   /** 第一次检测还没有结果，不知道服务开没开 */
   connecting: boolean

@@ -242,6 +242,56 @@ describe('把误混的两个人拆开', () => {
 })
 
 describe('整理人物', () => {
+  it('人物状态随识别、整理、照片可见性和模型变化更新，与完整清单一致', async () => {
+    const db = getDB()
+    const check = () => {
+      const all = people.listPeople()
+      const hidden = all.filter(p => p.hidden).length
+      assert.deepEqual(people.peoplePresence(), {
+        hasPeople: all.length > hidden, hasHidden: hidden > 0, hasLoose: people.listLoose(0).total > 0,
+      })
+    }
+    check()
+    const { jia } = await two()
+    check()
+    await shot('loose', [vec(5)])
+    check()
+    await people.regroupAll()
+    check()
+    const other = face('b1').personId!
+    await people.hidePeople([other], true)
+    check()
+    const merged = await people.mergePeople([jia, other], jia)
+    check()
+    const back = await people.undoOp(merged.opId)
+    check()
+    await people.redoOp(back.opId)
+    check()
+    await people.undoOp(merged.opId)
+    await people.assignFaces([face('loose').ref], { personId: jia })
+    check()
+    await people.rejectFaces([face('loose').ref])
+    check()
+    db.exec("INSERT INTO trash(photoId,addedAt) SELECT id,'2026' FROM photos WHERE id LIKE 'b%' OR id='loose'")
+    check()
+    db.exec('DELETE FROM trash')
+    check()
+    db.exec("UPDATE face_marks SET lost=1 WHERE photoId='a1'")
+    check()
+    removePhotoRecord({ id: 'loose', thumbnailKey: null, miniThumbnailKey: null, previewKey: null })
+    check()
+    people.clearAnalysis(['a1', 'a2', 'b1'])
+    check()
+    const local = 'ai:test'
+    detect('new', [vec(6)], { model: local })
+    people.setFaceModel(local)
+    check()
+    people.setFaceModel(MODEL)
+    check()
+    await people.clearPeople()
+    check()
+  })
+
   /** 甲 a1–a3（起了名），乙 b1–b3 */
   async function two() {
     for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
@@ -907,7 +957,7 @@ describe('旧库升级', () => {
     prepareDB()
     assert.equal(getDB().prepare('SELECT COUNT(*) FROM photos').pluck().get(), 1)
     const s = peopleStatus()
-    assert.deepEqual([s.hasFaces, s.counts], [false, { people: 0, hidden: 0, loose: 0 }])
+    assert.deepEqual(s, { hasFaces: false, hasPeople: false, hasHidden: false, hasLoose: false })
   })
 
   it('早期预览版：待确认的组原样变成匿名人物，名字、建议、排除和撤销都接得上，不重新识别', async () => {

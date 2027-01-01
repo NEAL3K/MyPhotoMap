@@ -2,8 +2,8 @@ import { getDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { AiError, modelKey } from './ai/client'
 import { aiTasks } from './ai/contracts'
-import type { AiFailure, AiFeature, AiModel, AiModule, FaceResult } from './ai/contracts'
-import { aiChanged, aiLibrary, assertAiAvailable, providerChanged, recognitionFeature, registerAiModule } from './ai'
+import type { AiFailure, AiModel, AiModule, FaceResult } from './ai/contracts'
+import { aiChanged, aiLibrary, assertAiAvailable, peopleProgress, providerChanged, recognitionFeature, registerAiModule } from './ai'
 import { isPaused, loadFeature, rootProgress, selection, switching } from './ai/store'
 import { checkFaceService, getFaceService, normalizeEmbedding, PREFERRED_MODEL } from './faceClient'
 import { groupPublished, publishFaces, staged, stageFaces, type FoundFace } from './faceResults'
@@ -112,14 +112,10 @@ export async function prepareRecognitionStatus(peopleOnly = false) {
 /** 人物窗口用的总体情况，只算开启的图库。逐个图库的情况在 /api/ai/state 里 */
 export function recognitionStatus() {
   const { feature, paused, connected } = recognitionFeature(faceTask)
-  const on = feature.libraries.filter(l => l.enabled)
-  const sum = (key: 'total' | 'analysed' | 'failed') => on.reduce((n, l) => n + l[key], 0)
-  const has = (state: AiFeature['libraries'][number]['state']) => on.some(l => l.state === state)
-  const status = has('running') ? 'running' : has('queued') ? 'queued' : has('paused') ? 'paused' : has('waiting') ? 'waiting' : 'idle'
   return {
     ...peopleStatus(), provider: feature.provider, mtModel: usingLocalFaces() ? getSetting(lastMt) : getFaceModel() || null,
-    enabled: on.length > 0, ready: feature.ready, connected: feature.provider === 'mt' ? feature.ready : connected,
-    paused, status, error: feature.error?.message ?? null, total: sum('total'), analysed: sum('analysed'), failed: sum('failed'),
+    ...peopleProgress(feature), connected: feature.provider === 'mt' ? feature.ready : connected,
+    paused,
   } as const
 }
 

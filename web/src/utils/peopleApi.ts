@@ -40,7 +40,9 @@ export type PeopleStatus = {
   analysed: number
   failed: number
   hasFaces: boolean
-  counts: { people: number; hidden: number; loose: number }
+  hasPeople: boolean
+  hasHidden: boolean
+  hasLoose: boolean
   /** 操作历史里最新一条的编号，没有是 0 */
   head: number
 }
