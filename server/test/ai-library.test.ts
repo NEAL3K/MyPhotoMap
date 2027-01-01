@@ -683,7 +683,8 @@ test('扫描打断后台识别，取消后等所有补图结束再继续，期�
     const tasks = gates.map((kind, i) => enqueueTask({ kind, target: root, run: () => waits[i].promise }).task)
     release()
     await until(() => !ai.state().running)
-    assert.equal(library().state, 'queued')
+    assert.equal(library().state, 'done')
+    assert.equal(library(other).state, 'queued')
     await ai.encodeText('example')
     await ai.extractText('a')
     assert.equal(cancelTask(tasks[0].id), 'ok')
@@ -702,7 +703,7 @@ test('扫描打断后台识别，取消后等所有补图结束再继续，期�
   } finally { release(); waits.forEach(w => w.resolve()); unwatch() }
 })
 
-test('更新重复与相似分组时，后台识别照常进行', async () => {
+test('更新重复与相似分组时后台识别让出，结束后恢复', async () => {
   const unwatch = watchAi()
   const release = holding()
   const wait = Promise.withResolvers<void>()
@@ -710,16 +711,18 @@ test('更新重复与相似分组时，后台识别照常进行', async () => {
     await connect(clip)
     await until(() => calls.length === 1)
     const { task } = enqueueTask({ kind: 'compare', target: null, run: () => wait.promise })
-    assert.deepEqual(ai.state().running, { task: 'clip', root })
     release()
-    await settled()
-    assert(ai.vector('a') && ai.vector('b'))
-    insert('c')
+    await until(() => getTask(task.id)?.status === 'running')
+    assert(ai.vector('a'), '让路时在途识别应正常写入')
+    assert.equal(ai.vector('b'), null)
+    assert.equal(ai.state().running, null)
     resumeAi()
-    await until(() => !!ai.vector('c'))
-    assert.equal(getTask(task.id)?.status, 'running')
+    await delay(10)
+    assert.equal(ai.state().running, null)
     wait.resolve()
     await until(() => !!getTask(task.id)?.finishedAt)
+    await settled()
+    assert(ai.vector('a') && ai.vector('b'))
   } finally { release(); wait.resolve(); unwatch() }
 })
 

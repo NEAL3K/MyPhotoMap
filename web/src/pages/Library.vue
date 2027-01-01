@@ -104,6 +104,7 @@
             :remembered-preview-modes="rememberedPreviewModes"
             :main-lines="mainLines"
             @ai-wire="onAiWire"
+            @dup-auto="onDupAuto"
             @close="batchOpen = false"
             @select-lib="onBatchSelect"
             @wire-plan="onWirePlan"
@@ -235,6 +236,7 @@
               :main-lines="mainLines"
               ref="graphRef"
               @ai-wire="onAiWire"
+            @dup-auto="onDupAuto"
               @open-folder="openFolder"
               @wire-plan="onWirePlan"
               @set-preview-mode="onGraphSetPreviewMode"
@@ -281,6 +283,8 @@
     </div>
 
     <!-- 地名查询确认 -->
+    <DupRecheck />
+
     <ConfirmDialog v-if="confirmKind === 'geocode'" :skip-id="skipId" :title="geoTitle" :confirm-label="ui('开始查询')"
       @confirm="executeConfirmed" @cancel="confirmKind = null">
       <template v-if="estimate">
@@ -439,7 +443,6 @@
 <script setup lang="ts">
 import { ui, isEnglish } from '../composables/uiText'
 import { displayError } from '../locales/errors'
-import { openSettings } from '../composables/settingsControl'
 import { useRoute, useRouter } from 'vue-router'
 import ToolPage from '../components/page/ToolPage.vue'
 import ToastAction from '../components/album/ToastAction.vue'
@@ -461,6 +464,9 @@ import WaterStat from '../components/library/WaterStat.vue'
 import LibraryMaintPanel, { type MaintGroupSpec, type MaintRowSpec } from '../components/library/LibraryMaintPanel.vue'
 import ScanErrorList from '../components/library/ScanErrorList.vue'
 import ScanErrorToggle from '../components/library/ScanErrorToggle.vue'
+import { openSettings } from '../composables/settingsControl'
+import DupRecheck from '../components/library/DupRecheck.vue'
+import { dupViews, setDupAuto, useDuplicates } from '../composables/duplicates'
 import LibraryBatchTable from '../components/library/LibraryBatchTable.vue'
 import LibraryGraphView from '../components/library/LibraryGraphView.vue'
 import {
@@ -2042,6 +2048,28 @@ async function onAiWire(plan: Extract<AiPlan, { type: 'apply' }>, wire: { from?:
     }
   } }, 5000)
 }
+/** 等页面读完，滚到「重复与相似」并标出来 */
+async function showDuplicates() {
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 100))
+    const el = document.getElementById('duplicates')
+    if (!el) continue
+    el.scrollIntoView({ block: 'center' })
+    el.classList.add('found')
+    return
+  }
+}
+/** 关系图里连上、拉断「重复与相似」，或在卡片里改开关 */
+useDuplicates()
+async function onDupAuto(libs: LibraryInfo[], on: boolean) {
+  const changed = dupViews(libs).filter((v) => v.auto !== on)
+  if (!changed.length) return
+  if (!await setDupAuto(changed, on)) return
+  showWireToast({ text: on ? '重复与相似：扫描后更新' : '重复与相似：手动更新', canUndo: true, undo: async () => {
+    if (!await setDupAuto(changed, !on)) return
+    showWireToast({ text: ui('已撤销'), canUndo: false }, 2200)
+  } }, 5000)
+}
 function aiWireText({ changes }: { changes: AiChange[] }, { from, to }: { from?: AiNode; to?: AiNode }) {
   if (!changes.length) return ''
   if (from === 'ai') return ui('已关闭 {0}', ui('智能识别'))
@@ -2478,7 +2506,8 @@ function itemStatus(l: LibraryInfo) {
     taskOf('preview', l) ??
     taskOf('mini-thumb', l) ??
     taskOf('thumbhash', l) ??
-    geoTaskOf(l)
+    geoTaskOf(l) ??
+    taskOf('compare', l)
   if (!t) return ''
   const name =
     t.kind === 'scan' ? ui('扫描')
@@ -2487,6 +2516,7 @@ function itemStatus(l: LibraryInfo) {
     : t.kind === 'preview' ? ui('预览')
     : t.kind === 'mini-thumb' ? ui('迷你缩略图')
     : t.kind === 'thumbhash' ? ui('占位图')
+    : t.kind === 'compare' ? '核对'
     : ui('查询地名')
   if (t.status === 'queued') return ui('{0}排队中', name)
   if (t.cancelling) return ui('正在停止…')
@@ -2736,8 +2766,13 @@ watch(selKey, () => {
 })
 
 // 从别处来的：?root= 选中某个图库，?add=1 直接开始添加，?recognition= 标出「智能识别」。用过就从地址里去掉，刷新时不会再来一次
-watch(() => route.query, ({ root, add, recognition }) => {
-  if (route.path !== '/library' || (!root && !add && !recognition)) return
+watch(() => route.query, ({ root, add, recognition, duplicates }) => {
+  if (route.path !== '/library' || (!root && !add && !recognition && !duplicates)) return
+  if (duplicates) {
+    batchOpen.value = false
+    setView('list')
+    void showDuplicates()
+  }
   if (root) {
     batchOpen.value = false
     selKey.value = keyOf({ root: String(root) })

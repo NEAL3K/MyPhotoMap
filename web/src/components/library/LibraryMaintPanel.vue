@@ -33,6 +33,7 @@
           <slot v-if="row.key === 'scan'" name="scan-extra" :row="row" />
         </div>
       </div>
+      <DuplicatesPanel class="lmp-grp" :library="library" />
       <RecognitionPanel ref="recognitionRef" class="lmp-grp" :class="{ found }" :library="library" @animationend="found = false" />
     </div>
   </section>
@@ -45,6 +46,7 @@ import HelpTip from '../settings/HelpTip.vue'
 import MaintHead from './MaintHead.vue'
 import LibraryStorageBar, { type StorageBarItem } from './LibraryStorageBar.vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
+import DuplicatesPanel from './DuplicatesPanel.vue'
 import RecognitionPanel from './RecognitionPanel.vue'
 import RowMenu, { type RowMenuItem } from './RowMenu.vue'
 import { type CacheSpaceKey, type LibraryInfo, type SpaceKey } from './types'

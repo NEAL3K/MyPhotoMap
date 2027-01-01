@@ -1,0 +1,96 @@
+import { ref, shallowRef, onBeforeUnmount } from 'vue'
+import { subscribeCompareEvents, subscribeLibraryEvents } from './appEvents'
+import { adoptTask, onTaskFinished, useTasks, type TaskInfo } from './tasks'
+import { mutate } from '../utils/albumsApi'
+import { showResult } from './useNotice'
+import { nameOf, type LibraryInfo } from '../components/library/types'
+
+type Kind = 'exact' | 'similar'
+const KINDS: Kind[] = ['exact', 'similar']
+type Lib = Pick<LibraryInfo, 'root' | 'name'>
+export const KIND_NAME: Record<Kind, string> = { exact: '文件完全相同', similar: '画面相似' }
+export const DUP_TIP = [
+  '找出文件完全相同的照片，以及裁切、调色后画面相似的照片。',
+  '照片会和所有核对过的图库比较，不同图库里的同一张也能找到。',
+  '更新时保留现有分组，一个图库核对完后整体换上新的分组。',
+  '文件核对不需要智能识别。画面相似使用已有的搜图结果，缺少的部分在搜图完成后才能核对。',
+]
+export const AUTO_TIP = [
+  '开启：每次扫描完成后，自动核对新照片并更新分组。',
+  '关闭：扫描只添加照片，点「更新」后才核对。',
+]
+const n = (x: number) => x.toLocaleString()
+
+type Status = { root: string | null; auto: boolean; total: number; exact: number; similar: number; available: number; model: boolean }
+const data = shallowRef<{ database: string; libraries: Status[] }>()
+let seq = 0
+async function refresh() {
+  const id = ++seq
+  try {
+    const res = await fetch('/api/compare/libraries')
+    if (!res.ok) throw Error()
+    const next = await res.json()
+    if (id === seq) data.value = next
+  } catch { if (id === seq) showResult('读取核对进度失败', true) }
+}
+export function useDuplicates() {
+  void refresh()
+  onBeforeUnmount(subscribeCompareEvents(refresh))
+  onBeforeUnmount(subscribeLibraryEvents(refresh))
+  onBeforeUnmount(onTaskFinished(t => { if (t.kind === 'scan' || (t.kind === 'compare' && t.status !== 'done')) void refresh() }))
+}
+export type DupView = ReturnType<typeof dupView>
+export function dupView(lib: Lib) {
+  const l = data.value?.libraries.find(x => x.root === lib.root)
+  if (!l) return null
+  const task = useTasks().activeTasks.value.find(t => t.kind === 'compare' && t.target === l.root)
+  const { total } = l
+  const running = task?.status === 'running'
+  const items = KINDS.map((kind) => {
+    const checked = l[kind]
+    const waiting = kind === 'similar' && checked < total && l.available <= checked
+    const finished = checked >= total
+    const state = finished ? 'done' : running ? 'running' : task ? 'queued' : 'gap'
+    const count = `${n(checked)} / ${n(total)} 张`
+    return {
+      kind, name: KIND_NAME[kind], checked, state,
+      text: waiting ? (l.model ? `等待搜图 · 已核对 ${count}` : '需要搜图结果') : state === 'done' ? `已完成（${n(total)} 张）` : running ? `正在核对 ${count}` : task ? `排队中 · 已核对 ${count}` : checked ? `已核对 ${count}` : `未核对（${n(total)} 张）`,
+      progress: running && task.total && !waiting && !finished ? task.processed / task.total : null,
+      /** 手动更新的图库有没核对的照片是用户自己的选择，不标黄 */
+      tone: state === 'done' ? 'ok' : l.auto && state === 'gap' ? 'warn' : '',
+    }
+  })
+  const left = Math.max(...items.map((x) => total - x.checked))
+  const actionable = l.exact < total || l.available > l.similar
+  const state = task ? (task.status as 'queued' | 'running') : left ? 'gap' : 'done'
+  return {
+    root: l.root, name: nameOf(lib), auto: l.auto, state, task: task as TaskInfo | undefined, total, left, items, actionable,
+    /** 表格、关系图里一行写完时用的 */
+    short: running ? `${Math.floor((task.processed / Math.max(1, task.total)) * 100)}%` : task ? '排队中' : left && !actionable ? '等待搜图' : left === total && !l.exact ? '未核对' : left ? `${n(left)} 张未核对` : '',
+    tip: left || task ? items.map((x) => `${x.name}：${x.text}`).join('\n') : '',
+    tone: state === 'done' ? 'ok' : l.auto && state === 'gap' ? 'warn' : '',
+  }
+}
+export const dupViews = (libs: Lib[]) => libs.flatMap((l) => dupView(l) ?? [])
+
+async function change(libs: Lib[], options: { auto?: boolean; full?: Kind }) {
+  if (!libs.length || !data.value) return false
+  try {
+    const { tasks } = await mutate<{ tasks: TaskInfo[] }>('POST', '/api/compare/libraries',
+      { database: data.value.database, roots: libs.map(l => l.root), ...options })
+    tasks.forEach(adoptTask)
+    await refresh()
+    return true
+  } catch (e) { showResult((e as Error).message, true); return false }
+}
+export const setDupAuto = (libs: Lib[], auto: boolean) => change(libs, { auto })
+export function updateDup(libs: Lib[], full?: Kind) {
+  return change(dupViews(libs).filter(v => !v.task && (full || v.actionable)), { full })
+}
+/** 正在确认要不要全部重新核对的那一项 */
+export const recheckAsk = ref<{ view: NonNullable<DupView>; kind: Kind } | null>(null)
+/** 每一项三个点里的操作 */
+export const recheckMenu = (view: NonNullable<DupView>, kind: Kind) => [{
+  label: '全部重新核对…', disabled: !!view.task || !view.items.find(x => x.kind === kind)?.checked, disabledTip: view.task ? '正在核对' : '还没有核对过',
+  action: () => { recheckAsk.value = { view, kind } },
+}]

@@ -203,7 +203,7 @@ async function catchUpCaptureTimes(): Promise<void> {
   recomputeEditDetection()
   recomputeSequenceGroups()
   assignPlaceGroups()
-  broadcastEvent({ type: 'photos-changed' })
+  broadcastEvent({ type: 'photos-changed', captureTimesOnly: true })
   broadcastEvent({ type: 'albums-changed' })
 }
 

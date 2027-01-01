@@ -11,10 +11,10 @@ import { cacheSkipOf, type CacheSkip } from './cacheSkip'
  */
 
 export type PreviewMode = 'eager' | 'on-demand' | 'off'
-export type FeatureKey = 'mini-thumb' | 'thumbhash' | 'heic' | 'geocode'
+export type FeatureKey = 'mini-thumb' | 'thumbhash' | 'heic' | 'geocode' | 'compare'
 export type DisabledFeaturesMap = Record<FeatureKey, boolean>
 
-export const FEATURE_KEYS: readonly FeatureKey[] = ['mini-thumb', 'thumbhash', 'heic', 'geocode']
+export const FEATURE_KEYS: readonly FeatureKey[] = ['mini-thumb', 'thumbhash', 'heic', 'geocode', 'compare']
 
 const KEY_PREVIEW_MODES = 'libraryPreviewModes'
 const KEY_DISABLED_FEATURES = 'libraryDisabledFeatures'
@@ -196,6 +196,7 @@ export function getDisabledFeatures(root: string | null): DisabledFeaturesMap {
     thumbhash: !!item.thumbhash,
     heic: !!item.heic,
     geocode: !!item.geocode,
+    compare: !!item.compare,
   }
 }
 

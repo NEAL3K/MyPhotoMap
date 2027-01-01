@@ -21,7 +21,7 @@ const { purgeDeletedPhotos } = await import('../src/services/deletedPhotos')
 
 prepareDB()
 Object.assign(pace, { scan: 1, ai: 1 })
-watchComparison()
+let unwatch = watchComparison()
 after(async () => {
   await pauseComparison()
   await home.cleanup()
@@ -54,7 +54,7 @@ function add(id: string, data: string, angle?: number, name = `${id}.jpg`, libra
 }
 
 /** 等这次变化引起的分组更新做完 */
-async function update(event: AppEvent = { type: 'libraries-changed' }, status: TaskInfo['status'] = 'done') {
+async function update(event: AppEvent = { type: 'photos-changed' }, status: TaskInfo['status'] = 'done') {
   const done = new Promise<TaskInfo>((resolve) => {
     const off = onTaskChange((t) => {
       if (t.kind !== 'compare' || !t.finishedAt) return
@@ -97,6 +97,103 @@ beforeEach(() => {
   fs.rmSync(root, { recursive: true, force: true })
   fs.mkdirSync(root, { recursive: true })
   use(model)
+})
+
+it('启动和识别通知不补跑全库核对，主动扫描结束才核对', async () => {
+  broadcastEvent({ type: 'photos-changed', captureTimesOnly: true })
+  broadcastEvent({ type: 'ai-changed' })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(listTasks().some(t => t.kind === 'compare'), false)
+  const { enqueueTask } = await import('../src/services/tasks')
+  const done = Promise.withResolvers<void>()
+  const off = onTaskChange(t => { if (t.kind === 'compare' && t.finishedAt) done.resolve() })
+  try {
+    enqueueTask({ kind: 'scan', target: root, run: async () => {} })
+    await Promise.race([done.promise, new Promise(resolve => setTimeout(resolve, 100))])
+    assert(listTasks().some(t => t.kind === 'compare' && t.status === 'done'))
+  } finally { off() }
+})
+
+it('重开保留扫描和搜图待办，启动通知不更新，下次扫描才替换完整结果', async () => {
+  add('a', 'one', 0)
+  add('b', 'two')
+  await update()
+  const old = run().at
+  see('b', 0)
+  assert.equal(run().pending, true)
+  add('c', 'one')
+  broadcastEvent({ type: 'photos-changed' })
+  unwatch()
+  closeDB()
+  prepareDB()
+  unwatch = watchComparison()
+  broadcastEvent({ type: 'ai-changed' })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(run().at, old)
+  assert.equal(run().pending, true)
+  assert.equal(run().total, 2)
+  await update()
+  assert.equal(run().pending, false)
+  assert.equal(run().total, 3)
+  assert.equal(run().analysed, 2)
+  see('c', 0)
+  broadcastEvent({ type: 'ai-changed', clipFinished: true })
+  assert(listTasks().some(t => t.kind === 'compare' && t.status === 'running'))
+  await new Promise(resolve => setTimeout(resolve, 40))
+  assert.equal(run().pending, false)
+})
+
+it('人物主项共享写入按图库合并，关闭扫描后更新仍可手动跨库核对', async () => {
+  const { setBackgroundRecognition, enqueueTask } = await import('../src/services/tasks')
+  const { comparisonStatus, updateComparison } = await import('../src/services/compareLibrary')
+  const { setFeatureDisabled } = await import('../src/services/librarySettings')
+  const other = file('second')
+  const events: TaskInfo[] = []
+  const off = onTaskChange(t => { if (t.kind === 'compare' && t.status === 'queued') events.push(t) })
+  async function complete(action: () => void) {
+    const done = Promise.withResolvers<TaskInfo>()
+    const stop = onTaskChange(t => { if (t.kind === 'compare' && t.finishedAt) done.resolve(t) })
+    const timeout = setTimeout(() => done.reject(Error('核对没有结束')), 2000)
+    try {
+      action()
+      assert.equal((await done.promise).status, 'done')
+    } finally { clearTimeout(timeout); stop() }
+  }
+  try {
+    add('a', 'same')
+    add('b', 'second')
+    add('c', 'same', undefined, 'second/c.jpg', other)
+    assert(comparisonStatus().every(l => l.auto))
+    setFeatureDisabled(other, 'compare', true)
+    enqueueTask({ kind: 'scan', target: other, run: async () => ({ added: 1 }) })
+    await complete(() => { enqueueTask({ kind: 'scan', target: root, run: async () => ({ added: 2 }) }) })
+    assert.deepEqual(events.map(t => t.target), [root])
+    assert.equal(run().total, 2)
+    assert.equal(run().pending, true)
+    setBackgroundRecognition('facial-recognition')
+    for (const id of ['a', 'b']) {
+      see(id, 0)
+      broadcastEvent({ type: 'ai-changed' })
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.equal(events.length, 1)
+    await complete(() => {
+      broadcastEvent({ type: 'ai-changed', completedRoot: root })
+      assert.equal(events.length, 2)
+      assert.equal(run().analysed, 0)
+      setBackgroundRecognition(undefined)
+    })
+    assert.equal(run().analysed, 2)
+    assert.deepEqual(comparisonStatus().map(l => [l.exact, l.similar]), [[2, 2], [0, 0]])
+    await complete(() => { updateComparison(other) })
+    assert.deepEqual(sorted(run().exact), [['a', 'c']])
+    assert.equal(run().pending, false)
+    assert.equal(comparisonStatus().find(l => l.root === other)?.auto, false)
+  } finally {
+    off()
+    setBackgroundRecognition(undefined)
+    setFeatureDisabled(other, 'compare', false)
+  }
 })
 
 describe('内容相同的文件', () => {
