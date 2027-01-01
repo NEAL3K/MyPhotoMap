@@ -35,7 +35,7 @@
     <p v-if="cacheLimitStatus" class="desc" :class="{ 'is-error': cacheLimitError }">{{ cacheLimitStatus }}</p>
   </div>
   <div class="row row-block">
-    <span class="row-label">{{ ui('画面相近 · 向量缓存上限') }}</span><HelpTip :text="[
+    <span class="row-label">{{ ui('画面相似 · 向量缓存上限') }}</span><HelpTip :text="[
       ui('自动模式使用任务启动时可用内存的 5%，最高 1 GiB。也可选择固定上限。'),
       ui('调低上限可以减少向量缓存占用的内存，计算可能变慢，分组结果不变。'),
     ]" />
@@ -46,7 +46,7 @@
         {{ size === 0 ? ui('自动（推荐）') : size === 1024 ? '1 GiB' : size + ' MiB' }}
       </button>
     </div>
-    <p class="desc" :class="{ 'is-error': memoryError }" aria-live="polite">{{ memoryError || ui('下次计算画面相近的照片时生效') }}</p>
+    <p class="desc" :class="{ 'is-error': memoryError }" aria-live="polite">{{ memoryError || ui('下次计算画面相似的照片时生效') }}</p>
   </div>
   <div class="row row-block scan-sliders">
     <ScanThreadSlider

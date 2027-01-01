@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { cancelTask, enqueueTask, getTask, hasActiveTask, listTasks, onTaskChange, type TaskContext, type TaskInfo } from '../src/services/tasks'
+import { yieldToLibraryWork, cancelTask, enqueueTask, getTask, hasActiveTask, listTasks, onTaskChange, type TaskContext, type TaskInfo } from '../src/services/tasks'
 
 // 手动放行的任务：测试里用它控制任务什么时候结束
 function gate() {
@@ -215,4 +215,22 @@ describe('任务列表', () => {
     g.open()
     await tick()
   })
+})
+
+for (const kind of ['scan', 'thumb', 'delete', 'compare'] as const) it('人物让路后先做 ' + kind + '，再用原任务继续', async () => {
+  const g = gate()
+  const order: string[] = []
+  const { task } = enqueueTask({ kind: 'faces', target: null, run: async ctx => {
+    order.push('faces')
+    if (order.length === 1) {
+      await g.wait
+      assert.equal(ctx.signal.aborted, false)
+      return yieldToLibraryWork
+    }
+  } })
+  enqueueTask({ kind, target: '/t/yield', run: async () => { order.push(kind) } })
+  g.open()
+  await tick()
+  assert.deepEqual(order, ['faces', kind, 'faces'])
+  assert.equal(statusOf(task.id), 'done')
 })

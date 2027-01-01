@@ -106,7 +106,7 @@
 
         <!-- ===== 节点层（管文件；悬停预览整条分支，点击选中并展开维护卡片） ===== -->
         <g v-for="n in nodes" :key="n.key" class="lgv-node"
-          :class="[n.accent, nodeCls(n.key), { off: n.off, 'is-shaking': shakingNode === n.key, 'is-snap-target': dragState?.snapTarget === n.key }]"
+          :class="[n.accent, nodeCls(n.key), { off: n.off, manual: n.manual, 'is-shaking': shakingNode === n.key, 'is-snap-target': dragState?.snapTarget === n.key }]"
           role="button" tabindex="0" :aria-pressed="selectedNode === n.key" :aria-label="n.aria"
           @mouseenter="hoverNodeKey = n.key" @mouseleave="hoverNodeKey = null"
           @click.stop="onNodeClick(n.key)" @keydown.enter.prevent="toggleNode(n.key)" @keydown.space.prevent="toggleNode(n.key)">
@@ -183,8 +183,18 @@
 
     <!-- 节点详情：在图的左下角、「原图」的下面 -->
     <Transition name="lgv-card">
+        <DuplicatesCard
+          v-if="selectedNode === 'dup'"
+          ref="cardRef"
+          class="lgv-card"
+          :style="{ top: `${cardTop}px`, maxHeight: `${canvasHeight - cardTop - 16}px`, maxWidth: `${Math.max(300, geo.col2.x - 22)}px` }"
+          :libs="targetLibs"
+          :all="mode === 'all'"
+          @auto="(ls, on) => emit('dup-auto', ls, on)"
+          @close="selectedNode = null"
+        />
         <RecognitionCard
-          v-if="selectedNode && isAiNode(selectedNode)"
+          v-else-if="selectedNode && isAiNode(selectedNode)"
           ref="cardRef"
           class="lgv-card"
           :style="{ top: `${cardTop}px`, maxHeight: `${canvasHeight - cardTop - 16}px`, maxWidth: `${Math.max(300, geo.col2.x - 22)}px` }"
@@ -239,6 +249,8 @@ import { isEnglish, ui } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import LibraryGraphCard, { type CacheKind, type GraphNodeKey } from './LibraryGraphCard.vue'
+import DuplicatesCard from './DuplicatesCard.vue'
+import { dupViews } from '../../composables/duplicates'
 import RecognitionCard from './RecognitionCard.vue'
 import {
   aiTargetsFrom, aiWireStates, isAiNode, planAiWire,
@@ -309,6 +321,8 @@ const emit = defineEmits<{
   (e: 'wire-plan', plan: WirePlan): void
   (e: 'ai-wire', plan: Extract<AiPlan, { type: 'apply' }>, wire: { from?: AiNode; to?: AiNode }): void
   (e: 'wire-notice', message: string): void
+  /** 改「扫描后更新」 */
+  (e: 'dup-auto', libs: LibraryInfo[], on: boolean): void
   (e: 'set-preview-mode', mode: PreviewMode, targets: LibraryInfo[]): void
   (e: 'batch-kind-fill', kind: CacheKind, targets: LibraryInfo[]): void
   (e: 'batch-kind-rebuild', kind: CacheKind, targets: LibraryInfo[]): void
@@ -317,7 +331,8 @@ const emit = defineEmits<{
   (e: 'limit-saved'): void
 }>()
 
-type NodeKey = GraphNodeKey | AiNode
+/** dup 是「重复与相似」：原图到它的线就是「扫描后更新」，断开是手动更新，功能和结果都还在 */
+type NodeKey = GraphNodeKey | AiNode | 'dup'
 type TargetKey = Exclude<NodeKey, 'orig'>
 
 const hint = computed(() => ui('点方框看详情，拖线上的圆点开启或关闭'))
@@ -446,7 +461,7 @@ let observer: ResizeObserver | null = null
 
 // 节点对应空间条上的哪一段；原图、位置和地名不在条上
 function barKeyOf(k: NodeKey | null): CacheSpaceKey | null {
-  if (!k || k === 'orig' || k === 'gps' || k === 'geocode' || isAiNode(k)) return null
+  if (!k || k === 'orig' || k === 'gps' || k === 'geocode' || k === 'dup' || isAiNode(k)) return null
   return k === 'preview-eager' || k === 'preview-on-demand' ? 'preview' : k
 }
 
@@ -466,6 +481,7 @@ const PARENT: Record<NodeKey, NodeKey | null> = {
   thumbhash: 'thumb',
   geocode: 'gps',
   ai: 'orig',
+  dup: 'orig',
   'facial-recognition': 'ai',
   clip: 'ai',
   ocr: 'ai',
@@ -572,15 +588,34 @@ const aiRows = computed<AiRow[]>(() => targetLibs.value.flatMap((l) => {
 }))
 const noModel = computed(() => new Set(ai.value?.features.filter(modelView).map((f) => f.task)))
 const aiWires = computed(() => aiWireStates(aiRows.value, props.mainLines))
-const wireOf = (k: TargetKey) => (isAiNode(k) ? aiWires.value[k] : wireStates.value[k])
-const sourceOf = (k: TargetKey): NodeKey => (k === 'ai' ? 'orig' : isAiNode(k) ? 'ai' : WIRE_BY_TARGET[k].source)
+const dups = computed(() => dupViews(targetLibs.value))
+const dupWire = computed<AiWire>(() => {
+  const total = dups.value.length
+  const onCount = dups.value.filter((v) => v.auto).length
+  const part = onCount > 0 && onCount < total
+  return { visible: onCount > 0, onCount, total, showHalfBall: part, tailDashed: part, showBranchCount: false }
+})
+const dupNode = computed(() => {
+  const list = dups.value
+  const busy = list.filter((v) => v.task)
+  const left = list.reduce((s, v) => s + v.left, 0)
+  const current = busy.find(v => v.state === 'running')
+  const running = !!current
+  const byHand = list.length && !list.some((v) => v.auto) ? ui('手动更新') + ' · ' : ''
+  const sub = current ? current.short : busy.length ? ui('排队中')
+    : byHand + (!left ? ui('已完成') : list.length === 1 ? list[0].short : !list.some(v => v.actionable) ? list.find(v => v.left)!.short : ui('{0} 张未核对', left.toLocaleString()))
+  return { sub, running, progress: current?.progress ?? 0, dot: !list.length ? null : !left ? 'ok' : list.some((v) => v.tone === 'warn') ? 'warn' : 'muted' }
+})
+const setDup = (on: boolean) => emit('dup-auto', targetLibs.value, on)
+const wireOf = (k: TargetKey) => (k === 'dup' ? dupWire.value : isAiNode(k) ? aiWires.value[k] : wireStates.value[k])
+const sourceOf = (k: TargetKey): NodeKey => (k === 'ai' || k === 'dup' ? 'orig' : isAiNode(k) ? 'ai' : WIRE_BY_TARGET[k].source)
 
 /** 从某个输出圆点能连到哪些。detach 是拉开一条线后改连到同一处的另一个 */
 function targetsFrom(source: NodeKey, detach?: TargetKey): TargetKey[] {
   if (source === 'ai') return aiTargetsFrom('ai', aiRows.value, props.mainLines).filter((k) => !detach || (k !== detach && !noModel.value.has(k as AiTask)))
-  if (isAiNode(source) || (detach && isAiNode(detach))) return []
+  if (isAiNode(source) || source === 'dup' || detach === 'dup' || (detach && isAiNode(detach))) return []
   const own: TargetKey[] = validTargetsFrom(source, targetLibs.value, detach ? { excludeTarget: detach as GraphNodeKey } : undefined)
-  return source === 'orig' && !detach ? [...own, ...aiTargetsFrom('orig', aiRows.value, props.mainLines)] : own
+  return source === 'orig' && !detach ? [...own, ...(dups.value.some((v) => !v.auto) ? ['dup' as const] : []), ...aiTargetsFrom('orig', aiRows.value, props.mainLines)] : own
 }
 
 const previewParentOff = computed(() => isPreviewParentOff(wireStates.value))
@@ -805,7 +840,7 @@ const allEdges = computed<EdgeSpec[]>(() => {
       y2,
       running,
       wire,
-      split: needSplit ? splitCubicBezier(x1, y1, x2, y2, isAiNode(key) ? 0.72 : 0.5) : null,
+      split: needSplit ? splitCubicBezier(x1, y1, x2, y2, key === 'dup' ? 0.86 : isAiNode(key) ? 0.72 : 0.5) : null,
     }
   }
   const { orig, col2, col3, row } = geo.value
@@ -819,6 +854,7 @@ const allEdges = computed<EdgeSpec[]>(() => {
     mk('mini-thumb', 'sc-mini', col2.r, row(1), col3.x, row(0.5), a.mini.running),
     mk('thumbhash', 'sc-hash', col2.r, row(1), col3.x, row(1.5), a.hash.running),
     mk('geocode', 'sc-info', col2.r, row(4.5), col3.x, row(4.5), a.geo.running),
+    mk('dup', 'sc-dup', orig.r, orig.cy, col2.x, row(5.5), dupNode.value.running),
     mk('ai', 'sc-info', orig.r, orig.cy, col2.x, row(6.5), aiNodes.value.some((n) => n.running)),
     // 三项挨得近，半圆放在靠近方块的地方，不会叠在一起
     ...aiNodes.value.map((n, i) => mk(n.task, 'sc-info', col2.r, row(6.5), col3.x, row(5.5 + i), n.running)),
@@ -843,6 +879,8 @@ type NodeSpec = {
   sub: string
   aria: string
   off: boolean
+  /** 没连线、只能手动更新：虚线框，但不压暗 */
+  manual?: boolean
   ring: { on: boolean; progress: number }
   dot: string | null
 }
@@ -900,6 +938,11 @@ const nodes = computed<NodeSpec[]>(() => {
       aria: ui('地名：点击管理查询'), off: isWireDisconnected('geocode', ws), ring: { on: a.geo.running, progress: a.geo.progress }, dot: a.geo.dotTone,
     },
     {
+      key: 'dup', accent: 'sc-dup', ...at(col2, 5.5), title: ui('重复与相似'), sub: dupNode.value.sub,
+      aria: dupWire.value.visible ? ui('重复与相似，{0}，扫描后更新', dupNode.value.sub) : ui('重复与相似，{0}', dupNode.value.sub), off: false, manual: !dupWire.value.visible,
+      ring: { on: dupNode.value.running, progress: dupNode.value.progress }, dot: dupNode.value.dot,
+    },
+    {
       key: 'ai', accent: 'sc-info', ...at(col2, 6.5), title: ui('智能识别'), sub: aiSub.value,
       aria: `${ui('智能识别')}${isEnglish.value ? ', ' : '，'}${aiSub.value}`, off: aiNodes.value.every((n) => n.off), ring: { on: false, progress: 0 }, dot: null,
     },
@@ -939,11 +982,11 @@ const inputPorts = computed<InputPort[]>(() => {
   const ws = wireStates.value
   const list: TargetKey[] = [
     'thumb', 'heic', 'preview', 'gps', 'mini-thumb', 'thumbhash', 'geocode', 'preview-eager', 'preview-on-demand',
-    'ai', ...AI_TASKS,
+    'dup', 'ai', ...AI_TASKS,
   ]
   return list.map((k) => {
     const n = byKey[k]
-    const state = isAiNode(k) ? (aiWires.value[k].visible ? 'connected' : 'disconnected') : ws[k].state
+    const state = k === 'dup' || isAiNode(k) ? (wireOf(k).visible ? 'connected' : 'disconnected') : ws[k].state
     return {
       key: k,
       x: n.x,
@@ -1240,6 +1283,7 @@ function finishDrag(e: PointerEvent, cancelled = false) {
       startRetract(d.fromX, d.fromY, endPt.x, endPt.y)
       return
     }
+    if (d.snapTarget === 'dup') return setDup(true)
     if (isAiNode(d.snapTarget)) return runAiWire({ to: d.snapTarget })
     emitPlan(planConnect(d.source as GraphNodeKey, d.snapTarget, targetLibs.value, memory))
     return
@@ -1250,6 +1294,7 @@ function finishDrag(e: PointerEvent, cancelled = false) {
       startRetract(d.fromX, d.fromY, endPt.x, endPt.y)
       return
     }
+    if (d.fromTarget === 'dup') return setDup(true)
     if (isAiNode(d.fromTarget)) return runAiWire({ to: d.fromTarget })
     emitPlan(planConnectPartial(d.fromTarget, targetLibs.value, memory))
     return
@@ -1260,11 +1305,15 @@ function finishDrag(e: PointerEvent, cancelled = false) {
       // 松手回到原目标：什么都不改
       return
     }
+    if (d.fromTarget === 'dup') {
+      startRetract(d.fromX, d.fromY, endPt.x, endPt.y)
+      return setDup(false)
+    }
     if (isAiNode(d.fromTarget)) {
       if (!d.snapTarget) startRetract(d.fromX, d.fromY, endPt.x, endPt.y)
       return runAiWire({ from: d.fromTarget, to: d.snapTarget as AiNode ?? undefined })
     }
-    if (d.snapTarget && !isAiNode(d.snapTarget)) {
+    if (d.snapTarget && d.snapTarget !== 'dup' && !isAiNode(d.snapTarget)) {
       // 改连到同一源节点的另一个可连目标
       emitPlan(planRewire(d.fromTarget, d.snapTarget, targetLibs.value, memory))
       return
@@ -1778,6 +1827,11 @@ html.dark .lgv-branch-pill-bg {
   font-family: var(--sd-font);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
+}
+
+/* 手动更新：虚线框，内容照常 */
+.lgv-node.manual rect:first-of-type {
+  stroke-dasharray: 5 4;
 }
 
 /* 节点 */

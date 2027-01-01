@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises'
 import { getDB, getSetting, setSetting } from '../../db'
 import { ApiError } from '../../utils/apiError'
 import { getAiPreparation, setAiPreparation } from '../librarySettings'
-import { hasActiveTask, onTaskChange, type TaskKind } from '../tasks'
+import { hasActiveTask, onTaskChange, libraryWork, setBackgroundRecognition } from '../tasks'
 import { broadcastEvent, onAppEvent } from '../websocket'
 import { connectionStatus } from './connection'
 import { release, type AiConnection, AiError, messages, modelKey } from './client'
@@ -50,14 +50,14 @@ let progressTimer: NodeJS.Timeout | undefined
 let refreshTimer: NodeJS.Timeout | undefined
 let awayTimer: NodeJS.Timeout | undefined
 
-export function aiChanged(progress = false) {
+export function aiChanged(progress = false, clipFinished = false) {
   if (progress) {
     progressTimer ??= setTimeout(() => aiChanged(), 1000)
     return
   }
   clearTimeout(progressTimer)
   progressTimer = undefined
-  broadcastEvent({ type: 'ai-changed' })
+  broadcastEvent({ type: 'ai-changed', clipFinished })
 }
 export function assertAiAvailable() {
   if (suspended) throw new AiError('cancelled')
@@ -159,8 +159,6 @@ function runningNow(features: AiFeature[]) {
 // ---------- 识别 ----------
 
 // 排队中的补图也算，连续几项之间不要抢先恢复识别。
-const libraryWork: TaskKind[] = ['scan', 'thumb', 'mini-thumb', 'thumbhash', 'preview', 'heic']
-
 function schedule(task: AiTask) {
   if (suspended || hasActiveTask(libraryWork) || isPaused() || external(task) || !canRun(task)) return
   const f = loadFeature(task)
@@ -179,7 +177,8 @@ function apply(task: AiTask, save: () => void) {
   halt(task)
   publish(task)
   schedule(task)
-  aiChanged()
+  if (task === 'clip') broadcastEvent({ type: 'ai-changed' })
+  else aiChanged()
 }
 
 async function isAway(root: string) {
@@ -251,9 +250,9 @@ function releaseWhenIdle() {
   if (!service) return
   // 等已排队的交互先完成，再核对是否有新任务接手。新任务使用同一通道，不会与释放交错。
   setImmediate(() => {
-    if (resident !== service || activeRun || queued.size) return
+    if (resident !== service || activeRun || queued.size || refreshTimer || hasActiveTask(libraryWork)) return
     void background(new AbortController().signal, async () => {
-      if (resident === service && !activeRun && !queued.size) await releaseResident()
+      if (resident === service && !activeRun && !queued.size && !refreshTimer && !hasActiveTask(libraryWork)) await releaseResident()
     })
   })
 }
@@ -298,6 +297,7 @@ async function batch(task: AiTask, signal: AbortSignal, run: Run) {
     let after = ''
     for (;;) {
       check(signal)
+      if (hasActiveTask(libraryWork)) return
       const ids = pending(loadFeature(task), root, after)
       if (!ids.length) break
       if (!after) {
@@ -308,8 +308,10 @@ async function batch(task: AiTask, signal: AbortSignal, run: Run) {
       }
       after = ids[ids.length - 1]
       const fast = batchState()?.mode === 'fast'
-      const page = preparePage(ids, id => plannedPhoto(model, id), signal)
+      if (hasActiveTask(libraryWork)) return
+      const page = preparePage(ids, id => plannedPhoto(model, id), signal, () => hasActiveTask(libraryWork))
       for await (const item of page) {
+        if (hasActiveTask(libraryWork)) return
         if (!item) continue
         const { p, picture } = item
         const retry = await background(signal, async () => {
@@ -354,7 +356,15 @@ async function batch(task: AiTask, signal: AbortSignal, run: Run) {
       check(signal)
       if (away.has(root)) break
     }
-    if (after) publish(task)
+    if (after) {
+      check(signal)
+      publish(task)
+      // 加速模式的人物、文本主项也可能写入搜图结果。只在本库交完后通知一次。
+      if (!away.has(root) && !hasActiveTask(libraryWork) && (task === 'clip' || !pending(loadFeature('clip'), root, '').length)) {
+        broadcastEvent({ type: 'ai-changed', completedRoot: rootOf(root) })
+        if (hasActiveTask(libraryWork)) return
+      }
+    }
   }
   check(signal)
   // 最后一张写入后再次查询当前范围。新增、删除、移动都可能和上述 await 交错。
@@ -435,6 +445,7 @@ async function drainQueue(run: Run) {
     timing = new RecognitionTiming()
     const signal = signalFor(task)
     try {
+      setBackgroundRecognition(task)
       await batch(task, signal, run)
     } catch (e) {
       if (!signal.aborted && !suspended) {
@@ -446,12 +457,13 @@ async function drainQueue(run: Run) {
       }
     } finally {
       running = undefined
+      setBackgroundRecognition(undefined)
       if (!suspended) {
         // 中途停下时，已经识别好的人物也要能看到
         try { publish(task) } catch { /* 下次识别时再换上 */ }
         watchAway()
       }
-      aiChanged()
+      aiChanged(false, task === 'clip' && !signal.aborted && !suspended && !hasActiveTask(libraryWork) && !queued.has(task))
     }
   }
 }
@@ -478,14 +490,16 @@ export function watchAi() {
   function refresh() {
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => {
-      if (!suspended) { resumeAi(); aiChanged() }
+      refreshTimer = undefined
+      if (!suspended) { resumeAi(); releaseWhenIdle(); aiChanged() }
     }, 300)
     refreshTimer.unref()
   }
   const offTasks = onTaskChange(task => {
     if (suspended || !libraryWork.includes(task.kind)) return
     if (task.status === 'queued') {
-      for (const t of aiTasks) halt(t)
+      // 普通让路不终止在途请求。显式暂停、换模型仍走 halt。
+      queued.clear()
     } else if (task.finishedAt && !hasActiveTask(libraryWork)) {
       // 正常结束、取消和失败都要恢复。手动暂停仍由 schedule 把关。
       refresh()
@@ -503,6 +517,7 @@ export function watchAi() {
 export function suspendAi() {
   suspended = true
   clearTimeout(refreshTimer)
+  refreshTimer = undefined
   stopRetries()
   clearTimeout(awayTimer)
   awayTimer = undefined

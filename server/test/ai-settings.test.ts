@@ -4,7 +4,7 @@ import test from 'node:test'
 import { aiState } from '../../web/src/composables/ai'
 import { aiApi, immichProtocol, type AiFeature, type AiState, type ModelFile, type ModelOption } from '../../web/src/utils/aiApi'
 import { chosenOption, immichSupport, modelName, modelSources, modelTag, usableCount, usingImmich } from '../../web/src/components/ai/models'
-import { libraryView, serviceProblem } from '../../web/src/components/ai/status'
+import { gapReason, libraryView, serviceProblem } from '../../web/src/components/ai/status'
 import { blockedReason } from '../../web/src/components/nav/searchBlocked'
 import { formatModelSize } from '../../web/src/utils/fileSize'
 
@@ -123,4 +123,36 @@ test('请求只走应用会话。下载默认未同意许可，兼容连接不�
     { path: '/api/ai/check', method: 'POST', body: params },
     { path: '/api/ai/connection', method: 'PUT', body: params },
   ])
+})
+
+test('画面相似按本图库说明搜图缺口，不混入其他图库的关闭和失败状态', () => {
+  const local: AiState = { ...state, features: [{ ...feature, libraries: [
+    { ...library, enabled: false, state: 'off' },
+    { ...library, root: null, failed: 3 },
+  ] }] }
+  assert.equal(gapReason(local, 'clip', library), '搜图未开启')
+  assert.equal(gapReason(local, 'clip', { root: null }), '3 张失败')
+  local.features[0].libraries[1].state = 'waiting'
+  assert.equal(gapReason({ ...local, paused: true }, 'clip', { root: null }), '识别已暂停')
+  local.features[0].libraries[1].state = 'missing'
+  assert.equal(gapReason(local, 'clip', { root: null }), '还没有下载模型')
+})
+
+test('全库和单库核对都显示当前阶段，列表和关系图共用进度，等待搜图不标黄', async () => {
+  const { duplicateStatus } = await import('../../web/src/composables/duplicates')
+  const lib = { root: 'C:/a', name: 'A' }
+  const status = { ...lib, auto: true, total: 10, exact: 0, similar: 0, available: 0, model: false }
+  const task = { id: 'test', kind: 'compare' as const, target: null, status: 'running' as const, cancelling: false,
+    processed: 4, total: 5, comparePhase: 'files' as const, createdAt: '', startedAt: '', finishedAt: null }
+  const global = duplicateStatus(lib, status, [task])
+  assert.equal(global.task, task)
+  assert.equal(global.short, '检查文件 80%')
+  assert.equal(global.items[0].text, global.short)
+  assert.equal(global.items[0].progress, 0.8)
+  const local = duplicateStatus(lib, status, [{ ...task, target: lib.root, comparePhase: 'duplicates', processed: 1 }])
+  assert.equal(local.short, '查找重复文件 20%')
+  assert.equal(local.progress, 0.2)
+  const waiting = duplicateStatus(lib, { ...status, exact: 10 }, [])
+  assert.equal(waiting.tone, '')
+  assert.equal(waiting.items[1].tone, '')
 })

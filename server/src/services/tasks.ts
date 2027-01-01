@@ -3,8 +3,7 @@
  *
  * - 状态：queued（排队）→ running（运行）→ done / failed / cancelled。
  * - 排队规则按「车道」：读硬盘的任务（扫描、预览补生成）共用 disk 车道，一次只跑一个；
- *   查询地名走网络，在 net 车道，可以和 disk 车道的任务并行；人物分析要很久，时间大多花在识别服务上，单独一条 faces 车道，
- *   不挡扫描和查询地名。同一车道内先进先出。
+ *   查询地名走网络，在 net 车道，可以和 disk 车道的任务并行；人物分析也走 disk。同一车道内先进先出。
  * - 同一种任务、同一个对象（如同一个图库）不能同时有两个：已有排队或运行中的，再提交会被拒绝。
  * - 取消：排队中的立刻取消；运行中的只置取消标记，由任务自己在每个处理单元之间检查（ctx.cancelled()），
  *   处理完手头的这一个就收尾返回，状态变成 cancelled，已完成的部分保留。
@@ -19,7 +18,7 @@ import { samePath } from '../utils/folderPath'
 
 export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic' | 'delete' | 'faces' | 'compare'
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
-type Lane = 'disk' | 'net' | 'faces'
+type Lane = 'disk' | 'net'
 
 /** 每种任务属于哪条车道；新增类型时在这里登记 */
 const LANE_OF: Record<TaskKind, Lane> = {
@@ -32,11 +31,11 @@ const LANE_OF: Record<TaskKind, Lane> = {
   delete: 'disk',
   compare: 'disk',
   geocode: 'net',
-  faces: 'faces',
+  faces: 'disk',
 }
 
 /** 同一车道内同时运行的任务数 */
-const LANE_LIMIT: Record<Lane, number> = { disk: 1, net: 1, faces: 1 }
+const LANE_LIMIT: Record<Lane, number> = { disk: 1, net: 1 }
 
 /** 保留最近完成的任务数量（只用来显示结果，不是历史页） */
 const KEEP_FINISHED = 8
@@ -73,14 +72,29 @@ export interface TaskContext {
   signal: AbortSignal
 }
 
+// 协作让路时保留原任务编号和取消语义，等其他读盘任务结束重新取待处理项。
+export const yieldToLibraryWork = Symbol('yieldToLibraryWork')
 export interface TaskSpec {
   kind: TaskKind
   target: string | null
   /** 任务本体；返回结果摘要。取消时正常返回已完成部分的摘要即可；任务其实已全部做完时，结果里写 cancelled: false */
-  run: (ctx: TaskContext) => Promise<Record<string, unknown> | void>
+  run: (ctx: TaskContext) => Promise<Record<string, unknown> | void | typeof yieldToLibraryWork>
 }
 
 type Entry = { info: TaskInfo; spec: TaskSpec; cancelRequested: boolean; abort: AbortController }
+
+export const libraryWork = (Object.keys(LANE_OF) as TaskKind[]).filter(kind => LANE_OF[kind] === 'disk')
+
+const otherWork = libraryWork.filter(kind => kind !== 'faces')
+export const shouldYieldFaces = () => hasActiveTask(otherWork)
+
+// 后台识别停止派发，等在途请求收尾再交出车道。
+let recognition: string | undefined
+export function backgroundRecognition() { return recognition }
+export function setBackgroundRecognition(task: string | undefined) {
+  recognition = task
+  if (!task) pump()
+}
 
 const entries: Entry[] = []
 const listeners = new Set<(t: TaskInfo) => void>()
@@ -238,10 +252,12 @@ function trim() {
 // 每次有任务提交或结束后，让各车道把空位补满（先进先出）
 function pump() {
   for (const lane of Object.keys(LANE_LIMIT) as Lane[]) {
+    if (lane === 'disk' && recognition) continue
     const running = entries.filter((e) => e.info.status === 'running' && LANE_OF[e.info.kind] === lane).length
     let free = LANE_LIMIT[lane] - running
     for (const e of entries) {
       if (free <= 0) break
+      if (e.info.kind === 'faces' && shouldYieldFaces()) continue
       if (e.info.status === 'queued' && LANE_OF[e.info.kind] === lane) {
         free--
         void start(e)
@@ -268,7 +284,17 @@ async function start(entry: Entry) {
   }
 
   try {
-    const result = await spec.run(ctx)
+    let result = await spec.run(ctx)
+    if (result === yieldToLibraryWork) {
+      if (!entry.cancelRequested) {
+        info.status = 'queued'
+        info.startedAt = null
+        emitNow(entry)
+        pump()
+        return
+      }
+      result = undefined
+    }
     if (result) info.result = result
     // 请求过取消，且任务确实提前停下（结果里 cancelled 不为 false）才算已取消；赶在收尾时才取消的算完成
     info.status = entry.cancelRequested && result?.cancelled !== false ? 'cancelled' : 'done'

@@ -20,7 +20,7 @@
       <template #center>
         <div v-if="mode === 'browse'" class="kinds">
           <PageTabs :model-value="kind" :options="KINDS.map((value) => ({ value, label: kindName(value) }))" :aria-label="ui('核对类型')" @update:model-value="showKind" />
-          <HelpTip :text="[ui('画面相近：可能是裁切、调色后的版本，也可能是不同的照片。'), ui('文件完全相同：JPG 逐字节一致，不含 RAW。'), ui('每组归入最近一张照片的拍摄月份，跨月的组不拆开。')]" />
+          <HelpTip :text="[ui('画面相似：可能是裁切、调色后的版本，也可能是不同的照片。'), ui('文件完全相同：JPG 逐字节一致，不含 RAW。'), ui('每组归入最近一张照片的拍摄月份，跨月的组不拆开。')]" />
         </div>
       </template>
       <template #end>
@@ -152,7 +152,7 @@ const pathOf = (id: string) => {
   const p = photoById.value.get(id)!
   return `${folderLabel(p)} / ${fileNameOf(p)}`
 }
-const kindName = (k: CompareKind) => (k === 'exact' ? ui('文件完全相同') : ui('画面相近'))
+const kindName = (k: CompareKind) => (k === 'exact' ? ui('文件完全相同') : ui('画面相似'))
 const pairKey = (ids: PairIds) => [...ids].sort().join('\n')
 
 // ---- 读取结果 ----
@@ -191,7 +191,7 @@ const coverage = computed(() => {
   if (kind.value === 'exact') return ui('已核对 {0} / {1} 份文件', r.checked.toLocaleString(), r.total.toLocaleString())
   return ui('已核对 {0} / {1} 张', r.analysed.toLocaleString(), r.total.toLocaleString())
 })
-/** 画面相近用的是搜图的识别结果。没核对全时写明原因，点它去图库页处理 */
+/** 画面相似用的是搜图的识别结果。没核对全时写明原因，点它去图库页处理 */
 const { state: ai } = useAi()
 const gap = computed(() => {
   const r = run.value

@@ -145,7 +145,7 @@ export async function findIdentical<T extends NamedFile>(
     signal?: AbortSignal
     progress?: (completed: number, total: number) => void
     /** 仅限本轮刚核对过的文件状态 */
-    stateOf?: (file: T) => FileState
+    stateOf?: (file: T) => FileState | undefined
     /** 又看完一个文件 */
     onRead?: () => void
     digest?: typeof digestOf

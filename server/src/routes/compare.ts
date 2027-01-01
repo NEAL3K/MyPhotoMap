@@ -1,5 +1,7 @@
 import { Router } from 'express'
 import { requireToken } from '../middleware/auth'
+import { comparisonStatus, updateComparison } from '../services/compareLibrary'
+import { rootOf, rootsOf } from '../services/ai/store'
 import { compareView, ignoredPairs, ignorePair, restorePair } from '../services/compare'
 import { broadcastEvent } from '../services/websocket'
 import { currentDatabaseId } from '../db'
@@ -28,4 +30,15 @@ compareRouter.delete('/ignored', requireToken, route((req, res) => {
   restorePair(req.body ?? {})
   broadcastEvent({ type: 'compare-changed' })
   res.json({ ok: true })
+}))
+
+compareRouter.get('/libraries', route((_req, res) => {
+  res.json({ database: currentDatabaseId(), libraries: comparisonStatus() })
+}))
+compareRouter.post('/libraries', requireToken, route((req, res) => {
+  checkDatabase(req.body?.database)
+  const roots = rootsOf(req.body.roots).map(rootOf)
+  const { auto, full } = req.body
+  if (auto !== undefined || (full !== undefined && full !== 'exact' && full !== 'similar')) throw new ApiError(400, '核对选项无效')
+  res.json({ tasks: roots.map(root => updateComparison(root, full)) })
 }))

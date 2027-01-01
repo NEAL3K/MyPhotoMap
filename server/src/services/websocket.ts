@@ -39,7 +39,7 @@ export type PhotoPlacePatch = {
 export type AppEvent =
   | { type: 'picks-changed' }
   | { type: 'albums-changed'; albumId?: number; photos?: PhotoMark[] }
-  | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean; invalidated?: boolean }
+  | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean; captureTimesOnly?: boolean; invalidated?: boolean }
   | { type: 'libraries-changed' }
   | { type: 'presets-changed'; presetId?: string }
   | { type: 'suggestions-changed' }
@@ -48,7 +48,7 @@ export type AppEvent =
   | { type: 'trash-changed' }
   | { type: 'compare-changed' }
   | { type: 'people-changed' }
-  | { type: 'ai-changed' }
+  | { type: 'ai-changed'; clipFinished?: boolean; completedRoot?: string | null }
   | { type: 'task'; task: TaskInfo }
 
 const eventClients = new Set<WebSocket>()

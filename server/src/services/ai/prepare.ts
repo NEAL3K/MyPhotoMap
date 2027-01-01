@@ -67,9 +67,9 @@ export async function preparePicture(p: Photo, signal: AbortSignal, decode?: Ret
 }
 
 /** 一页只提前准备有限张，按原顺序交给唯一的推理通道。退出时等本页的解码收尾，避免下一页叠加。 */
-export async function* preparePage(ids: string[], lookup: (id: string) => Photo | undefined, signal: AbortSignal) {
+export async function* preparePage(ids: string[], lookup: (id: string) => Photo | undefined, signal: AbortSignal, yieldNow = () => false) {
   let started = 0
-  while (started < ids.length && !signal.aborted) {
+  while (started < ids.length && !signal.aborted && !yieldNow()) {
     const revision = aiPreparationRevision
     const limits = preparationLimits()
     const decode = pixelBudget(limits.pixels)
@@ -84,6 +84,6 @@ export async function* preparePage(ids: string[], lookup: (id: string) => Photo 
         return null
       })
       return { p, picture }
-    }, { ahead: limits.photos + 1, stop: () => signal.aborted || revision !== aiPreparationRevision })
+    }, { ahead: limits.photos + 1, stop: () => signal.aborted || yieldNow() || revision !== aiPreparationRevision })
   }
 }

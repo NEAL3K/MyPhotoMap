@@ -104,6 +104,7 @@
             :remembered-preview-modes="rememberedPreviewModes"
             :main-lines="mainLines"
             @ai-wire="onAiWire"
+            @dup-auto="onDupAuto"
             @close="batchOpen = false"
             @select-lib="onBatchSelect"
             @wire-plan="onWirePlan"
@@ -235,6 +236,7 @@
               :main-lines="mainLines"
               ref="graphRef"
               @ai-wire="onAiWire"
+              @dup-auto="onDupAuto"
               @open-folder="openFolder"
               @wire-plan="onWirePlan"
               @set-preview-mode="onGraphSetPreviewMode"
@@ -279,6 +281,8 @@
         </div>
       </section>
     </div>
+
+    <DupRecheck />
 
     <!-- 地名查询确认 -->
     <ConfirmDialog v-if="confirmKind === 'geocode'" :skip-id="skipId" :title="geoTitle" :confirm-label="ui('开始查询')"
@@ -461,6 +465,8 @@ import WaterStat from '../components/library/WaterStat.vue'
 import LibraryMaintPanel, { type MaintGroupSpec, type MaintRowSpec } from '../components/library/LibraryMaintPanel.vue'
 import ScanErrorList from '../components/library/ScanErrorList.vue'
 import ScanErrorToggle from '../components/library/ScanErrorToggle.vue'
+import DupRecheck from '../components/library/DupRecheck.vue'
+import { dupView, dupViews, setDupAuto, useDuplicates } from '../composables/duplicates'
 import LibraryBatchTable from '../components/library/LibraryBatchTable.vue'
 import LibraryGraphView from '../components/library/LibraryGraphView.vue'
 import {
@@ -2042,6 +2048,17 @@ async function onAiWire(plan: Extract<AiPlan, { type: 'apply' }>, wire: { from?:
     }
   } }, 5000)
 }
+/** 关系图里连上、拉断「重复与相似」，或在卡片里改开关 */
+useDuplicates()
+async function onDupAuto(libs: LibraryInfo[], on: boolean) {
+  const changed = dupViews(libs).filter((v) => v.auto !== on)
+  if (!changed.length) return
+  if (!await setDupAuto(changed, on)) return
+  showWireToast({ text: on ? ui('重复与相似：扫描后更新') : ui('重复与相似：手动更新'), canUndo: true, undo: async () => {
+    if (!await setDupAuto(changed, !on)) return
+    showWireToast({ text: ui('已撤销'), canUndo: false }, 2200)
+  } }, 5000)
+}
 function aiWireText({ changes }: { changes: AiChange[] }, { from, to }: { from?: AiNode; to?: AiNode }) {
   if (!changes.length) return ''
   if (from === 'ai') return ui('已关闭 {0}', ui('智能识别'))
@@ -2479,7 +2496,10 @@ function itemStatus(l: LibraryInfo) {
     taskOf('mini-thumb', l) ??
     taskOf('thumbhash', l) ??
     geoTaskOf(l)
-  if (!t) return ''
+  if (!t) {
+    const view = dupView(l)
+    return view?.task ? view.short : ''
+  }
   const name =
     t.kind === 'scan' ? ui('扫描')
     : t.kind === 'thumb' ? ui('缩略图')

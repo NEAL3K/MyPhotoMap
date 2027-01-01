@@ -434,7 +434,7 @@ const zoomLabel = computed(() => {
   const what = large.value ? ui('还原') : ui('放大')
   return independent.value ? `${what} · ${sideName(active.value)}` : what
 })
-const kindText = computed(() => (props.kind === 'exact' ? ui('文件完全相同') : ui('画面相近')))
+const kindText = computed(() => (props.kind === 'exact' ? ui('文件完全相同') : ui('画面相似')))
 const rawNote = computed(() => props.kind === 'exact' && props.photos.some((p) => p.fileKind === 'jpg+raw'))
 const facts = computed(() => sides.value.map((p) => [...compareFacts(p), props.dayOf(p.id)]))
 const infoOf = (p: Photo): [string, string][] => [

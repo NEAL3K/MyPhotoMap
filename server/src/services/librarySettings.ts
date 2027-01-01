@@ -1,5 +1,5 @@
 import os from 'node:os'
-import { getSetting, setSetting } from '../db'
+import { getDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { pathCompareKey } from '../utils/folderPath'
 import { cacheSkipOf, type CacheSkip } from './cacheSkip'
@@ -11,10 +11,10 @@ import { cacheSkipOf, type CacheSkip } from './cacheSkip'
  */
 
 export type PreviewMode = 'eager' | 'on-demand' | 'off'
-export type FeatureKey = 'mini-thumb' | 'thumbhash' | 'heic' | 'geocode'
+export type FeatureKey = 'mini-thumb' | 'thumbhash' | 'heic' | 'geocode' | 'compare'
 export type DisabledFeaturesMap = Record<FeatureKey, boolean>
 
-export const FEATURE_KEYS: readonly FeatureKey[] = ['mini-thumb', 'thumbhash', 'heic', 'geocode']
+export const FEATURE_KEYS: readonly FeatureKey[] = ['mini-thumb', 'thumbhash', 'heic', 'geocode', 'compare']
 
 const KEY_PREVIEW_MODES = 'libraryPreviewModes'
 const KEY_DISABLED_FEATURES = 'libraryDisabledFeatures'
@@ -213,6 +213,7 @@ export function getDisabledFeatures(root: string | null): DisabledFeaturesMap {
     thumbhash: !!item.thumbhash,
     heic: !!item.heic,
     geocode: !!item.geocode,
+    compare: !!item.compare,
   }
 }
 
@@ -262,8 +263,11 @@ export function setLastScanAt(root: string | null, iso: string = new Date().toIS
   writeMap(KEY_LAST_SCAN_AT, map)
 }
 
+export const pendingKey = (root: string | null) => 'pending-root:' + JSON.stringify(root)
+
 /** 移除图库时清理它对应的设置记录 */
 export function deleteLibrarySettings(root: string | null): void {
+  getDB().prepare('DELETE FROM compare_runs WHERE mode=?').run(pendingKey(root))
   const k = keyOf(root)
   const modes = readMap<PreviewMode>(KEY_PREVIEW_MODES)
   if (k in modes) {
@@ -284,6 +288,7 @@ export function deleteLibrarySettings(root: string | null): void {
 
 /** 图库「重新指定位置」后，把图库级设置（高像素预览方式、已关闭的项、上次扫描时间）从旧根换到新根 */
 export function moveLibrarySettings(oldRoot: string, newRoot: string): void {
+  getDB().prepare('UPDATE OR REPLACE compare_runs SET mode=? WHERE mode=?').run(pendingKey(newRoot), pendingKey(oldRoot))
   const from = keyOf(oldRoot)
   const to = keyOf(newRoot)
   if (from === to) return

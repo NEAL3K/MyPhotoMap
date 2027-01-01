@@ -1,18 +1,21 @@
 /** 扫描和画面分析结束后更新。窗口只读已发布快照，不发起推理或扫描。 */
+import { isAncestorPath } from '../utils/scanRoot'
+import { getDisabledFeatures, pendingKey } from './librarySettings'
+import { libraryRoots, rootOf } from './ai/store'
 import { getDB } from '../db'
 import { modelKey } from './ai/client'
 import { DAY_SQL } from './photoFilter'
 import { findIdentical, digestOf, readState, type FileState, type Unchecked } from './fileContent'
 import { pictureSource, pictureRows, updatePictures, type Graph } from './comparePictures'
-import { cancelTask, enqueueTask, findActiveTask, hasActiveTask, onTaskChange, type TaskContext } from './tasks'
+import { backgroundRecognition, cancelTask, enqueueTask, hasActiveTask, listTasks, onTaskChange, type TaskContext } from './tasks'
 import { broadcastEvent, onAppEvent } from './websocket'
 
-type Row = { id: string; path: string; version: string }
+type Row = { root: string | null; id: string; path: string; version: string }
 type Checked = Row & FileState
 type Member = { digest: string; aliases: string[]; version: string; captureDay?: string | null }
 /** physical 是最后一次读到的文件编号，同一个文件的几条路径靠它合成一份 */
 type Skipped = Unchecked & { physical: string }
-type State = { checked: Checked[]; exact: string[][]; unchecked?: Skipped[]; graph?: Graph }
+type State = { vectors?: Record<string, string>; checked: Checked[]; exact: string[][]; unchecked?: Skipped[]; graph?: Graph }
 export type Snapshot = {
   at: string
   files: Record<string, Member>
@@ -27,7 +30,7 @@ export type Snapshot = {
 
 const versionSql = 'json_array(p.storageKey,p.fileSize,p.lastModified) AS version'
 const rowsFrom = `FROM photos p WHERE p.storageKey IS NOT NULL AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.photoId=p.id)`
-const rowsSql = `SELECT p.id, p.storageKey AS path, ${versionSql} ${rowsFrom}`
+const rowsSql = `SELECT p.scanRoot AS root, p.id, p.storageKey AS path, ${versionSql} ${rowsFrom}`
 
 function load<T>(key: string): T | undefined {
   const json = getDB().prepare('SELECT data FROM compare_runs WHERE mode=?').pluck().get(key) as string | undefined
@@ -55,37 +58,54 @@ export function librarySnapshot() {
     saved.similar = []
     saved.analysed = 0
   }
-  return saved
+  const { total, checked, analysed, present } = coverage()
+  saved.unchecked = saved.unchecked.filter(f => present.has(f.id))
+  return { ...saved, total, checked, analysed }
 }
 
 const fileKey = (f: Checked) => f.physical ?? f.path
 
-async function checkFiles(rows: Row[], cache: State, ctx: TaskContext) {
+async function checkFiles(rows: Row[], cache: State, ctx: TaskContext, scope?: Scope) {
   const checked: Checked[] = []
   const unchecked: Skipped[] = []
   const old = new Map(cache.checked.map(r => [r.id, r]))
+  const skippedById = new Map(cache.unchecked?.map(f => [f.id, f]))
   const known = new Map([...cache.checked.map(r => [r.id, fileKey(r)] as const), ...(cache.unchecked ?? []).map(r => [r.id, r.physical] as const)])
   const dirty = new Set<number>()
-  ctx.report(0, rows.length, 'files')
+  const total = scope ? rows.filter(r => r.root === scope.root).length : rows.length
+  let processed = 0
+  const fresh = new Set<string>()
+  ctx.report(0, total, 'files')
   for (const row of rows) {
     ctx.signal.throwIfAborted()
     const prev = old.get(row.id)
+    if (scope && scope.root !== row.root) {
+      if (prev?.version === row.version) {
+        checked.push({ ...prev, root: row.root })
+        old.delete(row.id)
+      } else {
+        const skipped = skippedById.get(row.id)
+        if (skipped) unchecked.push(skipped)
+      }
+      continue
+    }
     try {
       const state = await readState(row.path)
+      fresh.add(row.id)
       checked.push({ ...row, ...state })
-      if (prev?.stamp === state.stamp && prev.version === row.version) old.delete(row.id)
+      if (scope?.full !== 'exact' && prev?.stamp === state.stamp && prev.version === row.version) old.delete(row.id)
       else dirty.add(state.size)
     } catch {
       unchecked.push({ id: row.id, reason: 'unreadable', physical: known.get(row.id) ?? row.path })
     }
-    ctx.report(checked.length + unchecked.length, rows.length, 'files')
+    ctx.report(++processed, total, 'files')
   }
   for (const f of old.values()) dirty.add(f.size)
   const sizes = new Map(checked.map(f => [f.id, f.size]))
   const keep = cache.exact.filter(g => g.every(id => sizes.has(id) && !dirty.has(sizes.get(id)!)))
   const candidates = checked.filter(r => dirty.has(r.size))
   const changed = await findIdentical(candidates, {
-    signal: ctx.signal, stateOf: r => r,
+    signal: ctx.signal, stateOf: r => fresh.has(r.id) ? r : undefined,
     progress: (done, total) => ctx.report(done, total, 'duplicates'),
   })
   const keys = new Map(checked.map(f => [f.id, fileKey(f)]))
@@ -98,13 +118,14 @@ async function checkFiles(rows: Row[], cache: State, ctx: TaskContext) {
   }
 }
 
-/** onFiles：文件的变化已经存下。返回画面分组有没有一起更新，算到一半换了模型时没有 */
-async function rebuild(ctx: TaskContext, scan: boolean, onFiles: () => void): Promise<boolean> {
+/** 与完整快照在同一事务记录本轮版本，部分发布或中断时保留待办。 */
+type Scope = { root: string | null; full?: 'exact' | 'similar' }
+async function rebuild(ctx: TaskContext, scan: boolean, scope?: Scope): Promise<boolean> {
   const db = getDB()
   const cache: State = load<State>('library-index-v1') ?? { checked: [], exact: [] }
   const last = load<Snapshot>('library-v1')
   const full = scan || !last
-  const state = full ? await checkFiles(db.prepare(rowsSql + ' ORDER BY p.id').all() as Row[], cache, ctx) : cache
+  const state = full ? await checkFiles(db.prepare(rowsSql + ' ORDER BY p.id').all() as Row[], cache, ctx, scope) : cache
   const { checked } = state
   let { exact } = state
   const present = db.prepare(`SELECT 1 ${rowsFrom} AND p.id=?`)
@@ -167,7 +188,8 @@ async function rebuild(ctx: TaskContext, scan: boolean, onFiles: () => void): Pr
     }
   }
   const source = pictureSource()
-  const publish = (graph?: Graph, pictures?: Pick<Snapshot, 'model' | 'similar' | 'analysed'>) => {
+  const vectors: Record<string, string> = Object.create(null)
+  const publish = (graph?: Graph, pictures?: Pick<Snapshot, 'model' | 'similar' | 'analysed'>, complete = false) => {
     ctx.signal.throwIfAborted()
     if (!db.open || db !== getDB()) return
     const seen = new Set<string>()
@@ -177,20 +199,26 @@ async function rebuild(ctx: TaskContext, scan: boolean, onFiles: () => void): Pr
       unchecked: skipped.map(({ id, reason }) => ({ id, reason })),
       total: physical.size + skipped.length, checked: physical.size,
     }
+    const next = { checked: checked.filter(f => canonical.has(f.id)), exact, unchecked, graph, vectors: complete ? vectors : cache.vectors }
     db.transaction(() => {
       if (scan) db.exec('DELETE FROM file_digests WHERE path NOT IN (SELECT storageKey FROM photos WHERE storageKey IS NOT NULL)')
-      save('library-index-v1', { checked: checked.filter(f => canonical.has(f.id)), exact, unchecked, graph })
+      save('library-index-v1', next)
       save('library-v1', snapshot)
+      if (complete) {
+        if (scan && scope) db.prepare('DELETE FROM compare_runs WHERE mode=?').run(pendingKey(scope.root))
+        if (scan && !scope) db.prepare("DELETE FROM compare_runs WHERE mode LIKE 'pending-root:%'").run()
+        if (scan && !scope && !dirty) db.prepare("DELETE FROM compare_runs WHERE mode='pending-files'").run()
+      }
     })()
-    if (full) onFiles()
+    index = { db, data: project(next) }
     broadcastEvent({ type: 'compare-changed' })
   }
   // 即使分组因模型切换消失，也保留仍然有效的手工忽略。
   const ignoredIds = db.prepare('SELECT photoA FROM compare_ignored UNION SELECT photoB FROM compare_ignored').pluck().all() as string[]
   await capture([...exact, ignoredIds.flatMap(id => canonical.get(id) ?? [])])
-  if (!source) { publish(); return true }
+  if (!source) { publish(undefined, undefined, true); return true }
   // 首次建立时先提供已核实的文件组。更新期间原快照仍然可读。
-  if (!last) publish()
+  if (!last && !scope) publish()
   const copies = new Map<string, string[]>()
   for (const group of exact) for (const id of group) copies.set(id, group)
   const members = (id: string) => {
@@ -200,8 +228,21 @@ async function rebuild(ctx: TaskContext, scan: boolean, onFiles: () => void): Pr
   // 核对后又变了的文件不留在组里
   const settled = (groups: string[][]) => groups.map(g => g.filter(id => files[id])).filter(g => g.length > 1)
   try {
-    const rows = pictureRows(source).filter(r => canonical.has(r.id))
+    // 其他图库只加入已发布的版本，避免带入尚在识别或已关闭自动更新的照片。
+    const frozen = new Set(scope ? [] : libraryRoots().map(rootOf).filter(root => getDisabledFeatures(root).compare))
+    const rows = pictureRows(source).filter(r => {
+      if (!canonical.has(r.id)) return false
+      const version = r.row + ':' + r.version
+      if ((scope ? r.root !== scope.root : frozen.has(r.root)) &&
+          (cache.graph?.model !== source.key || (cache.vectors?.[r.id] ?? cache.graph.nodes[r.id]?.version) !== version)) return false
+      vectors[r.id] = version
+      return true
+    })
+    if (scope?.full === 'similar' && cache.graph) {
+      for (const row of rows) if (row.root === scope.root) delete cache.graph.nodes[row.id]
+    }
     const { graph, groups, usable } = await updatePictures(source, rows, id => members(id)[0], cache.graph, ctx)
+    for (const id of Object.keys(vectors)) if (!usable.has(id)) delete vectors[id]
     const similar = groups.map(g => g.flatMap(members))
     await capture(similar)
     if (pictureSource()?.key !== source.key) {
@@ -209,11 +250,12 @@ async function rebuild(ctx: TaskContext, scan: boolean, onFiles: () => void): Pr
       return false
     }
     const analysed = new Set([...usable].flatMap(id => canonical.get(id) ?? [])).size
-    publish(graph, { model: source.key, similar: settled(similar), analysed })
+    publish(graph, { model: source.key, similar: settled(similar), analysed }, true)
     return true
   } catch (e) {
     // 画面比较出错不影响文件查重：先存下文件的变化，画面分组沿用没变的那些
-    if (full && last && !ctx.cancelled()) {
+    if (full && !ctx.cancelled()) {
+      if (!last) { publish(); throw e }
       const current = last.model === source.key
       const same = (id: string) => canonical.get(id) === id && last.files[id]?.version === byId.get(id)!.version && stamps.get(id) === byId.get(id)!.stamp
       const similar = current ? last.similar.map(g => g.filter(same)) : []
@@ -224,80 +266,244 @@ async function rebuild(ctx: TaskContext, scan: boolean, onFiles: () => void): Pr
   }
 }
 
-/** 变化后隔多久更新。识别期间结果陆续写入，攒一会儿再更新。测试里会调短 */
+// 只保留计数需要的索引字段。快照换版时重新投影，翻页不解析近邻图或扫描识别表。
+function project(cache?: State) {
+  const files = new Map(cache?.checked.map(r => [r.id, {
+    version: r.version, key: fileKey(r), vector: cache.vectors?.[r.id] ?? cache.graph?.nodes[r.id]?.version,
+  }]))
+  const skipped = new Map(cache?.unchecked?.map(r => [r.id, r.physical]))
+  return { files, skipped, model: cache?.graph?.model }
+}
+let index: { db: ReturnType<typeof getDB>; data: ReturnType<typeof project> } | undefined
+function projection() {
+  const db = getDB()
+  if (!db.prepare("SELECT 1 FROM compare_runs WHERE mode='library-index-v1'").get()) index = undefined
+  if (index?.db !== db) index = { db, data: project(load<State>('library-index-v1')) }
+  return index.data
+}
+
+function countCurrent() {
+  const { files, skipped, model } = projection()
+  const source = pictureSource()
+  const present = new Set<string>()
+  const all = new Set<string>(), exact = new Set<string>(), similar = new Set<string>()
+  const rows = getDB().prepare(`SELECT p.id, ${versionSql} ${rowsFrom}`).iterate() as Iterable<Row>
+  for (const r of rows) {
+    present.add(r.id)
+    const f = files.get(r.id)
+    if (f?.version === r.version) {
+      all.add(f.key)
+      exact.add(f.key)
+      if (source && model === source.key && f.vector) similar.add(f.key)
+    } else all.add(skipped.get(r.id) ?? r.id)
+  }
+  return { total: all.size, checked: exact.size, analysed: similar.size, present }
+}
+let counts: { db: ReturnType<typeof getDB>; changes: unknown; value: ReturnType<typeof countCurrent> } | undefined
+function coverage() {
+  const db = getDB()
+  const changes = db.prepare('SELECT total_changes()').pluck().get()
+  if (counts?.db !== db || counts.changes !== changes) counts = { db, changes, value: countCurrent() }
+  return counts.value
+}
+
+let status: { db: ReturnType<typeof getDB>; changes: unknown; value: ReturnType<typeof readStatus> } | undefined
+export function comparisonStatus() {
+  const db = getDB()
+  const changes = db.prepare('SELECT total_changes()').pluck().get()
+  if (status?.db !== db || status.changes !== changes) status = { db, changes, value: readStatus() }
+  return status.value
+}
+
+function readStatus() {
+  const { files, model } = projection()
+  const source = pictureSource()
+  const versions = new Map(pictureRows(source).map(r => [r.id, r.row + ':' + r.version]))
+  const roots = new Map(libraryRoots().map(key => {
+    const root = rootOf(key)
+    return [root, { root, auto: !getDisabledFeatures(root).compare, total: 0, exact: 0, similar: 0, available: 0, model: !!source, changed: false, removed: false }]
+  }))
+  for (const row of getDB().prepare(rowsSql).iterate() as Iterable<Row>) {
+    const lib = roots.get(row.root)!
+    lib.total++
+    const file = files.get(row.id)
+    if (file?.version !== row.version) continue
+    lib.exact++
+    const version = versions.get(row.id)
+    if (version) lib.available++
+    if (version && model === source?.key && file.vector === version) lib.similar++
+    else if (version || file.vector) lib.changed = true
+    if (file.vector && !version) lib.removed = true
+  }
+  return [...roots.values()]
+}
+
+/** 文件变化合并短时间内的连续通知，识别以图库完成为界。 */
 export const pace = { scan: 500, ai: 4500 }
-// 同一轮扫描只排一次。扫描插队时及时让出磁盘车道，完成后接着更新。
 let timer: ReturnType<typeof setTimeout> | undefined
 let dirty = false
+let explicitChange = false
 let paused = 0
 let active: Promise<unknown> | undefined
-let lastAi = ''
+let observedAi = ''
+function aiSignature(source = pictureSource()) {
+  return source ? JSON.stringify([source.key, getDB().prepare(
+    "SELECT count(*) n, max(rowid) last, sum(rowid) revision FROM ai_results WHERE task='clip' AND model=? AND payload IS NOT NULL"
+  ).get(modelKey(source.model))]) : ''
+}
+
+type Work = { scan: boolean; scope?: Scope }
+const jobs = new Map<string, Work>()
+const interrupted = new Map<string | null | undefined, Work>()
+const scanned = new Set<string | null>()
+function submit(work: Work) {
+  const { scan, scope } = work
+  if (scan && scope) save(pendingKey(scope.root), true)
+  const { task, duplicate } = enqueueTask({ kind: 'compare', target: scope?.root ?? null, run: async ctx => {
+    if (paused) return { cancelled: true }
+    const signature = aiSignature()
+    try {
+      const job = rebuild(ctx, scan, scope)
+      active = job
+      await job
+      return { cancelled: false }
+    } catch (error) {
+      if (!ctx.cancelled()) throw error
+      return { cancelled: true }
+    } finally {
+      // 同一版失败或主动停止后，不由识别收尾再次触发。
+      observedAi = signature
+      active = undefined
+    }
+  } })
+  if (!duplicate) jobs.set(task.id, work)
+  return task
+}
+export function updateComparison(root: string | null, full?: Scope['full'], vectorsOnly = false) {
+  return submit({ scan: !vectorsOnly && full !== 'similar', scope: { root, full } })
+}
+
+function interrupt() {
+  for (const t of listTasks()) {
+    const work = jobs.get(t.id)
+    if (!work || t.finishedAt || t.cancelling) continue
+    interrupted.set(work.scope?.root, work)
+    cancelTask(t.id)
+  }
+}
+
 function schedule(scan: boolean) {
-  dirty ||= scan
+  if (scan) { dirty = true; save('pending-files', true) }
   if (paused || (timer && !scan)) return
   clearTimeout(timer)
-  timer = setTimeout(() => {
-    timer = undefined
-    if (paused || hasActiveTask('scan')) return
-    if (hasActiveTask('compare')) { schedule(false); return }
-    const source = pictureSource()
-    const signature = source ? JSON.stringify([source.key, getDB().prepare(
-      "SELECT count(*) n, max(rowid) last, sum(rowid) revision FROM ai_results WHERE task='clip' AND model=? AND payload IS NOT NULL"
-    ).get(modelKey(source.model))]) : ''
-    if (!dirty && signature === lastAi) return
-    if (!dirty && !source) {
-      lastAi = signature
-      broadcastEvent({ type: 'compare-changed' })
-      return
-    }
-    enqueueTask({ kind: 'compare', target: null, run: async ctx => {
-      // 存下以前失败或停止的，留到下次更新再核对文件，不自己重试
-      let files = dirty
-      dirty = false
-      try {
-        const job = rebuild(ctx, files, () => { files = false })
-        active = job
-        if (await job) lastAi = signature
-        return { cancelled: false }
-      } catch (e) {
-        if (!ctx.cancelled()) throw e
-        return { cancelled: true }
-      } finally {
-        dirty ||= files
-        active = undefined
-      }
-    } })
-  }, scan ? pace.scan : pace.ai)
+  timer = setTimeout(dispatch, scan ? pace.scan : pace.ai)
   timer.unref()
+}
+function dispatch() {
+  timer = undefined
+  if (paused || hasActiveTask('scan')) return
+  if (hasActiveTask('compare')) { schedule(false); return }
+  const files = dirty
+  dirty = false
+  const resume = [...interrupted.values()]
+  const global = resume.some(work => work.scan && !work.scope)
+  interrupted.clear()
+  for (const work of resume) {
+    if (work.scope && (files || scanned.has(work.scope.root))) work.scan = true
+    submit(work)
+  }
+  if (files || scanned.size || resume.length) {
+    const roots = libraryRoots().map(rootOf)
+    if (files && !resume.length && !roots.some(root => getDisabledFeatures(root).compare)) submit({ scan: true })
+    else if (!global) {
+      if (files) for (const root of roots) scanned.add(root)
+      for (const root of scanned) {
+        if (!getDisabledFeatures(root).compare) updateComparison(root)
+        else save(pendingKey(root), true)
+      }
+      if (files) getDB().exec("DELETE FROM compare_runs WHERE mode='pending-files'")
+    }
+    scanned.clear()
+    if (explicitChange) schedule(false)
+    return
+  }
+  if (backgroundRecognition()) { schedule(false); return }
+  const explicit = explicitChange
+  explicitChange = false
+  if (!getDB().prepare("SELECT 1 FROM compare_runs WHERE mode='library-v1'").get()) return
+  const signature = aiSignature()
+  if (signature === observedAi && !explicit) return
+  if (explicit && signature === observedAi && !comparisonStatus().some(lib => lib.removed)) return
+  observedAi = signature
+  // 清除也会减少可用向量。关闭自动更新的库只保留仍有效的已发布版本。
+  submit({ scan: false })
 }
 
 export function watchComparison() {
-  onAppEvent(e => {
-    if (e.type === 'ai-changed') schedule(false)
-    if ((e.type === 'photos-changed' && !e.photos) || e.type === 'libraries-changed' || e.type === 'trash-changed') {
-      if (e.type === 'trash-changed' || (e.type === 'photos-changed' && e.invalidated)) {
-        const task = findActiveTask('compare')
-        if (task) cancelTask(task.id)
+  dirty = false
+  explicitChange = false
+  observedAi = aiSignature()
+  const offEvents = onAppEvent(e => {
+    if (e.type === 'ai-changed' && e.completedRoot !== undefined) {
+      if (paused || hasActiveTask('scan') || !pictureSource() || aiSignature() === observedAi) return
+      const lib = comparisonStatus().find(l => l.root === e.completedRoot)
+      if (lib?.auto && lib.changed) updateComparison(lib.root, undefined, true)
+      else {
+        if (!lib?.removed) observedAi = aiSignature()
+        broadcastEvent({ type: 'compare-changed' })
       }
+      return
+    }
+    if (e.type === 'ai-changed' && e.clipFinished !== false) {
+      if (e.clipFinished === undefined && (backgroundRecognition() || hasActiveTask('scan'))) explicitChange = true
+      if (e.clipFinished && !backgroundRecognition()) {
+        clearTimeout(timer)
+        dispatch()
+      } else schedule(false)
+    }
+    if ((e.type === 'photos-changed' && !e.photos && !e.captureTimesOnly) || e.type === 'trash-changed') {
+      if (e.type === 'trash-changed' || e.invalidated) interrupt()
       schedule(true)
     }
   })
-  onTaskChange(t => {
+  const offTasks = onTaskChange(t => {
+    if (t.kind === 'compare' && t.finishedAt) {
+      if (!t.startedAt && t.status === 'cancelled') observedAi = aiSignature()
+      jobs.delete(t.id)
+    }
     if (t.kind !== 'scan') return
-    if (t.status === 'queued') {
-      const current = findActiveTask('compare')
-      if (current) cancelTask(current.id)
-    } else if (t.finishedAt) schedule(true)
+    if (t.status === 'queued') interrupt()
+    if (!t.finishedAt) return
+    if (t.startedAt) {
+      const roots = libraryRoots().map(rootOf).filter(r => isAncestorPath(r, t.target))
+      for (const root of roots.length ? roots : [t.target]) {
+        save(pendingKey(root), true)
+        scanned.add(root)
+      }
+    }
+    if (!hasActiveTask('scan')) {
+      clearTimeout(timer)
+      dispatch()
+    }
   })
-  schedule(true)
+  return () => {
+    offEvents()
+    offTasks()
+    clearTimeout(timer)
+    timer = undefined
+    scanned.clear()
+    interrupted.clear()
+    jobs.clear()
+  }
 }
 
 export async function pauseComparison() {
   paused++
   clearTimeout(timer)
   timer = undefined
-  const current = findActiveTask('compare')
-  if (current) cancelTask(current.id)
+  for (const task of listTasks()) {
+    if (task.kind === 'compare' && !task.finishedAt) cancelTask(task.id)
+  }
   await active?.catch(() => {})
   return () => { if (!--paused) schedule(true) }
 }

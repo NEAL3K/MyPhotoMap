@@ -29,6 +29,7 @@ const { confirmGeneration } = await import('../src/services/confirmSkip')
 const { duplicatePreset } = await import('../src/services/presets')
 const { setPreviewMode } = await import('../src/services/librarySettings')
 const { fillPlaces } = await import('../src/services/placeFill')
+const { hasActiveTask } = await import('../src/services/tasks')
 const { ignorePair } = await import('../src/services/compare')
 const { createFavorite } = await import('../src/services/favoritePlaces')
 const { getToken } = await import('../src/services/runtime')
@@ -116,7 +117,7 @@ const SILENT: Record<string, string> = {
   'POST /api/places/search': '只读：按名字搜地点',
   'POST /api/places/groups/:id/far': '只给地点组添远处景点候选，照片地名不变；打开地点对话框时现读',
   'POST /api/config/photos-path': '只改本次运行的默认扫描目录，界面和命令行都不读来显示',
-  'PUT /api/config/picture-memory': '仅影响下次画面相近计算，设置页打开时现读',
+  'PUT /api/config/picture-memory': '仅影响下次画面相似计算，设置页打开时现读',
   'PUT /api/config/scan-threads': '扫描线程数在打开扫描面板时现读',
   'PUT /api/config/api-keys/:provider': '密钥只在设置页打开时现读；已打开的地图页换密钥后要刷新（已知，暂未处理）',
   'DELETE /api/config/api-keys/:provider/:account': '同上',
@@ -405,6 +406,11 @@ const CASES: Record<string, Case> = {
   },
   'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
 
+  'POST /api/compare/libraries': {
+    sends: ['compare-changed'],
+    ok: () => ({ url: '/api/compare/libraries', body: { database: currentDatabaseId(), roots: [root] } }),
+    bad: () => ({ url: '/api/compare/libraries', body: { database: currentDatabaseId(), roots: [root], auto: 'no' } }),
+  },
   'POST /api/compare/ignored': { sends: ['compare-changed'], ok: comparePair, bad: post('/api/compare/ignored', { a: PHOTO, b: 'none' }) },
   'DELETE /api/compare/ignored': {
     sends: ['compare-changed'],
@@ -437,9 +443,7 @@ const CASES: Record<string, Case> = {
       setSetting('aiPaused', '0')
       return { url: '/api/people/again' }
     },
-    bad: async () => {
-      // 等上一次识别的进度通知发完
-      await new Promise(r => setTimeout(r, 1100))
+    bad: () => {
       getUsageDB().exec('DELETE FROM api_keys')
       return { url: '/api/people/again' }
     },
@@ -596,6 +600,22 @@ async function send(method: string, request: () => Request | Promise<Request>) {
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await res.text()
+  if (url === '/api/compare/libraries' && res.ok) {
+    const deadline = Date.now() + 15_000
+    while (hasActiveTask('compare')) {
+      assert.ok(Date.now() < deadline, '分组未在规定时间内结束')
+      await new Promise(r => setTimeout(r, 20))
+    }
+  }
+  if (url === '/api/people/again' && res.ok) {
+    // 接口只负责登记。等任务收尾和最后一轮进度推送，避免下一次 seed 在识别途中改库。
+    const deadline = Date.now() + 15_000
+    while (hasActiveTask('faces')) {
+      assert.ok(Date.now() < deadline, '人物重新识别未在规定时间内结束')
+      await new Promise(r => setTimeout(r, 20))
+    }
+    await new Promise(r => setTimeout(r, 1100))
+  }
   await new Promise((r) => setTimeout(r, 40))
   return { status: res.status, text, types: [...new Set(events.map((e) => e.type))].sort() }
 }
