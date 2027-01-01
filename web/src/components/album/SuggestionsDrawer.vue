@@ -336,9 +336,9 @@ async function readSuggestions(signal: AbortSignal) {
     if (back.length) restoring = false // 已经带着回来的建议换好了，后面的重新读取不必再播
     const before = back.length && body ? snapshotRects(body) : null
     for (const k of back) returning.add(k)
-    invalidate()
     base.value = q.groups
     exited.clear()
+    invalidate()
     dismissed.value = dis
     error.value = ''
     loaded.value = true

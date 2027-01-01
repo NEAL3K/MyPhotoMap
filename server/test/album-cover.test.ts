@@ -135,6 +135,8 @@ describe('相册墙按需取图', () => {
     const b = createAlbum({ name: 'B', filter: { cities: ['东京'] } })
     db.exec("UPDATE photos SET portfolioPick = 1 WHERE id IN ('p1', 'p3')")
     try {
+      assert.deepEqual(ids(backdropSample([], 2)), ['p1', 'p3'])
+      assert.deepEqual(ids(backdropSample([], 3)), ['p1', 'p3', 'p4'])
       assert.deepEqual(ids(backdropSample([{ id: a.id, count: 1 }, { id: b.id, count: 1 }], 2)), ['p1', 'p3'])
       assert.deepEqual(ids(backdropSample([{ id: 'loose', count: 1 }], 1)), ['p3'])
       assert.equal(new Set(ids(backdropSample([], 10))).size, 4)

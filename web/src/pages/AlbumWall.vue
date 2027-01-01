@@ -181,9 +181,9 @@ async function load() {
     if (firstShow && fresh.length) mountBatch = true
     queue = queue.filter((id) => known.has(id))
     held.value = holding
-    invalidate()
     albums.value = merged
     loose.value = l
+    invalidate()
     error.value = ''
     if (firstShow) planEntrance() // 要在卡片渲染之前登记，首帧就藏好，不会先闪一下再入场
     loaded.value = true
@@ -228,7 +228,11 @@ const offUndo = watchAlbumUndo(onUndoEvent) // 建议面板撤销了收入：刚
 
 // 只等首屏那一批封面。离屏相纸不参与，地址缺失或网络挂起也不能一直挡住建议。
 watch(() => loaded.value || !!error.value, (rendered, _, onCleanup) => {
-  if (!rendered || wallReady.value || !wallEl.value) return
+  if (!rendered || wallReady.value) return
+  if (error.value || !wallEl.value) {
+    wallReady.value = true
+    return
+  }
   const covers = wallEl.value.querySelectorAll<HTMLElement>('.stack:not(.is-empty) .depth-0')
   let frame = 0
   const timeout = window.setTimeout(finish, 5000)

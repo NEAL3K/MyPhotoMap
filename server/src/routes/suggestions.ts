@@ -7,12 +7,7 @@ import { broadcastEvent } from '../services/websocket'
 export const suggestionsRouter = Router()
 
 // 获取建议（只读，POST 只是为了装下临时覆盖的参数）：{ presetId?, overrides?, includeDismissed? }
-suggestionsRouter.post('/query', route((req, res) => {
-  const start = performance.now()
-  const result = querySuggestions(req.body)
-  res.set('Server-Timing', `suggestions;dur=${(performance.now() - start).toFixed(1)}`)
-  res.json(result)
-}))
+suggestionsRouter.post('/query', route((req, res) => res.json(querySuggestions(req.body))))
 
 // 确认草稿 → 新建相册：{ draftId, name?, description?, coverPhotoId?, presetId?, overrides?, dryRun? }
 suggestionsRouter.post(

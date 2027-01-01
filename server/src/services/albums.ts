@@ -440,8 +440,10 @@ export function backdropSample(targets: { id: number | 'loose'; count: number }[
     spreadRows(edited, Math.min(edited, count), 0)
     if (edited < count) spreadRows(n - edited, Math.min(n, count) - edited, edited)
     if (!positions.length) return
+    // 成片已经足够时，所有采样位都在成片区间内，其他照片无需计算时刻或参与窗口排序。
+    const candidates = edited >= count && edited < n ? source + ' AND p.isFinal = 1' : source
     const rows = db.prepare(`SELECT id FROM (
-      SELECT p.id, ROW_NUMBER() OVER (ORDER BY p.isFinal DESC, ${TAKEN_SQL()}, p.id) AS rn ${source}
+      SELECT p.id, ROW_NUMBER() OVER (ORDER BY p.isFinal DESC, ${TAKEN_SQL()}, p.id) AS rn ${candidates}
     ) WHERE rn IN (SELECT value FROM json_each(?)) ORDER BY rn`).all(...params, JSON.stringify(positions)) as { id: string }[]
     for (const row of rows) seen.add(row.id)
   }
