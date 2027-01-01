@@ -183,6 +183,8 @@ export async function updatePictures(
       cache.clear()
       used = 0
     }
+    // 只有下一批还会复用当前缓存时，才留下逐行扫描的向量。单批增量只保留待重算的照片。
+    const retainScanned = !rotate && start + block.length < work.length
     const batch: { id: string; v: Float32Array; index: number }[] = []
     for (const [index, r] of block.entries()) {
       if (performance.now() - since >= 8) await rest()
@@ -201,7 +203,7 @@ export async function updatePictures(
       // 已在先前批次双向比较过的行不必再读。保留原来的同分插入顺序。
       if (!databaseChanged && refreshing && row.id < work[start].id) continue
       const boundary = !rebuild && row === block[next] ? Math.floor(next++ / legacy) * legacy : 0
-      const b = nodes[row.id] && vector(row, !rebuild)
+      const b = nodes[row.id] && vector(row, retainScanned)
       if (!b) { gone(row.id); continue }
       for (let i = 0; i < batch.length; i++) {
         if (i && i % 512 === 0 && performance.now() - since >= 8) await rest()

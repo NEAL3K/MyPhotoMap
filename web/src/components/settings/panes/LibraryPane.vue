@@ -20,14 +20,14 @@
   <div class="row row-block">
     <span class="row-label">{{ ui('预览缓存上限') }}</span><HelpTip :text="[ui('只管「按需」的预览；「常驻」的不受影响'), ui('超出后先清掉最久没看的，默认 1 GB（1024 MB）')]" />
     <div class="cache-limit-row">
-      <div class="cache-presets" role="group" :aria-label="ui('缓存上限快捷档位')">
+      <div class="cache-presets" role="group" :aria-label="ui('预览缓存上限快捷档位')">
         <button v-for="p in CACHE_PRESETS" :key="p.mb" type="button" class="act-btn cache-chip"
           :class="{ active: cacheLimitMb === String(p.mb) }" :aria-pressed="cacheLimitMb === String(p.mb)"
           :disabled="cacheLimitBusy" @click="pickCachePreset(p.mb)">{{ p.label }}</button>
       </div>
       <div class="cache-custom">
         <input v-model="cacheLimitMb" class="text-input cache-input" type="number" min="16" step="64"
-          :aria-label="ui('自定义缓存上限（MB）')" :disabled="cacheLimitBusy" @blur="saveCacheLimit"
+          :aria-label="ui('自定义预览缓存上限（MB）')" :disabled="cacheLimitBusy" @blur="saveCacheLimit"
           @keydown.enter.prevent="saveCacheLimit" />
         <span class="cache-unit">MB</span>
       </div>
@@ -37,9 +37,9 @@
   <div class="row row-block">
     <span class="row-label">{{ ui('画面相近 · 向量缓存上限') }}</span><HelpTip :text="[
       ui('自动模式使用任务启动时可用内存的 5%，最高 1 GiB。也可选择固定上限。'),
-      ui('向量缓存按需分配，超出上限时分批计算。此设置不限制程序的总内存占用。'),
+      ui('调低上限可以减少向量缓存占用的内存，计算可能变慢，分组结果不变。'),
     ]" />
-    <div class="cache-presets" role="group" :aria-label="ui('向量缓存上限')">
+    <div class="cache-presets cache-limit-row" role="group" :aria-label="ui('向量缓存上限')">
       <button v-for="size in memory.choices" :key="size" type="button" class="act-btn cache-chip"
         :class="{ active: memory.limitMiB === size }" :aria-pressed="memory.limitMiB === size"
         :disabled="memoryBusy" @click="changeMemory(size)">
@@ -321,7 +321,7 @@ onMounted(() => {
 }
 
 .cache-presets {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }

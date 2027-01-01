@@ -547,3 +547,30 @@ it('向量缓存按保存的上限生效，低内存分块增量保留同分顺�
     setPictureMemoryLimit(0)
   }
 })
+
+it('只新增一张时，已比较的旧向量共用临时空间，不再申请第二片缓存', async t => {
+  const resume = await pauseComparison()
+  t.after(resume)
+  const { pictureSource, updatePictures } = await import('../src/services/comparePictures')
+  const { modelKey } = await import('../src/services/ai/client')
+  const wide = { ...model, dimension: 768 }
+  use(wide)
+  const source = pictureSource()!
+  const insert = getDB().prepare("INSERT INTO ai_results(task,model,photoId,fingerprint,payload) VALUES ('clip',?,?,?,?)")
+  const rows = Array.from({ length: 400 }, (_, i) => {
+    const id = String(i).padStart(4, '0')
+    const vector = new Float32Array(wide.dimension!)
+    vector[i % 100] = 1
+    const row = Number(insert.run(modelKey(wide), id, 'v', Buffer.from(vector.buffer)).lastInsertRowid)
+    return { id, row, version: 'v' }
+  })
+  const ctx = { signal: new AbortController().signal, cancelled: () => false, report() {} }
+  const previous = await updatePictures(source, rows.slice(0, -1), id => id, undefined, ctx)
+  const expected = await updatePictures(source, rows, id => id, undefined, ctx)
+  t.mock.method(os, 'freemem', () => 1024 ** 3)
+  const views = t.mock.method(Float32Array.prototype, 'subarray')
+  const actual = await updatePictures(source, rows, id => id, previous.graph, ctx)
+  const slabs = new Set(views.mock.calls.map(call => call.this.buffer))
+  assert.equal(slabs.size, 1)
+  assert.deepEqual(actual, expected)
+})
