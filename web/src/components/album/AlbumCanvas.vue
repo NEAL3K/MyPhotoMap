@@ -69,6 +69,7 @@ export type { AlbumCluster } from './types'
 </script>
 
 <script setup lang="ts">
+import { useFilterFields } from '../../composables/photoFields'
 import { ui } from '../../composables/uiText'
 import { onMounted, onUnmounted, shallowRef, watch, nextTick, ref, type VNode } from 'vue'
 import LiveIcon from '../gallery/LiveIcon.vue'
@@ -307,6 +308,10 @@ const zoomEl = ref<HTMLElement | null>(null)
 const layout = shallowRef<Layout>(EMPTY)
 const cells = shallowRef<Cell[]>([]) // 顺序稳定：留下的照片保持原有先后，新来的追加在后面
 const morph = ref(false) // 位移动画进行中：照片和团标签加上过渡
+const placeholders = useFilterFields(() => cells.value.filter(c => !c.gone).map(c => c.p), 'card')
+watch(placeholders.loading, loading => {
+  if (!loading) nextTick(() => scheduleThumbhashes(cells.value))
+})
 let settleTimer = 0
 const cellPos = new Map<string, { cx: number; cy: number }>()
 let layoutSig = ''

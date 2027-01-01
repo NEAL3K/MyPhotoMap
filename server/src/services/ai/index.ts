@@ -126,7 +126,7 @@ function missing(f: Feature) {
 function featureState(task: AiTask, roots: string[]): AiFeature {
   const f = loadFeature(task)
   const link = linkStatus()
-  const other = external(task, roots)
+  const other = external(task)?.(roots)
   if (other) return { task, provider: 'mt', model: null, options: [], switching: false, ...other }
   const options = modelOptions(task)
   const chosen = f.chosen ?? f.model ?? options[0] ?? null

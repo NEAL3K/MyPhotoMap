@@ -97,7 +97,8 @@ describe('自动归入', () => {
     await shot('a4', [vec(0)])
     assert.deepEqual(list(), [{ name: null, photos: ['a1', 'a2', 'a3', 'a4'] }])
     assert.equal(people.listPeople()[0].id, id)
-    assert.deepEqual(people.peopleCounts(), { people: 1, hidden: 0, loose: 1 })
+    assert.deepEqual(people.listPeople().map(p => p.hidden).sort(), [false])
+    assert.equal(people.listLoose(0).total, 1)
     assert.equal(people.lastOp(), null, '自动归入不算主人的操作')
   })
 
@@ -354,13 +355,14 @@ describe('整理人物', () => {
   it('隐藏的不列出来，重新分组后仍然隐藏，新照片照样归进去', async () => {
     const { yi } = await two()
     await people.hidePeople([yi], true)
-    assert.deepEqual(people.peopleCounts(), { people: 1, hidden: 1, loose: 0 })
+    assert.deepEqual(people.listPeople().map(p => p.hidden).sort(), [false, true])
+    assert.equal(people.listLoose(0).total, 0)
     await regroup()
     await shot('b4', [vec(1)])
     assert.equal(people.personDetail(yi).photoCount, 4)
     assert.equal(people.personDetail(yi).hidden, true)
     await people.hidePeople([yi], false)
-    assert.equal(people.peopleCounts().hidden, 0)
+    assert.equal(people.listPeople().filter(p => p.hidden).length, 0)
   })
 
   it('找最像的人物：同一个人的另一组排在前面', async () => {
@@ -1002,6 +1004,6 @@ describe('旧库升级', () => {
     assert.equal(face('b4').personId, face('b1').personId)
     await people.undoOp(people.lastOp()!.id)
     assert.deepEqual(list().map((p) => p.name), [null, null, null])
-    assert.equal(people.peopleCounts().loose, 1)
+    assert.equal(people.listLoose(0).total, 1)
   })
 })
