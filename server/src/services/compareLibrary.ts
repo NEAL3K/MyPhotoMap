@@ -8,7 +8,6 @@ import { cancelTask, enqueueTask, findActiveTask, hasActiveTask, onTaskChange, t
 import { broadcastEvent, onAppEvent } from './websocket'
 
 type Row = { id: string; path: string; version: string }
-type ScanRow = Row & { recordedSize: number | null }
 type Checked = Row & FileState
 type Member = { digest: string; aliases: string[]; version: string; captureDay?: string | null }
 /** physical 是最后一次读到的文件编号，同一个文件的几条路径靠它合成一份 */
@@ -28,7 +27,7 @@ export type Snapshot = {
 
 const versionSql = 'json_array(p.storageKey,p.fileSize,p.lastModified) AS version'
 const rowsFrom = `FROM photos p WHERE p.storageKey IS NOT NULL AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.photoId=p.id)`
-const rowsSql = `SELECT p.id, p.storageKey AS path, p.fileSize AS recordedSize, ${versionSql} ${rowsFrom}`
+const rowsSql = `SELECT p.id, p.storageKey AS path, ${versionSql} ${rowsFrom}`
 
 function load<T>(key: string): T | undefined {
   const json = getDB().prepare('SELECT data FROM compare_runs WHERE mode=?').pluck().get(key) as string | undefined
@@ -61,33 +60,22 @@ export function librarySnapshot() {
 
 const fileKey = (f: Checked) => f.physical ?? f.path
 
-async function checkFiles(rows: ScanRow[], cache: State, ctx: TaskContext) {
+async function checkFiles(rows: Row[], cache: State, ctx: TaskContext) {
   const checked: Checked[] = []
   const unchecked: Skipped[] = []
   const old = new Map(cache.checked.map(r => [r.id, r]))
   const known = new Map([...cache.checked.map(r => [r.id, fileKey(r)] as const), ...(cache.unchecked ?? []).map(r => [r.id, r.physical] as const)])
   const dirty = new Set<number>()
-  // 先按库中精确字节数计数。外部改写、离线和硬链接仍须核实，不能凭旧大小永久排除。
-  const counts = new Map<number, number>()
-  const adjust = (size: number | null, delta: number) => {
-    if (size) counts.set(size, (counts.get(size) ?? 0) + delta)
-  }
-  for (const row of rows) adjust(row.recordedSize, 1)
   ctx.report(0, rows.length, 'files')
-  for (const { recordedSize, ...row } of rows) {
+  for (const row of rows) {
     ctx.signal.throwIfAborted()
     const prev = old.get(row.id)
     try {
       const state = await readState(row.path)
-      if (state.size !== recordedSize) {
-        adjust(recordedSize, -1)
-        adjust(state.size, 1)
-      }
       checked.push({ ...row, ...state })
       if (prev?.stamp === state.stamp && prev.version === row.version) old.delete(row.id)
       else dirty.add(state.size)
     } catch {
-      adjust(recordedSize, -1)
       unchecked.push({ id: row.id, reason: 'unreadable', physical: known.get(row.id) ?? row.path })
     }
     ctx.report(checked.length + unchecked.length, rows.length, 'files')
@@ -95,7 +83,7 @@ async function checkFiles(rows: ScanRow[], cache: State, ctx: TaskContext) {
   for (const f of old.values()) dirty.add(f.size)
   const sizes = new Map(checked.map(f => [f.id, f.size]))
   const keep = cache.exact.filter(g => g.every(id => sizes.has(id) && !dirty.has(sizes.get(id)!)))
-  const candidates = checked.filter(r => dirty.has(r.size) && (counts.get(r.size) ?? 0) > 1)
+  const candidates = checked.filter(r => dirty.has(r.size))
   const changed = await findIdentical(candidates, {
     signal: ctx.signal, stateOf: r => r,
     progress: (done, total) => ctx.report(done, total, 'duplicates'),
@@ -116,7 +104,7 @@ async function rebuild(ctx: TaskContext, scan: boolean, onFiles: () => void): Pr
   const cache: State = load<State>('library-index-v1') ?? { checked: [], exact: [] }
   const last = load<Snapshot>('library-v1')
   const full = scan || !last
-  const state = full ? await checkFiles(db.prepare(rowsSql + ' ORDER BY p.id').all() as ScanRow[], cache, ctx) : cache
+  const state = full ? await checkFiles(db.prepare(rowsSql + ' ORDER BY p.id').all() as Row[], cache, ctx) : cache
   const { checked } = state
   let { exact } = state
   const present = db.prepare(`SELECT 1 ${rowsFrom} AND p.id=?`)

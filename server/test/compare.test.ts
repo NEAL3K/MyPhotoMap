@@ -157,6 +157,18 @@ describe('内容相同的文件', () => {
     assert.deepEqual(sorted(run().exact), [['a', 'b']])
   })
 
+  it('外部改写后再加入另一图库的同内容文件，旧大小不影响查重', async () => {
+    add('b', 'original', undefined, 'two/b.jpg', file('two'))
+    await update()
+    fs.writeFileSync(file('two/b.jpg'), 'new')
+    await update()
+    add('a', 'new', undefined, 'one/a.jpg', file('one'))
+    add('c', 'xyz', undefined, 'one/c.jpg', file('one'))
+    await update()
+    assert.deepEqual(sorted(run().exact), [['a', 'b']])
+    assert.deepEqual(run().unchecked, [])
+  })
+
   it('大小相同、内容不同的不算；三份相同的归一组', async () => {
     const names = { a: 'same!', b: 'same!', c: 'other', d: 'same!', e: 'longer one' }
     const files = Object.entries(names).map(([id, data]) => ({ id, path: put(`${id}.jpg`, data) }))
