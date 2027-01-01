@@ -6,7 +6,7 @@ const home = useTempHome()
 
 // 动态加载：必须等工作目录切到临时目录之后，数据库路径才会指向临时库
 const { getDB, prepareDB } = await import('../src/db')
-const { addPhotos, createAlbum, getAlbum, previewCover, previewFilter, previewFilterPage, removePhotos, updateAlbum } = await import('../src/services/albums')
+const { addPhotos, backdropSample, wallThumbnails, createAlbum, getAlbum, previewCover, previewFilter, previewFilterPage, removePhotos, updateAlbum } = await import('../src/services/albums')
 
 prepareDB()
 const db = getDB()
@@ -117,5 +117,29 @@ describe('手动封面', () => {
 
   it('还没建的相册没有条件时没有预览', () => {
     assert.deepEqual(previewCover({ filter: {} }), { coverPhotoId: null, reason: null, photos: [] })
+  })
+})
+
+describe('相册墙按需取图', () => {
+  it('只返回指定相纸及必要字段，顺序与输入一致，跳过已移除的照片', () => {
+    assert.deepEqual(wallThumbnails(['p4', 'gone', 'p1']), [
+      { id: 'p4', thumbnailUrl: '/t/p4', aspectRatio: null },
+      { id: 'p1', thumbnailUrl: '/t/p1', aspectRatio: null },
+    ])
+  })
+
+  it('空墙也有背景，相册重叠时去重补足，优先取成片，张数不超过需要的数量', () => {
+    const ids = (rows: unknown[]) => rows.map(row => (row as { id: string }).id)
+    assert.equal(backdropSample([], 2).length, 2)
+    const a = createAlbum({ name: 'A', filter: { cities: ['东京'] } })
+    const b = createAlbum({ name: 'B', filter: { cities: ['东京'] } })
+    db.exec("UPDATE photos SET portfolioPick = 1 WHERE id IN ('p1', 'p3')")
+    try {
+      assert.deepEqual(ids(backdropSample([{ id: a.id, count: 1 }, { id: b.id, count: 1 }], 2)), ['p1', 'p3'])
+      assert.deepEqual(ids(backdropSample([{ id: 'loose', count: 1 }], 1)), ['p3'])
+      assert.equal(new Set(ids(backdropSample([], 10))).size, 4)
+    } finally {
+      db.exec('UPDATE photos SET portfolioPick = NULL')
+    }
   })
 })

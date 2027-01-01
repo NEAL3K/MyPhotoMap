@@ -113,6 +113,22 @@ class Context {
 
   /** 符合筛选条件的照片（参与识别的那些，顺序同 photos）。符不符合由 photoFilter 的 SQL 判断；同样的条件一次请求只查一次 */
   matched(f: PhotoFilter): Photo[] {
+    // 按天分段只含闭区间。photos.day 已由同一个 DAY_SQL 算出且按日排序，
+    // 直接定位首尾，避免每段再对整张照片表调用 local_day。其他条件仍交给筛选 SQL。
+    if (f.dateFrom && f.dateTo && Object.keys(f).length === 2) {
+      const bound = (day: string, after: boolean) => {
+        let lo = 0
+        let hi = this.photos.length
+        while (lo < hi) {
+          const mid = Math.floor((lo + hi) / 2)
+          const value = this.photos[mid].day
+          if (value < day || (after && value === day)) lo = mid + 1
+          else hi = mid
+        }
+        return lo
+      }
+      return this.photos.slice(bound(f.dateFrom, false), bound(f.dateTo, true))
+    }
     const s = filterToSql(f)
     const key = JSON.stringify([s.where, s.params])
     let list = this._matched.get(key)

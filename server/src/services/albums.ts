@@ -425,6 +425,41 @@ export type LooseSummary = {
   previewPhotoIds: string[] // 与相册同样的取法：第一张是时间最早的，其余均匀取
 }
 
+/** 背景只取各组分到的相纸。按拍摄时间等距取成片，不足时再补其他照片。 */
+export function backdropSample(targets: { id: number | 'loose'; count: number }[], total: number) {
+  const db = getDB()
+  const seen = new Set<string>()
+  function sample({ where, params }: ReturnType<typeof membershipSql>, count: number) {
+    const source = `FROM photos p WHERE (${where}) AND p.thumbnailUrl IS NOT NULL AND p.thumbnailUrl != ''`
+    const { n, edited } = db.prepare(`SELECT COUNT(*) n, COUNT(*) FILTER (WHERE p.isFinal = 1) edited ${source}`)
+      .get(...params) as { n: number; edited: number }
+    const positions: number[] = []
+    function spreadRows(size: number, take: number, offset: number) {
+      for (let i = 0; i < take; i++) positions.push(offset + 1 + Math.floor((i + 0.5) * size / take))
+    }
+    spreadRows(edited, Math.min(edited, count), 0)
+    if (edited < count) spreadRows(n - edited, Math.min(n, count) - edited, edited)
+    if (!positions.length) return
+    const rows = db.prepare(`SELECT id FROM (
+      SELECT p.id, ROW_NUMBER() OVER (ORDER BY p.isFinal DESC, ${TAKEN_SQL()}, p.id) AS rn ${source}
+    ) WHERE rn IN (SELECT value FROM json_each(?)) ORDER BY rn`).all(...params, JSON.stringify(positions)) as { id: string }[]
+    for (const row of rows) seen.add(row.id)
+  }
+  for (const { id, count } of targets) {
+    const scope = id === 'loose' ? looseSql() : membershipSql(id, parseStoredFilter(getRow(id).filter))
+    sample(scope, count)
+  }
+  // 同一照片在多本相册中只展示一次，缺口从全库补。
+  if (seen.size < total) sample({ where: 'p.id NOT IN (SELECT value FROM json_each(?))', params: [JSON.stringify([...seen])] }, total - seen.size)
+  return wallThumbnails([...seen])
+}
+
+export function wallThumbnails(ids: string[]) {
+  return getDB().prepare(`SELECT p.id, p.thumbnailUrl, COALESCE(NULLIF(p.aspectRatio, 0), 1.0 * p.width / NULLIF(p.height, 0)) AS aspectRatio
+    FROM json_each(?) j JOIN photos p ON p.id = j.value WHERE p.thumbnailUrl IS NOT NULL ORDER BY j.key`).all(JSON.stringify(ids))
+}
+
+
 export function getLoose(): LooseSummary {
   const db = getDB()
   const { where, params } = looseSql()

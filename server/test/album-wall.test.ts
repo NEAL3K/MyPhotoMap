@@ -30,7 +30,7 @@ async function wallCards(description: string | null, emptyDescription: string | 
       SuggestionsDrawer: () => null,
     },
     setup: () => ({
-      ui, formatRange, loaded: true, error: '', summary: '', sug: {}, sugOpen: false, suggestTip: '建议',
+      ui, formatRange, loaded: true, error: '', summary: '', suggestionsReady: false, sug: {}, sugOpen: false, suggestTip: '建议',
       createOpen: false, toast: null, loose, shown: [album, empty], emptyAlbums: [empty],
       yearGroups: [{ key: '2025', label: '2025', albums: [album] }],
       thumbs: () => [], enterAttrs: () => ({}), enterOf: () => undefined,
@@ -39,6 +39,7 @@ async function wallCards(description: string | null, emptyDescription: string | 
   })
   // 说明不挂悬停提示，页面上只剩「建议」按钮那一个。
   const tips: unknown[] = []
+  app.directive('wall-thumbs', {})
   app.directive('tooltip', { getSSRProps: ({ value }) => { tips.push(value); return {} } })
   const html = await renderToString(app)
   assert.deepEqual(tips, ['建议'])

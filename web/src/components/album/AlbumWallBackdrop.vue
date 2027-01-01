@@ -137,29 +137,23 @@
   </div>
 </template>
 
-<script lang="ts">
-// 模块级缓存：同一组相册与列数再次进入相册墙时直接复用基础分列，不重新抽样
-interface Tile { url: string; ratio: number }
-let cache: { sig: string; baseCols: Tile[][] } | null = null
-</script>
-
 <script setup lang="ts">
 import { ui } from '../../composables/uiText'
-import { takenMs } from '../../utils/localDay'
+interface Tile { url: string; ratio: number }
 /**
  * 相册墙（L1）的背景。只用缩略图，绝不读原图；照片库没有照片时不渲染。
  *
- * 排布在进入相册墙、拿到相册和照片库后一次算定，之后固定不变：
+ * 排布依赖当前相册范围与列数：
  * - 从各本相册（含散页）的成员里均匀取样，成片优先，每本相册分到的张数尽量相同；不够再从全部照片里补；
- * - 取样和分列只依赖照片 id、拍摄时间与列数，结果确定；照片库后续更新不会引起重排；
+ * - 取样和分列只依赖照片 id、拍摄时间与列数，结果确定；
  * - 同一张缩略图只出现在一列里；各列以 flex 严格居中排布，调列宽/高度/模糊/位置/透明度只改 CSS 变量不换图。
  * 动画全部是 CSS（transform），没有 JS 循环；低动效时静止。
  */
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { usePhotosStore, type Photo } from '../../stores/photos'
+import { computed, inject, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { wallRequestKey } from './wallRequest'
 import { useColorMode } from '../../composables/colorMode'
 import {
-  fetchAlbums, fetchBackdropTuning, fetchLoose, fetchMemberIds, saveBackdropTuning,
+  fetchBackdropTuning, fetchBackdropSample, saveBackdropTuning, type WallThumbnail,
   type BackdropMode as Mode, type BackdropTuning as Tuning,
 } from '../../utils/albumsApi'
 
@@ -269,7 +263,6 @@ function clearLocalTuning() {
   } catch { /* 忽略 */ }
 }
 
-const store = usePhotosStore()
 const { value: colorMode } = useColorMode()
 // tunings：面板正在编辑的值（拖动即实时预览）；saved：数据库里保存的值，没保存过的模式为 null
 const tunings = reactive<TuningSet>({ dark: { ...DEFAULTS.dark }, light: { ...DEFAULTS.light } })
@@ -329,10 +322,6 @@ const flowEl = ref<HTMLElement | null>(null)
 const baseCols = ref<Tile[][]>([])
 const viewportH = ref(typeof window !== 'undefined' ? window.innerHeight : 1080)
 
-let loadedAlbumSig = ''
-let loadedBuckets: string[][] = []
-let dataReady = false
-
 // ---- 确定性的伪随机：同样的输入总得到同样的顺序 ----
 function hash(str: string): number {
   let h = 2166136261
@@ -351,63 +340,7 @@ function rng(seed: number) {
   }
 }
 
-// 从列表里按间隔均匀取 n 个
-function spread<T>(list: T[], n: number): T[] {
-  if (n <= 0 || !list.length) return []
-  if (list.length <= n) return list.slice()
-  const out: T[] = []
-  for (let i = 0; i < n; i++) out.push(list[Math.floor(((i + 0.5) * list.length) / n)])
-  return out
-}
-
-const byTime = (a: Photo, b: Photo) =>
-  (takenMs(a) ?? -Infinity) - (takenMs(b) ?? -Infinity) || a.id.localeCompare(b.id)
-
-// 一组照片里取 n 张：成片按时间均匀取，成片不够再用直出补
-function pickFrom(list: Photo[], n: number): Photo[] {
-  const edited = list.filter((p) => p.isFinal === 1).sort(byTime)
-  if (edited.length >= n) return spread(edited, n)
-  const rest = list.filter((p) => p.isFinal !== 1).sort(byTime)
-  return [...edited, ...spread(rest, n - edited.length)]
-}
-
-function ratioOf(p: Photo): number {
-  const r = p.aspectRatio || (p.width && p.height ? p.width / p.height : 1.5)
-  return Math.min(1.6, Math.max(0.7, r))
-}
-
-function buildBase(buckets: string[][], sig: string, colCount: number): Tile[][] {
-  const byId = new Map(store.items.filter((p) => p.thumbnailUrl).map((p) => [p.id, p]))
-  if (!byId.size) return []
-  const total = colCount * PER_COL
-  const lists = buckets.map((ids) => ids.map((id) => byId.get(id)).filter((p): p is Photo => !!p))
-
-  // 每本相册分到的张数：轮流加一，张数不够的相册分完为止
-  const quota = lists.map(() => 0)
-  for (let given = 0, progressed = true; given < total && progressed;) {
-    progressed = false
-    for (let i = 0; i < lists.length && given < total; i++) {
-      if (quota[i] < lists[i].length) {
-        quota[i]++
-        given++
-        progressed = true
-      }
-    }
-  }
-
-  const chosen: Photo[] = []
-  const seen = new Set<string>()
-  const take = (p: Photo) => {
-    if (seen.has(p.id) || chosen.length >= total) return
-    seen.add(p.id)
-    chosen.push(p)
-  }
-  lists.forEach((l, i) => pickFrom(l, quota[i]).forEach(take))
-  // 相册不够（或照片同属几本相册被去重）：从全部照片里补
-  if (chosen.length < total) {
-    pickFrom([...byId.values()].filter((p) => !seen.has(p.id)), total - chosen.length).forEach(take)
-  }
-
+function buildBase(chosen: WallThumbnail[], sig: string, colCount: number): Tile[][] {
   // 确定性洗牌后依次发到各列，相邻的连拍不会扎堆在同一列
   const rand = rng(hash(sig))
   for (let i = chosen.length - 1; i > 0; i--) {
@@ -415,98 +348,54 @@ function buildBase(buckets: string[][], sig: string, colCount: number): Tile[][]
     ;[chosen[i], chosen[j]] = [chosen[j], chosen[i]]
   }
   const out: Tile[][] = Array.from({ length: colCount }, () => [])
-  chosen.forEach((p, i) => out[i % colCount].push({ url: p.thumbnailUrl!, ratio: ratioOf(p) }))
+  chosen.forEach((p, i) => out[i % colCount].push({ url: p.thumbnailUrl, ratio: Math.min(1.6, Math.max(0.7, p.aspectRatio || 1.5)) }))
   return out.filter((c) => c.length)
 }
 
-function cacheKeyFor(albumSig: string, colCount: number): string {
-  return `v2|cols:${colCount}|${albumSig}`
-}
-
-function recomputeCols(colCount: number): boolean {
-  const key = cacheKeyFor(loadedAlbumSig, colCount)
-  if (cache?.sig === key) {
-    baseCols.value = cache.baseCols
-    return true
-  }
-  const built = buildBase(loadedBuckets, key, colCount)
-  if (!built.length) return false
-  cache = { sig: key, baseCols: built }
-  baseCols.value = built
-  return true
-}
-
-// 背景里有照片库已经没有的照片（图库被移除、数据库重置）：重新排，免得留下读不出的图
-function dropStale() {
-  const urls = new Set(store.items.map((p) => p.thumbnailUrl))
-  if (baseCols.value.every((col) => col.every((t) => urls.has(t.url)))) return
-  cache = null
-  if (!recomputeCols(tuning.value.cols)) baseCols.value = []
-}
-
-watch(() => store.version, () => {
-  if (dataReady) dropStale()
-})
-
-// 仅在用户主动调整列数时重新按确定性算法分列
-watch(() => tuning.value.cols, (n) => {
-  if (!dataReady) return
-  recomputeCols(n)
-})
-
-let alive = true
-let stopWatch: (() => void) | null = null
+const request = inject(wallRequestKey)!
 const onResize = () => { viewportH.value = window.innerHeight }
+onUnmounted(() => window.removeEventListener('resize', onResize))
 
-onUnmounted(() => {
-  alive = false
-  stopWatch?.()
-  stopWatch = null
-  window.removeEventListener('resize', onResize)
-})
-
-onMounted(async () => {
+onMounted(() => {
   window.addEventListener('resize', onResize, { passive: true })
-
-  // 已保存的背景参数与相册集合一起读：排布依赖列数，等参数读完再算，避免先按出厂默认值排一遍
   const tuningLoaded = loadSavedTuning()
-
-  // 相册集合：有照片的相册 id 与张数，加上散页张数
-  let albums: { id: number; photoCount: number }[] = []
-  let looseCount = 0
-  try {
-    const [a, l] = await Promise.all([fetchAlbums(), fetchLoose()])
-    albums = a.filter((x) => x.photoCount > 0).sort((x, y) => x.id - y.id)
-    looseCount = l.photoCount
-  } catch {
-    // 读不到相册就只从照片库取样
-  }
-  await tuningLoaded
-  if (!alive) return
-  loadedAlbumSig = albums.map((a) => `${a.id}:${a.photoCount}`).join(',') + `|loose:${looseCount}`
-
-  // 先尝试命中同一相册集合且列数一致的缓存，避免不必要的成员接口请求
-  const initKey = cacheKeyFor(loadedAlbumSig, tuning.value.cols)
-  if (cache?.sig === initKey) {
-    baseCols.value = cache.baseCols
-  }
-
-  const targets: (number | 'loose')[] = albums.slice(0, MAX_ALBUMS).map((a) => a.id)
-  if (looseCount > 0) targets.push('loose')
-  loadedBuckets = await Promise.all(targets.map((t) => fetchMemberIds(t).catch(() => [] as string[])))
-  if (!alive) return
-  dataReady = true
-  if (store.version) dropStale() // 用了上次缓存的排布时，照片可能已经变了
-
-  // 照片库还没读到时等第一次读完，只算这一次
-  if (!recomputeCols(tuning.value.cols)) {
-    stopWatch = watch(() => store.items.length, () => {
-      if (!alive || recomputeCols(tuning.value.cols)) {
-        stopWatch?.()
-        stopWatch = null
-      }
+  watch([request, () => tuning.value.cols], async ([current, cols], _, onCleanup) => {
+    if (!current) return
+    let stale = false
+    let timer: number | undefined
+    onCleanup(() => {
+      stale = true
+      clearTimeout(timer)
     })
-  }
+    const result = await current.catch(() => null)
+    await tuningLoaded
+    if (stale) return
+    // 给首屏封面让路，也合并拖动列数滑块时的连续变化。
+    timer = window.setTimeout(async () => {
+      const groups: { id: number | 'loose'; photoCount: number }[] = (result?.[0] ?? [])
+        .filter(a => a.photoCount > 0).sort((a, b) => a.id - b.id).slice(0, MAX_ALBUMS)
+      const looseCount = result?.[1].photoCount ?? 0
+      if (looseCount) groups.push({ id: 'loose', photoCount: looseCount })
+
+      // 每本轮流分到一张，服务端只返回分到的样本，缺口从照片库补。
+      const total = cols * PER_COL
+      const quota = groups.map(() => 0)
+      for (let given = 0, progressed = true; given < total && progressed;) {
+        progressed = false
+        for (let i = 0; i < groups.length && given < total; i++) {
+          if (quota[i] >= groups[i].photoCount) continue
+          quota[i]++
+          given++
+          progressed = true
+        }
+      }
+      const targets = groups.flatMap((g, i) => quota[i] ? [`${g.id}:${quota[i]}`] : [])
+      const sample = await fetchBackdropSample(targets, total).catch(() => null)
+      if (stale || !sample) return
+      const sig = groups.map(g => `${g.id}:${g.photoCount}`).join(',')
+      baseCols.value = buildBase(sample, `v2|cols:${cols}|${sig}`, cols)
+    }, 120)
+  }, { immediate: true })
 })
 
 // 列动画样式只由列号确定，缓存起来避免调参时触发样式对象变更

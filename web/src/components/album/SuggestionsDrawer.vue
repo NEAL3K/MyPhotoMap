@@ -92,7 +92,7 @@
                     </svg>
                   </button>
 
-                  <button type="button" class="sg-thumbs" tabindex="-1" aria-hidden="true" @click="openDetail(g, d)">
+                  <button type="button" class="sg-thumbs" v-wall-thumbs="d.previewPhotoIds" tabindex="-1" aria-hidden="true" @click="openDetail(g, d)">
                     <span v-for="(u, i) in thumbs(d.previewPhotoIds)" :key="i" class="sg-thumb">
                       <img v-if="u" :src="u" alt="" loading="lazy" decoding="async" draggable="false" />
                     </span>
@@ -211,7 +211,7 @@ import PresetManagerModal from './PresetManagerModal.vue'
 import PresetParamsFields from './PresetParamsFields.vue'
 import SuggestionConfirm from './SuggestionConfirm.vue'
 import { matches } from '../../composables/shortcuts'
-import { usePhotosStore } from '../../stores/photos'
+import { useWallThumbnails } from './useWallThumbnails'
 import { deleteAlbum, formatRange, type AlbumSummary } from '../../utils/albumsApi'
 import { playFlip, snapshotRects, type FxRects } from '../../utils/flipMove'
 import { notifyAlbumUndo } from '../../utils/pendingAlbumUndo'
@@ -242,7 +242,7 @@ const emit = defineEmits<{
   (e: 'summary', s: { count: number; hasNew: boolean; loaded: boolean }): void
 }>()
 
-const store = usePhotosStore()
+const { vWallThumbs, thumbById, invalidate } = useWallThumbnails()
 
 // ---------- 数据 ----------
 const base = ref<SuggestionGroup[]>([])
@@ -305,6 +305,7 @@ async function reload() {
     if (back.length) restoring = false // 已经带着回来的建议换好了，后面的重新读取不必再播
     const before = back.length && body ? snapshotRects(body) : null
     for (const k of back) returning.add(k)
+    invalidate()
     base.value = q.groups
     exited.clear()
     dismissed.value = dis
@@ -332,7 +333,6 @@ function newKeys(groupsNew: SuggestionGroup[]): string[] {
 }
 
 reload()
-if (store.items.length === 0 && !store.loading) store.fetchAll()
 
 useSuggestionEvents(() => reload())
 
@@ -373,13 +373,8 @@ const subtitle = computed(() => {
 const residenceMissing = computed(() => groups.value.filter((g) => NO_RESIDENCE(g.notice)).map((g) => presetName(g.preset.id)))
 
 // ---------- 缩略图与文字 ----------
-const thumbById = computed(() => {
-  const m = new Map<string, string>()
-  for (const p of store.items) if (p.thumbnailUrl) m.set(p.id, p.thumbnailUrl)
-  return m
-})
 const thumbs = (ids: string[]) => {
-  const list = ids.slice(0, 3).map((id) => thumbById.value.get(id) ?? null)
+  const list = ids.slice(0, 3).map((id) => thumbById.get(id) ?? null)
   while (list.length < 3) list.push(null)
   return list
 }
@@ -778,12 +773,12 @@ function onKey(e: KeyboardEvent) {
   else close()
 }
 
-// 打开时重新看一遍（常驻地在设置里改了不会发通知）
+// 常驻地、预设、相册变动与重连都会通知刷新。打开时沿用入口的结果，失败时才重试。
 watch(
   () => props.open,
   (v, was) => {
     if (v) {
-      if (was !== undefined) reload()
+      if (was !== undefined && error.value) reload()
       lastFocus = document.activeElement as HTMLElement | null
       window.addEventListener('keydown', onKey, true)
       nextTick(() => panelRef.value?.focus())
