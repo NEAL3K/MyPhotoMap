@@ -37,8 +37,8 @@ export class AlbumNotFoundError extends Error {
   }
 }
 
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url)
+async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { signal })
   if (res.status === 404) throw new AlbumNotFoundError()
   if (!res.ok) {
     let msg = ''
@@ -50,8 +50,13 @@ async function getJson<T>(url: string): Promise<T> {
   return res.json() as Promise<T>
 }
 
-export const fetchAlbums = () => getJson<AlbumSummary[]>('/api/albums')
-export const fetchLoose = () => getJson<LooseSummary>('/api/albums/loose')
+export const fetchAlbums = (signal?: AbortSignal) => getJson<AlbumSummary[]>('/api/albums', signal)
+export const fetchLoose = (signal?: AbortSignal) => getJson<LooseSummary>('/api/albums/loose', signal)
+export type WallThumbnail = { id: string; thumbnailUrl: string; aspectRatio: number | null }
+export const fetchWallThumbnails = (ids: string[], signal: AbortSignal) =>
+  getJson<WallThumbnail[]>(`/api/albums/thumbnails?${new URLSearchParams(ids.map(id => ['id', id]))}`, signal)
+export const fetchBackdropSample = (groups: string[], total: number, signal: AbortSignal) =>
+  getJson<WallThumbnail[]>(`/api/albums/backdrop?total=${total}&groups=${groups.join(',')}`, signal)
 export const fetchAlbum = (id: number) => getJson<AlbumSummary>(`/api/albums/${id}`)
 
 /** 被手动移出的照片（含移出时间与清除记录后是否符合当前筛选条件） */

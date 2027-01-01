@@ -54,6 +54,21 @@ describe('建议按预设判断是否已收', () => {
     assert.equal(group(q, 'event').drafts[0].photoCount, 40)
   })
 
+  it('按日匹配包含首尾当天所有照片，不带入相邻的常驻地日期或无日期照片', () => {
+    clearAlbums()
+    const db = getDB()
+    db.exec(`INSERT INTO photos (id, dateTaken, city) VALUES
+      ('home-before', '2026-04-30T23:59:59.999', '杭州'),
+      ('home-after', '2026-05-06T00:00:00.000', '杭州'),
+      ('undated', NULL, '上海')`)
+    try {
+      const [trip] = group(querySuggestions({}), 'trip').drafts
+      assert.deepEqual([trip.dateFrom, trip.dateTo, trip.photoCount], ['2026-05-01', '2026-05-05', 80])
+    } finally {
+      db.exec("DELETE FROM photos WHERE id IN ('home-before', 'home-after', 'undated')")
+    }
+  })
+
   it('识别依据不重复日期和张数；只看成片时写出计入的成片数', () => {
     clearAlbums()
     const reasonOf = (presetId: string, overrides?: object) => group(querySuggestions({ presetId, overrides }), presetId).drafts[0].reason

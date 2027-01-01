@@ -32,7 +32,7 @@
           <section v-for="g in yearGroups" :key="g.key" class="sec" :data-fx="`sec:${g.key}`">
             <div class="label">{{ g.label }}</div>
             <div class="row">
-              <div v-for="a in g.albums" :key="a.id" class="card stack-host" :data-fx="`card:${a.id}`" v-bind="enterAttrs(`a${a.id}`)"
+              <div v-for="a in g.albums" v-wall-thumbs="a.previewPhotoIds" :key="a.id" class="card stack-host" :data-fx="`card:${a.id}`" v-bind="enterAttrs(`a${a.id}`)"
                 @contextmenu.prevent="openMenu($event, a)">
                 <RouterLink :to="`/albums/${a.id}`" class="go" :aria-label="a.name" />
                 <AlbumStack :urls="thumbs(a.previewPhotoIds)" :enter="enterOf(`a${a.id}`)" />
@@ -65,7 +65,7 @@
           <section v-if="loose && loose.photoCount > 0" class="sec" data-fx="sec:loose">
             <div class="label minor" aria-hidden="true"></div>
             <div class="row">
-              <div class="card stack-host" v-bind="enterAttrs('loose')">
+              <div v-wall-thumbs="loose.previewPhotoIds" class="card stack-host" v-bind="enterAttrs('loose')">
                 <RouterLink to="/albums/loose" class="go" :aria-label="ui('散页')" />
                 <AlbumStack :urls="thumbs(loose.previewPhotoIds)" :enter="enterOf('loose')" />
                 <div class="txt">
@@ -79,7 +79,7 @@
       </template>
 
       <AlbumCreateDialog v-if="createOpen" @close="createOpen = false" @done="onCreated" />
-      <SuggestionsDrawer v-model:open="sugOpen" @summary="sug = $event" />
+      <SuggestionsDrawer :wall-ready="wallReady" :albums="albums" v-model:open="sugOpen" @summary="sug = $event" />
       <AlbumActions ref="actions" @deleted="onDeleted" @saved="load()" @split="onSplit" />
 
       <Transition name="wall-toast-fade">
@@ -116,8 +116,9 @@ import { ui } from '../composables/uiText'
  * 入场：每次进入相册墙（含刷新、从别的页面或相册内页回来）都播一次：首屏可见的卡片错峰“轻落”成完整版，
  * 首屏以下的卡片滚入视口时各播一次简短版。页面停留期间数据刷新不会重播。低动效下完全跳过。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import { wallRequestKey, type WallRequest } from '../components/album/wallRequest'
 import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumActions from '../components/album/AlbumActions.vue'
 import AlbumCardDescription from '../components/album/AlbumCardDescription.vue'
@@ -127,7 +128,8 @@ import AlbumStack from '../components/album/AlbumStack.vue'
 import SuggestionsDrawer from '../components/album/SuggestionsDrawer.vue'
 import { useAppEvents } from '../composables/appEvents'
 import { returnReaderFocus } from '../composables/readerFocus'
-import { usePhotosStore } from '../stores/photos'
+import { useWallThumbnails } from '../components/album/useWallThumbnails'
+import { requestPhotos, usePhotosStore, type Photo } from '../stores/photos'
 import { dissolveStack, type DissolveHandle } from '../utils/albumDissolve'
 import { playFlip, scrollerOf, snapshotRects } from '../utils/flipMove'
 import { takePendingDelete } from '../utils/pendingAlbumDelete'
@@ -136,6 +138,7 @@ import { watchAlbumUndo, type AlbumUndoEvent } from '../utils/pendingAlbumUndo'
 import { fetchAlbums, fetchLoose, formatRange, newestFirst, type AlbumSummary, type LooseSummary } from '../utils/albumsApi'
 
 const store = usePhotosStore()
+const { vWallThumbs, thumbById, invalidate } = useWallThumbnails()
 const router = useRouter()
 
 const albums = ref<AlbumSummary[]>([])
@@ -150,11 +153,19 @@ const loose = ref<LooseSummary | null>(null)
 const loaded = ref(false)
 const error = ref('')
 
+// 每个相册墙实例只保留当前一次读取，变更后替换，背景也能拿到已完成的结果。
+const request = shallowRef<WallRequest>()
+provide(wallRequestKey, request)
+const wallReady = ref(false)
 let seq = 0
+let wallRead: AbortController | undefined
 async function load() {
   const mine = ++seq
   try {
-    const [a, l] = await Promise.all([fetchAlbums(), fetchLoose()])
+    wallRead?.abort()
+    wallRead = new AbortController()
+    request.value = Promise.all([fetchAlbums(wallRead.signal), fetchLoose(wallRead.signal)])
+    const [a, l] = await request.value
     if (mine !== seq) return // 有更新的一次读取在进行，丢弃这次的结果
     // 销毁动画还没播完的相册服务端已经没有了：先留在列表里，播完再拿掉
     // 正在撤销的相册同理：服务端删掉了，但卡片要等消失动画播完才拿掉
@@ -172,6 +183,7 @@ async function load() {
     held.value = holding
     albums.value = merged
     loose.value = l
+    invalidate()
     error.value = ''
     if (firstShow) planEntrance() // 要在卡片渲染之前登记，首帧就藏好，不会先闪一下再入场
     loaded.value = true
@@ -214,10 +226,56 @@ const later = (fn: () => void, ms: number) => {
 const offCreated = watchCreated(() => load()) // 相册墙在场时创建了相册：马上重新读取，不等服务端的变更通知
 const offUndo = watchAlbumUndo(onUndoEvent) // 建议面板撤销了收入：刚建的相册消失
 
-onMounted(() => {
-  load()
-  if (store.items.length === 0 && !store.loading) store.fetchAll()
-})
+// 只等首屏那一批封面。离屏相纸不参与，地址缺失或网络挂起也不能一直挡住建议。
+watch(() => loaded.value || !!error.value, (rendered, _, onCleanup) => {
+  if (!rendered || wallReady.value) return
+  if (error.value || !wallEl.value) {
+    wallReady.value = true
+    return
+  }
+  const covers = wallEl.value.querySelectorAll<HTMLElement>('.stack:not(.is-empty) .depth-0')
+  let frame = 0
+  const timeout = window.setTimeout(finish, 5000)
+  const first = new IntersectionObserver(entries => {
+    first.disconnect()
+    const visible = entries.filter(e => e.isIntersecting).map(e => e.target)
+    const decoding = new WeakSet<HTMLImageElement>()
+    const decoded = new WeakSet<HTMLImageElement>()
+    function check() {
+      // 同一帧启动所有已加载封面的解码，避免逐张多等一帧。
+      const ready = visible.map(el => {
+        if (!el.isConnected) return true
+        const img = el.querySelector('img')
+        if (!img?.complete) return false
+        if (!img.naturalWidth) return true // 图片加载失败
+        if (!decoding.has(img)) {
+          decoding.add(img)
+          void img.decode().catch(() => {}).then(() => decoded.add(img))
+        }
+        return decoded.has(img) && img.classList.contains('is-ready') && getComputedStyle(img).opacity === '1' &&
+          getComputedStyle(el.parentElement!).opacity === '1'
+      }).every(Boolean)
+      if (ready) finish()
+      else frame = requestAnimationFrame(check)
+    }
+    frame = requestAnimationFrame(check)
+  })
+  function stop() {
+    first.disconnect()
+    cancelAnimationFrame(frame)
+    clearTimeout(timeout)
+  }
+  function finish() {
+    stop()
+    wallReady.value = true
+  }
+  if (covers.length) covers.forEach(el => first.observe(el))
+  else frame = requestAnimationFrame(finish)
+  onCleanup(stop)
+}, { flush: 'post' })
+
+onMounted(() => load())
+watch(() => store.libraryRevision, () => load())
 
 // 相册在别处（命令行、其他窗口）被改动后自动刷新
 useAppEvents(() => load())
@@ -269,6 +327,8 @@ function onIntersect(entries: IntersectionObserverEntry[]) {
 }
 
 onBeforeUnmount(() => {
+  seq++
+  wallRead?.abort()
   offCreated()
   offUndo()
   if (queue.length) markAlbumCreated(...queue) // 还没来得及播的留给下次回到相册墙
@@ -278,13 +338,7 @@ onBeforeUnmount(() => {
   fx?.cancel()
 })
 
-// 缩略图：从照片库里按 id 取；库还没读到时先留空相纸
-const thumbById = computed(() => {
-  const m = new Map<string, string>()
-  for (const p of store.items) if (p.thumbnailUrl) m.set(p.id, p.thumbnailUrl)
-  return m
-})
-const thumbs = (ids: string[]) => ids.map((id) => thumbById.value.get(id) ?? null)
+const thumbs = (ids: string[]) => ids.map((id) => thumbById.get(id) ?? null)
 
 // 排序用 newestFirst：最后一天新的在前；不使用相册自己的手动排序位置
 
@@ -311,7 +365,15 @@ const readingId = ref<number | null>(null)
 const readTo = ref(0) // 读到哪里：再打开同一本接着读，换相册或改了说明从头读
 let lastRead = ''
 const readingAlbum = computed(() => shown.value.find((a) => a.id === readingId.value && a.description?.trim()))
-const readingCover = computed(() => store.items.find((p) => p.id === readingAlbum.value?.coverPhotoId))
+const readingCover = shallowRef<Photo>()
+watch(() => readingAlbum.value?.coverPhotoId, async (id, _, onCleanup) => {
+  readingCover.value = undefined
+  if (!id) return
+  let stale = false
+  onCleanup(() => { stale = true })
+  const [photo] = await requestPhotos([id]).catch(() => [])
+  if (!stale) readingCover.value = photo
+})
 
 function openReader(album: AlbumSummary) {
   readingId.value = album.id

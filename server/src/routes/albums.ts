@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { currentDatabaseId } from '../db'
 import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
-import { addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, membershipOf, previewCover, previewFilter, previewFilterPage, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
+import { backdropSample, wallThumbnails, addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, membershipOf, previewCover, previewFilter, previewFilterPage, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
 import { computeAlbumFacets } from '../services/albumFacets'
 import { listMoveBatches, splitPhotos, undoSplit } from '../services/albumMoves'
 import { validatePage } from '../services/photoQuery'
@@ -55,6 +55,25 @@ albumsRouter.post('/facets', route((req, res) => res.json(computeAlbumFacets((re
 
 // 一批照片各自在哪些相册里 { ids }（只读，POST 只是为了装下大量 id）。必须注册在 /:id 之前
 albumsRouter.post('/membership', route((req, res) => res.json(membershipOf(req.body))))
+
+albumsRouter.get('/thumbnails', route((req, res) => {
+  const ids = Array.isArray(req.query.id) ? req.query.id : [req.query.id]
+  if (ids.length > 96 || !ids.every((v): v is string => typeof v === 'string' && !!v)) return res.sendStatus(400)
+  res.json(wallThumbnails(ids))
+}))
+
+albumsRouter.get('/backdrop', route((req, res) => {
+  const total = Number(req.query.total)
+  const groups = String(req.query.groups || '').split(',').filter(Boolean)
+  if (!Number.isInteger(total) || total < 1 || total > 384 || groups.length > 31) return res.sendStatus(400)
+  const targets = groups.map((group) => {
+    const [key, n] = group.split(':')
+    return { id: key === 'loose' ? 'loose' as const : albumId(key), count: Number(n) }
+  })
+  if (targets.some(t => !Number.isInteger(t.count) || t.count < 1) ||
+      targets.reduce((sum, t) => sum + t.count, 0) > total) return res.sendStatus(400)
+  res.json(backdropSample(targets, total))
+}))
 
 // 散页：不属于任何相册的成片（只读）。必须注册在 /:id 之前
 albumsRouter.get('/loose', route((_req, res) => res.json(getLoose())))
