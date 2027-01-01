@@ -121,7 +121,7 @@ function missing(f: Feature) {
   if (!connected) return !f.model && linkStatus().files.length > 0
   return !f.model || !runnable(f.task).some(m => modelKey(m) === modelKey(f.model!))
 }
-function featureState(task: AiTask): AiFeature {
+function featureState(task: AiTask, roots: string[]): AiFeature {
   const f = loadFeature(task)
   const link = linkStatus()
   const other = external(task)
@@ -133,7 +133,7 @@ function featureState(task: AiTask): AiFeature {
   const counts = countByRoot(task, f.model)
   const usable = moduleOf(task)?.usable?.() ?? (switching(f)
     ? new Map([...countByRoot(task, f.active)].map(([root, c]) => [root, c.analysed])) : undefined)
-  const libraries = [...switches(task)].map(([root, on]) => {
+  const libraries = [...switches(task, roots)].map(([root, on]) => {
     const { total = 0, analysed = 0, failed = 0, pending = 0 } = counts.get(root) ?? {}
     const enabled = on && !none
     const state: AiLibraryState = none ? 'missing' : !enabled ? 'off' : !pending && f.model ? 'done' : isPaused() ? 'paused'
@@ -592,8 +592,10 @@ export const aiLibrary: AiLibrary = {
   state() {
     assertAiAvailable()
     const { connected, connecting, failure: code } = linkStatus()
+    // 三项共用本次读取的图库列表，下次读取仍能看到新增或移除的图库。
+    const roots = libraryRoots()
     return { ...connectionStatus(), connected, connecting, failure: code && failure(code), paused: isPaused(),
-      batch: batchState(), preparation: getAiPreparation(), running: runningNow(), features: order.map(featureState) }
+      batch: batchState(), preparation: getAiPreparation(), running: runningNow(), features: order.map(task => featureState(task, roots)) }
   },
   setBatch(mode) {
     assertAiAvailable()

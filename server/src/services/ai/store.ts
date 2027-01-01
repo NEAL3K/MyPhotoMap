@@ -57,11 +57,10 @@ export function libraryRoots() {
  * 每个图库的开关。唯一判断新图库开不开的地方：默认开启，有了模型就自动识别；
  * 只有用户手动关闭时才记成关闭，不会再自动打开。其他图库全都被手动关掉时，新图库也关闭
  */
-export function switches(task: AiTask): Map<string, boolean> {
+export function switches(task: AiTask, roots = libraryRoots()): Map<string, boolean> {
   const db = getDB()
   const saved = new Map((db.prepare('SELECT root,enabled FROM ai_switches WHERE task=?').all(task) as { root: string; enabled: number }[])
     .map(r => [r.root, !!r.enabled]))
-  const roots = libraryRoots()
   const known = roots.filter(r => saved.has(r))
   const enabled = !known.length || known.some(r => saved.get(r))
   const add = db.prepare('INSERT OR IGNORE INTO ai_switches(task,root,enabled) VALUES (?,?,?)')
