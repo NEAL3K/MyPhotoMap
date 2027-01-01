@@ -11,7 +11,8 @@
     </template>
     <template #end>
       <template v-if="status && !fresh">
-        <span v-if="running" class="state" role="status">{{ progress }}</span>
+        <span v-if="organizing" class="state" role="status">{{ ui('正在整理新识别的人物') }}</span>
+        <span v-else-if="running" class="state" role="status">{{ progress }}</span>
         <template v-else-if="failure">
           <span class="state" role="status" v-tooltip.overflow="failure">{{ failure }}</span>
           <button type="button" class="act-btn" :disabled="busy" @click="retry">{{ ui('重试') }}</button>
@@ -67,7 +68,7 @@ import { useNotice } from '../../composables/useNotice'
 import { displayError } from '../../locales/errors'
 import { usePhotosStore } from '../../stores/photos'
 import { aiApi } from '../../utils/aiApi'
-import { analyseAgain, clearPeople, fetchPeople, fetchShared, mergePeople, type FaceItem, type PersonSummary } from '../../utils/peopleApi'
+import { analyseAgain, clearPeople, fetchPeople, fetchShared, mergePeople, refreshPeople, type FaceItem, type PersonSummary } from '../../utils/peopleApi'
 import AlbumToast from '../album/AlbumToast.vue'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import PhotoViewer from '../gallery/PhotoViewer.vue'
@@ -227,7 +228,9 @@ const openPhoto = (face: FaceItem, faces: FaceItem[]) => openIn(face.photoId, fa
 const running = computed(() => status.value?.status === 'running' || status.value?.status === 'queued')
 const progress = computed(() => {
   const s = status.value!
-  return s.status === 'queued' ? ui('排队中') : s.total ? ui('正在识别 {0} / {1}', s.analysed + s.failed, s.total) : ui('准备中…')
+  if (s.status === 'queued') return ui('排队中')
+  if (s.provider === 'ai') return ui('正在识别，刷新后显示新的人物')
+  return s.total ? ui('正在识别 {0} / {1}', s.analysed + s.failed, s.total) : ui('准备中…')
 })
 const failure = computed(() => status.value?.status === 'waiting' && status.value.error ? displayError(status.value.error) : '')
 
@@ -289,8 +292,27 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 if (props.windowed) local.person = personWindow.value
+
+const organizing = ref(false)
+let closed = false
+onBeforeUnmount(() => { closed = true })
+async function openPeople() {
+  await load()
+  // 列表和各个子页共用这次挂载，页内前进、返回和通知重读都不再整理。
+  if (closed || props.windowed) return
+  const timer = window.setTimeout(() => { organizing.value = true }, 200)
+  try {
+    await refreshPeople()
+  } catch (e) {
+    notify(ui('整理新识别的人脸失败：{0}', (e as Error).message), true)
+  } finally {
+    window.clearTimeout(timer)
+    organizing.value = false
+  }
+}
+
 onMounted(() => {
-  void load()
+  void openPeople()
   // 刷新后直接到这一页，或从地图、相册过来，还没有读过全部照片
   if (!photos.items.length) void photos.load().catch((e) => notify(ui('读取失败：{0}', (e as Error).message), true))
   if (!props.windowed) document.addEventListener('keydown', onKeydown)

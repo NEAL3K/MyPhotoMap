@@ -796,14 +796,41 @@ function vectorsOf(ids: number[], model: string): Map<number, Float32Array> {
   return next
 }
 
-function loadIndex(scope?: ReadonlySet<string>): FaceIndex {
+type IndexRow = { id: number; photoId: string; auto: number | null; markId: number | null; personId: number | null }
+const indexRows = `SELECT f.id, f.photoId, f.personId AS auto, f.markId, m.personId
+  FROM faces f LEFT JOIN face_marks m ON m.id = f.markId WHERE f.model = ?`
+
+// 发布后按编号分段读，段间有人工操作或模型变动时，丢弃旧快照。
+async function readPublishedIndex(scope: ReadonlySet<string>, rev: number) {
+  const model = getFaceModel()
+  const rows: IndexRow[] = []
+  const old = vectors
+  const next = new Map<number, Float32Array>()
+  const page = getDB().prepare(indexRows + ' AND f.id>? ORDER BY f.id LIMIT 256')
+  const get = getDB().prepare('SELECT embedding FROM faces WHERE id=?').pluck()
+  let after = 0
+  while (rev === facesRev) {
+    const batch = page.all(model, after) as IndexRow[]
+    for (const row of batch) {
+      rows.push(row)
+      next.set(row.id, old?.get(row.id) ?? toVector(get.get(row.id) as Buffer))
+      after = row.id
+    }
+    if (batch.length < 256) {
+      vectors = next
+      return loadIndex(scope, rows)
+    }
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  return null
+}
+
+function loadIndex(scope?: ReadonlySet<string>, snapshot?: IndexRow[]): FaceIndex {
   const db = getDB()
   const model = getFaceModel()
   const people = loadPeople()
   const root = (id: number | null) => (id === null ? null : (people.get(id)?.rootId ?? null))
-  const faces = db.prepare(
-    `SELECT f.id, f.photoId, f.personId AS auto, f.markId, m.personId FROM faces f LEFT JOIN face_marks m ON m.id = f.markId WHERE f.model = ?`,
-  ).all(model) as { id: number; photoId: string; auto: number | null; markId: number | null; personId: number | null }[]
+  const faces = snapshot ?? db.prepare(indexRows).all(model) as IndexRow[]
   const vecs = vectorsOf(faces.map((f) => f.id), model)
 
   const not = new Map<number, Set<number>>()
@@ -865,11 +892,20 @@ export async function placeFaces(ids: Iterable<number>, { scope, cancelled }: { 
   let rev = -1
   while (placer.left && !cancelled?.()) {
     if (!index || rev !== facesRev) {
-      index = loadIndex(scope)
       rev = facesRev
+      if (scope && cancelled) {
+        index = await readPublishedIndex(scope, rev)
+        if (!index || rev !== facesRev || cancelled()) continue
+        if (index.nodes.size > 256) {
+          await new Promise(resolve => setImmediate(resolve))
+          continue
+        }
+      } else {
+        index = loadIndex(scope)
+      }
     }
     const current = index
-    const until = performance.now() + SLICE_MS
+    const until = performance.now() + (cancelled ? 20 : SLICE_MS)
     do placer.step(current)
     while (placer.left && performance.now() < until)
     if (current.touched.size) {
