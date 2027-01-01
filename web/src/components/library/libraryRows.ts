@@ -23,8 +23,8 @@ export function insertedRows<T extends Row>(prev: T[], next: T[], scanRoots: str
 }
 
 /*
- * 扫描途中读到过的张数在任务结束后就过期了。结束之后开始的那次读取回来前，行上仍写「正在扫描」，然后一次换成最终张数。
- * 做法：开始读列表时记下当时已经结束的扫描（finishedScanIds），读取成功后把它们算作读过；没读过的在 unreadScans 里
+ * 扫描途中读到过的张数在任务结束后就过期了。结束之后开始的那次读取回来前，行上显示「正在更新张数…」，然后一次换成最终张数。
+ * 做法：合并列表请求发出前与服务端取数时已结束的扫描，读取成功后把它们算作读过；没读过的在 unreadScans 里
  */
 
 type Task = { id: string; kind: string; target: string | null; status: string }
@@ -38,13 +38,13 @@ export function unreadScans<T extends Task>(tasks: T[], settled: Set<string>): T
   return tasks.filter((t) => finished.has(t.id) && !settled.has(t.id))
 }
 
-/** 连续这么多次读不到列表就不再写「正在扫描」（仍会继续重试） */
+/** 连续这么多次读不到列表就不再显示等待状态（仍会继续重试） */
 const GIVE_UP_AFTER = 3
 
 /** 没有进行中扫描任务的一行，是否还要显示扫描状态；null 表示照常显示张数 */
 export function rowScanStatus(l: Row, unread: Task[], failures: number): string | null {
   if (!l.pending && !unread.some((t) => samePath(t.target, l.root))) return null
-  if (failures < GIVE_UP_AFTER) return ui('正在扫描')
+  if (failures < GIVE_UP_AFTER) return ui('正在更新张数…')
   // 占位行没有可退回的张数
   return l.pending ? ui('读取失败') : null
 }

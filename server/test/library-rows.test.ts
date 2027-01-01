@@ -93,13 +93,13 @@ describe('扫描结束到读到新列表之间', () => {
   const running = [{ id: 't1', kind: 'scan', target: 'D:/b', status: 'running' }]
   const done = [{ id: 't1', kind: 'scan', target: 'D:/b', status: 'done' }]
 
-  it('结束后没读过列表时仍显示「正在扫描」，读到结束之后的列表才换成张数（新图库和重新扫描一样）', () => {
+  it('结束后没读过列表时显示「正在更新张数…」，读到结束之后的列表才换成张数（新图库和重新扫描一样）', () => {
     let settled = new Set<string>()
     // 扫描中开始的读取，回来时不算数
     const early = finishedScanIds(running)
     settled = new Set([...settled, ...early])
-    assert.equal(rowScanStatus(row, unreadScans(done, settled), 0), '正在扫描')
-    assert.equal(rowScanStatus({ ...row, pending: true }, unreadScans(done, settled), 0), '正在扫描')
+    assert.equal(rowScanStatus(row, unreadScans(done, settled), 0), '正在更新张数…')
+    assert.equal(rowScanStatus({ ...row, pending: true }, unreadScans(done, settled), 0), '正在更新张数…')
     // 别的图库不受影响
     assert.equal(rowScanStatus({ root: 'D:/a' }, unreadScans(done, settled), 0), null)
     settled = new Set([...settled, ...finishedScanIds(done)])
@@ -111,9 +111,9 @@ describe('扫描结束到读到新列表之间', () => {
     assert.equal(unreadScans([{ ...done[0], kind: 'thumb' }], new Set()).length, 0)
   })
 
-  it('列表一直读不到时不停在「正在扫描」', () => {
+  it('列表一直读不到时不停在「正在更新张数…」', () => {
     const unread = unreadScans(done, new Set())
-    assert.equal(rowScanStatus(row, unread, 2), '正在扫描')
+    assert.equal(rowScanStatus(row, unread, 2), '正在更新张数…')
     assert.equal(rowScanStatus(row, unread, 3), null)
     assert.equal(rowScanStatus({ ...row, pending: true }, unread, 3), '读取失败')
   })

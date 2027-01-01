@@ -37,10 +37,10 @@ async function refresh() {
   } catch { if (id === seq) showResult(ui('读取核对进度失败'), true) }
 }
 export function useDuplicates() {
-  void refresh()
   onBeforeUnmount(subscribeCompareEvents(refresh))
   onBeforeUnmount(subscribeLibraryEvents(refresh))
-  onBeforeUnmount(onTaskFinished(t => { if (t.kind === 'scan' || (t.kind === 'compare' && t.status !== 'done')) void refresh() }))
+  onBeforeUnmount(onTaskFinished(t => { if (t.kind === 'compare' && t.status !== 'done') void refresh() }))
+  return refresh
 }
 export type DupView = ReturnType<typeof dupView>
 export function dupView(lib: Lib) {
