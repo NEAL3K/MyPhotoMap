@@ -40,7 +40,7 @@ const el = ref<HTMLElement | null>(null)
 const layout = computed(() => filmLayout(props.photos, props.runs))
 const { track, indices, onFocus, onScroll, onWheel, cancel } = useFilmWindow(
     el, () => filmTrack(layout.value.count, props.sequence),
-    () => layout.value.position(props.index), () => props.scope, () => props.index,
+    () => layout.value.position(props.index), { scope: () => props.scope, selection: () => props.index },
 )
 const visible = computed(() => indices.value.map(i => layout.value.frame(i, props.index, props.marks)))
 </script>

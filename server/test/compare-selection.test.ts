@@ -1,9 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { compareDetails, type PairIds } from '../../web/src/utils/compareApi'
+import { nextRange } from '../../web/src/components/gallery/cardWindow'
+import { filmIndices, fixedTrack } from '../../web/src/components/gallery/useFilmWindow'
 import { viewerHistory } from '../../web/src/components/gallery/viewerHistory'
 import { firstPair, initialPair, nextMember, replaceSide } from '../../web/src/components/compare/compareSelection'
 import type { Photo } from '../../web/src/stores/photos'
+
+test('对照胶片滚远后保留键盘焦点，照片增多时画格数量不增加', () => {
+  for (const step of [98, 128, 70]) {
+    const counts = [4_000, 40_000].map(n => {
+      const track = fixedTrack(n, step)
+      const indices = filmIndices(track, nextRange(null, -track.width / 2, 960, track.width), 8, 50)
+      assert.ok(indices.includes(50) && indices.length <= Math.ceil(7 * 960 / step) + 7)
+      return indices.length
+    })
+    assert.equal(counts[0], counts[1])
+  }
+})
 
 test('缩略图和双图共用大小标注，配套文件只标 JPG 的大小', () => {
   const photo = { width: 640, height: 480, fileSize: 1024 } as Photo

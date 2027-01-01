@@ -6,11 +6,14 @@ import { firstBelow } from './galleryRows'
 // 普通胶片和组内胶片等宽等距。相册还要计入画格前的日期分隔。
 export function filmTrack(count: number, sequence = false) {
   const size = sequence ? 56 : 64
-  const gap = 6
+  return fixedTrack(count, size, 6, sequence ? 0 : 12, 12)
+}
+
+// 对照的格宽含左右留白，普通胶片条的间距和两端留白另计。
+export function fixedTrack(count: number, size: number, gap = 0, pad = 0, end = 0) {
   const step = size + gap
-  const pad = sequence ? 0 : 12
   return {
-    count, size, width: pad + Math.max(0, count * step - gap) + 12,
+    count, size, width: pad + Math.max(0, count * step - gap) + end,
     left: (i: number) => pad + i * step,
     first: (x: number) => Math.max(0, Math.floor((x - pad) / step)),
   }
@@ -49,10 +52,16 @@ export function filmIndices(track: Track, [lo, hi]: CardRange, current: number, 
 
 export function useFilmWindow(
   el: Ref<HTMLElement | null>, geometry: (width: number) => Track,
-  current: () => number, scope: () => string | undefined = () => undefined,
-  // 同一连拍组里换照片时，主胶片条的画格序号不变，仍要把这一格移回正中。
-  selection = current,
+  current: () => number,
+  options: {
+    scope?: () => string | undefined
+    // 同一连拍组里换照片时，主胶片条的画格序号不变，仍要把这一格移回正中。
+    selection?: () => number
+    measure?: (strip: HTMLElement) => void
+    revealOnly?: boolean
+  } = {},
 ) {
+  const { selection = current, scope = () => undefined } = options
   const width = ref(0)
   const track = computed(() => geometry(width.value))
   const range = shallowRef<CardRange>([0, 0])
@@ -74,6 +83,12 @@ export function useFilmWindow(
     const i = current()
     const t = track.value
     if (i < 0 || i >= t.count) return update()
+    // 对照只在当前格被遮住时直接移到中间，格子还在视野内时不打断滚动。
+    if (options.revealOnly && el.value) {
+      const x = t.left(i) - el.value.scrollLeft
+      if (x >= 0 && x + t.size <= width.value) return update()
+      animate = false
+    }
     // 已知条宽和画格位置。平滑翻页时不必在 DOM 刚更新后同步读取布局。
     const limit = Math.max(0, t.width - width.value)
     smooth.scrollToX(t.left(i) + (t.size - width.value) / 2, animate, limit)
@@ -81,8 +96,12 @@ export function useFilmWindow(
   let observer: ResizeObserver | undefined
   onMounted(() => {
     const strip = el.value!
-    width.value = strip.clientWidth
-    observer = new ResizeObserver(() => { width.value = strip.clientWidth })
+    function measure() {
+      width.value = strip.clientWidth
+      options.measure?.(strip)
+    }
+    measure()
+    observer = new ResizeObserver(measure)
     observer.observe(strip)
   })
   onUnmounted(() => observer?.disconnect())

@@ -255,8 +255,6 @@ export const translations = {
   '设置失败': 'Could not add favorite',
   '获取失败': 'Could not refresh places',
   '搜索失败': 'Search failed',
-  '上一张（←）': 'Previous photo (←)',
-  '下一张（→）': 'Next photo (→)',
   '上一张': 'Previous photo',
   '下一张': 'Next photo',
   '图片加载中…': 'Loading photo…',
