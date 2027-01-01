@@ -17,6 +17,8 @@ let seq = 0
 let timer: number | undefined
 
 export async function refreshStatus(): Promise<void> {
+  clearTimeout(timer)
+  timer = undefined
   const mine = ++seq
   try {
     const next = await fetchStatus()
@@ -30,7 +32,7 @@ export async function refreshStatus(): Promise<void> {
 
 function changed() {
   peopleRev.value++
-  void refreshStatus()
+  progressed()
 }
 /** 识别的进度、开关变了：只重读状态，人物清单没有变。通知很密，合并成半秒一次 */
 function progressed() {

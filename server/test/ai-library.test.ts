@@ -1189,3 +1189,59 @@ test('加速跨库识别为分组让路时复用模型，最后一次收尾才�
     assert.equal(releases, 1)
   } finally { off(); unwatch() }
 })
+
+test('识别增量计数在照片、开关、模型和结果变化后与重新统计一致', async () => {
+  const { countByRoot, markCleared, photo, writeResult } = await import('../src/services/ai/store')
+  const { faceCounts } = await import('../src/services/faceTask')
+  const { getFaceModel, setFaceModel } = await import('../src/services/people')
+  const db = getDB()
+  ai.setPaused(true)
+  await connect(clip, next)
+  const original = getFaceModel()
+  setFaceModel('demo')
+  const read = () => ({
+    libraries: feature().libraries, clip: countByRoot('clip', clip), next: countByRoot('clip', next),
+    ocr: countByRoot('ocr', ocr), faces: faceCounts(),
+  })
+  const check = (change: () => unknown, incremental = false) => {
+    change()
+    if (incremental) {
+      for (const table of ['progress_ai_results', 'progress_face_scans']) {
+        assert.ok(db.prepare(`SELECT 1 FROM ${table}`).get(), table)
+      }
+    }
+    const actual = read()
+    db.exec('DELETE FROM progress_ai_results; DELETE FROM progress_face_scans')
+    assert.deepEqual(actual, read())
+  }
+  try {
+    read()
+    check(() => insert('added'))
+    check(() => ai.setSwitch('clip', [root], false))
+    check(() => ai.setSwitch('clip', [root], true))
+    const p = photo('a')!
+    check(() => writeResult(clip, p, null, 'image'), true)
+    check(() => ai.retry('clip', [root]), true)
+    check(() => writeResult(clip, p, Buffer.alloc(8), null), true)
+    check(() => writeResult(ocr, p, null, 'image'), true)
+    check(() => markCleared(ocr, p), true)
+    check(() => ai.chooseModel('clip', next))
+    check(() => writeResult(next, p, Buffer.alloc(8), null), true)
+    const scan = db.prepare("INSERT OR REPLACE INTO face_scans(photoId,model,fingerprint,error,scannedAt) VALUES ('a',?,?,?,'2025')")
+    check(() => scan.run('demo', p.fingerprint, null), true)
+    check(() => scan.run('pending:demo', p.fingerprint, 'failed'), true)
+    check(() => scan.run('pending:demo', p.fingerprint, null), true)
+    check(() => db.exec("DELETE FROM face_scans WHERE model='demo'; UPDATE face_scans SET model='demo' WHERE model='pending:demo'"), true)
+    check(() => db.exec("BEGIN; DELETE FROM ai_results; DELETE FROM face_scans; ROLLBACK"), true)
+    check(() => db.exec("INSERT INTO trash(photoId,addedAt) VALUES ('a','2025')"))
+    check(() => db.exec("DELETE FROM trash WHERE photoId='a'"))
+    check(() => db.prepare("UPDATE photos SET scanRoot=? WHERE id='a'").run(other))
+    check(() => db.exec("UPDATE photos SET fileSize=fileSize+1 WHERE id='a'"))
+    check(() => writeResult(next, photo('b')!, null, 'image'), true)
+    check(() => ai.clear('clip', [other]))
+    check(() => db.exec("DELETE FROM photos WHERE id='added'"))
+    check(() => removeLibrary(other))
+  } finally {
+    setFaceModel(original)
+  }
+})

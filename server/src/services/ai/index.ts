@@ -607,6 +607,12 @@ function batchState(features?: AiFeature[]) {
     fallback: !!fallbackReason, fallbackReason }
 }
 
+/** 人物窗口只需要这一项，沿用图库页的开关和计数。 */
+export function recognitionFeature(task: AiTask) {
+  assertAiAvailable()
+  return { feature: featureState(task, libraryRoots()), paused: isPaused(), connected: linkStatus().connected }
+}
+
 export const aiLibrary: AiLibrary = {
   state() {
     assertAiAvailable()

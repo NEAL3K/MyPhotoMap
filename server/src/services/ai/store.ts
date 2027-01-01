@@ -4,6 +4,7 @@ import { FROM_PHOTOS } from '../photoQuery'
 import { AiError, isAiTask, modelKey, withDevice } from './client'
 import { type AiFailure, type AiModel, type AiTask, type Clause, type ModelId, type OcrResult } from './contracts'
 import { moduleOf } from './modules'
+import { progressCounts } from './progressCounts'
 import { fingerprint } from './schema'
 
 /** model 是要用来识别的，active 是正在提供结果的，两者不同就是正在换模型。chosen 是用户选中的，可能还没下载 */
@@ -117,17 +118,20 @@ export function plan(f: Feature): Clause {
 
 // 模型、照片版本有效性、垃圾桶共用同一选择条件。版本变更由 ai_version 同事务清除。
 export function selection(task: AiTask, model: AiModel | null, scope: Clause = { where: '1', params: [] }) {
-  return resultSelection(FROM_PHOTOS, task, model, scope)
-}
-function resultSelection(from: string, task: AiTask, model: AiModel | null, scope: Clause) {
   return {
-    sql: `FROM ${from} LEFT JOIN ai_results r ON r.task=? AND r.model=? AND r.photoId=p.id WHERE ${eligible} AND ${scope.where}`,
+    sql: `${resultSelection(FROM_PHOTOS, '?', '?')} AND ${scope.where}`,
     params: [task, model && modelKey(model), ...scope.params],
   }
 }
+function resultSelection(from: string, kind: string, version: string) {
+  return `FROM ${from} LEFT JOIN ai_results r ON r.task=${kind} AND r.model=${version} AND r.photoId=p.id WHERE ${eligible}`
+}
 export type Counts = { total: number; analysed: number; failed: number; pending: number }
-const COUNTS = `count(*) total, COALESCE(sum(r.photoId IS NOT NULL AND r.error IS NULL),0) analysed,
-  COALESCE(sum(${FAILED}),0) failed, COALESCE(sum(r.photoId IS NULL),0) pending`
+const metrics = {
+  total: 'count(*)', analysed: 'COALESCE(sum(r.photoId IS NOT NULL AND r.error IS NULL),0)',
+  failed: `COALESCE(sum(${FAILED}),0)`, pending: 'COALESCE(sum(r.photoId IS NULL),0)',
+}
+const COUNTS = Object.entries(metrics).map(([name, sql]) => `${sql} ${name}`).join(',')
 export function count(f: Feature): Counts {
   const q = selection(f.task, f.model, plan(f))
   return getDB().prepare(`SELECT ${COUNTS} ${q.sql}`).get(...q.params) as Counts
@@ -135,9 +139,8 @@ export function count(f: Feature): Counts {
 /** 按图库计数，与开关无关 */
 export function countByRoot(task: AiTask, model: AiModel | null) {
   // 按图库统计不接受地点筛选，省去每张照片对 place_groups 的查找。
-  const q = resultSelection('photos p', task, model, { where: '1', params: [] })
-  const rows = getDB().prepare(`SELECT ${ROOT} root, ${COUNTS} ${q.sql} GROUP BY 1`).all(...q.params) as (Counts & { root: string })[]
-  return new Map(rows.map(r => [r.root, r]))
+  return progressCounts<Counts & { root: string }>('ai_results', task, model && modelKey(model), null, ROOT, metrics,
+    (kind, version) => resultSelection('photos p', kind, version))
 }
 /** 失败的照片里有没有仍在使用原来结果的。有就不能换模型 */
 export function losesPrevious(f: Feature) {

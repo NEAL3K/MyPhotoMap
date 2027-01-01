@@ -2,7 +2,7 @@ import { getDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { AiError, modelKey } from './ai/client'
 import type { AiFailure, AiFeature, AiModel, AiModule, FaceResult } from './ai/contracts'
-import { aiChanged, aiLibrary, providerChanged, registerAiModule } from './ai'
+import { aiChanged, aiLibrary, providerChanged, recognitionFeature, registerAiModule } from './ai'
 import { isPaused, loadFeature, selection } from './ai/store'
 import { checkFaceService, getFaceService, normalizeEmbedding, PREFERRED_MODEL } from './faceClient'
 import { groupPublished, publishFaces, staged, stageFaces, type FoundFace } from './faceResults'
@@ -97,8 +97,7 @@ export function photoRecognition(id: string) {
 
 /** 人物窗口用的总体情况，只算开启的图库。逐个图库的情况在 /api/ai/state 里 */
 export function recognitionStatus() {
-  const { features, paused, connected } = aiLibrary.state()
-  const feature = features.find(f => f.task === faceTask)!
+  const { feature, paused, connected } = recognitionFeature(faceTask)
   const on = feature.libraries.filter(l => l.enabled)
   const sum = (key: 'total' | 'analysed' | 'failed') => on.reduce((n, l) => n + l[key], 0)
   const has = (state: AiFeature['libraries'][number]['state']) => on.some(l => l.state === state)
