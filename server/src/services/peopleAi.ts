@@ -28,8 +28,9 @@ function checkModel(model: AiModel) {
 
 export const peopleModule: AiModule<typeof faceTask> = {
   accepts,
-  external(roots) {
-    return peopleProvider() === 'mt' ? { active: usingLocalFaces() ? null : getFaceModel() || null, ...mtLibraries(roots) } : null
+  external() {
+    if (peopleProvider() !== 'mt') return null
+    return roots => ({ active: usingLocalFaces() ? null : getFaceModel() || null, ...mtLibraries(roots) })
   },
   externalAction(action) {
     stopFaceTask(action !== 'pause')

@@ -147,8 +147,8 @@ export type Clause = { where: string; params: unknown[] }
 export interface AiModule<T extends AiTask> {
   /** 服务提供的这款模型能不能用 */
   accepts?(model: AiModel): boolean
-  /** 这一项改由别的服务识别时返回它的情况，识别任务不再处理 */
-  external?(roots?: string[]): Pick<AiFeature, 'ready' | 'active' | 'error' | 'libraries' | 'etaSeconds'> | null
+  /** 这一项改由别的服务识别时返回进度读取函数，后台调度只判断有没有接管 */
+  external?(): ((roots: string[]) => Pick<AiFeature, 'ready' | 'active' | 'error' | 'libraries' | 'etaSeconds'>) | null
   externalAction?(action: 'switch' | 'pause' | 'retry' | 'resume'): void
   /** 换来源之前的结果在哪些照片上。换好之前这些照片都要识别到，否则原来的结果会丢 */
   previous?(): Clause | null

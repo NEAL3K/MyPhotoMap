@@ -64,12 +64,14 @@ peopleRouter.get('/status', route(async (_req, res) => {
 }))
 peopleRouter.post('/again', requireToken, guard(async (_req, res) => {
   await recognizeAgain()
+  await prepareRecognitionStatus(true)
   res.json(recognitionStatus())
 }))
 // names：主人起的名字和所有整理
 peopleRouter.post('/clear', requireToken, route(async (req, res) => {
   if (req.body?.what !== 'names') throw new ApiError(400, '请求格式不正确')
   await clearPeople()
+  await prepareRecognitionStatus(true)
   res.json(recognitionStatus())
 }))
 

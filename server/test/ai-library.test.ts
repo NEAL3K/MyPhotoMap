@@ -1216,7 +1216,7 @@ test('识别增量计数在照片、开关、模型和结果变化后与重新�
   }
   try {
     read()
-    check(() => insert('added'))
+    check(() => insert('added'), true)
     check(() => ai.setSwitch('clip', [root], false))
     check(() => ai.setSwitch('clip', [root], true))
     const p = photo('a')!
@@ -1260,6 +1260,10 @@ test('首次分段统计期间写入、补缩略图和更新画面信息只修�
       INSERT INTO photos(id,storageKey,scanRoot) SELECT printf('sample%04d', x),'test.jpg',? FROM n`).run(root)
     const clipCounts = rootProgress('clip', clip), faces = faceProgress()
     const ready = Promise.all([clipCounts.prepare(), faces.prepare()])
+    db.prepare("INSERT INTO photos(id,storageKey,scanRoot) VALUES ('early','early.jpg',?),('z','z.jpg',?)").run(root, root)
+    for (const table of ['progress_ai_results', 'progress_face_scans']) {
+      assert.ok(db.prepare(`SELECT 1 FROM ${table} WHERE root=? AND cursor IS NOT NULL`).get(root))
+    }
     const scan = db.prepare("INSERT OR REPLACE INTO face_scans(photoId,model,fingerprint,scannedAt) VALUES (?,'demo',?,'2025')")
     for (const id of ['a', 'sample4500']) {
       const p = photo(id)!
@@ -1273,7 +1277,8 @@ test('首次分段统计期间写入、补缩略图和更新画面信息只修�
       }
       assert.equal(clipCounts.read().get(root)?.analysed, expected)
       assert.equal(faces.read().get(root)?.usable, expected)
-      assert.equal(clipCounts.read().get(root)?.total, 4501)
+      assert.equal(clipCounts.read().get(root)?.total, 4503)
+      assert.equal(faces.read().get(root)?.total, 4503)
     }
     check(2)
     db.exec("UPDATE photos SET thumbnailUrl='new' WHERE id='sample4500'")
