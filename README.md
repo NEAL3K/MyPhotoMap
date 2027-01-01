@@ -54,7 +54,7 @@
 
 ### 按人物查看（可选）
 
-连接本机的 MyPhotoMap AI 后，软件会找出照片里的人脸并自动聚成人物，打开就能看，不必逐个起名。两个人混在一起时可以一次拆开，每次整理都留有操作历史，可以撤销和重做。每个图库可以单独关闭识别，见 [docs/people.md](docs/people.md)。
+连接本机的 [MyPhotoMap AI](https://github.com/NEAL3K/MyPhotoMap-AI/releases/latest) 后，软件会找出照片里的人脸并自动聚成人物，打开就能看，不必逐个起名。两个人混在一起时可以一次拆开，每次整理都留有操作历史，可以撤销和重做。每个图库可以单独关闭识别，见 [docs/people.md](docs/people.md)。
 
 ### 高像素也流畅
 
@@ -90,6 +90,7 @@
 1. **下载安装包**：前往 [发布页](https://github.com/NEAL3K/MyPhotoMap/releases/latest) 下载最新的 `MyPhotoMap-Setup-<版本号>.exe`。
 2. **完成安装**：软件仅安装给当前用户，无需管理员权限。安装向导会让你分别选择**程序位置**与**数据存放位置**（保存索引、缩略图与设置，**不复制原图**；C 盘紧张可选到其他盘）。
 3. **导入照片**：打开 MyPhotoMap 控制面板，点击 **「打开 MyPhotoMap」** 进入主界面；首次进入点击 **「添加图库」** 选择照片文件夹，扫描完成即可浏览。
+4. **（可选）识别人物、搜图和照片文字**：从 [MyPhotoMap AI 发布页](https://github.com/NEAL3K/MyPhotoMap-AI/releases/latest) 下载 `MyPhotoMap-AI-<版本号>-windows-x64.zip`，解压后运行 `Setup.exe`，选好模型再点「启动」，MyPhotoMap 会自动连接，见 [docs/local-ai.md](docs/local-ai.md#2-准备-myphotomap-ai)。
 
 <details>
 <summary>安装与日常使用说明（SmartScreen 提示、托盘驻留、更新与卸载）</summary>
@@ -132,7 +133,7 @@
 | **界面字体** | 字体文件请求（jsDelivr / Google Fonts） | 打开界面时加载中英文字体，断网自动回退为系统字体 |
 | **检查更新** | 最新版本查询（GitHub Releases） | 仅在控制面板手动点击「检查更新」时触发 |
 
-人物识别、搜图和文本识别都在本机进行。安装 MyPhotoMap AI 并下载模型后默认开启，每个图库可以单独关闭。缩小的照片画面只发给这台电脑上的识别服务，软件不接受其他电脑或网络上的地址，见 [docs/local-ai.md](docs/local-ai.md#13-传给识别服务的资料)。
+人物识别、搜图和文本识别都在本机进行。安装 [MyPhotoMap AI](https://github.com/NEAL3K/MyPhotoMap-AI/releases/latest) 并下载模型后默认开启，每个图库可以单独关闭。缩小的照片画面只发给这台电脑上的识别服务，软件不接受其他电脑或网络上的地址，见 [docs/local-ai.md](docs/local-ai.md#13-传给识别服务的资料)。
 
 > 填写的地图密钥保存在本机数据文件夹中，排查问题或分享文件时请勿将整个数据文件夹发给他人。
 
@@ -153,10 +154,10 @@
 
 ### 中期探索
 
-- [ ] 本地自然语言语义搜图（CLIP）与以图搜图
+- [x] 本地用一句话搜图与以图搜图（[docs/local-ai.md](docs/local-ai.md)）
 - [x] 本地人脸识别，按人物查看照片（[docs/people.md](docs/people.md)）
 - [ ] 按人物筛选照片，建人物相册
-- [ ] 本地照片文字识别（OCR）
+- [x] 本地照片文字识别（OCR）（[docs/local-ai.md](docs/local-ai.md)）
 - [ ] 3D 地球旅行轨迹连线与足迹回放
 - [ ] 年度拍摄统计与报告（城市足迹、常用机身/镜头/焦段、成片比例等）
 
