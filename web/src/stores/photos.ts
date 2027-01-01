@@ -448,20 +448,22 @@ export const usePhotosStore = defineStore('photos', {
     /**
      * 设置照片的手动成片标记，接口成功后同步本地对象
      */
-    async setPortfolioPick(id: string, pick: 'add' | 'exclude' | 'auto') {
+    async setPortfolioPick(id: string, pick: 'add' | 'exclude' | 'auto', expected?: number) {
       const revision = this.libraryRevision
       const res = await fetch(`/api/photos/${encodeURIComponent(id)}/portfolio`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pick }),
+        body: JSON.stringify({ pick, expected }),
       })
+      if (res.status === 409 && expected !== undefined) return false
       if (!res.ok) throw new Error(await res.text())
       const mark = await res.json()
       if (revision === this.libraryRevision) this.applyMarks([mark])
+      return true
     },
     /** 打星，0 清除。按先后一个个发，连着改时以最后一次为准 */
-    async setRating(id: string, rating: number): Promise<void> {
-      await this.setRatings([{ rating, ids: [id] }])
+    setRating(id: string, rating: number): Promise<RatingGroup[]> {
+      return this.setRatings([{ rating, ids: [id] }])
     },
     /** 一次给很多张打星，全部成功或全部不改。返回改了的照片各自原来的星级，再传进来就是撤销 */
     setRatings(groups: RatingGroup[]): Promise<RatingGroup[]> {

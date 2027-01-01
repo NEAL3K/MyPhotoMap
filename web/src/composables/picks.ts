@@ -1,3 +1,4 @@
+import { displayError } from '../locales/errors'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { mutate } from '../utils/albumsApi'
 import { coalesce } from '../utils/photoSync'
@@ -174,4 +175,24 @@ export function usePicked() {
     unsubscribe = undefined
     pickDetails.value = undefined
   })
+}
+
+/** 大图和对照只加入当前照片，重复点不会移出。 */
+export function useViewerPick(photo: () => { id: string; pickVersion?: string } | null, readOnly: () => boolean, notify: (text: string, error?: boolean) => void) {
+  const addingPicks = ref(new Set<string>())
+  async function addToPicks() {
+    const p = photo()
+    if (!p || readOnly() || addingPicks.value.has(p.id)) return
+    addingPicks.value.add(p.id)
+    try {
+      const [bad] = (await addPicks([p])).problems
+      if (bad) throw new Error(`${bad.name} · ${displayError(bad.reason)}`)
+      notify(ui('已加入选片夹'))
+    } catch (e) {
+      notify(ui('加入失败：{0}', displayError((e as Error).message)), true)
+    } finally {
+      addingPicks.value.delete(p.id)
+    }
+  }
+  return { addingPicks, addToPicks }
 }

@@ -75,11 +75,11 @@
       </div>
     </ToolPage>
 
-    <CompareViewer v-if="current" :photos="[photoById.get(current.ids[0])!, photoById.get(current.ids[1])!]" :kind="comparisonKind"
+    <CompareViewer v-if="current" :session="current.session" :photos="[photoById.get(current.ids[0])!, photoById.get(current.ids[1])!]" :kind="comparisonKind"
       :title="mode === 'ignored' ? ui('已忽略') : active?.date || ui('无拍摄日期')" :members="members" :blocked="blocked" :day-of="dayOf"
       :has-next="!!nextGroup" :copies="current.kind === 'similar' && comparisonKind === 'exact'" :ignored="mode === 'ignored'" :busy="busy" :aliases="aliasesOf" :windowed="windowed"
-      @close="leave" @change="changePair" @next="nextGroup && openGroup(nextGroup)" @decide="mode === 'ignored' ? restore(current.ids) : ignore(current.ids)" />
-    <AlbumToast :notice="notice" variant="album" />
+      @close="leave" @restore-pair="current.ids = $event" @change="changePair" @next="nextGroup && openGroup(nextGroup)" @decide="mode === 'ignored' ? restore(current.ids) : ignore(current.ids)" />
+    <AlbumToast :notice="notice" :variant="current ? 'viewer' : 'album'" :style="current ? { top: 'calc(var(--bar-h) + 12px)', bottom: 'auto' } : undefined" />
   </div>
 </template>
 
@@ -171,6 +171,7 @@ async function load() {
       if (props.windowed) return emit('close')
       current.value = null
     }
+    if (frozen()) return
     if (ignored) ignoredList.value = ignored
     if (!busy.value) justIgnored.value = []
     view.value = next
@@ -339,7 +340,8 @@ const ignoredShown = computed(() => (ignoredList.value ?? []).flatMap((p) => {
 }))
 
 // ---- 对照查看 ----
-type Comparison = { kind: CompareKind; ids: PairIds; members: string[] }
+let session = 0
+type Comparison = { session: number; kind: CompareKind; ids: PairIds; members: string[] }
 const current = ref<Comparison | null>(null)
 const comparisonKind = computed(() => {
   const pair = current.value!
@@ -351,7 +353,7 @@ let opener: HTMLElement | null = null
 function openPair(kind: CompareKind, ids: PairIds, members: string[] = ids) {
   // 刷新后直接进到这一对时没有点开的地方，返回时去找这一组
   if (!current.value) opener = document.activeElement === document.body ? null : document.activeElement as HTMLElement
-  current.value = { kind, ids, members }
+  current.value = { session: ++session, kind, ids, members: [...members] }
 }
 /** 点哪张，哪张先放左边 */
 let openedKey = ''
@@ -424,13 +426,16 @@ watch(linkedPair, (ids) => {
 // 其它窗口可能忽略或移回这一对。只退出当前对比；自己点忽略时由 ignore 决定接着看哪一对。
 watch([view, ignoredList, photoById], () => {
   const pair = current.value
-  if (!pair || busy.value) return
+  if (!pair) return
+  if (!known(pair.ids)) {
+    current.value = null
+    return
+  }
+  if (busy.value || frozen()) return
   if (mode.value === 'browse') {
     const group = run.value?.[pair.kind].find((ids) => pair.ids.every((id) => ids.includes(id)))
     if (!group || blocked(...pair.ids)) current.value = null
-    else pair.members = group
   } else if (!ignoredShown.value.some((p) => pairKey(p.ids) === pairKey(pair.ids))) current.value = null
-  if (!known(pair.ids)) current.value = null
 }, { flush: 'sync' })
 
 // ---- 忽略与移回 ----
@@ -477,7 +482,7 @@ function ignore(ids: PairIds) {
   void decide(() => ignorePair({ database, a, b, digestA: files[a].digest, digestB: files[b].digest }), () => {
     justIgnored.value.push(ids)
     // 这一组还有没看的就接着看，没有了到下一组
-    const rest = group && firstPair(group.ids, blocked)
+    const rest = group && firstPair(group.ids.filter(id => !trash.has(id)), blocked)
     if (group && rest) openPair(group.kind, rest, group.ids)
     else if (next) openGroup(next)
     else current.value = null
@@ -529,7 +534,24 @@ onMounted(async () => {
     error.value = ui('读取失败：{0}', (e as Error).message)
   }
 })
-watch([() => photos.version, () => trash.rev], () => { if (ready.value) void load() })
+// 放入垃圾桶会让这一组从新结果里消失。保留本组的编号、顺序和下一组，离开后再读。
+let pendingSession: number | undefined
+function frozen() {
+  return !!current.value && pendingSession === current.value.session
+}
+watch(() => current.value?.members.some(id => trash.has(id)), hasTrash => {
+  if (current.value && hasTrash) pendingSession = current.value.session
+}, { flush: 'sync' })
+watch(() => trash.rev, () => {
+  if (current.value) pendingSession = current.value.session
+  else if (ready.value) void load()
+})
+watch(() => current.value?.session, () => {
+  if (pendingSession === undefined || frozen()) return
+  pendingSession = undefined
+  void load()
+})
+watch(() => photos.version, () => { if (ready.value && !frozen()) void load() })
 // 去「已忽略」再回来，缩略图停在原来的位置
 let listTop = 0
 watch(mode, async (now) => {

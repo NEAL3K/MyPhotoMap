@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { computed, createRenderer, nextTick, ref, shallowRef } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
+import { viewerHistory } from '../../web/src/components/gallery/viewerHistory'
 import { useViewerTrash } from '../../web/src/components/trash/useViewerTrash'
 import { useTrashStore } from '../../web/src/stores/trash'
 import type { Photo } from '../../web/src/stores/photos'
@@ -18,7 +19,7 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
     added.push(...ids)
     modes.push(files)
     trash.items = ids.map(id => ({ id, kinds: [], files, remove: [], error: null }))
-    return { added: ids, skipped: [] }
+    return { added: ids, skipped: [], addedAt: { [ids[0]]: 'now' } }
   })
   t.mock.method(trash, 'putBack', async (ids: string[]) => {
     restored.push(...ids)
@@ -40,7 +41,7 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   const app = renderer.createApp({
     setup() {
       viewer = useViewerTrash({
-        photo, index, photos: () => photos.value, select: id => { current.value = id },
+        photo, index, record: viewerHistory().record, photos: () => photos.value, select: id => { current.value = id },
         readOnly: () => readOnly.value, review: () => false, isLow: ref(true), isZoomed: ref(false), frameRef: ref(null),
         notify: (text, _error, action) => { notes.push({ text, run: action?.run }) },
       })
@@ -74,6 +75,9 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   assert.deepEqual(added, ['b'])
   assert.equal(current.value, 'c')
   assert.equal(photos.value.length, 2)
+  // 第一张已经换成下一张，紧跟着到达的第二次点击仍然不能放进去。
+  await viewer.put(false)
+  assert.deepEqual(added, ['b'])
   await viewer.undo()
   assert.deepEqual(restored, ['b'])
   assert.equal(current.value, 'b')

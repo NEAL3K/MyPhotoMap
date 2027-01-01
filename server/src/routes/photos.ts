@@ -117,20 +117,22 @@ photosRouter.post(
 
 // 手动成片标记：add = 要它是成片，exclude = 要它不是，auto = 清除标记。
 // 想要的结果和自动识别一致时不记手动标记（存 NULL），之后跟着自动识别走
-export function setPortfolioPick(id: string, pick: unknown): { status: number; body: object } {
+export function setPortfolioPick(id: string, pick: unknown, expected?: unknown): { status: number; body: object } {
   const value = pick === 'add' ? 1 : pick === 'exclude' ? -1 : pick === 'auto' ? null : undefined
   if (value === undefined) return { status: 400, body: { error: 'pick 必须是 add / exclude / auto' } }
+  if (expected !== undefined && expected !== 0 && expected !== 1) return { status: 400, body: { error: 'expected 必须是 0 或 1' } }
   const db = getDB()
   const r = db
-    .prepare('UPDATE photos SET portfolioPick = CASE WHEN COALESCE(isEdited = 1, 0) = ? THEN NULL ELSE ? END WHERE id = ?')
-    .run(value === null ? null : Number(value === 1), value, id)
+    .prepare('UPDATE photos SET portfolioPick = CASE WHEN COALESCE(isEdited = 1, 0) = ? THEN NULL ELSE ? END WHERE id = ? AND (? IS NULL OR isFinal = ?)')
+    .run(value === null ? null : Number(value === 1), value, id, expected ?? null, expected ?? null)
+  if (!r.changes && expected !== undefined) return { status: 409, body: { error: '照片已更改或移出图库' } }
   if (!r.changes) return { status: 404, body: { error: 'Not found' } }
   const row = db.prepare('SELECT portfolioPick, isFinal FROM photos WHERE id = ?').get(id) as { portfolioPick: number | null; isFinal: number }
   return { status: 200, body: { id, ...row } }
 }
 
 photosRouter.put('/:id/portfolio', (req, res) => {
-  const r = setPortfolioPick(req.params.id, req.body?.pick)
+  const r = setPortfolioPick(req.params.id, req.body?.pick, req.body?.expected)
   res.status(r.status).json(r.body)
   // 相册的成片数、叠放照片、散页随之变化；带上改后的结果，别的窗口里已读进来的照片一起更新
   if (r.status === 200) broadcastEvent({ type: 'albums-changed', photos: [r.body as PhotoMark] })

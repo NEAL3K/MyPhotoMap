@@ -280,6 +280,21 @@ describe('垃圾桶', () => {
     assert.throws(() => setDefaultFiles({ files: 'none' }), /files 必须是/)
   })
 
+  it('撤销放进垃圾桶不盖掉另一处改过的选项或重新放入的记录', async () => {
+    for (const name of ['a.jpg', 'a.arw']) await put(name)
+    await scan()
+    const a = id('a.jpg')
+    const ids = [a]
+    const added = await addToTrash({ ids, files: 'raw' })
+    const expected = { addedAt: added.addedAt[a], files: 'raw' as const }
+    setTrashFiles({ ids, files: 'jpg' })
+    assert.deepEqual(putBack({ ids, expected }).undo.ids, [])
+    putBack({ ids })
+    await addToTrash({ ids, files: 'raw' })
+    assert.deepEqual(putBack({ ids, expected }).undo.ids, [])
+    assert.deepEqual(inTrash(), ids)
+  })
+
   it('恢复后清掉记下的；撤销恢复时连同原来记下的一起回来', async () => {
     for (const n of ['a.jpg', 'a.arw', 'b.jpg', 'b.arw', 'c.jpg']) await put(n)
     await scan()

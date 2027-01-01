@@ -6,7 +6,7 @@
                 :style="{ '--v-trash-w': `${trashWidth}px` }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="viewKey(photo)" :thumb-tip="pick ? pickTip : undefined" :group-sequences="groupSequences" :open-from="openFrom"
                 :gallery-scope="galleryScope" @gallery-scope="scope => afterText(() => emit('gallery-scope', scope))"
-                @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
+                @compare="openComparison" :inert="!!comparison" @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #frame-overlay="{ raw }">
                     <TextBoxes v-if="textOn && textPanel && !raw" :lines="textPanel.lines" :selected="textPanel.selected" @pick="textPanel.pick" />
                     <FaceBoxes v-if="people.data.value && !raw" :faces="people.data.value.faces" :active="people.active.value" @pick="people.active.value = $event" />
@@ -91,7 +91,7 @@
                 </template>
                 <template #stage-actions>
                     <div v-if="!readOnly" ref="trashBar" class="trash-bar">
-                        <slot v-if="review" name="review-actions" />
+                        <slot v-if="review" name="review-actions" :record="history.record" />
                         <template v-else>
                             <button v-if="canUndo" type="button" class="can-btn" v-tooltip.top.dark="ui('撤销')" :aria-label="ui('撤销放进垃圾桶')" @click="undoTrash">
                                 <UndoIcon />
@@ -121,7 +121,7 @@
                 <!-- 照片下方最右边：标签和星星 -->
                 <template v-if="!review" #strip-end>
                     <div class="mark-bar">
-                        <PhotoTags v-model:open="tagsOpen" :photo="photo" :read-only="readOnly" @fail="text => notify(text, true)" />
+                        <PhotoTags v-model:open="tagsOpen" :photo="photo" :record="history.record" :photo-key="viewKey(photo)" :read-only="readOnly" @fail="text => notify(text, true)" />
                         <div class="rate">
                             <StarRow :value="rating" :disabled="readOnly" @pick="n => rate(n === rating ? 0 : n)" />
                             <button type="button" class="next-btn" :aria-pressed="nextAfter" :aria-label="ui('打完翻到下一张')"
@@ -299,7 +299,8 @@
         </Transition>
     </Teleport>
 
-    <AlbumToast :notice="readOnly && notice?.action ? null : notice" variant="viewer" />
+    <ComparePick v-if="comparison" :order="comparison.order" :first="comparison.first" :history="history" :read-only="readOnly" @close="closeComparison" />
+    <AlbumToast v-if="!comparison" :notice="readOnly && notice?.action ? null : notice" variant="viewer" />
 
     <!-- 修改地点对话框 -->
     <PlaceView v-model:show="placeDialogOpen" :photo="photo" :writes-blocked="readOnly" :read-notice="readNotice" />
@@ -322,9 +323,8 @@ import { albumIcon, peopleIcon } from '../nav/photoIcons'
 import AlbumPicker from '../album/AlbumPicker.vue'
 import AlbumToast from '../album/AlbumToast.vue'
 import PickIcon from './PickIcon.vue'
-import { addPicks, picked, pickedLabel, usePicked, pickName, pickCaption } from '../../composables/picks'
+import { useViewerPick, picked, pickedLabel, usePicked, pickName, pickCaption } from '../../composables/picks'
 import { viewKey, type ViewPhoto } from '../../utils/pickFolders'
-import { displayError } from '../../locales/errors'
 import { useNotice, type Notice } from '../../composables/useNotice'
 import { copyText } from '../../utils/copyText'
 import { useAppEvents } from '../../composables/appEvents'
@@ -335,7 +335,7 @@ import { compareWindow, personWindow, settingsOpen } from '../../composables/set
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
 import { formatPhotoFileSize } from '../../utils/fileSize'
 import { instantWallTime, localWallTime, takenMs, formatDateTime } from '../../utils/localDay'
-import { RATING_KEYS, SCOPES, getAction, ignoreViewerKey, keyLabel, keyOf, matches } from '../../composables/shortcuts'
+import { RATING_KEYS, SCOPES, getAction, ignoreViewerKey, keyLabel, keyOf, matches, matchesUndo } from '../../composables/shortcuts'
 import {
     formatCreativeStyle,
     formatExposureComp,
@@ -350,6 +350,8 @@ import {
 
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import TrashIcon from '../trash/TrashIcon.vue'
+import ComparePick from '../compare/ComparePick.vue'
+import { viewerHistory } from './viewerHistory'
 import UndoIcon from '../trash/UndoIcon.vue'
 import TrashModePicker from '../trash/TrashModePicker.vue'
 import TrashFileMenu from '../trash/TrashFileMenu.vue'
@@ -419,13 +421,40 @@ watch(photo, (next, prev) => {
 
 // ---- 成片：标记 / 取消（自动识别的修图默认已是成片）----
 const store = usePhotosStore()
+const history = viewerHistory()
+const comparison = shallowRef<{ order: string[]; first: string } | null>(null)
+function openComparison(members: Photo[]) {
+    const first = photo.value?.id
+    if (!first || members.length < 2 || props.review) return
+    afterText(() => {
+        stay()
+        comparison.value = { order: members.map(p => p.id), first }
+    })
+}
+function closeComparison(id?: string) {
+    comparison.value = null
+    if (id && props.photos.some(p => p.id === id)) select(id)
+}
+watch(() => props.photoId, id => {
+    if (!id) {
+        history.clear()
+        comparison.value = null
+    }
+})
+watch(() => store.libraryRevision, history.clear)
+onUnmounted(history.clear)
+
 const inPf = computed(() => !!photo.value && photo.value.isFinal === 1)
 
 async function togglePortfolio() {
     const p = photo.value
     if (!p || props.readOnly) return
     try {
-        await store.setPortfolioPick(p.id, inPf.value ? 'exclude' : 'add')
+        const was = inPf.value
+        const saving = store.setPortfolioPick(p.id, was ? 'exclude' : 'add', Number(was))
+        history.record({ key: viewKey(p) }, saving, changed =>
+            changed ? () => store.setPortfolioPick(p.id, was ? 'add' : 'exclude', Number(!was)) : null)
+        if (!await saving) notify(ui('照片已更改或移出图库'), true)
     } catch (e) {
         console.error('更新成片标记失败', e)
     }
@@ -443,7 +472,11 @@ const isZoomed = computed(() => !!viewRef.value?.isZoomed)
 const {
     trash, files: trashFiles, item: trashItem, pair, switchTo, changeFiles, askedFiles, canRef, inTrash, asking: askingTrash, returning, canUndo, dragging: draggingPhoto, over: overCan, ghost,
     toggle: toggleTrash, ask: askTrash, put: putInTrash, undo: undoTrash, onPointerDown: onPhotoPointerDown,
- } = useViewerTrash({ readOnly: () => !!props.readOnly || !!textPanel.value?.editing, photo, photos: () => props.photos, index, review: () => !!props.review, isLow, isZoomed, frameRef, select, notify, notice, clearNotice })
+} = useViewerTrash({
+    readOnly: () => !!props.readOnly || !!textPanel.value?.editing, photo, record: history.record,
+    review: () => !!props.review, isLow, isZoomed, frameRef, notify, notice, clearNotice,
+    photos: () => props.photos, index, select,
+})
 const modePicker = ref<InstanceType<typeof TrashModePicker> | null>(null)
 function onCanClick() {
     modePicker.value?.close()
@@ -454,21 +487,7 @@ watch(draggingPhoto, () => modePicker.value?.close())
 // ---- 选片夹：只加入当前这一张，和画廊里勾选的照片无关；再点一次不会移除 ----
 if (!props.review) usePicked()
 const inPicks = computed(() => !!photo.value && picked.value.has(photo.value.id))
-const addingPicks = ref(new Set<string>())
-async function addToPicks() {
-    const p = photo.value
-    if (!p || props.readOnly || addingPicks.value.has(p.id)) return
-    addingPicks.value.add(p.id)
-    try {
-        const [bad] = (await addPicks([p])).problems
-        if (bad) throw new Error(`${bad.name} · ${displayError(bad.reason)}`)
-        notify(ui('已加入选片夹'))
-    } catch (e) {
-        notify(ui('加入失败：{0}', displayError((e as Error).message)), true)
-    } finally {
-        addingPicks.value.delete(p.id)
-    }
-}
+const { addingPicks, addToPicks } = useViewerPick(() => photo.value, () => !!props.readOnly, notify)
 
 // 当前照片所在的相册数，显示在按钮上；切换照片时稍等一下再读，连续翻页不会每张都请求
 const albumCount = ref(0)
@@ -730,8 +749,12 @@ watch(placeSignal, () => {
 // ---- 标签和打星 ----
 /** 加标签的小窗口开着：下面的快捷键都不响应，也不自动翻页 */
 const tagsOpen = ref(false)
-const { rating, rate, nextAfter, toggleNextAfter } = useViewerRating({
-    photo, photos: () => props.photos, index, readOnly: () => !!props.readOnly, select, notify,
+const { rating, rate, stay, nextAfter, toggleNextAfter } = useViewerRating({
+    photo, record: history.record, readOnly: () => !!props.readOnly, notify,
+    advance() {
+        const next = props.photos[index.value + 1]
+        if (next) select(viewKey(next))
+    },
     busy: () => askingTrash.value || draggingPhoto.value || placeDialogOpen.value || albumPickerOpen.value || tagsOpen.value || settingsOpen.value || !!picking.value || !!textPanel.value?.editing,
 })
 
@@ -761,7 +784,7 @@ const shortcutRows = computed(() => {
     const scope = SCOPES.find((x) => x.id === 'viewer')!
     return scope.rows.flatMap((r, i) => {
         if (r.type === 'action') {
-            if (props.review && ['viewer.pick', ...RATING_KEYS, 'viewer.trash', 'viewer.trashJpg', 'viewer.trashRaw', 'viewer.undoTrash'].includes(r.id)) return []
+            if (props.review && ['viewer.pick', ...RATING_KEYS, 'viewer.trash', 'viewer.trashJpg', 'viewer.trashRaw'].includes(r.id)) return []
             if (r.id === 'viewer.source' && pick.value && !(pick.value.jpg && pick.value.raw)) return []
             if (r.id === 'viewer.scope' && !props.galleryScope) return []
             if (r.id === 'viewer.compare' && props.nested) return []
@@ -787,8 +810,14 @@ watch(viewRef, (view, _, cleanup) => {
 }, { flush: 'post' })
 
 // ---- 键盘操作 ----
+function undoBlocked() {
+    return !!(props.readOnly || props.reviewBusy || comparison.value || store.writesInvalid || store.refreshing ||
+        albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || draggingPhoto.value || tagsOpen.value ||
+        placeDialogOpen.value || textPanel.value?.editing || textPanel.value?.modal || askingTrash.value || picking.value ||
+        settingsOpen.value || document.querySelector('.help-tip-bubble') || trashBar.value?.querySelector('[aria-expanded="true"]'))
+}
 function onKeydown(e: KeyboardEvent) {
-    if (!photo.value) return
+    if (!photo.value || comparison.value) return
     if (props.nested) {
         e.stopPropagation()
         if (e.key === 'Tab') return nestedKeys.onKey(e)
@@ -873,9 +902,13 @@ function onKeydown(e: KeyboardEvent) {
         modePicker.value?.flash()
         if (full.value) tools.show('low')
     }
-    else if (!props.review && matches(e, 'viewer.undoTrash')) {
-        if (albumPickerOpen.value || e.repeat || !canUndo.value) return
-        void undoTrash()
+    else if (matchesUndo(e)) {
+        if (e.repeat || undoBlocked()) return
+        modePicker.value?.close()
+        stay()
+        void history.undo(undoBlocked, ({ key }) => {
+            if (props.photos.some(p => viewKey(p) === key)) select(key)
+        }, notify)
     }
     else if (!viewRef.value?.handleKey(e)) return
     e.preventDefault()
