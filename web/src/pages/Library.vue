@@ -439,6 +439,7 @@
 <script setup lang="ts">
 import { ui, isEnglish } from '../composables/uiText'
 import { displayError } from '../locales/errors'
+import { openSettings } from '../composables/settingsControl'
 import { useRoute, useRouter } from 'vue-router'
 import ToolPage from '../components/page/ToolPage.vue'
 import ToastAction from '../components/album/ToastAction.vue'
@@ -2742,7 +2743,8 @@ watch(() => route.query, ({ root, add, recognition }) => {
     selKey.value = keyOf({ root: String(root) })
   }
   if (add) openAdd()
-  if (recognition) {
+  if (recognition === 'settings') openSettings('ai')
+  else if (recognition) {
     batchOpen.value = false
     slotOn.value = null
     if (adding.value) cancelAdd()

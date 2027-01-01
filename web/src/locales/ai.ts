@@ -1,4 +1,13 @@
 export const aiText = {
+  '加速识别': 'Accelerated recognition',
+  '批量识别': 'Batch recognition',
+  '节省显存': 'Save GPU memory',
+  '约占 {0} GB 显存': 'About {0} GB of GPU memory',
+  '加速不可用，本次改用节省显存': 'Acceleration unavailable. Saving memory for this run',
+  '显存不足，本次改用节省显存': 'Not enough GPU memory. Saving memory for this run',
+  '节省显存：识别完一项再换下一项，显存里只留一个模型。': 'Save GPU memory: finishes one feature before starting the next, keeping one model in GPU memory.',
+  '加速识别：同一张照片有多项待识别时，共用准备好的画面。显存不足时，本次改用节省显存，保留已识别的结果。': 'Accelerated recognition: features that still need the same photo share one prepared image. If memory runs out, this run switches to saving memory and keeps existing results.',
+  '加速识别结束后，空闲时释放模型。平时浏览照片不加载模型。': 'After accelerated recognition, models are released when idle. Browsing photos does not load models.',
   '同时处理': 'Process at once',
   '建议值': 'Recommended',
   '约占 {0} GB 内存': 'About {0} GB of memory',

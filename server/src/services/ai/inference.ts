@@ -1,9 +1,9 @@
 import { getDB } from '../../db'
 import { analysisJpeg } from '../faceTask'
 import { connection } from './connection'
-import { predict, AiError, deviceOf } from './client'
-import type { AiModel, AiPicture, AiResults, AiTask } from './contracts'
-import { forgetModels, needsRecheck, verifyModel } from './link'
+import { type AiConnection, predictShared, predict, AiError, deviceOf } from './client'
+import type { AiModel, AiPicture, AiResults, AiTask, FallbackReason } from './contracts'
+import { forgetModels, linkStatus, needsRecheck, verifyModel } from './link'
 import { moduleOf } from './modules'
 import { checkFile, preparePicture } from './prepare'
 import { loadFeature, samePhoto, writeResult, type Photo } from './store'
@@ -66,15 +66,42 @@ async function inferChecked<T extends AiTask>(
   }
 }
 
+// 同一张照片只发送一次，逐项复用原有的版本核对、插件处理和写入事务。
+export async function inferShared(models: AiModel[], p: Photo, picture: AiPicture, signal: AbortSignal,
+  first: boolean, onFallback: (reason: FallbackReason) => void, used: (service: AiConnection) => void,
+  saved: (task: AiTask) => void) {
+  const service = await connection()
+  if (service.protocol) throw new AiError('model')
+  const checks = []
+  for (const model of models) checks.push(await verifyModel(service, model, signal, first && !checks.length ? 'batch' : 'reuse'))
+  await checkFile(p)
+  check(signal)
+  if (models.some(m => !samePhoto(p, m))) throw new AiError('cancelled')
+  if (!linkStatus().gpuResidency) throw new AiError('model')
+  used(service)
+  const result = await predictShared(service, models, picture, signal, onFallback)
+  if (checks.some(c => needsRecheck(service, c))) {
+    for (const model of models) await verifyModel(service, model, signal, 'force')
+  }
+  for (const model of models) {
+    check(signal)
+    try {
+      await finishPhoto(model.task, model, p, signal, picture, result(model), true, true)
+      saved(model.task)
+    } catch (e) {
+      check(signal)
+      // 一个项目格式有误，其余有效结果仍可独立保存。缺项交给调用方逐项重试。
+      if (!(e instanceof AiError) || e.code !== 'protocol') throw e
+    }
+  }
+}
+
 /** prepared：后台提前准备的画面，null 表示读取失败。persist：保存结果，否则只返回 */
 export async function inferPhoto<T extends AiTask>(
   task: T, model: AiModel, p: Photo, signal: AbortSignal,
   { prepared, persist = true, first = false }: { prepared?: AiPicture | null; persist?: boolean; first?: boolean } = {},
 ): Promise<AiResults[T]> {
-  function checkPhoto() {
-    check(signal)
-    if (!samePhoto(p, prepared === undefined ? undefined : model)) throw new AiError('cancelled')
-  }
+  const checkPhoto = () => checkCurrent(p, signal, prepared === undefined ? undefined : model)
   let pic!: AiPicture
   const result = await inferChecked(task, model, signal, async () => {
     checkPhoto()
@@ -84,6 +111,17 @@ export async function inferPhoto<T extends AiTask>(
     checkPhoto()
     return pic
   }, { first, singleSave: prepared === undefined && persist })
+  return finishPhoto(task, model, p, signal, pic, result, persist, prepared !== undefined)
+}
+
+function checkCurrent(p: Photo, signal: AbortSignal, model?: AiModel) {
+  check(signal)
+  if (!samePhoto(p, model)) throw new AiError('cancelled')
+}
+
+async function finishPhoto<T extends AiTask>(task: T, model: AiModel, p: Photo, signal: AbortSignal,
+  pic: AiPicture, result: AiResults[T], persist: boolean, planned: boolean) {
+  const checkPhoto = () => checkCurrent(p, signal, planned ? model : undefined)
   const plugin = persist ? moduleOf(task) : undefined
   if (plugin?.prepare) checkPhoto()
   await plugin?.prepare?.(model, result, pic)
