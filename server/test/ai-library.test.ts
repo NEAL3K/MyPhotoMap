@@ -1189,3 +1189,105 @@ test('加速跨库识别为分组让路时复用模型，最后一次收尾才�
     assert.equal(releases, 1)
   } finally { off(); unwatch() }
 })
+
+test('识别增量计数在照片、开关、模型和结果变化后与重新统计一致', async () => {
+  const { countByRoot, markCleared, photo, writeResult } = await import('../src/services/ai/store')
+  const { faceCounts } = await import('../src/services/faceTask')
+  const { getFaceModel, setFaceModel } = await import('../src/services/people')
+  const db = getDB()
+  ai.setPaused(true)
+  await connect(clip, next)
+  const original = getFaceModel()
+  setFaceModel('demo')
+  const read = () => ({
+    libraries: feature().libraries, clip: countByRoot('clip', clip), next: countByRoot('clip', next),
+    ocr: countByRoot('ocr', ocr), faces: faceCounts(),
+  })
+  const check = (change: () => unknown, incremental = false) => {
+    change()
+    if (incremental) {
+      for (const table of ['progress_ai_results', 'progress_face_scans']) {
+        assert.ok(db.prepare(`SELECT 1 FROM ${table}`).get(), table)
+      }
+    }
+    const actual = read()
+    db.exec('DELETE FROM progress_ai_results; DELETE FROM progress_face_scans')
+    assert.deepEqual(actual, read())
+  }
+  try {
+    read()
+    check(() => insert('added'), true)
+    check(() => ai.setSwitch('clip', [root], false))
+    check(() => ai.setSwitch('clip', [root], true))
+    const p = photo('a')!
+    check(() => writeResult(clip, p, null, 'image'), true)
+    check(() => ai.retry('clip', [root]), true)
+    check(() => writeResult(clip, p, Buffer.alloc(8), null), true)
+    check(() => writeResult(ocr, p, null, 'image'), true)
+    check(() => markCleared(ocr, p), true)
+    check(() => ai.chooseModel('clip', next))
+    check(() => writeResult(next, p, Buffer.alloc(8), null), true)
+    const scan = db.prepare("INSERT OR REPLACE INTO face_scans(photoId,model,fingerprint,error,scannedAt) VALUES ('a',?,?,?,'2025')")
+    check(() => scan.run('demo', p.fingerprint, null), true)
+    check(() => scan.run('pending:demo', p.fingerprint, 'failed'), true)
+    check(() => scan.run('pending:demo', p.fingerprint, null), true)
+    check(() => db.exec("DELETE FROM face_scans WHERE model='demo'; UPDATE face_scans SET model='demo' WHERE model='pending:demo'"), true)
+    check(() => db.exec("BEGIN; DELETE FROM ai_results; DELETE FROM face_scans; ROLLBACK"), true)
+    check(() => db.exec("INSERT INTO trash(photoId,addedAt) VALUES ('a','2025')"))
+    check(() => db.exec("DELETE FROM trash WHERE photoId='a'"))
+    check(() => db.prepare("UPDATE photos SET scanRoot=? WHERE id='a'").run(other))
+    check(() => db.exec("UPDATE photos SET exif='{}' WHERE id='a'"), true)
+    check(() => db.exec("UPDATE photos SET fileSize=fileSize+1 WHERE id='a'"), true)
+    check(() => writeResult(next, photo('b')!, null, 'image'), true)
+    check(() => ai.clear('clip', [other]))
+    check(() => db.exec("DELETE FROM photos WHERE id='added'"))
+    check(() => removeLibrary(other))
+  } finally {
+    setFaceModel(original)
+  }
+})
+
+test('首次分段统计期间写入、补缩略图和更新画面信息只修正受影响的照片', async () => {
+  const { rootProgress, photo, writeResult } = await import('../src/services/ai/store')
+  const { faceProgress } = await import('../src/services/faceTask')
+  const { getFaceModel, setFaceModel } = await import('../src/services/people')
+  const db = getDB()
+  ai.setPaused(true)
+  const original = getFaceModel()
+  setFaceModel('demo')
+  try {
+    db.prepare(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4500)
+      INSERT INTO photos(id,storageKey,scanRoot) SELECT printf('sample%04d', x),'test.jpg',? FROM n`).run(root)
+    const clipCounts = rootProgress('clip', clip), faces = faceProgress()
+    const ready = Promise.all([clipCounts.prepare(), faces.prepare()])
+    db.prepare("INSERT INTO photos(id,storageKey,scanRoot) VALUES ('early','early.jpg',?),('z','z.jpg',?)").run(root, root)
+    for (const table of ['progress_ai_results', 'progress_face_scans']) {
+      assert.ok(db.prepare(`SELECT 1 FROM ${table} WHERE root=? AND cursor IS NOT NULL`).get(root))
+    }
+    const scan = db.prepare("INSERT OR REPLACE INTO face_scans(photoId,model,fingerprint,scannedAt) VALUES (?,'demo',?,'2025')")
+    for (const id of ['a', 'sample4500']) {
+      const p = photo(id)!
+      writeResult(clip, p, Buffer.alloc(8), null)
+      scan.run(id, p.fingerprint)
+    }
+    await Promise.all([ready, clipCounts.prepare(), faces.prepare()])
+    const check = (expected: number) => {
+      for (const table of ['progress_ai_results', 'progress_face_scans']) {
+        assert.ok(db.prepare(`SELECT 1 FROM ${table} WHERE root=? AND cursor IS NULL`).get(root))
+      }
+      assert.equal(clipCounts.read().get(root)?.analysed, expected)
+      assert.equal(faces.read().get(root)?.usable, expected)
+      assert.equal(clipCounts.read().get(root)?.total, 4503)
+      assert.equal(faces.read().get(root)?.total, 4503)
+    }
+    check(2)
+    db.exec("UPDATE photos SET thumbnailUrl='new' WHERE id='sample4500'")
+    check(1)
+    db.exec("UPDATE photos SET width=width+1,exif=json_set(exif,'$.Model','test') WHERE id='a'")
+    check(1)
+    db.exec("UPDATE photos SET height=100 WHERE id='a'")
+    check(0)
+  } finally {
+    setFaceModel(original)
+  }
+})

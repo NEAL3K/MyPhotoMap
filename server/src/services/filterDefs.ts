@@ -50,7 +50,7 @@ export function parseFocalMmFromValue(v: unknown): number | null {
   return Number.isFinite(n) && n >= 0.5 ? n : null
 }
 
-function parseExifObject(exif: string | Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+export function parseExifObject(exif: string | Record<string, unknown> | null | undefined): Record<string, unknown> | null {
   if (!exif) return null
   if (typeof exif === 'object') return exif
   try {

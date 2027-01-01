@@ -84,6 +84,7 @@ function timeOf(p: { dateTaken?: string }) {
 /** 一张照片的卡片，画廊和选片夹的等高行共用。一组连拍 / 包围曝光只显示封面 */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ui } from '../../composables/uiText'
+import { useCardFields } from '../../composables/photoFields'
 import type { Photo } from '../../stores/photos'
 import { trashMark } from '../../utils/trashFiles'
 import { useTrashStore } from '../../stores/trash'
@@ -123,6 +124,7 @@ const emit = defineEmits<{
 }>()
 
 const p = computed<ViewPhoto>(() => props.card.photo)
+useCardFields(() => p.value)
 const pick = computed(() => p.value.pick)
 const seq = computed(() => props.card.seq)
 const long = computed(() => isLongPhoto(p.value))

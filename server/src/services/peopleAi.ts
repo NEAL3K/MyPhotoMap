@@ -1,12 +1,13 @@
 import { getDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { AiError, modelKey } from './ai/client'
-import type { AiFailure, AiFeature, AiModel, AiModule, FaceResult } from './ai/contracts'
-import { aiChanged, aiLibrary, providerChanged, registerAiModule } from './ai'
-import { isPaused, loadFeature, selection } from './ai/store'
+import { aiTasks } from './ai/contracts'
+import type { AiFailure, AiModel, AiModule, FaceResult } from './ai/contracts'
+import { aiChanged, aiLibrary, assertAiAvailable, peopleProgress, providerChanged, recognitionFeature, registerAiModule } from './ai'
+import { isPaused, loadFeature, rootProgress, selection, switching } from './ai/store'
 import { checkFaceService, getFaceService, normalizeEmbedding, PREFERRED_MODEL } from './faceClient'
 import { groupPublished, publishFaces, staged, stageFaces, type FoundFace } from './faceResults'
-import { analyseAgain, faceCounts, mtLibraries, peopleProvider, peopleStatus, prepareFaces, resumeFaceTask, savePeopleProvider, stopFaceTask,
+import { analyseAgain, faceCounts, faceProgress, mtLibraries, peopleProvider, peopleStatus, prepareFaces, resumeFaceTask, savePeopleProvider, stopFaceTask,
   usingLocalFaces, watchFaceTask } from './faceTask'
 import { clearAnalysis, getFaceModel, photoFaces } from './people'
 import { findActiveTask } from './tasks'
@@ -27,8 +28,9 @@ function checkModel(model: AiModel) {
 
 export const peopleModule: AiModule<typeof faceTask> = {
   accepts,
-  external(roots) {
-    return peopleProvider() === 'mt' ? { active: usingLocalFaces() ? null : getFaceModel() || null, ...mtLibraries(roots) } : null
+  external() {
+    if (peopleProvider() !== 'mt') return null
+    return roots => ({ active: usingLocalFaces() ? null : getFaceModel() || null, ...mtLibraries(roots) })
   },
   externalAction(action) {
     stopFaceTask(action !== 'pause')
@@ -95,18 +97,26 @@ export function photoRecognition(id: string) {
   return { ...result, error: error && new AiError(error).message }
 }
 
+/** 首次读取分段统计，让其他请求能在段间处理。最后同步读取当前模型和开关。 */
+export async function prepareRecognitionStatus(peopleOnly = false) {
+  assertAiAvailable()
+  await faceProgress().prepare()
+  for (const task of aiTasks) {
+    if (task === faceTask ? peopleProvider() === 'mt' : peopleOnly) continue
+    assertAiAvailable()
+    const f = loadFeature(task)
+    await rootProgress(task, f.model).prepare()
+    if (task !== faceTask && switching(f)) await rootProgress(task, f.active).prepare()
+  }
+}
+
 /** 人物窗口用的总体情况，只算开启的图库。逐个图库的情况在 /api/ai/state 里 */
 export function recognitionStatus() {
-  const { features, paused, connected } = aiLibrary.state()
-  const feature = features.find(f => f.task === faceTask)!
-  const on = feature.libraries.filter(l => l.enabled)
-  const sum = (key: 'total' | 'analysed' | 'failed') => on.reduce((n, l) => n + l[key], 0)
-  const has = (state: AiFeature['libraries'][number]['state']) => on.some(l => l.state === state)
-  const status = has('running') ? 'running' : has('queued') ? 'queued' : has('paused') ? 'paused' : has('waiting') ? 'waiting' : 'idle'
+  const { feature, paused, connected } = recognitionFeature(faceTask)
   return {
     ...peopleStatus(), provider: feature.provider, mtModel: usingLocalFaces() ? getSetting(lastMt) : getFaceModel() || null,
-    enabled: on.length > 0, ready: feature.ready, connected: feature.provider === 'mt' ? feature.ready : connected,
-    paused, status, error: feature.error?.message ?? null, total: sum('total'), analysed: sum('analysed'), failed: sum('failed'),
+    ...peopleProgress(feature), connected: feature.provider === 'mt' ? feature.ready : connected,
+    paused,
   } as const
 }
 

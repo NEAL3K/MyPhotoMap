@@ -17,7 +17,7 @@
   - 单纯的显示格式（例如文件大小写成 MB 还是 GB）留在前端，但只保留一份。
 - **第二份**：只有界面必须当场算的分类和判断，才能在前端（`web/` 不引用 `server/`）留第二份。两边注释写明为什么必须当场算、互相指明另一份在哪，并配测试比对两边结果。
 - **缓存文件以硬盘为准**：缓存文件有没有、有几个、占多大，看硬盘上真实存在的文件。后台统计一次并记住结果，各处共用这一份，不要每次显示都扫硬盘。
-- **改完要通知**：任何改动（写入、清理、改设置、改名、后台任务）完成后，通知用到这个数据的地方重新读取。统计是延后重算的，等重算完再通知，不能让界面重读到旧的统计。
+- **改完要通知**：任何改动（写入、清理、改设置、改名、后台任务）完成后，通知受影响的地方更新变化部分。非核心且计算成本低的派生结果可由模块自行刷新，适用条件见[数据读写与刷新原则](DATA.md#7-按需读取与按需加载)。统计是延后重算的，等重算完再通知，不能让界面重读到旧的统计。
 
   | 做了什么 | 发哪种通知 | 谁会重读 |
   |---|---|---|
@@ -38,8 +38,8 @@
   | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
-  | 智能识别的开关、批量识别方式与本轮回退、同时处理张数、暂停、换模型、连接状态、识别进度、清除结果 | `ai-changed`（`appEvents.ts` 的 `subscribeAiEvents`，重连也通知） | `web/src/composables/ai.ts` 的 `aiState` 重读一次，图库页、设置、搜索类型和左下角的进度都跟着变；画廊的搜图结果、照片文字和场景各自重读 |
-  | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、重新识别、清除、换用识别服务 | `people-changed`（识别过程中也会发） | 人物窗口、查看器的人物面板、设置里的兼容连接 |
+  | 智能识别的开关、批量识别方式与本轮回退、同时处理张数、暂停、换模型、连接状态、识别进度、清除结果 | `ai-changed`（`appEvents.ts` 的 `subscribeAiEvents`，重连也通知） | `web/src/composables/ai.ts` 的 `aiState` 重读一次，图库页、设置、搜索类型、人物页和左下角的进度都跟着变；画廊的搜图结果、照片文字和场景各自重读 |
+  | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、重新识别、清除、换用识别服务 | `people-changed`（识别过程中也会发） | 人物窗口和已打开的大图通过 `usePeople` 跟踪变化。普通识别进度不触发人物状态请求 |
   | 加入选片夹（含中途失败）、改选片夹存放位置；扫描结束时库里有选片登记 | `picks-changed`（`routes/picks.ts`、`scan.ts`） | `web/src/composables/picks.ts` 的 `usePicked` 重新核对：画廊卡片标记、大图的加入按钮、选片夹窗口和设置示例；不带 `photos` 的 `photos-changed` 和重连同样重读 |
   | 后台任务（扫描、查地名、各类补齐、取消） | `task`。扫描清理照片记录或合并同名 JPEG 和 RAW 时，`scan.ts` 用 `removed` 统计撤下的记录，`cleaned` 只统计清理的缩略图。即使合并后清理旧缓存失败，`removed > 0` 时仍发一次带 `invalidated: true` 的 `photos-changed`。扫描和查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库页、相册各处。`SettingsCenter.vue` 收到扫描完成通知时，若 `removed > 0` 就不重复读取照片。足迹按扫描和查地名任务重读位置 |
 
@@ -59,9 +59,11 @@
 
 | 数据 / 判断 | 唯一来源 | 谁在用 | 自动检查 |
 |---|---|---|---|
+| 画廊排版索引与原片对应的成片 | `server/src/services/photoIndex.ts` 的 `photoIndex` 和 `editedPhotos` 共用只读快照。字段和失效条件见下方[画廊照片读取范围](#画廊照片读取范围) | `web/src/stores/photos.ts` 读取索引，`server/src/routes/photos.ts` 按编号反查成片，索引未就绪时按编号查库 | 行为：`server/test/photo-index.test.ts` |
+| 按用途补充的照片信息 | `server/src/routes/photos.ts` 按[用途和成员范围](#画廊照片读取范围)返回字段，单图详情沿用照片列表的编号查询。`web/src/composables/photoFields.ts` 校验数据库标识，单图另核对照片编号和选片版本，标记以照片 store 为准 | 画廊、相册、首页跑马灯、轨迹匹配、选片夹、重复与相似、大图查看器 | 行为：`server/test/photo-index.test.ts`（单图详情） |
 | 场景标签、匹配依据、已分类张数、可补齐的范围 | `services/scenes/rules.ts` 的 `rules`、`compatible`、`verifiedDevice`、`unit` 和 `score`；`services/scenes/index.ts` 的 `inspect` 复用 `ai/store.ts` 的 `selection` 读取已有结果（与图库开关无关），补分类和写分前再核对一次，按实际推理设备、当前类别版本、未舍入平均分与人工排除判断 | `/api/scenes`、画廊筛选和大图。更新分类与排除后发 `ai-changed`。`web/src/components/scenes/useScenes.ts` 的 `capture` 和 `restore` 只在同一图库恢复选择，按当前范围重读结果 | 行为：`server/test/scenes.test.ts`、`route-notifications.test.ts`、`scene-restore.test.ts` |
 | 批量识别的可用性、建议、选择、显存估算和本轮回退 | `server/src/services/ai/index.ts` 的 `batchState` 读取 `linkStatus()` 的共驻能力和容量、已开启项的模型、`aiBatchMode` 和 `activeRun`。只有成功响应明确报告 `oom` 才提示显存不足 | `AiState.batch`，设置或回退变化发 `ai-changed` | 行为：`ai-library.test.ts`、`route-notifications.test.ts` |
-| 智能识别的全部状态：三项功能、每个图库的开关与张数、正在识别哪一项、有没有暂停 | `server/src/services/ai/index.ts` 的 `aiLibrary.state()`，重连后继续用 `resumeAi`。每次 `aiLibrary.state()` 只读一次 `libraryRoots()`，含 MT 人物识别。批量模式复用各项的已保存开关 `saved`，运行状态复用本次人物进度。本机服务和 Immich 的分库计数用 `ai/store.ts` 的 `countByRoot`，不关联地点表。单次执行设备由 `client.ts` 的 `deviceOf` 读取，仅信任 v1 本次响应头 `X-PhotoMap-AI-Device`，缺失、无效或兼容连接均返回 null | `/api/ai/state`、各识别模块。前端只有一份：`web/src/composables/ai.ts` 的 `aiState`，变化后发 `ai-changed` | 行为：`server/test/ai-library.test.ts`、`ai-settings.test.ts`、`ai-immich.test.ts` |
+| 智能识别的全部状态：三项功能、每个图库的开关与张数、正在识别哪一项、有没有暂停 | `server/src/services/ai/index.ts` 的 `aiLibrary.state()`，重连后继续用 `resumeAi`。每次 `aiLibrary.state()` 只读一次 `libraryRoots()`，含 MT 人物识别。批量模式复用各项的已保存开关 `saved`，运行状态复用本次人物进度。本机服务和 Immich 的分库计数用 `ai/store.ts` 的 `countByRoot`，不关联地点表。它和 `faceTask.ts` 的 `faceCounts` 都用 `ai/progressCounts.ts` 按图库和模型增量更新，状态接口首次读取时由 `peopleAi.ts` 的 `prepareRecognitionStatus` 分段统计。单次执行设备由 `client.ts` 的 `deviceOf` 读取，仅信任 v1 本次响应头 `X-PhotoMap-AI-Device`，缺失、无效或兼容连接均返回 null | `/api/ai/state`、各识别模块。前端只有一份：`web/src/composables/ai.ts` 的 `aiState`，变化后发 `ai-changed` | 行为：`server/test/ai-library.test.ts`、`ai-settings.test.ts`、`ai-immich.test.ts` |
 | 一个图库的某项识别开没开、新图库要不要开 | `server/src/services/ai/store.ts` 的 `switches`，修改只走 `saveSwitches`，已开启的图库取 `enabledRoots` | 队列、图库页、人物页、搜索类型 | 行为：`server/test/ai-library.test.ts` |
 | 智能识别的单库与跨库剩余时间 | `server/src/services/ai/timing.ts` 的 `RecognitionTiming` 按本轮实际处理间隔计速。待处理张数取 `ai/store.ts` 的 `countByRoot`，MT Photos AI 取 `faceTask.ts` 的 `mtLibraries`。单库按当前图库估算，后台按同一项已开启的图库合计。切换图库重置单库计时，恢复识别重新计时 | `aiState` 中图库和识别项各自的 `etaSeconds`，未提供时隐藏，null 表示正在估算。`web/src/components/ai/status.ts` 的 `recognitionEta` 统一格式，图库列表、关系图详情和后台任务共用 `AiProgressText.vue` | 行为：`server/test/ai-timing.test.ts`、`ai-library.test.ts` |
 | 后台识别的准备数量、解码像素、交互优先和等待图库任务 | `server/src/services/librarySettings.ts` 的 `getAiPreparation` 提供选项、内存估计和当前张数，`setAiPreparation` 保存选择，未选时用 `recommendedAiPhotos` 按 `getCpuThreadInfo` 和系统总内存建议的张数，与扫描线程无关。`ai/prepare.ts` 的 `preparationLimits` 按当前张数分配解码预算，改动后已开始的先交完，下一批用新值。`decodedPixels` 和 `preparePage` 限制解码和预备数量，输入画面与长边取 `faceTask.ts` 的 `readAnalysisInput` 和 `ANALYSIS_EDGE`。推理由 `inference.ts` 的 `background` 让交互先行。`tasks.ts` 的 `libraryWork` 通过 `tasks.ts` 的 `hasActiveTask`、`onTaskChange` 判断何时暂停和恢复 | 设置 → 智能识别、后台识别队列。准备前和写入前用 `store.ts` 的 `plannedPhoto`、`samePhoto` 复核范围、已有结果和画面版本 | 行为：`server/test/ai-library.test.ts` |
@@ -215,9 +217,9 @@
 | 一个人物里的脸按什么顺序排、哪个人物最像 | `faceGroup.ts` 的 `alikeOrder`（长相相近的连在一起，占多数的在前）、`people.ts` 的 `similarPeople` | 人物窗口的「人脸」、「移到…」和「合并人物」的选择框 | 行为：`people.test.ts` |
 | 原图改过或重新识别后，哪张脸是原来整理过的那张 | `faceGroup.ts` 的 `matchMarks`（原图没变看位置，变了只看同模型特征，多个对应留待复核）。`faceResults.ts` 的 `bind` 只在结果生效时接回人工记录 | 识别任务 | 行为：`people.test.ts` |
 | 一张脸是谁、人物有几张照片、封面 | 整理过的归属 `face_marks.personId`，没有时用自动的 `faces.personId`，再经 `people.rootId`（合并后的人），由 `server/src/services/people.ts` 的 `listPeople`、`personDetail`、`photoFaces` 给出；张数按照片算，只算图库里还在的 | 人物窗口、查看器 | 行为：`people.test.ts` |
-| 有几位人物、隐藏了几位、有没有零散人脸 | `people.ts` 的 `peopleCounts`（与 `listPeople`、`listLoose` 同一条件） | 人物窗口的菜单、查看器要不要显示「人物」 | 行为：`people.test.ts` |
+| 有没有未隐藏的人物、隐藏的人物和零散人脸 | `people.ts` 的 `peoplePresence` 按 `listPeople`、`listLoose` 的条件判断是否存在。`faceTask.ts` 的 `peopleStatus` 另查当前模型有没有成功的扫描记录 | `/api/people/status` 返回 `hasPeople`、`hasHidden`、`hasLoose` 和 `hasFaces`，供人物窗口和大图菜单判断显示哪些入口 | 行为：`people.test.ts` |
 | 要合并的人物有没有同时出现在一张照片里 | `people.ts` 的 `sharedPhotos`，合并时后端用同一结果拦下 | 人物窗口合并前 | 行为：`people.test.ts` |
-| 人物识别开没开、进度（已识别 / 总数）、能不能重新识别 | `server/src/services/peopleAi.ts` 的 `recognitionStatus`，只算开启了人物识别的图库。用 MT 时张数取 `faceTask.ts` 的 `faceCounts` 和 `peopleStatus`，用 MyPhotoMap AI 时取 `aiLibrary`。单张照片识别过没有用 `photoRecognition`。关闭图库后已保存的人物仍可读 | 人物页、大图人物面板、识别任务 | 行为：`people.test.ts`、`people-rebuild.test.ts`、`people-ai.test.ts` |
+| 人物识别开没开、进度（已识别 / 总数）、能不能重新识别 | `ai/index.ts` 的 `peopleProgress` 只合计开启了人物识别的图库，`aiLibrary.state()` 和 `peopleAi.ts` 的 `recognitionStatus` 共用。人物页进度取 `aiState.people`。MT 的分库张数取 `faceTask.ts` 的 `mtLibraries`。单张照片识别过没有用 `photoRecognition`。关闭图库后已保存的人物仍可读 | 人物页、大图人物面板、识别任务 | 行为：`people.test.ts`、`people-rebuild.test.ts`、`people-ai.test.ts` |
 | 人物服务与生效模型 | 用哪种服务只读 `faceTask.ts` 的 `peopleProvider`，更换走 `peopleAi.ts` 的 `usePeopleProvider`。`people.ts` 的 `getFaceModel` 只指向已生效的结果。MyPhotoMap AI 的模型检查与分区用 `peopleAi.ts` 的 `checkModel` 和 `faceModelKey`。同名 MT 特征不得用于新服务。人物计划的 `ai-changed` 同步通知 `people-changed` | 设置、人物窗口、大图、识别与重新分组 | 行为：`people-ai.test.ts`、`route-notifications.test.ts` |
 | MT 识别服务地址是否允许、密钥是否有效、当前模型 | `server/src/services/faceClient.ts`：`normalizeFaceAddress`（只允许本机地址，不跟随重定向）、`checkFaceService`；密钥只在后端，接口只返回有没有 | 设置 → 智能识别 → 兼容连接、识别任务 | 行为：`face-client.test.ts` |
 | 大图里脸框和人物面板写什么名字 | `web/src/components/people/useViewerPeople.ts` 的 `faceLabel` | 脸框、人物面板 | — |
@@ -230,6 +232,25 @@
 测试文件都在 `server/test/`。
 
 **核对 RAW 格式用的样片**：自动测试里的 RAW 由代码生成，不放真实文件。要增加后缀、改读取规则时，从 [raw.pixls.us](https://raw.pixls.us/) 下载对应机型的公开样片，核对识别、预览图、方向、时间和机型；下载后只读使用，不提交进仓库，授权以该网站每个文件的标注为准。
+
+### 画廊照片读取范围
+
+`server/src/index.ts` 先监听端口，健康检查无需等待索引。未被升级阻断时，后台分块准备索引，画廊请求共用同一个 `photoIndex()`，等整份就绪才返回。准备失败后下次请求重试。索引正文只缓存压缩版，按需解压。
+
+- **索引行**由 `photoIndex.ts` 的 `fields` 和 `columns` 定义。身份与排版含 `id、dateTaken、tzOffset、width、height、aspectRatio、seqGroupId、seqKind、seqIndex`，标记与文件含 `rating、isFinal、userTags、isLivePhoto、mimeType、originalPhotoId、fileKind、pickVersion`，地址含 `thumbnailUrl、originalUrl、previewUrl、scanRoot`，地点含 `latitude、longitude、manualLat、geoLat、geoLng、placeGroupId、locationName、city、country、placeOriginalName、placeOverride、manualName`。
+- **失效**。收到 `photos-changed` 或 `scan、thumb、preview、heic` 任务结束通知时丢弃索引和成片反查表。下次取索引时也检查数据库连接和 `screenPreview.ts` 的 `previewUrlRevision`，单图预览地址写入、清除或淘汰后按新版本重建。已处理照片的 `thumb` 任务完成、失败或取消时，前端照片 store 也重读。`albums-changed.photos` 的星级、标签和成片标记按照片合并，下次请求附上变更，无需重新排序。
+- **列表和详情**。`GET /api/photos` 省略 `ids` 时，带 `X-PhotoMap-Layout: 1` 取索引，否则沿用整库详情。显式传入 `ids` 优先按编号取详情，去掉空白和空项后为空就返回空数组。前端 `requestPhotos([])` 不发请求。详情中的 `exif` 字符串由 `web/src/stores/photos.ts` 的 `parsePhotos` 解析。查看器只为当前照片补详情，数据库、编号和选片版本都相同时保留已有详情，切换时取消旧请求并丢弃迟到的结果。
+
+`POST /api/photos/fields` 每批接受 1 到 256 个编号，画廊卡片每批最多 128 个。`photoFields.ts` 按用途补齐指定成员，忽略查询期间已删除的成员。各用途都返回 `id、title`，除 `compare` 外还返回 `miniThumbnailUrl`。
+
+| 用途 | 成员范围 | 其余返回字段 |
+|---|---|---|
+| `card` | 画廊视口附近卡片、相册画布未移除的格子、首页跑马灯两行 | `thumbnailHash、thumbhash` |
+| `filter` | 相册内页成员 | `photoLabels` 的 `focalMm、focalBand、lightSlot、orientation、cameraName、lensName` |
+| `track` | 轨迹匹配候选 | `filter` 的字段及 `bodySerial、timePending、timeFromFile、tzInferred、storageKey、timeMayBeFromName、hasExposure` |
+| `pick` | 选片夹分组内的照片 | `storageKey` |
+| `compare` | 当前对比组、所选类型各组和未核对项，或已忽略列表展示的照片对 | `storageKey、fileSize` 和 `rawLabels` 的 `fileKind、shotWidth、shotHeight` |
+| `link` | 查看器当前照片关联的原片或成片 | `software、creatorTool` |
 
 ### 还没统一（不要当成来源照抄；按第 1 节开 Issue 安排统一，收好后挪进上表）
 

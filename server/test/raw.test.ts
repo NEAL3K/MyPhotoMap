@@ -531,9 +531,11 @@ it('旧数据库升级：补上列，下次扫描给已有的 JPG 补同名 RAW�
   const t = thumbTime(one())
   closeDB()
   const old = new Database(PATHS.DB_PATH)
-  old.exec('DROP INDEX idx_photos_rawKey; DROP INDEX idx_photos_fileNames; ALTER TABLE photos DROP COLUMN rawKey; ALTER TABLE photos DROP COLUMN rawNoPreview')
+  old.exec(`DROP INDEX idx_photos_rawKey; DROP INDEX idx_photos_fileNames; DROP INDEX ai_root_photo;
+    ALTER TABLE photos DROP COLUMN rawKey; ALTER TABLE photos DROP COLUMN rawNoPreview`)
   old.close()
   prepareDB()
+  assert.ok(getDB().prepare("SELECT 1 FROM pragma_index_info('ai_root_photo') WHERE name='rawNoPreview'").get())
   assertKept(one(), id)
   put(at('a.arw'), rawBytes({ embedded }))
   const r = await scan()

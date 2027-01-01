@@ -6,7 +6,7 @@ import type { ModelDownload } from '../services/ai/contracts'
 import { ApiError } from '../utils/apiError'
 import { aiChanged, aiLibrary, assertAiAvailable, connectionChanged } from '../services/ai'
 import { refreshLink } from '../services/ai/link'
-import { usePeopleProvider } from '../services/peopleAi'
+import { prepareRecognitionStatus, usePeopleProvider } from '../services/peopleAi'
 import { FaceServiceError } from '../services/faceClient'
 
 export const aiRouter = Router()
@@ -40,10 +40,14 @@ aiRouter.put('/connection', handle(async req => {
 function change(run: (body: Record<string, any>) => unknown) {
   return handle(async req => {
     await run(req.body ?? {})
+    await prepareRecognitionStatus()
     return aiLibrary.state()
   })
 }
-aiRouter.get('/state', handle(() => aiLibrary.state()))
+aiRouter.get('/state', handle(async () => {
+  await prepareRecognitionStatus()
+  return aiLibrary.state()
+}))
 aiRouter.post('/refresh', change(() => refreshLink()))
 aiRouter.put('/switch', change(({ task, roots, enabled }) => aiLibrary.setSwitch(task, roots, enabled)))
 aiRouter.put('/paused', change(({ paused }) => aiLibrary.setPaused(paused)))

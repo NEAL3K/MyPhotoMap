@@ -124,7 +124,7 @@ function missing(f: Feature) {
 function featureState(task: AiTask, roots: string[]): AiFeature {
   const f = loadFeature(task)
   const link = linkStatus()
-  const other = external(task, roots)
+  const other = external(task)?.(roots)
   if (other) return { task, provider: 'mt', model: null, options: [], switching: false, ...other }
   const options = modelOptions(task)
   const chosen = f.chosen ?? f.model ?? options[0] ?? null
@@ -607,6 +607,24 @@ function batchState(features?: AiFeature[]) {
     fallback: !!fallbackReason, fallbackReason }
 }
 
+/** 人物窗口只合计已开启图库，进度和状态优先级与人物接口共用。 */
+export function peopleProgress(feature: AiFeature) {
+  const on = feature.libraries.filter(l => l.enabled)
+  const sum = (key: 'total' | 'analysed' | 'failed') => on.reduce((n, l) => n + l[key], 0)
+  const has = (state: AiFeature['libraries'][number]['state']) => on.some(l => l.state === state)
+  const status = has('running') ? 'running' : has('queued') ? 'queued' : has('paused') ? 'paused' : has('waiting') ? 'waiting' : 'idle'
+  return {
+    enabled: on.length > 0, ready: feature.ready, status, error: feature.error?.message ?? null,
+    total: sum('total'), analysed: sum('analysed'), failed: sum('failed'),
+  } as const
+}
+
+/** 人物窗口只需要这一项，沿用图库页的开关和计数。 */
+export function recognitionFeature(task: AiTask) {
+  assertAiAvailable()
+  return { feature: featureState(task, libraryRoots()), paused: isPaused(), connected: linkStatus().connected }
+}
+
 export const aiLibrary: AiLibrary = {
   state() {
     assertAiAvailable()
@@ -615,6 +633,7 @@ export const aiLibrary: AiLibrary = {
     const roots = libraryRoots()
     const features = order.map(task => featureState(task, roots))
     return { ...connectionStatus(), connected, connecting, failure: code && failure(code), paused: isPaused(),
+      people: peopleProgress(features.find(f => f.task === 'facial-recognition')!),
       batch: batchState(features), preparation: getAiPreparation(), running: runningNow(features), features }
   },
   setBatch(mode) {
