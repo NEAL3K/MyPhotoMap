@@ -279,6 +279,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 手动地名（整组） | `place_groups.overrideName` | 组里照片全没了，空组被 `assignPlaceGroups` 删掉（由软件删除的照片在 `deleted_photos.groupName` 留一份）；重置数据库 |
 | 自定义预设、改过参数的内置预设 | `album_presets` | 删自定义预设；「恢复默认」；重置数据库（内置预设已存在时 `prepareDB` 不覆盖） |
 | 被忽略的建议 | `dismissed_suggestions` | 在界面里取消忽略；重置数据库 |
+| 画面相近的向量缓存上限（全局） | `settings.pictureMemoryMiB`，0、缺失或无效时自动，固定档为 32、64、128、256、512、1024 MiB。`services/librarySettings.ts` 的 `pictureMemoryLimit`、`setPictureMemoryLimit` 读写，`services/comparePictures.ts` 的 `updatePictures` 下次计算时读取。只保存选择，向量缓存不落盘 | 重置数据库 |
 | 成片文件夹、常驻地、相册墙背景参数、扫描线程数、智能识别同时处理张数、HEIC 同时解码张数、高像素预览缓存上限、垃圾桶默认删哪类文件 | `settings`：`editedFolders`、`residenceCities`、`albumBackdropTuning`、`scanThreadCount`、`aiPreparationCount`、`heicDecodeCount`、`previewCacheLimitBytes`、`trashFiles`（`both` / `jpg` / `raw`，没有或无效时按 `both`，旧版存下的 `none` 也按 `both`） | 重置数据库 |
 | 软件垃圾桶里的照片 | `trash` | 恢复、删除完成；照片行被删（扫描清理、移除图库）；重置数据库 |
 | 照片文字的手动订正 | `ocr_corrections` | 恢复该行原文、删除保留期届满或重置主库。清除自动结果、换模型和关闭识别不删 |
