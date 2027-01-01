@@ -1313,12 +1313,6 @@ export function peoplePresence() {
   return { hasPeople: !!listed.get({ model, hidden: 0 }), hasHidden: !!listed.get({ model, hidden: 1 }), hasLoose }
 }
 
-export function peopleCounts(): { people: number; hidden: number; loose: number } {
-  const all = listPeople()
-  const hidden = all.filter((p) => p.hidden).length
-  return { people: all.length - hidden, hidden, loose: countLoose() }
-}
-
 export type PhotoFace = FaceItem & {
   box: Box
   /** 归给了谁；null = 零散的脸 */

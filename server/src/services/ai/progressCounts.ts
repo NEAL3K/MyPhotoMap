@@ -15,6 +15,7 @@ export function progressCounts<T extends { root: string }>(
   const from = selection('kind', 'version', 'staging')
   const fields = metrics('p')
   const names = Object.keys(fields).join(',')
+  const add = Object.entries(fields).map(([name, sql]) => `${cache}.${name} + (${sql})`)
   if (!db.prepare('SELECT 1 FROM sqlite_temp_master WHERE name=?').get(cache)) {
     db.exec(`CREATE TEMP TABLE ${cache}(kind,version,staging,root,cursor,${names}, UNIQUE(kind,version,root))`)
     for (const source of ['photos', 'trash', table]) {
@@ -22,6 +23,15 @@ export function progressCounts<T extends { root: string }>(
         const update = event === 'UPDATE' && source === 'photos'
           ? ' OF id,scanRoot,storageKey,rawNoPreview' : ''
         const trigger = `${cache}_${source}_${event}`
+        if (source === 'photos' && event === 'INSERT') {
+          // 扫描已有图库时只补入游标前的新照片，游标后的由后续分段统计。新图库仍按需重建。
+          db.exec(`CREATE TEMP TRIGGER ${trigger} AFTER INSERT ON photos BEGIN
+            DELETE FROM ${cache} WHERE NOT EXISTS (SELECT 1 FROM ${cache} WHERE root=COALESCE(NEW.scanRoot,''));
+            UPDATE ${cache} SET (${names})=(SELECT ${add} ${from} AND p.id=NEW.id)
+              WHERE root=COALESCE(NEW.scanRoot,'') AND (cursor IS NULL OR NEW.id < cursor);
+          END`)
+          continue
+        }
         if (source !== table) {
           const changed = update ? `WHEN OLD.id IS NOT NEW.id OR OLD.scanRoot IS NOT NEW.scanRoot
             OR (OLD.storageKey IS NULL) != (NEW.storageKey IS NULL) OR (OLD.rawNoPreview IS 1) != (NEW.rawNoPreview IS 1)` : ''
@@ -71,8 +81,7 @@ export function progressCounts<T extends { root: string }>(
     if (exists.get(task, model) && !pending.get(task, model)) return
     const init = db.prepare(`INSERT INTO ${cache} SELECT ?,?,?,library,'',${Object.keys(fields).map(() => 0)}
       FROM (SELECT DISTINCT ${root} library FROM photos p)`)
-    const boundary = db.prepare(`SELECT p.id FROM photos p WHERE ${root}=? AND p.id>=? ORDER BY p.id LIMIT 1 OFFSET 2048`).pluck()
-    const add = Object.entries(fields).map(([name, sql]) => `${cache}.${name} + (${sql})`)
+    const boundary = db.prepare(`SELECT p.id FROM photos p WHERE ${root}=? AND p.id>=? ORDER BY p.id LIMIT 1 OFFSET 512`).pluck()
     const page = (end: string) => db.prepare(`UPDATE ${cache} SET cursor=@end,
       (${names})=(SELECT ${add} ${from} AND ${root}=@root AND p.id>=@start ${end})
       WHERE kind=@task AND version IS @model AND root=@root`)
