@@ -1,3 +1,4 @@
+import type { NoticeAction } from './useNotice'
 import type { RecordNotice } from '../components/gallery/viewerHistory'
 import { onUnmounted, ref, watch } from 'vue'
 import { fetchStatus, redoOp, returnToOp, undoOp, type OpResult, type PeopleStatus, type TravelResult } from '../utils/peopleApi'
@@ -131,14 +132,40 @@ export function usePeopleActions(notify: Notify, recordNotice?: RecordNotice) {
   let viewerHead = 0
 
   // 每次撤销本身也会产生新编号。下一步仍核对最新回执，不能跳过别处做的修改。
-  async function undoInViewer({ opId }: OpResult) {
+  async function undoInViewer({ opId }: Pick<OpResult, 'opId'>, again: RecordNotice, feedback: Notify): Promise<NoticeAction> {
     await released
     if (busy.value) throw new Error(ui('正在处理…'))
     busy.value = true
     try {
       const result = await undoOp(opId, viewerHead)
       viewerHead = result.opId
-      undone(result)
+      return {
+        label: ui('重做'),
+        run: async () => {
+          const saving = redoInViewer(result.opId)
+          again(saving, undoInViewer)
+          try {
+            await saving
+            feedback(ui('已重做'))
+          } catch (e) {
+            feedback(ui('重做失败：{0}', (e as Error).message), true)
+          }
+        },
+      }
+    } finally {
+      released = releasePeople()
+    }
+  }
+
+  async function redoInViewer(actId: number) {
+    await released
+    if (busy.value) throw new Error(ui('正在处理…'))
+    busy.value = true
+    try {
+      const result = await redoOp(actId, viewerHead)
+      viewerHead = result.opId
+      // 重做新增的是历史回执，下一次撤销的目标仍是原操作。
+      return { opId: result.ops[0] }
     } finally {
       released = releasePeople()
     }

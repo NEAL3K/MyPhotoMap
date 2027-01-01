@@ -74,7 +74,6 @@ export function usePhotoScenes(source: {
       const saving = write(change)
       const undo = source.recordNotice(saving, async () => {
         await write({ ...change, excluded: false })
-        source.notify(ui('已撤销'))
       })
       await saving
       source.notify(ui('已移除 {0} 张照片的标签', 1), false, {

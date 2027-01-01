@@ -375,7 +375,7 @@ import {
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import TrashIcon from '../trash/TrashIcon.vue'
 import ComparePick from '../compare/ComparePick.vue'
-import { viewerHistory } from './viewerHistory'
+import { viewerHistory, type RecordNotice } from './viewerHistory'
 import TrashModePicker from '../trash/TrashModePicker.vue'
 import { filesLabel, laterText, onlyFile } from '../../utils/trashFiles'
 import { useViewerTrash } from '../trash/useViewerTrash'
@@ -455,7 +455,7 @@ watch(photo, (next, prev) => {
 
 // ---- 成片：标记 / 取消（自动识别的修图默认已是成片）----
 const store = usePhotosStore()
-const history = viewerHistory()
+const history = viewerHistory((...args) => notify(...args))
 const comparison = shallowRef<{ order: string[]; first: string } | null>(null)
 function openComparison(members: Photo[]) {
     const first = photo.value?.id
@@ -577,7 +577,7 @@ watch(() => !!photo.value, open => {
 }, { immediate: true })
 
 // ---- 人物：打开后标出每张脸，右侧卡片换成人物 ----
-const recordNotice = <T,>(request: Promise<T>, back: (result: T) => Promise<void>) =>
+const recordNotice: RecordNotice = (request, back) =>
     history.recordNotice(viewKey(photo.value!), request, back)
 const people = useViewerPeople(computed(() => photo.value?.id ?? null), () => props.faceRef, notify, recordNotice)
 const peopleOn = people.on
@@ -1001,7 +1001,7 @@ function onKeydown(e: KeyboardEvent) {
         stay()
         void history.undo(undoBlocked, ({ key }) => {
             if (positions.value.byKey.has(key)) select(key)
-        }, notify)
+        })
     }
     else if (!viewRef.value?.handleKey(e)) return
     else if (matches(e, 'viewer.source')) tools.peek('top')
@@ -1257,7 +1257,6 @@ async function confirmPlace() {
         const saving = fillPlaces([{ photoIds: [p.id], place: suggestionPlace(s) }], signal)
         const undo = recordNotice(saving, async ({ previous }) => {
             await restoreFill(previous, signal)
-            if (!signal.aborted) notify(ui('已撤销'))
         })
         await saving
         if (page.aborted) return

@@ -177,7 +177,7 @@ export async function mutate<T>(method: string, url: string, body: unknown, chec
       body: JSON.stringify(body),
     })
     if (res.status === 401 && attempt === 0) continue
-    if (!res.ok) throw new Error(await errorMessage(res, ui('操作失败')))
+    if (!res.ok) throw Object.assign(new Error(await errorMessage(res, ui('操作失败'))), { status: res.status })
     return res.json() as Promise<T>
   }
 }

@@ -9,11 +9,11 @@
     <template v-if="inTrash && !ended">
       <TrashFileMenu v-if="pair || item?.files !== 'both'" :key="photo.id" :files="item?.files"
         :disabled="!pair || readOnly" dark align="right" @pick="changeFiles" />
-      <button type="button" class="restore" :aria-label="ui('恢复')" :disabled="readOnly" @click="clickTrash">{{ ui('恢复') }}</button>
+      <button type="button" class="restore" :aria-label="ui('恢复')" :disabled="readOnly" @keydown.enter="blockRepeat" @keydown.space="blockRepeat" @click="clickTrash">{{ ui('恢复') }}</button>
     </template>
     <TrashModePicker v-else ref="picker" dark align="right" :active="!readOnly" :only="onlyFile(photo)">
       <span v-if="files !== 'both'" class="files">{{ filesLabel(files) }}</span>
-      <button ref="canRef" type="button" class="tool" :aria-label="trashLabel" :disabled="readOnly" @click="clickTrash"><TrashIcon /></button>
+      <button ref="canRef" type="button" class="tool" :aria-label="trashLabel" :disabled="readOnly" @keydown.enter="blockRepeat" @keydown.space="blockRepeat" @click="clickTrash"><TrashIcon /></button>
     </TrashModePicker>
   </div>
   <ConfirmDialog v-if="asking" :title="ui('把这张照片放进垃圾桶？')" :message="laterText(askedFiles) || undefined"
@@ -66,6 +66,9 @@ const pickLabel = computed(() => added.value ? pickedLabel(props.photo.id) : ui(
 const trashLabel = computed(() => [ui('放进垃圾桶'), files.value !== 'both' && filesLabel(files.value)].filter(Boolean).join(' · '))
 function closePicker() {
   picker.value?.close()
+}
+function blockRepeat(event: KeyboardEvent) {
+  if (event.repeat) event.preventDefault()
 }
 function clickTrash(event: MouseEvent) {
   if (event.detail > 1) return

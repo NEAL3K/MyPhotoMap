@@ -237,7 +237,7 @@ function undo() {
       choose(side, key)
       if (!dual.value) single.value = side
     } else if (props.history) emit('close', key)
-  }, messages.notify)
+  })
 }
 
 // 换片时保留每一边的倍数和位置。换组才重新适配。
@@ -498,12 +498,14 @@ function onKey(e: KeyboardEvent) {
 }
 
 onMounted(async () => {
+  history.setComparisonNotify(messages.notify)
   keys.open()
   document.addEventListener('keydown', onKey)
   await nextTick()
   root()?.focus({ preventScroll: true })
 })
 onUnmounted(() => {
+  history.setComparisonNotify()
   if (!props.history) history.clear()
   document.removeEventListener('keydown', onKey)
   keys.close()

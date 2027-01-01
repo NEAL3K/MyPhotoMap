@@ -149,7 +149,7 @@ export function useViewerTrash(o: {
     try {
       // 网页里的照片信息可能旧了，能不能只删一种以服务端为准
       if ((await saving).skipped.length) throw new Error(ui('这张只有一种文件'))
-      result(ui('已放进垃圾桶') + putTail(as))
+      if (!o.compare || !o.notice?.value?.error) result(ui('已放进垃圾桶') + putTail(as))
       await rememberConfirm(remember)
     } catch (e) {
       result(ui('放进垃圾桶失败：{0}', name + ' · ' + displayError((e as Error).message)), true)
