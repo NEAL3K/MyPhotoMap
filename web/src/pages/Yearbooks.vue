@@ -9,7 +9,7 @@
       <div v-else class="lines">
         <article v-for="(y, i) in years" :key="y.year" class="line">
           <button type="button" class="vol" :aria-label="ui('打开 {0} 年度画册', y.year)" @click="bookYear = y.year">
-            <BookImage v-if="coverOf(y.year)" :photo="coverOf(y.year)!" />
+            <BookImage thumbnail-only v-if="coverOf(y.year)" :photo="coverOf(y.year)!" />
           </button>
           <div class="facts"><strong>{{ y.year }}</strong><YearStats :year="y"><HelpTip v-if="!i" :label="ui('颜色说明')"><HeatLegend /></HelpTip></YearStats></div>
           <PhotoHeatmap class="heat" :year="y" :covered="!!bookYear" @pick="openDay" />
@@ -35,7 +35,7 @@ import { ui } from '../composables/uiText'
 import { usePhotosStore } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
 import { groupPhotosByDate, UNKNOWN_YEAR } from '../utils/groupPhotosByDate'
-import { loadYearBook } from '../utils/yearBook'
+import { loadYearBookCovers } from '../utils/yearBook'
 
 const YearBook = defineAsyncComponent(() => import('../components/yearbook/YearBook.vue'))
 
@@ -44,25 +44,27 @@ const store = usePhotosStore()
 const trash = useTrashStore()
 const years = computed(() => groupPhotosByDate(store.items).filter((y) => y.year !== UNKNOWN_YEAR))
 
-// ---- 封面：用画册自己选的那一张，从最近一年开始依次读 ----
+// 统计和热力图复用已有日期分组，列表额外只取封面编号。
 const covers = shallowRef<Record<string, string | null>>({})
-const byId = computed(() => new Map(store.items.map((p) => [p.id, p])))
+const byId = computed(() => {
+  const ids = new Set(Object.values(covers.value))
+  return new Map(store.items.filter((p) => ids.has(p.id)).map((p) => [p.id, p]))
+})
 const coverOf = (year: string) => byId.value.get(covers.value[year] ?? '')
-const revision = computed(() => [years.value.map((y) => y.year).join(), store.version, trash.rev] as const)
-let run = 0
-watch(revision, async ([, version, trashRev]) => {
-  const mine = ++run
-  for (const { year } of years.value) {
-    try {
-      const { cover } = await loadYearBook(year, version, trashRev)
-      if (mine !== run) return
-      covers.value = { ...covers.value, [year]: cover }
-    } catch {
-      if (mine !== run) return // 这一年没读出来：封面留空，打开画册时会再读
-    }
+watch([() => years.value.map((y) => y.year).join(), () => store.version, () => trash.rev], async ([list, version, trashRev], _, onCleanup) => {
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  if (!list) {
+    covers.value = {}
+    return
+  }
+  try {
+    const result = await loadYearBookCovers(list, version, trashRev, request.signal)
+    if (!request.signal.aborted) covers.value = result
+  } catch {
+    if (!request.signal.aborted) covers.value = {}
   }
 }, { immediate: true })
-onBeforeUnmount(() => { run++ })
 
 const bookYear = ref<string | null>(null)
 

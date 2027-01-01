@@ -26,7 +26,39 @@ export interface YearBookData extends YearTally {
   finalPicks: string[]
 }
 
-// 每年留一份，「年度画册」页的封面和打开的画册共用。
+type Covers = Record<string, string | null>
+let covers: { key: string; data: Promise<Covers> } | undefined
+
+export function loadYearBookCovers(years: string, version: number, trashRev: string, signal?: AbortSignal) {
+  const key = `${years}@${version}@${trashRev}`
+  if (covers?.key === key) return covers.data
+
+  const url = `/api/photos/year-covers?years=${years}`
+  let retryable = true
+  async function read(): Promise<Covers> {
+    const res = await fetch(url, { signal })
+    if (!res.ok) {
+      retryable = res.status >= 500 || res.status === 408 || res.status === 429
+      throw new Error(`HTTP ${res.status}`)
+    }
+    return res.json()
+  }
+
+  // 网络中断和服务端临时失败只重试一次。切走或换版本后不再补发旧请求。
+  const data: Promise<Covers> = read().catch(async (error) => {
+    if (signal?.aborted || !retryable) throw error
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    if (signal?.aborted || covers?.data !== data) throw error
+    return read()
+  })
+  covers = { key, data }
+  const discard = () => { if (covers?.data === data) covers = undefined }
+  signal?.addEventListener('abort', discard, { once: true })
+  data.then(() => signal?.removeEventListener('abort', discard), discard)
+  return data
+}
+
+// 只缓存打开过的画册。
 // 放进垃圾桶和恢复只改变清单版本，不改变照片版本。重开画册时也要核对两者。
 const loaded = new Map<string, { key: string; data: Promise<YearBookData> }>()
 export function loadYearBook(year: string, version: number, trashRev: string): Promise<YearBookData> {
