@@ -56,7 +56,7 @@ const { notice, notify, clear } = props.messages
 const blocked = () => props.readOnly
 const record: RecordEdit = (...args) => props.record(...args)
 const { isLow } = useMotion()
-const { canRef, toggle, ask, asking, askedFiles, put, pair, item, changeFiles, files, inTrash, switchTo } = useViewerTrash({
+const { canRef, toggle, askFromKey, asking, askedFiles, put, pair, item, changeFiles, files, inTrash, switchTo } = useViewerTrash({
   photo, record, isLow, frameRef: toRef(() => props.picture()), readOnly: blocked, notify, notice, clearNotice: clear, compare: id => emit('advance', id),
 })
 const { rating, rate } = useViewerRating({ photo, record, readOnly: blocked, notify, busy: () => asking.value })
@@ -70,7 +70,7 @@ function closePicker() {
 function clickTrash(event: MouseEvent) {
   if (event.detail > 1) return
   closePicker()
-  toggle()
+  toggle(event.detail === 0)
 }
 function handleKey(e: KeyboardEvent) {
   const stars = RATING_KEYS.findIndex(id => matches(e, id))
@@ -78,7 +78,7 @@ function handleKey(e: KeyboardEvent) {
   else if (matches(e, 'viewer.pick')) void addToPicks()
   else if (matches(e, 'viewer.trash')) {
     closePicker()
-    ask()
+    askFromKey()
   } else if (!inTrash.value && (matches(e, 'viewer.trashJpg') || matches(e, 'viewer.trashRaw'))) {
     void switchTo(matches(e, 'viewer.trashJpg') ? 'jpg' : 'raw')
     picker.value?.flash()

@@ -509,7 +509,7 @@ const isZoomed = computed(() => !!viewRef.value?.isZoomed)
 // ---- 垃圾桶 ----
 const {
     files: trashFiles, item: trashItem, pair, switchTo, changeFiles, askedFiles, canRef, inTrash, asking: askingTrash, returning, dragging: draggingPhoto, over: overCan, ghost,
-    toggle: toggleTrash, ask: askTrash, put: putInTrash, onPointerDown: onPhotoPointerDown,
+    toggle: toggleTrash, askFromKey: askTrash, put: putInTrash, onPointerDown: onPhotoPointerDown,
 } = useViewerTrash({
     readOnly: () => !!props.readOnly || !!textPanel.value?.editing, photo, record: history.record,
     review: () => !!props.review, isLow, isZoomed, frameRef, notify, notice, clearNotice,
@@ -525,7 +525,7 @@ function blockRepeat(event: KeyboardEvent) {
 function onCanClick(event: MouseEvent) {
     if (event.detail > 1) return
     modePicker.value?.close()
-    toggleTrash()
+    toggleTrash(event.detail === 0)
 }
 watch(draggingPhoto, () => modePicker.value?.close())
 

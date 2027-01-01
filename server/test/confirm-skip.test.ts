@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { useTempHome } from './helpers'
-import { anySkipped, invalidateConfirms, isSkipped, loadConfirms, repeatedClick, rememberConfirm, restoreConfirms, submittedId } from '../../web/src/composables/confirmSkip'
+import { anySkipped, clickGuard, invalidateConfirms, isSkipped, loadConfirms, repeatedClick, rememberConfirm, restoreConfirms, submittedId } from '../../web/src/composables/confirmSkip'
 import { canSkipGeocode, libraryConfirmId, recheckLibraries } from '../../web/src/components/library/confirmPolicy'
 
 test('确认成功才保存，重新读取、全部恢复与断线保护', async (t) => {
@@ -95,11 +95,18 @@ test('批量表与关系图按操作共用选择，单个图库独立，特殊�
   assert.equal(canSkipGeocode('fill', [{ calls: 2, remaining: 2 }]), true)
 })
 
-test('双击时只执行一次，其他操作不受影响', () => {
-  assert.equal(repeatedClick('trash.put', 1000), false)
-  assert.equal(repeatedClick('trash.put', 1100), true)
+test('连续按 Delete 每次独立计时，鼠标连点要停下，对照两侧互不影响', () => {
+  const left = clickGuard()
+  const right = clickGuard()
+  for (let i = 0; i < 5; i++) {
+    const now = 1000 + i * 350
+    assert.equal(left('trash.put', now, true), false)
+    assert.equal(left('trash.put', now + 100, true), true)
+    assert.equal(right('trash.put', now), i > 0)
+  }
+  assert.equal(left('trash.put', 2560, true), false)
+  assert.equal(right('trash.put', 2800), false)
   assert.equal(repeatedClick('delete-cache', 1100), false)
-  assert.equal(repeatedClick('trash.put', 1600), false)
 })
 
 test('执行前按操作复核目标，扫描增加张数只拦截移除', () => {
