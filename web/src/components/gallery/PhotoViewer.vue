@@ -198,7 +198,8 @@
                         <PhotoScenes :scenes="photoScenes" :read-only="readOnly" />
 
                         <p v-if="detailFailed" role="alert">{{ ui('读取照片失败') }}</p>
-                        <template v-if="!detailPending && !detailFailed">
+                        <div v-if="detailPending" aria-hidden="true" class="detail-space"></div>
+                        <template v-else-if="!detailFailed">
                         <section class="info-group">
                             <h3 class="group-title">{{ ui('基本信息') }}</h3>
                             <template v-for="row in basicRows" :key="row.label">
@@ -356,7 +357,7 @@ import { copyText } from '../../utils/copyText'
 import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
-import { useViewerDetails } from '../../composables/photoFields'
+import { useFilterFields, useViewerDetails } from '../../composables/photoFields'
 import { usePhotosStore } from '../../stores/photos'
 import { compareWindow, personWindow, settingsOpen } from '../../composables/settingsControl'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
@@ -1377,6 +1378,13 @@ function linkTarget(id: string) {
     return positions.value.byId.get(id)
 }
 
+useFilterFields(() => {
+    const p = photo.value
+    if (!p) return []
+    const ids = p.originalPhotoId ? [p.originalPhotoId] : p.editedPhotoIds ?? []
+    return ids.flatMap(id => linkTarget(id) ?? [])
+}, 'link')
+
 interface LinkCard { id: string; title: string; sub: string; thumbnailUrl?: string }
 
 const postProcess = computed(() => {
@@ -1747,6 +1755,7 @@ html[data-motion='low'] .rate :deep(.star-row button:hover svg) { transform: non
 }
 
 /* 内部滚动区：细滚动条贴在卡片内侧，不碰圆角；滚到头不带动下面的页面 */
+.detail-space { min-height: 100%; }
 .sidebar-scroll {
     flex: 1 1 auto;
     min-height: 0;

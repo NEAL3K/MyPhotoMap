@@ -84,6 +84,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFilterFields } from '../../composables/photoFields'
 /** 重复与相似：按月看各组缩略图，进组后整页对比。平时是整页，从大图里打开时（windowed）盖在照片上，返回后还是这张照片 */
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
@@ -368,6 +369,12 @@ const active = computed(() => {
 })
 const nextGroup = computed(() => active.value && category.value.groups[category.value.groups.indexOf(active.value) + 1])
 const members = computed(() => (current.value?.members ?? []).flatMap((id) => photoById.value.get(id) ?? []))
+useFilterFields(() => {
+  const ids = mode.value === 'ignored'
+    ? ignoredShown.value.flatMap(pair => pair.ids)
+    : [...(run.value?.[kind.value] ?? []).flat(), ...(run.value?.unchecked ?? []).map(p => p.id)]
+  return [...new Set([...(current.value?.members ?? []), ...ids])].flatMap(id => photoById.value.get(id) ?? [])
+}, 'compare')
 function changePair(side: 0 | 1, id?: string) {
   const pair = current.value
   if (!pair || busy.value) return

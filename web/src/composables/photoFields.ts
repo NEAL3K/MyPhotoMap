@@ -2,7 +2,7 @@ import { computed, shallowRef, watch } from 'vue'
 import { parsePhotos, usePhotosStore, type Photo } from '../stores/photos'
 import type { ViewPhoto } from '../utils/pickFolders'
 
-type Scope = 'card' | 'filter' | 'track' | 'pick'
+type Scope = 'card' | 'filter' | 'track' | 'pick' | 'compare' | 'link'
 async function fields(ids: string[], scope: Scope, database: string | null, signal?: AbortSignal): Promise<Photo[]> {
   const response = await fetch('/api/photos/fields', {
     method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, scope }),
@@ -46,8 +46,8 @@ export function useCardFields(read: () => Photo) {
 }
 
 const hydrated = new WeakMap<Photo, Partial<Record<Scope, number>>>()
-// 只有相册成员或轨迹时间范围内的照片才需要本地筛选的派生值。
-export function useFilterFields(read: () => Photo[], scope: 'filter' | 'track' | 'pick' = 'filter') {
+// 只补当前页面指定的成员和用途，不读取整张照片详情。
+export function useFilterFields(read: () => Photo[], scope: Scope = 'filter') {
   const store = usePhotosStore()
   const loading = shallowRef(false)
   const failed = shallowRef(false)
@@ -63,7 +63,7 @@ export function useFilterFields(read: () => Photo[], scope: 'filter' | 'track' |
       for (let i = 0; i < pending.length; i += 256) {
         const batch = new Map(pending.slice(i, i + 256).map(p => [p.id, p]))
         const rows = await fields([...batch.keys()], scope, store.databaseId, signal)
-        if (rows.length !== batch.size) throw new Error('Incomplete photo fields')
+        // 照片可能在查询期间被删除，仍补齐其他成员，删除通知会更新成员列表。
         if (signal.aborted || store.layoutRevision !== revision) return
         for (const row of rows) {
           const p = batch.get(row.id)
@@ -84,8 +84,11 @@ export function useViewerDetails(read: () => ViewPhoto | null) {
   const store = usePhotosStore()
   const detail = shallowRef<Photo>()
   const failed = shallowRef(false)
-  watch([read, () => store.layoutRevision], async ([p], _, cleanup) => {
-    detail.value = undefined
+  let database: string | null = null
+  watch([read, () => store.layoutRevision, () => store.databaseId, () => read()?.pickVersion], async ([p], _, cleanup) => {
+    if (!p?.layoutOnly || database !== store.databaseId || detail.value?.id !== p.id ||
+        detail.value?.pickVersion !== p.pickVersion) detail.value = undefined
+    database = store.databaseId
     failed.value = false
     if (!p?.layoutOnly) return
     const controller = new AbortController()
@@ -96,7 +99,7 @@ export function useViewerDetails(read: () => ViewPhoto | null) {
       const [row] = parsePhotos(await response.json())
       if (row?.id !== p.id || row.pickVersion !== p.pickVersion) throw new Error()
       if (!controller.signal.aborted) detail.value = row
-    } catch { if (!controller.signal.aborted) failed.value = true }
+    } catch { if (!controller.signal.aborted && !detail.value) failed.value = true }
   }, { immediate: true, flush: 'sync' })
   const photo = computed(() => {
     const p = read()

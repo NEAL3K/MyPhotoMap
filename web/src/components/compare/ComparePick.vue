@@ -7,6 +7,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFilterFields } from '../../composables/photoFields'
 /** 只固定打开时的编号和顺序。标记、文件和照片本身始终取图库最新值。 */
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { usePhotosStore, type Photo } from '../../stores/photos'
@@ -27,6 +28,7 @@ const trash = useTrashStore()
 const ids = ref(initialPair(props.order, id => trash.has(id), props.first))
 const byId = computed(() => new Map(store.items.map(p => [p.id, p])))
 const members = computed(() => props.order.flatMap(id => byId.value.get(id) ?? []))
+useFilterFields(() => members.value, 'compare')
 const pair = computed<[Photo, Photo] | null>(() => {
   const [a, b] = ids.value.map(id => byId.value.get(id))
   return a && b ? [a, b] : null
