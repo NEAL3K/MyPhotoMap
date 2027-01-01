@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dateRows, partRows, rowBreaks, rowMetrics, type RowMetrics } from '../../web/src/components/gallery/galleryRows'
+import { blocksWithin, dateRows, partRows, rowBreaks, rowMetrics, type RowMetrics } from '../../web/src/components/gallery/galleryRows'
+import { nextRange, type CardRange } from '../../web/src/components/gallery/cardWindow'
 import type { DayGroup, YearGroup } from '../../web/src/utils/groupPhotosByDate'
 
 const GAP = 3
@@ -29,6 +30,24 @@ function group(...days: DayGroup[]): YearGroup[] {
 
 const rowsOf = (days: DayGroup[], metrics: RowMetrics = m, folded: (id: string) => boolean = none) => dateRows(group(...days), metrics, folded)
 const headDays = (layout: ReturnType<typeof dateRows>) => layout.heads.map((h) => h.day?.fullDate ?? null)
+
+test('画廊从几千张增加到几万张，屏幕附近同时生成的卡片数仍有上限', () => {
+  const viewport = 900
+  function counts(total: number) {
+    const { rows, height } = rowsOf([day('2026-05-03', total)])
+    const middle = rows[Math.floor(rows.length / 2)].top
+    let range: CardRange | null = null
+    return [0, middle, middle + viewport, height - viewport, 0].map(top => {
+      range = nextRange(range, -top, viewport, height)
+      const count = blocksWithin(rows, range).reduce((sum, row) => sum + row.cells.length, 0)
+      // 上下各最多保留三屏，另算两端不完整的行。
+      const limit = (Math.ceil(7 * viewport / rows[0].height) + 2) * rows[0].cells.length
+      assert.ok(count > 0 && count <= limit)
+      return count
+    })
+  }
+  assert.deepEqual(counts(4_000), counts(40_000))
+})
 
 test('三档行高，窄窗口按比例缩小', () => {
   assert.deepEqual((['s', 'm', 'l'] as const).map((s) => rowMetrics(WIDTH, 1920, s).target), [160, 235, 320])
