@@ -39,7 +39,7 @@ async function refresh() {
 export function useDuplicates() {
   onBeforeUnmount(subscribeCompareEvents(refresh))
   onBeforeUnmount(subscribeLibraryEvents(refresh))
-  onBeforeUnmount(onTaskFinished(t => { if (t.kind === 'scan' || (t.kind === 'compare' && t.status !== 'done')) void refresh() }))
+  onBeforeUnmount(onTaskFinished(t => { if (t.kind === 'compare' && t.status !== 'done') void refresh() }))
   return refresh
 }
 export type DupView = ReturnType<typeof dupView>

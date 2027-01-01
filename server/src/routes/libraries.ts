@@ -1,7 +1,7 @@
 import { Router } from 'express'
-import { clearLibraryAutoPlaceNames, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
-import { hasActiveTask } from '../services/tasks'
-import { cleanOrphanCache, missingThumbVersion, getLibraryStorage, invalidateLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
+import { clearLibraryAutoPlaceNames, currentLibraryCovers, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
+import { hasActiveTask, listTasks } from '../services/tasks'
+import { cleanOrphanCache, settleLibraryStorage, missingThumbVersion, getLibraryStorage, invalidateLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
 import { FEATURE_KEYS, getLibrarySettingsState, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { libraryScopeKey } from '../services/libraryRoot'
 import { estimateOnDemandEviction, evictOnDemandPreviews } from '../services/screenPreview'
@@ -42,9 +42,13 @@ librariesRouter.get('/', async (req, res) => {
     const missingVersion = missingThumbVersion()
     // 图库页绘制后会请求 /storage，此处只取已有统计，避免抢在封面前遍历照片。
     const includeSummary = req.query.summary === '1'
+    // 与列表取同一时刻的任务，不能把在线检查期间刚结束的扫描算进去。
+    const finished = includeSummary
+      ? listTasks().filter(t => t.kind === 'scan' && t.finishedAt !== null).map(t => t.id)
+      : undefined
     const libraries = await listLibraries(!includeSummary)
     res.json({ libraries, coverLayout: getCoverLayout(),
-      ...(includeSummary ? { missingVersion, summary: maintSummary(false) } : {}) })
+      ...(includeSummary ? { finished, missingVersion, summary: maintSummary(false) } : {}) })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }
@@ -61,6 +65,11 @@ librariesRouter.get('/storage', (_req, res) => {
   }
 })
 
+// 手动刷新即使快照未过期也重新统计，完成后沿用 storage-changed 通知。
+librariesRouter.post('/storage/refresh', requireToken, (_req, res) => {
+  res.json({ requestedAt: settleLibraryStorage() })
+})
+
 // 清理四个缓存目录第一层里没有对应照片的残留缓存文件；不改数据库；有任何后台任务排队或运行中时拒绝（409）
 librariesRouter.delete('/orphan-cache', requireToken, async (_req, res) => {
   try {
@@ -74,9 +83,12 @@ librariesRouter.delete('/orphan-cache', requireToken, async (_req, res) => {
 })
 
 // 各图库的维护完成度汇总：总数查库，已有张数取后台统计的缓存，不等硬盘；还没统计完的张数为 null
-librariesRouter.get('/maint-summary', (_req, res) => {
+librariesRouter.get('/maint-summary', (req, res) => {
   try {
-    res.json(maintSummary())
+    const missingVersion = missingThumbVersion()
+    const changed = req.query.coverVersion !== undefined && String(missingVersion) !== req.query.coverVersion
+    const covers = changed ? [...currentLibraryCovers()].map(([root, covers]) => ({ root, covers })) : undefined
+    res.json({ ...maintSummary(), missingVersion, covers })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }

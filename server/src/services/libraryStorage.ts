@@ -22,7 +22,7 @@ import { hasActiveTask, onTaskChange } from './tasks'
  * 不拖慢界面：统计放在后台算，结果缓存在内存里。接口只返回缓存，从不等统计；
  * 还没有缓存时返回 computing（界面显示「统计中」），算完推送 storage-changed 让界面刷新。
  * 缓存失效：移除图库、重置数据库、清理缓存、改图库的预览方式或关闭项、扫描或各类缓存任务结束后立即标记过期（短暂防抖合并），
- * 扫描、预览任务运行中每隔几秒也重算一次；查看器现场生成预览这类没有逐项登记的变化，靠「读取时缓存超过一分钟就在后台刷新」兜底。
+ * 预览等缓存任务运行中每隔几秒也重算一次，扫描只在结束时重算；查看器现场生成预览这类没有逐项登记的变化，靠「读取时缓存超过一分钟就在后台刷新」兜底。
  * 统计过程中旧缓存照常可读。
  */
 
@@ -420,7 +420,7 @@ function startRun(): Promise<StorageSnapshot | null> {
 /** 读取缓存（立即返回，不等统计）。没有缓存或缓存过期时在后台开始统计 */
 export function getLibraryStorage(refresh = true): StorageState {
   const stale = !snapshot || Date.now() - Date.parse(snapshot.computedAt) > STALE_MS
-  if (refresh && stale && !running) void startRun()
+  if (refresh && stale && !running && !hasActiveTask('scan')) void startRun()
   return { computing: running !== null, snapshot }
 }
 
@@ -534,6 +534,7 @@ export function watchStorageTasks(): () => void {
   return onTaskChange((t) => {
     if (t.kind !== 'scan' && t.kind !== 'preview' && t.kind !== 'mini-thumb' && t.kind !== 'thumb' && t.kind !== 'heic' && t.kind !== 'thumbhash' && t.kind !== 'delete') return
     if (t.status === 'running') {
+      if (t.kind === 'scan') return
       const now = Date.now()
       if (now - lastProgressAt < PROGRESS_INTERVAL_MS) return
       lastProgressAt = now

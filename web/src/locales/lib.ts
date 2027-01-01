@@ -1,4 +1,7 @@
 export const libText = {
+  '正在更新张数…': 'Updating photo count…',
+  '刷新': 'Refresh',
+  '刷新失败': 'Refresh failed',
   '无照片': 'No photos',
   '已关闭自动 · ': 'Auto off · ',
   '{0}（{1}）': '{0} ({1})',

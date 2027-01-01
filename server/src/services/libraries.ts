@@ -292,8 +292,7 @@ function libraryStats() {
   return state
 }
 
-export async function listLibraries(refreshStorage = true): Promise<LibraryInfo[]> {
-  const state = libraryStats()
+export function currentLibraryCovers(refreshStorage = false, state = libraryStats()) {
   const stats = [...state.stats.values()]
   const missing = getMissingThumbIds(refreshStorage)
   if (missing !== state.missing) {
@@ -311,6 +310,13 @@ export async function listLibraries(refreshStorage = true): Promise<LibraryInfo[
   if (changed.length) {
     for (const [root, covers] of libraryCovers(changed.map(s => s.root), missing)) coverMap.set(root, covers)
   }
+  return new Map(coverMap)
+}
+
+export async function listLibraries(refreshStorage = true): Promise<LibraryInfo[]> {
+  const state = libraryStats()
+  const coverMap = currentLibraryCovers(refreshStorage, state)
+  const stats = [...state.stats.values()]
   const bucketMap = state.buckets ??= placeBucketsByRoot()
 
   const list: LibraryInfo[] = await Promise.all(stats.map(async (s) => {
