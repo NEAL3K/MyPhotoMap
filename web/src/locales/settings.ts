@@ -176,6 +176,8 @@ export const settingsText = {
   '速度': 'Speed',
   '解码': 'Decode',
   '内存': 'Memory',
+  '显存': 'GPU memory',
+  '显卡': 'Graphics card',
   '外地': 'Away',
   '旅行': 'Travel',
   '家': 'Home',

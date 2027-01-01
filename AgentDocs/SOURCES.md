@@ -38,7 +38,7 @@
   | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
-  | 智能识别的开关、同时处理张数、暂停、换模型、连接状态、识别进度、清除结果 | `ai-changed`（`appEvents.ts` 的 `subscribeAiEvents`，重连也通知） | `web/src/composables/ai.ts` 的 `aiState` 重读一次，图库页、设置、搜索类型和左下角的进度都跟着变；画廊的搜图结果、照片文字和场景各自重读 |
+  | 智能识别的开关、批量识别方式与本轮回退、同时处理张数、暂停、换模型、连接状态、识别进度、清除结果 | `ai-changed`（`appEvents.ts` 的 `subscribeAiEvents`，重连也通知） | `web/src/composables/ai.ts` 的 `aiState` 重读一次，图库页、设置、搜索类型和左下角的进度都跟着变；画廊的搜图结果、照片文字和场景各自重读 |
   | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、重新识别、清除、换用识别服务 | `people-changed`（识别过程中也会发） | 人物窗口、查看器的人物面板、设置里的兼容连接 |
   | 加入选片夹（含中途失败）、改选片夹存放位置；扫描结束时库里有选片登记 | `picks-changed`（`routes/picks.ts`、`scan.ts`） | `web/src/composables/picks.ts` 的 `usePicked` 重新核对：画廊卡片标记、大图的加入按钮、选片夹窗口和设置示例；不带 `photos` 的 `photos-changed` 和重连同样重读 |
   | 后台任务（扫描、查地名、各类补齐、取消） | `task`。扫描清理照片记录或合并同名 JPEG 和 RAW 时，`scan.ts` 用 `removed` 统计撤下的记录，`cleaned` 只统计清理的缩略图。即使合并后清理旧缓存失败，`removed > 0` 时仍发一次带 `invalidated: true` 的 `photos-changed`。扫描和查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库页、相册各处。`SettingsCenter.vue` 收到扫描完成通知时，若 `removed > 0` 就不重复读取照片。足迹按扫描和查地名任务重读位置 |
@@ -60,6 +60,7 @@
 | 数据 / 判断 | 唯一来源 | 谁在用 | 自动检查 |
 |---|---|---|---|
 | 场景标签、匹配依据、已分类张数、可补齐的范围 | `services/scenes/rules.ts` 的 `rules`、`compatible`、`verifiedDevice`、`unit` 和 `score`；`services/scenes/index.ts` 的 `inspect` 复用 `ai/store.ts` 的 `selection` 读取已有结果（与图库开关无关），补分类和写分前再核对一次，按实际推理设备、当前类别版本、未舍入平均分与人工排除判断 | `/api/scenes`、画廊筛选和大图。更新分类与排除后发 `ai-changed`。`web/src/components/scenes/useScenes.ts` 的 `capture` 和 `restore` 只在同一图库恢复选择，按当前范围重读结果 | 行为：`server/test/scenes.test.ts`、`route-notifications.test.ts`、`scene-restore.test.ts` |
+| 批量识别的可用性、建议、选择、显存估算和本轮回退 | `server/src/services/ai/index.ts` 的 `batchState` 读取 `linkStatus()` 的共驻能力和容量、已开启项的模型、`aiBatchMode` 和 `activeRun`。只有成功响应明确报告 `oom` 才提示显存不足 | `AiState.batch`，设置或回退变化发 `ai-changed` | 行为：`ai-library.test.ts`、`route-notifications.test.ts` |
 | 智能识别的全部状态：三项功能、每个图库的开关与张数、正在识别哪一项、有没有暂停 | `server/src/services/ai/index.ts` 的 `aiLibrary.state()`，重连后继续用 `resumeAi`。单次执行设备由 `client.ts` 的 `deviceOf` 读取，仅信任 v1 本次响应头 `X-PhotoMap-AI-Device`，缺失、无效或兼容连接均返回 null | `/api/ai/state`、各识别模块。前端只有一份：`web/src/composables/ai.ts` 的 `aiState`，变化后发 `ai-changed` | 行为：`server/test/ai-library.test.ts`、`ai-settings.test.ts`、`ai-immich.test.ts` |
 | 一个图库的某项识别开没开、新图库要不要开 | `server/src/services/ai/store.ts` 的 `switches`，修改只走 `saveSwitches`，已开启的图库取 `enabledRoots` | 队列、图库页、人物页、搜索类型 | 行为：`server/test/ai-library.test.ts` |
 | 智能识别的单库与跨库剩余时间 | `server/src/services/ai/timing.ts` 的 `RecognitionTiming` 按本轮实际处理间隔计速。待处理张数取 `ai/store.ts` 的 `countByRoot`，MT Photos AI 取 `faceTask.ts` 的 `mtLibraries`。单库按当前图库估算，后台按同一项已开启的图库合计。切换图库重置单库计时，恢复识别重新计时 | `aiState` 中图库和识别项各自的 `etaSeconds`，未提供时隐藏，null 表示正在估算。`web/src/components/ai/status.ts` 的 `recognitionEta` 统一格式，图库列表、关系图详情和后台任务共用 `AiProgressText.vue` | 行为：`server/test/ai-timing.test.ts`、`ai-library.test.ts` |

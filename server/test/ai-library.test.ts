@@ -16,7 +16,7 @@ process.env.PHOTOMAP_AI_TOKEN = randomUUID()
 const { prepareDB, getDB, closeDB, closeUsageDB } = await import('../src/db')
 const { aiLibrary: ai, pace, registerAiModule, resumeAi, suspendAi, deviceOf, watchAi } = await import('../src/services/ai')
 const { relink } = await import('../src/services/ai/link')
-const { broadcastEvent } = await import('../src/services/websocket')
+const { onAppEvent, broadcastEvent } = await import('../src/services/websocket')
 const { removeLibrary } = await import('../src/services/libraries')
 const { changeAiRoot } = await import('../src/services/ai/schema')
 const { decodedPixels, preparationLimits, pixelBudget, preparePage } = await import('../src/services/ai/prepare')
@@ -44,20 +44,39 @@ let hold: Promise<void> | undefined
 let refuse: (number | 'drop')[] = []
 let meta: sharp.Metadata | undefined
 let captured: string | undefined
+let gpu = false
+let residency = 'shared'
+let reason = 'oom'
+let capacity = 16
+let invalidSharedOcr = false
+let afterRequest: (() => void) | undefined
+const shared: string[][] = []
+let releases = 0
 let checks = 0
 let closeAfterPhoto = false
 const server = createServer(async (req, res) => {
+  if (req.url === '/v1/release') {
+    requests.push('release')
+    releases++
+    return res.end('{"released":true}')
+  }
   if (req.url === '/ping') return res.end('pong')
   if (req.url === '/v1/capabilities') {
     checks++
     return res.end(JSON.stringify({ protocolVersion: 1, serviceVersion: '1',
-      features: ['clip', 'ocr', 'facial-recognition'], models }))
+      features: ['clip', 'ocr', 'facial-recognition'], models, gpuResidency: gpu, gpuMemoryGb: capacity }))
   }
   if (req.url === '/v1/models') return res.end(JSON.stringify({ models: files }))
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
   const form = await new Response(Buffer.concat(chunks), { headers: { 'content-type': req.headers['content-type']! } }).formData()
-  const task = Object.keys(JSON.parse(String(form.get('entries'))))[0]
+  const tasks = Object.keys(JSON.parse(String(form.get('entries'))))
+  const task = tasks[0]
+  if (req.headers['x-photomap-ai-residency'] === 'shared') {
+    shared.push(tasks)
+    if (residency) res.setHeader('X-PhotoMap-AI-Residency', residency)
+    if (residency === 'fallback') res.setHeader('X-PhotoMap-AI-Fallback-Reason', reason)
+  }
   const image = form.get('image') as File | null
   if (image) {
     meta = await sharp(Buffer.from(await image.arrayBuffer())).metadata()
@@ -66,6 +85,7 @@ const server = createServer(async (req, res) => {
   calls.push(task)
   requests.push(image ? task : 'search')
   await hold
+  afterRequest?.()
   const refused = refuse.shift()
   if (refused === 'drop') return req.socket.destroy()
   if (refused) return res.writeHead(refused).end('{}')
@@ -75,7 +95,7 @@ const server = createServer(async (req, res) => {
   }
   if (device) res.setHeader('X-PhotoMap-AI-Device', device)
   res.end(JSON.stringify({ imageWidth: meta?.width, imageHeight: meta?.height, clip: invalid ? '[1]' : models.includes(next) ? '[0,1]' : '[1,0]',
-    ocr: result, 'facial-recognition': [] }))
+    ocr: invalidSharedOcr && tasks.length > 1 ? {} : result, 'facial-recognition': [] }))
 })
 const root = path.join(dir, 'photos').replaceAll('\\', '/')
 const other = root + '-two'
@@ -127,9 +147,17 @@ test.before(async () => {
 })
 test.beforeEach(async () => {
   suspendAi()()
+  gpu = false
+  capacity = 16
+  invalidSharedOcr = false
+  afterRequest = undefined
+  reason = 'oom'
+  shared.length = 0
+  releases = 0
+  residency = 'shared'
   files = []
   await connect()
-  getDB().exec("DELETE FROM photos; DELETE FROM ai_features; DELETE FROM ai_switches; DELETE FROM settings WHERE key IN ('aiPaused','aiPreparationCount','scanThreadCount')")
+  getDB().exec("DELETE FROM photos; DELETE FROM ai_features; DELETE FROM ai_switches; DELETE FROM settings WHERE key IN ('aiBatchMode','aiPaused','aiPreparationCount','scanThreadCount')")
   calls.length = 0
   checks = 0
   closeAfterPhoto = false
@@ -148,6 +176,188 @@ test.after(() => {
   closeDB()
   closeUsageDB()
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('加速共享一张图，显存不足保留成功结果，下轮恢复加速', async () => {
+  assert.equal(ai.state().batch, null)
+  gpu = true
+  residency = 'fallback'
+  await connect(clip, ocr)
+  assert.equal(ai.state().batch?.recommended, 'fast')
+  ai.setBatch('fast')
+  await settled()
+  await settled('ocr')
+  await until(() => releases === 1)
+  assert.deepEqual(shared, [['clip', 'ocr']])
+  assert.deepEqual(calls, ['clip', 'clip', 'ocr'])
+  assert.equal(ai.state().batch?.mode, 'fast')
+  assert.equal(ai.state().batch?.fallback, false)
+  residency = 'shared'
+  insert('c')
+  resumeAi()
+  await settled()
+  await until(() => releases === 2)
+  assert.deepEqual(shared[1], ['clip', 'ocr'])
+  assert.equal(library(root, 'ocr').analysed, 2)
+  assert.equal(calls.length, 4)
+})
+
+for (const status of [500, 429]) test(`加速：HTTP ${status} 即使带回退头也只重试当前照片`, async () => {
+  gpu = true
+  residency = 'fallback'
+  refuse = [status]
+  afterRequest = () => { residency = 'shared' }
+  await connect(clip, ocr)
+  await settled()
+  await settled('ocr')
+  await until(() => releases === 1)
+  assert.deepEqual(shared, [['clip', 'ocr'], ['clip', 'ocr']])
+  assert.deepEqual(calls, ['clip', 'clip', 'ocr', 'clip'])
+  assert.equal(library().failed, 0)
+})
+
+for (const cause of ['oom', 'worker-exit', 'device-unavailable', 'other', 'unsupported']) {
+  test(`加速：识别回退原因 ${cause}，切换后按保存进度恢复`, async () => {
+    gpu = true
+    residency = cause === 'unsupported' ? '' : 'fallback'
+    reason = cause
+    let unblock: (() => void) | undefined
+    afterRequest = () => { afterRequest = undefined; unblock = holding() }
+    try {
+      await connect(clip, ocr)
+      await until(() => calls.length === 2)
+      assert.equal(ai.state().batch?.fallbackReason, cause)
+      assert.equal(library(root, 'ocr').analysed, 1)
+      residency = 'shared'
+      ai.setBatch('saver')
+      ai.setBatch('fast')
+      assert.equal(ai.state().batch?.fallback, false)
+      unblock?.()
+      await settled()
+      await settled('ocr')
+      assert.deepEqual(shared, [['clip', 'ocr'], ['clip', 'ocr']])
+      // 首次回退后转为单项前释放一次，恢复加速后的任务结束还要再释放一次。
+      await until(() => releases === 2)
+    } finally { unblock?.() }
+  })
+}
+
+test('加速：配套项无效时先通知并计时，再单独重试缺项', async t => {
+  const { RecognitionTiming } = await import('../src/services/ai/timing')
+  const clock = t.mock.method(RecognitionTiming.prototype, 'record')
+  let notified = false
+  let unblock: (() => void) | undefined
+  const off = onAppEvent(event => {
+    if (event.type === 'ai-changed' && calls.length === 2 && library().analysed === 1) notified = true
+  })
+  afterRequest = () => { afterRequest = undefined; unblock = holding() }
+  gpu = true
+  invalidSharedOcr = true
+  try {
+    await connect(clip, ocr)
+    await until(() => notified)
+    assert.equal(clock.mock.callCount(), 1)
+    assert.equal(library(root, 'ocr').analysed, 0)
+  } finally { off(); unblock?.() }
+  await settled()
+  await settled('ocr')
+  await until(() => releases === 1)
+  assert.deepEqual(calls, ['clip', 'ocr', 'clip', 'ocr'])
+  assert.equal(shared.length, 2)
+  assert.equal(library().analysed, 1)
+  assert.equal(library(root, 'ocr').analysed, 1)
+})
+
+test('加速：节省不发送共享头，暂停切档和关闭单项后仅请求开启项', async () => {
+  gpu = true
+  ai.setPaused(true)
+  await connect(clip, ocr)
+  ai.setBatch('saver')
+  ai.setPaused(false)
+  await settled()
+  await settled('ocr')
+  assert.deepEqual(shared, [])
+  ai.setPaused(true)
+  insert('c')
+  ai.setSwitch('ocr', [root], false)
+  ai.setBatch('fast')
+  assert.equal(ai.state().paused, true)
+  ai.setPaused(false)
+  await settled()
+  await until(() => releases === 1)
+  assert.deepEqual(shared, [['clip']])
+})
+
+test('加速：核对同一模型时同步容量和旧服务能力', async () => {
+  gpu = true
+  await connect(clip)
+  await settled()
+  await until(() => releases === 1)
+  capacity = 1
+  insert('c')
+  resumeAi()
+  await settled()
+  assert.equal(ai.state().batch?.recommended, 'saver')
+  // 必须等这一轮的空闲释放送达，再切到旧服务，避免跨用例计数。
+  await until(() => releases === 2)
+  const count = shared.length
+  gpu = false
+  insert('d')
+  resumeAi()
+  await settled()
+  assert.equal(ai.state().batch, null)
+  assert.equal(shared.length, count)
+})
+
+test('加速：处理中照片文件变动不会使下一张退出加速', async () => {
+  gpu = true
+  afterRequest = () => {
+    afterRequest = undefined
+    fs.appendFileSync(root + '/a.jpg', 'changed')
+  }
+  await connect(clip, ocr)
+  await settled()
+  await settled('ocr')
+  await until(() => releases === 1)
+  assert.equal(library(root).failed, 1)
+  assert.equal(library(other).analysed, 1)
+  assert.deepEqual(shared, [['clip', 'ocr'], ['clip', 'ocr']])
+})
+
+test('加速：切回节省先释放，首个单项请求不再复用共驻模型', async () => {
+  gpu = true
+  const unblock = holding()
+  try {
+    await connect(clip, ocr)
+    await until(() => shared.length === 1)
+    ai.setBatch('saver')
+    unblock()
+    await settled()
+    await settled('ocr')
+    assert.deepEqual(requests, ['clip', 'release', 'clip', 'clip', 'ocr', 'ocr'])
+    assert.equal(shared.length, 1)
+  } finally { unblock() }
+})
+
+test('加速：等待交互期间新任务接手，不释放正在复用的模型', async () => {
+  gpu = true
+  const unblock = holding()
+  const gate = Promise.withResolvers<void>()
+  try {
+    await connect(clip)
+    await until(() => calls.length === 1)
+    const interaction = serial(new AbortController().signal, () => gate.promise)
+    ai.setPaused(true)
+    unblock()
+    await until(() => !ai.state().running)
+    ai.setPaused(false)
+    await delay(20)
+    assert.equal(releases, 0)
+    gate.resolve()
+    await interaction
+    await settled()
+    await until(() => releases === 1)
+  } finally { unblock(); gate.resolve() }
 })
 
 test('自动开启：没有模型不算开启，有了模型就识别全部图库，后来下载的模型也一样', async () => {

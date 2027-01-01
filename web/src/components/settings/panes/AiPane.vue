@@ -18,7 +18,22 @@
       <ModelRow v-for="f in shown" :key="f.task" :feature="f" :connected="state.connected && !state.failure" />
     </template>
 
-    <div v-if="state.preparation" class="ai-row preparation">
+    <div v-if="state.batch" class="ai-row batch">
+      <span class="row-label">{{ ui('批量识别') }}<HelpTip :text="batchTips" /></span>
+      <SegmentedControl :aria-label="ui('批量识别')" :options="modes" :model-value="state.batch.mode" :disabled="savingBatch" @update:model-value="saveBatch">
+        <template #default="{ option }">
+          {{ option.label }}
+          <span v-if="option.value === state.batch.recommended" class="recommended">{{ isEnglish ? ui('建议值') : ui('建议') }}</span>
+        </template>
+      </SegmentedControl>
+      <span class="end muted" role="status">
+        <span v-if="state.batch.fallback" class="link"><i aria-hidden="true"></i>{{ state.batch.fallbackReason === 'oom' ? ui('显存不足，本次改用节省显存') : ui('加速不可用，本次改用节省显存') }}</span>
+        <template v-else-if="state.batch.vramGb">{{ ui('约占 {0} GB 显存', state.batch.vramGb.toFixed(1)) }}</template>
+      </span>
+      <p v-if="batchError" class="desc is-error" role="alert">{{ ui('保存失败：{0}', displayError(batchError)) }}</p>
+    </div>
+
+    <div v-if="state.preparation" class="ai-row preparation" :class="{ paired: state.batch }">
       <span class="row-label">{{ ui('同时处理') }}<HelpTip :text="ui('同时处理的照片越多，通常识别越快，占用的内存也越多。')" /></span>
       <SegmentedControl :aria-label="ui('同时处理')" :options="options" :model-value="state.preparation.photos"
         :disabled="saving" @update:model-value="savePreparation">
@@ -68,6 +83,23 @@ async function savePreparation(photos: number) {
   catch (e) { saveError.value = (e as Error).message }
   finally { saving.value = false }
 }
+/** 几项识别怎么用显存。建议、占用和有没有改用都由后端给出 */
+const modes = computed(() => [{ value: 'saver' as const, label: ui('节省显存') }, { value: 'fast' as const, label: ui('加速识别') }])
+const batchTips = computed(() => [
+  ui('节省显存：识别完一项再换下一项，显存里只留一个模型。'),
+  ui('加速识别：同一张照片有多项待识别时，共用准备好的画面。显存不足时，本次改用节省显存，保留已识别的结果。'),
+  ui('加速识别结束后，空闲时释放模型。平时浏览照片不加载模型。'),
+])
+const savingBatch = ref(false)
+const batchError = ref('')
+async function saveBatch(mode: 'saver' | 'fast') {
+  if (savingBatch.value) return
+  savingBatch.value = true
+  batchError.value = ''
+  try { await changeAi(aiApi.setBatch(mode)) }
+  catch (e) { batchError.value = (e as Error).message }
+  finally { savingBatch.value = false }
+}
 /** 从没连上过时还不知道有哪些模型 */
 const shown = computed(() => state.value!.features.filter(f => f.provider === 'mt' || f.model))
 const { immich, service, fault, connecting, offline, checking, checkError, check } = useAiConnection()
@@ -102,14 +134,21 @@ h3 {
   font-weight: 600;
 }
 
-.preparation, .compat {
+.batch, .preparation, .compat {
   margin-top: 22px;
 }
 
+/* 两行都是批量识别时怎么用这台电脑，挨在一起 */
+.preparation.paired {
+  margin-top: 0;
+}
+
+.batch :deep(.seg),
 .preparation :deep(.seg) {
   height: 32px;
 }
 
+.batch :deep(.seg-btn),
 .preparation :deep(.seg-btn) {
   min-width: 72px;
   height: 28px;

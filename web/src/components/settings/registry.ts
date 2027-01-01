@@ -69,6 +69,7 @@ export const categories: SettingsCategory[] = [
     items: [
       { title: '识别服务', keywords: ['MyPhotoMap AI', '重新检测', 'AI'] },
       { title: '模型', keywords: ['人物识别', '人脸', 'buffalo_l', 'face', '搜图', 'EmbeddingGemma', 'SigLIP2', 'Chinese-CLIP', '文本识别', 'OCR', '下载', '高性能', '轻量'] },
+      { title: '批量识别', keywords: ['节省显存', '加速识别', '显存', '显卡', 'GPU', 'VRAM'] },
       { title: '同时处理', keywords: ['识别', '张数', '内存', '速度', '并发', 'parallel', 'batch size'] },
       { title: '兼容连接', keywords: ['MT Photos AI', 'Immich', '密钥', '地址', '测试连接'] },
     ],
