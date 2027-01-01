@@ -116,6 +116,7 @@ const SILENT: Record<string, string> = {
   'POST /api/places/search': '只读：按名字搜地点',
   'POST /api/places/groups/:id/far': '只给地点组添远处景点候选，照片地名不变；打开地点对话框时现读',
   'POST /api/config/photos-path': '只改本次运行的默认扫描目录，界面和命令行都不读来显示',
+  'PUT /api/config/picture-memory': '仅影响下次画面相近计算，设置页打开时现读',
   'PUT /api/config/scan-threads': '扫描线程数在打开扫描面板时现读',
   'PUT /api/config/api-keys/:provider': '密钥只在设置页打开时现读；已打开的地图页换密钥后要刷新（已知，暂未处理）',
   'DELETE /api/config/api-keys/:provider/:account': '同上',

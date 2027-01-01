@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import { after, beforeEach, describe, it } from 'node:test'
 import type { AiModel } from '../src/services/ai/contracts'
 import type { AppEvent } from '../src/services/websocket'
@@ -495,4 +496,51 @@ describe('忽略与找回', () => {
     await ignore('link', 'b')
     assert.deepEqual(run().exact, [])
   })
+})
+
+
+it('向量缓存按保存的上限生效，低内存分块增量保留同分顺序和分组', async t => {
+  const resume = await pauseComparison()
+  t.after(resume)
+  const { pictureSource, updatePictures } = await import('../src/services/comparePictures')
+  const { pictureMemoryLimit, setPictureMemoryLimit } = await import('../src/services/librarySettings')
+  const { modelKey } = await import('../src/services/ai/client')
+  const db = getDB()
+  const source = pictureSource()!
+  const insert = db.prepare("INSERT INTO ai_results(task,model,photoId,fingerprint,payload) VALUES ('clip',?,?,?,?)")
+  const rows = Array.from({ length: 600 }, (_, i) => {
+    const id = String(i).padStart(4, '0')
+    const payload = Buffer.from(new Float32Array([1, (i % 7) / 100]).buffer)
+    const row = Number(insert.run(modelKey(model), id, 'v', payload).lastInsertRowid)
+    return { id, row, version: 'v' }
+  })
+  const ctx = { signal: new AbortController().signal, cancelled: () => false, report() {} }
+  const previous = await updatePictures(source, rows.filter((_, i) => i % 3 === 0), id => id, undefined, ctx)
+  const free = t.mock.method(os, 'freemem', () => 1500000)
+  const prepare = db.prepare
+  let reads = 0
+  db.prepare = ((sql: string) => {
+    const statement = prepare.call(db, sql)
+    if (sql.startsWith(READ_VECTOR)) {
+      const get = statement.get.bind(statement)
+      statement.get = (...args: unknown[]) => { reads++; return get(...args) }
+    }
+    return statement
+  }) as typeof prepare
+  try {
+    setPictureMemoryLimit(32)
+    assert.equal(pictureMemoryLimit(), 32)
+    const all = await updatePictures(source, rows, id => id, previous.graph, ctx)
+    assert.equal(reads, rows.length)
+    assert.equal(free.mock.callCount(), 0)
+    reads = 0
+    setPictureMemoryLimit(0)
+    const limited = await updatePictures(source, rows, id => id, previous.graph, ctx)
+    assert.equal(free.mock.callCount(), 1)
+    assert.ok(reads > rows.length)
+    assert.deepEqual(limited, all)
+  } finally {
+    db.prepare = prepare
+    setPictureMemoryLimit(0)
+  }
 })
