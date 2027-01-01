@@ -95,11 +95,16 @@ async function position(host: HTMLElement) {
   }
 }
 
+// 挂在 body 上的提示继承大图、地点窗口等局部的夜间外观。整页外观由样式跟随 html。
+export function localDarkTip(host?: HTMLElement) {
+  return !!host?.closest('.dark:not(html)')
+}
+
 function applyContent(host: HTMLElement) {
   const st = states.get(host)
   if (!st || !bubble) return
   bubble.textContent = st.text
-  bubble.classList.toggle('tooltip-dark', st.dark)
+  bubble.classList.toggle('tooltip-dark', st.dark || localDarkTip(host))
   // 人物、选片夹、地点、图库页里的提示跟着页面的字号
   bubble.classList.toggle('page-text', !!host.closest('.page-text'))
 }

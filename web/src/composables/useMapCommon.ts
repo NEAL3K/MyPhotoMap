@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type mapboxgl from 'mapbox-gl'
 import { useColorMode } from './colorMode'
 import { BASEMAP_STYLES, basemapConfig, lightPresetFor, TERRAIN_SOURCE, TERRAIN_SOURCE_ID, type Basemap, type GlobeLayers } from '../utils/globeLayers'
@@ -9,17 +9,12 @@ export type Language = 'zh' | 'en'
 // 地点窗口和照片小地图沿用本次打开应用后选过的地图语言。
 const mapLanguage = ref<Language>(typeof document !== 'undefined' && document.documentElement.lang.startsWith('en') ? 'en' : 'zh')
 
-export function useMapCommon() {
+export function useMapCommon(fixedTheme?: MapTheme) {
   const colorMode = useColorMode()
-  // 初始化时需要读取 colorMode 的实际值（ref 内部的值），
-  // 否则在已处于暗色模式时，mapTheme 会错误地初始化为 day
-  const mapTheme = ref<MapTheme>(colorMode.value.value === 'dark' ? 'night' : 'day')
+  // 大图里的小地图固定用夜间光照，其他地图跟随应用外观。
+  const mapTheme = computed<MapTheme>(() => fixedTheme ?? (colorMode.value.value === 'dark' ? 'night' : 'day'))
   const lang = mapLanguage
   let currentBasemap: Basemap = 'standard' // 地图正在用的底图，由创建和切换底图时记下
-
-  // 在创建时即监听日夜模式，保证 mapTheme 始终与 colorMode 同步
-  watch(colorMode.value, (v) => { mapTheme.value = (v === 'dark') ? 'night' : 'day' })
-
 
   const applyStyle = (m: mapboxgl.Map) => {
     // console.log('applyStyle', mapTheme.value)

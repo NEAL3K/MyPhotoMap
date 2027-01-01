@@ -1,7 +1,9 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
-            <PhotoView v-if="photo" ref="viewRef" class="viewer" :tabindex="nested ? -1 : undefined" @focusin="nestedKeys.remember" :class="{ nested, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
+            <PhotoView v-if="photo" ref="viewRef" class="viewer" tabindex="-1" @focusin="nestedKeys.remember"
+                :class="{ nested, full, 'full-low': full && tools.shown.low, 'full-top': full && tools.shown.top, 'full-still': tools.still.value, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }"
+                :style="{ '--v-trash-w': `${trashWidth}px` }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="viewKey(photo)" :thumb-tip="pick ? pickTip : undefined" :group-sequences="groupSequences" :open-from="openFrom"
                 :gallery-scope="galleryScope" @gallery-scope="scope => afterText(() => emit('gallery-scope', scope))"
                 @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
@@ -10,21 +12,33 @@
                     <FaceBoxes v-if="people.data.value && !raw" :faces="people.data.value.faces" :active="people.active.value" @pick="people.active.value = $event" />
                 </template>
                 <template #actions>
-                    <button v-if="findSimilar" class="pill-btn similar-btn" :aria-label="ui('找相似')"
-                        v-tooltip.bottom.dark="narrowQuery.matches ? ui('找相似') : ''" @click="startSimilar">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <circle cx="10" cy="10" r="8" /><path d="m16 16 6 6M4 14l5-5 3 3 2-2 3 3" />
+                    <button v-if="findSimilar" class="icon-btn" :aria-label="ui('找相似')" v-tooltip.bottom.dark="ui('找相似')" @click="startSimilar">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M8.3 4.9A2.1 2.1 0 0 1 10.3 3h8.6A2.1 2.1 0 0 1 21 5.1v5.4M10.2 20.5H5.1A2.1 2.1 0 0 1 3 18.4V9.8a2.1 2.1 0 0 1 2.1-2.1h8.8A2.1 2.1 0 0 1 16 9.8v.7M3.4 17.3l3.7-3.9 3 3.1" />
+                            <circle cx="12.2" cy="11.3" r="1.1" fill="currentColor" stroke="none" />
+                            <circle cx="16.4" cy="16.4" r="3.7" /><path d="m19.2 19.2 2.7 2.7" />
                         </svg>
-                        <span>{{ ui('找相似') }}</span>
                     </button>
-                    <button v-if="!review && !inTrash" class="pill-btn" :class="{ active: textOn }" :aria-pressed="textOn" @click="toggleText">{{ ui('取文字') }}</button>
-                    <button v-if="people.available.value" class="pill-btn" :class="{ active: peopleOn }" :aria-pressed="peopleOn" @click="togglePeople">{{ ui('人物') }}</button>
-                    <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
+                    <button v-if="!review && !inTrash" class="icon-btn" :class="{ active: textOn }" :aria-pressed="textOn"
+                        v-tooltip.bottom.dark="ui('取文字')" :aria-label="ui('取文字')" @click="toggleText">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <rect x="3.5" y="3.5" width="17" height="17" rx="3.5" />
+                            <path class="on-fill" d="M8.2 9.6V8h7.6v1.6M12 8v8.2M10.3 16.2h3.4" />
+                        </svg>
+                    </button>
+                    <button v-if="people.available.value" class="icon-btn" :class="{ active: peopleOn }" :aria-pressed="peopleOn"
+                        v-tooltip.bottom.dark="ui('人物')" :aria-label="ui('人物')" @click="togglePeople">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path class="icon-face" :d="peopleIcon.front" /><path :d="peopleIcon.back" />
+                        </svg>
+                    </button>
                     <div class="album-anchor">
-                        <button class="pill-btn" :disabled="readOnly" :class="{ active: albumPickerOpen || !!albumCount }"
-                            :aria-expanded="albumPickerOpen" @click="albumPickerOpen = !albumPickerOpen">
-                            {{ ui('相册') }}{{ albumCount ? ` · ${albumCount}` : '' }}
+                        <button class="icon-btn" :disabled="readOnly" :class="{ active: albumPickerOpen || !!albumCount }"
+                            v-tooltip.bottom.dark="albumLabel" :aria-label="albumLabel" :aria-expanded="albumPickerOpen" @click="albumPickerOpen = !albumPickerOpen">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path class="icon-face" :d="albumIcon.body" /><path :d="albumIcon.top" /><path class="on-fill" :d="albumIcon.line" />
+                            </svg>
+                            <span v-if="albumCount" class="album-count" aria-hidden="true">{{ albumCount }}</span>
                         </button>
                         <AlbumPicker v-if="albumPickerOpen" mode="toggle" variant="viewer" placement="down"
                             align="right" :photo-ids="[photo.id]" @close="albumPickerOpen = false"
@@ -44,9 +58,6 @@
                     </button>
                 </template>
                 <template #icons-after>
-                    <button v-if="!nested && !review && !inTrash" ref="compareButton" class="icon-btn" v-tooltip.bottom.dark="ui('查看重复与相似分组')" :aria-label="ui('查看重复与相似分组')" @click="findSame">
-                        <CompareIcon />
-                    </button>
                     <button v-if="!review" :disabled="readOnly" class="icon-btn" :class="{ active: inPicks }" v-tooltip.bottom.dark="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')"
                         :aria-label="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')" :aria-busy="addingPicks.has(photo.id)" @click="addToPicks">
                         <PickIcon :added="inPicks" />
@@ -55,14 +66,21 @@
                         :aria-label="ui('照片信息')" :aria-pressed="infoOpen && !peopleOn && !textOn" @click="toggleInfo">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <circle cx="12" cy="12" r="9" />
-                            <path d="M12 11v6M12 7.5v.01" />
+                            <path class="on-fill" d="M12 11v6M12 7.5v.01" />
                         </svg>
                     </button>
                     <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }"
                         :aria-label="ui('快捷键')" :aria-expanded="shortcutsOpen" @click="afterText(() => shortcutsOpen = !shortcutsOpen)">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <rect x="2.5" y="6" width="19" height="12" rx="2" />
-                            <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+                            <path class="on-fill" d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+                        </svg>
+                    </button>
+                    <button class="icon-btn" v-tooltip.bottom.dark="full ? ui('退出占满') : ui('照片占满屏幕')"
+                        :aria-label="full ? ui('退出占满') : ui('照片占满屏幕')" :aria-pressed="full" @click="toggleFull">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path v-if="full" d="M14.5 4.5v5h5M20 4l-5.5 5.5M9.5 4.5v5h-5M4 4l5.5 5.5M14.5 19.5v-5h5M20 20l-5.5-5.5M9.5 19.5v-5h-5M4 20l5.5-5.5" />
+                            <path v-else d="M15 4h5v5M20 4l-5.5 5.5M9 4H4v5M4 4l5.5 5.5M15 20h5v-5M20 20l-5.5-5.5M9 20H4v-5M4 20l5.5-5.5" />
                         </svg>
                     </button>
                     <button class="icon-btn" :aria-label="ui('关闭')" @click="close">
@@ -72,7 +90,7 @@
                     </button>
                 </template>
                 <template #stage-actions>
-                    <div v-if="!readOnly" class="trash-bar">
+                    <div v-if="!readOnly" ref="trashBar" class="trash-bar">
                         <slot v-if="review" name="review-actions" />
                         <template v-else>
                             <button v-if="canUndo" type="button" class="can-btn" v-tooltip.top.dark="ui('撤销')" :aria-label="ui('撤销放进垃圾桶')" @click="undoTrash">
@@ -95,6 +113,10 @@
                     </div>
                     <div v-if="ghost" class="drag-ghost" :class="{ over: overCan, dropped: ghost.dropped }" aria-hidden="true"
                         :style="{ left: `${ghost.x}px`, top: `${ghost.y}px` }"><img :src="ghost.src" alt="" draggable="false" /></div>
+                    <!-- 占满屏幕、星星藏着时按数字键打星：亮一下打了几星 -->
+                    <div v-if="starFlash" :key="starFlash.key" class="star-flash" aria-hidden="true">
+                        <StarIcon v-for="n in 5" :key="n" :class="{ lit: n <= starFlash.n }" />
+                    </div>
                 </template>
                 <!-- 照片下方最右边：标签和星星 -->
                 <template v-if="!review" #strip-end>
@@ -296,6 +318,7 @@ import { isFilled, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import { fetchSuggestions, fillPlaces, offsetText, restoreFill, suggestionPlace, UNNAMED_PLACE, type PlaceSuggestion } from '../../utils/placesApi'
 import { placeFailure } from './place/placeText'
 import PhotoMiniMap from './PhotoMiniMap.vue'
+import { albumIcon, peopleIcon } from '../nav/photoIcons'
 import AlbumPicker from '../album/AlbumPicker.vue'
 import AlbumToast from '../album/AlbumToast.vue'
 import PickIcon from './PickIcon.vue'
@@ -327,13 +350,14 @@ import {
 
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import TrashIcon from '../trash/TrashIcon.vue'
-import CompareIcon from '../compare/CompareIcon.vue'
 import UndoIcon from '../trash/UndoIcon.vue'
 import TrashModePicker from '../trash/TrashModePicker.vue'
 import TrashFileMenu from '../trash/TrashFileMenu.vue'
 import { filesLabel, laterText, onlyFile } from '../../utils/trashFiles'
 import { useViewerTrash } from '../trash/useViewerTrash'
 import StarRow from '../rating/StarRow.vue'
+import StarIcon from '../rating/StarIcon.vue'
+import { escapeLayer, useFullTools, useFullView, type Edge } from './useFullView'
 import PhotoTags from '../tags/PhotoTags.vue'
 import { useViewerRating } from '../rating/useViewerRating'
 import { useMotion } from '../../composables/motion'
@@ -448,6 +472,7 @@ async function addToPicks() {
 
 // 当前照片所在的相册数，显示在按钮上；切换照片时稍等一下再读，连续翻页不会每张都请求
 const albumCount = ref(0)
+const albumLabel = computed(() => albumCount.value ? ui('已收进 {0} 本相册', albumCount.value) : ui('加入相册'))
 let albumCountTimer: number | null = null
 let albumCountSeq = 0
 function refreshAlbumCount() {
@@ -483,7 +508,8 @@ onUnmounted(() => {
 // 极窄屏（<= 640px）才改为卡片覆盖在图片上，其余尺寸展开时都推开照片舞台
 const narrowQuery = window.matchMedia('(max-width: 900px)')
 const overlayQuery = window.matchMedia('(max-width: 640px)')
-const infoOpen = ref(!narrowQuery.matches)
+const { full, setFull } = useFullView()
+const infoOpen = ref(!narrowQuery.matches && !full.value)
 
 // ---- 人物：打开后标出每张脸，右侧卡片换成人物 ----
 const people = useViewerPeople(computed(() => photo.value?.id ?? null), () => props.faceRef, notify)
@@ -558,13 +584,62 @@ function close() {
     })
 }
 
+// ---- 照片占满屏幕 ----
+// 进入时收起照片信息，退出时恢复成原来的样子。正在看文字、人物时那张卡片留着，它盖在照片上
+let infoWas = !narrowQuery.matches
+watch(full, (on) => {
+    const panel = peopleOn.value || textOn.value
+    if (on) infoWas = panel ? infoBefore : infoOpen.value
+    if (!on && !infoWas) return
+    if (panel) infoBefore = !on
+    else infoOpen.value = !on
+})
+const trashBar = ref<HTMLElement | null>(null)
+// 星星排在垃圾桶左边，按它的实际宽度让开
+const trashWidth = ref(0)
+watch(trashBar, (el, _, cleanup) => {
+    trashWidth.value = 0
+    if (!el) return
+    const observer = new ResizeObserver(() => { trashWidth.value = el.offsetWidth })
+    observer.observe(el)
+    cleanup(() => observer.disconnect())
+})
+const tools = useFullTools({
+    open: () => !!photo.value,
+    isZoomed: () => isZoomed.value,
+    isPanning: () => !!viewRef.value?.isDragging,
+    dragging: draggingPhoto,
+    hold: holdTools,
+})
+/** 正在加标签、选相册、选要删的文件，或开着快捷键面板 */
+function holdTools(edge: Edge) {
+    if (shortcutsOpen.value) return true
+    if (edge === 'top') return albumPickerOpen.value
+    return tagsOpen.value || askingTrash.value || !!modePicker.value?.open || !!trashBar.value?.querySelector('[aria-expanded="true"]')
+}
+function toggleFull() {
+    modePicker.value?.close()
+    void viewRef.value?.animateLayout()
+    setFull(!full.value)
+}
+
+const starFlash = ref<{ key: number; n: number } | null>(null)
+let flashTimer = 0
+function flashStars(n: number) {
+    if (!full.value || tools.shown.low) return
+    clearTimeout(flashTimer)
+    starFlash.value = { key: Date.now(), n }
+    flashTimer = window.setTimeout(() => { starFlash.value = null }, 1100)
+}
+onUnmounted(() => clearTimeout(flashTimer))
+
 // 从这张照片查找相同和相似的
-const compareButton = ref<HTMLButtonElement>()
 function findSame() {
     const id = props.photoId
     if (!id || props.review || inTrash.value) return
     if (props.nested) return
-    compareButton.value?.focus({ preventScroll: true })
+    // 分组窗口会在关闭时把焦点还给打开它的元素。
+    viewRef.value?.$el.focus({ preventScroll: true })
     compareWindow.value = id
 }
 
@@ -725,13 +800,23 @@ function onKeydown(e: KeyboardEvent) {
     if (ignoreViewerKey(e)) return
     if (e.key === 'Escape') {
         if (e.repeat || e.isComposing) return
-        if (copyMenuOpen.value) closeCopyMenu()
-        else if (shortcutsOpen.value) shortcutsOpen.value = false
-        // 窄屏下信息卡片默认收起，打开后 Esc 先收起它；宽屏信息卡片常驻并排，不参与 Esc 顺序
-        else if (textOn.value) textPanel.value?.escape()
-        else if (peopleOn.value && narrowQuery.matches) peopleOn.value = false
-        else if (infoOpen.value && narrowQuery.matches) infoOpen.value = false
-        else if (viewRef.value?.isZoomed) viewRef.value.resetZoom()
+        const layer = escapeLayer({
+            copyMenu: copyMenuOpen.value,
+            shortcuts: shortcutsOpen.value,
+            text: textOn.value,
+            // 窄屏下信息卡片默认收起，打开后 Esc 先收起它；宽屏信息卡片常驻并排，不参与 Esc 顺序
+            people: peopleOn.value && narrowQuery.matches,
+            info: infoOpen.value && narrowQuery.matches,
+            zoom: isZoomed.value,
+            full: full.value,
+        })
+        if (layer === 'copyMenu') closeCopyMenu()
+        else if (layer === 'shortcuts') shortcutsOpen.value = false
+        else if (layer === 'text') textPanel.value?.escape()
+        else if (layer === 'people') peopleOn.value = false
+        else if (layer === 'info') infoOpen.value = false
+        else if (layer === 'zoom') viewRef.value?.resetZoom()
+        else if (layer === 'full') toggleFull()
         else close()
     }
     // matches 已排除带 Ctrl / Meta / Alt 的按键（如 Ctrl+P 打印不拦截）
@@ -746,7 +831,9 @@ function onKeydown(e: KeyboardEvent) {
     }
     else if (!props.review && RATING_KEYS.some((id) => matches(e, id))) {
         if (albumPickerOpen.value || e.repeat) return
-        void rate(RATING_KEYS.findIndex((id) => matches(e, id)))
+        const stars = RATING_KEYS.findIndex((id) => matches(e, id))
+        if (!props.readOnly) flashStars(stars)
+        void rate(stars)
     }
     else if (matches(e, 'viewer.confirmPlace')) {
         if (albumPickerOpen.value || e.repeat || !suggestion.value) return
@@ -756,6 +843,10 @@ function onKeydown(e: KeyboardEvent) {
         // 忽略规则与成片键一致
         if (albumPickerOpen.value || e.repeat) return
         toggleInfo()
+    }
+    else if (matches(e, 'viewer.full')) {
+        if (albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || e.repeat) return
+        toggleFull()
     }
     else if (matches(e, 'viewer.compare')) {
         if (albumPickerOpen.value || e.repeat) return
@@ -780,6 +871,7 @@ function onKeydown(e: KeyboardEvent) {
         if (albumPickerOpen.value || e.repeat || props.readOnly || inTrash.value) return
         void switchTo(matches(e, 'viewer.trashJpg') ? 'jpg' : 'raw')
         modePicker.value?.flash()
+        if (full.value) tools.show('low')
     }
     else if (!props.review && matches(e, 'viewer.undoTrash')) {
         if (albumPickerOpen.value || e.repeat || !canUndo.value) return
@@ -1195,20 +1287,22 @@ const postProcess = computed(() => {
 })
 </script>
 
+<style src="./fullView.css"></style>
 <style scoped>
 /* 尺寸、配色变量（--v-*）在 PhotoView.vue */
 .viewer {
+    --star-dim: 0.5;
     position: fixed;
     inset: 0;
     z-index: 1000;
+    outline: none;
 }
 
 .viewer.nested {
     z-index: 1020;
-    outline: none;
 }
 
-.viewer.info-open {
+.viewer.info-open:not(.full) {
     --v-stage-reserve: calc(var(--v-card-w) + var(--v-card-gap));
 }
 .album-anchor {
@@ -1225,33 +1319,18 @@ const postProcess = computed(() => {
     fill: currentColor;
 }
 
-/* 相册按钮：与图标按钮同高的小胶囊，低调文字 */
-.pill-btn {
-    height: var(--v-btn-size);
-    padding: 0 14px;
-    border: none;
-    border-radius: 999px;
-    background: var(--v-btn);
-    color: var(--v-text-muted);
-    /* button 默认不继承字体，需显式指定楷体 */
-    font-family: var(--font-kaiti);
-    font-size: 14px;
-    cursor: pointer;
-    backdrop-filter: blur(8px);
-    transition: background 0.2s ease, color 0.2s ease;
-}
-
-.pill-btn:hover,
-.pill-btn.active {
-    background: var(--v-btn-hover);
-    color: var(--v-text);
-}
-.similar-btn { white-space: nowrap; }
-.similar-btn svg { display: none; }
-@media (max-width: 600px) {
-    .similar-btn { display: grid; place-items: center; min-width: var(--v-btn-size); padding: 0; }
-    .similar-btn span { display: none; }
-    .similar-btn svg { display: block; }
+.album-count {
+    position: absolute;
+    top: 1px;
+    right: -1px;
+    min-width: 15px;
+    padding: 0 3px;
+    border-radius: 99px;
+    background: var(--tool-ink);
+    color: var(--tool-inverse);
+    box-shadow: 0 0 0 2px var(--c-surface);
+    font: 600 10px/15px system-ui, sans-serif;
+    text-align: center;
 }
 
 /* ---- 照片下方最右边：标签和星星 ---- */
@@ -1265,11 +1344,6 @@ const postProcess = computed(() => {
     padding: 0 22px 0 18px;
     white-space: nowrap;
     pointer-events: auto;
-}
-
-.rate svg {
-    /* 放大后的照片会铺到下面 */
-    filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7));
 }
 
 .rate {
@@ -1367,7 +1441,7 @@ const postProcess = computed(() => {
     border-radius: 50%;
     background: transparent;
     color: var(--v-text);
-    opacity: 0.5;
+    opacity: var(--star-dim);
     cursor: pointer;
     transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease, scale 0.2s ease;
 }
@@ -1375,7 +1449,6 @@ const postProcess = computed(() => {
 .can-btn svg {
     width: 22px;
     height: 22px;
-    filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7));
 }
 
 .can-btn:hover,
@@ -1386,6 +1459,11 @@ const postProcess = computed(() => {
 .can-btn:focus-visible {
     outline: 2px solid var(--v-text);
     outline-offset: 2px;
+}
+
+:where(.viewer:not(.full)) .can.drag-to {
+    border-radius: 12px;
+    box-shadow: var(--tool-shadow);
 }
 
 .can.drag-to {
@@ -1451,36 +1529,19 @@ const postProcess = computed(() => {
     opacity: 0;
 }
 
-/* 确认框跟随日夜模式，不用大图的深色 */
 .confirm-host {
-    --p-text: #1a1814;
-    --p-muted: #7a7366;
-    --p-line: rgba(26, 24, 20, 0.16);
-
     position: relative;
     z-index: 5;
     font-family: var(--font-kaiti);
-}
-
-html.dark .confirm-host {
     --p-text: #ece8df;
     --p-muted: #9d968a;
     --p-line: rgba(236, 232, 223, 0.18);
 }
 
-.pill-btn:focus-visible {
-    outline: 2px solid var(--v-text);
-    outline-offset: 2px;
-}
-
-.pill-btn:focus:not(:focus-visible) {
-    outline: none;
-}
-
 /* ---- 快捷键面板 ---- */
 .shortcuts-panel {
     position: absolute;
-    top: calc(var(--v-top-h) + 8px);
+    top: calc(var(--v-top-h) + 14px);
     right: var(--v-card-gap);
     z-index: 3;
     min-width: 240px;
@@ -1543,64 +1604,8 @@ html.dark .confirm-host {
 }
 /* ---- 照片信息卡片 ---- */
 /* 悬浮在主视图右侧，上方让出顶栏、下方始终让出主胶片条与组内胶片条槽位（与照片画框上下齐平，进出连拍组不跳动）。
-   不透明双主题表面（日间暖纸色、夜间暖炭黑，与全站配色体系一致；不透出背后照片，不用 backdrop-filter），
-   细描边与柔和多层阴影。高度随内容，超出上限后在 .sidebar-scroll 内部滚动，上下边缘用渐隐遮罩避免文字被硬切 */
+   高度随内容，超出上限后在 .sidebar-scroll 内部滚动，上下边缘用渐隐遮罩避免文字被硬切 */
 .sidebar {
-    /* 日间默认：暖纸展签质感 */
-    --c-bg-top: #faf7f1;
-    --c-bg-bottom: #f2ede3;
-    --c-bg-bottom-fade: rgba(242, 237, 227, 0.86);
-    --c-bg-top-zero: rgba(250, 247, 241, 0);
-    --c-bg-bottom-zero: rgba(242, 237, 227, 0);
-    --c-border: rgba(255, 252, 245, 0.65);
-    --c-shadow:
-        0 1px 0 rgba(255, 255, 255, 0.88) inset,
-        0 20px 48px rgba(0, 0, 0, 0.42),
-        0 4px 14px rgba(0, 0, 0, 0.24);
-    --c-divider: rgba(26, 24, 20, 0.1);
-    --c-title: #1a1814;
-    --c-group: rgba(26, 24, 20, 0.5);
-    --c-value: #221f1a;
-    --c-link-bg: rgba(26, 24, 20, 0.05);
-    --c-link-hover: rgba(26, 24, 20, 0.1);
-    --c-link-thumb: rgba(26, 24, 20, 0.08);
-    --c-scroll: rgba(26, 24, 20, 0.18);
-    --c-scroll-hover: rgba(26, 24, 20, 0.34);
-    /* 卡片内局部覆盖文字 / 边框 / 强调色，供文字、地点按钮、后期卡片与小地图继承 */
-    --v-text: #1f1c17;
-    --v-text-muted: #70695d;
-    --v-border: rgba(26, 24, 20, 0.12);
-    --v-accent: var(--ui-link);
-
-    position: absolute;
-    top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
-    right: var(--v-card-gap);
-    z-index: 2;
-    display: flex;
-    flex-direction: column;
-    width: var(--v-card-w);
-    max-height: calc(100% - var(--v-top-h) - var(--v-source-h) - var(--v-film-h) - var(--v-seq-h) - 2 * var(--v-card-gap));
-    overflow: hidden;
-    border: 1px solid var(--c-border);
-    border-radius: 16px;
-    background: linear-gradient(180deg, var(--c-bg-top) 0%, var(--c-bg-bottom) 100%);
-    color: var(--v-text);
-    box-shadow: var(--c-shadow);
-    /* 关闭后等滑出结束再 visibility: hidden，收起后不留看不见却挡点击的残影 */
-    transition:
-        transform var(--v-sidebar-dur) var(--v-sidebar-ease),
-        opacity var(--v-sidebar-dur) ease-out,
-        visibility 0s linear 0s;
-}
-
-/* 夜间：暖炭黑 */
-:global(html.dark .viewer .sidebar) {
-    --c-bg-top: #1f1d1a;
-    --c-bg-bottom: #181614;
-    --c-bg-bottom-fade: rgba(24, 22, 20, 0.84);
-    --c-bg-top-zero: rgba(31, 29, 26, 0);
-    --c-bg-bottom-zero: rgba(24, 22, 20, 0);
-    --c-border: rgba(255, 245, 230, 0.11);
     --c-shadow:
         0 1px 0 rgba(255, 246, 232, 0.07) inset,
         0 20px 48px rgba(0, 0, 0, 0.52),
@@ -1614,10 +1619,26 @@ html.dark .confirm-host {
     --c-link-thumb: rgba(255, 245, 230, 0.08);
     --c-scroll: rgba(255, 244, 228, 0.14);
     --c-scroll-hover: rgba(255, 244, 228, 0.28);
-    --v-text: #f5f1eb;
-    --v-text-muted: rgba(235, 226, 214, 0.58);
-    --v-border: rgba(255, 245, 230, 0.11);
-    --v-accent: var(--ui-link);
+
+    position: absolute;
+    top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
+    right: var(--v-card-gap);
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    width: var(--v-card-w);
+    max-height: calc(100% - var(--v-top-h) - var(--v-source-h) - var(--v-film-h) - var(--v-seq-h) - 2 * var(--v-card-gap));
+    overflow: hidden;
+    border: 1px solid var(--c-border);
+    border-radius: 16px;
+    background: var(--c-surface);
+    color: var(--v-text);
+    box-shadow: var(--c-shadow);
+    /* 关闭后等滑出结束再 visibility: hidden，收起后不留看不见却挡点击的残影 */
+    transition:
+        transform var(--v-sidebar-dur) var(--v-sidebar-ease),
+        opacity var(--v-sidebar-dur) ease-out,
+        visibility 0s linear 0s;
 }
 
 .sidebar::before,
@@ -1635,13 +1656,13 @@ html.dark .confirm-host {
 .sidebar::before {
     top: 0;
     height: 24px;
-    background: linear-gradient(to bottom, var(--c-bg-top) 0%, var(--c-bg-top-zero) 100%);
+    background: linear-gradient(to bottom, var(--c-surface), transparent);
 }
 
 .sidebar::after {
     bottom: 0;
     height: 44px;
-    background: linear-gradient(to top, var(--c-bg-bottom) 0%, var(--c-bg-bottom-fade) 36%, var(--c-bg-bottom-zero) 100%);
+    background: linear-gradient(to top, var(--c-surface), color-mix(in srgb, var(--c-surface) 84%, transparent) 36%, transparent);
 }
 
 .sidebar.fade-top::before,
@@ -1884,10 +1905,6 @@ html.dark .confirm-host {
 }
 
 .copy-btn.done {
-    color: #3d7a4c;
-}
-
-html.dark .copy-btn.done {
     color: #8ccf9a;
 }
 
@@ -1901,7 +1918,7 @@ html.dark .copy-btn.done {
     padding: 4px;
     border: 1px solid var(--v-border);
     border-radius: 10px;
-    background: color-mix(in srgb, var(--v-text) 6%, var(--c-bg-top));
+    background: color-mix(in srgb, var(--v-text) 6%, var(--c-surface));
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
 }
 
@@ -2036,35 +2053,9 @@ html[data-motion='low'] .copy-btn,
 
 /* 极窄屏（手机）：空间不足以并排，信息卡片改为覆盖在图片右侧 */
 @media (max-width: 640px) {
-    .viewer.info-open {
+    .viewer.info-open:not(.full) {
         --v-stage-reserve: 0px;
         --v-zone-right: calc(var(--v-card-w) + var(--v-card-gap));
-    }
-}
-
-/* 手机宽度放不下整排按钮：张数移到第二行右侧，与左侧的 JPG / RAW 同一行 */
-@media (max-width: 430px) {
-    .viewer:not(.has-source) {
-        --v-source-h: 26px;
-    }
-
-    .viewer :deep(.counter) {
-        position: absolute;
-        top: calc(100% + 6px);
-        right: 0;
-        margin: 0;
-        white-space: nowrap;
-    }
-
-    .viewer.has-source :deep(.counter) {
-        line-height: var(--v-btn-size);
-    }
-}
-
-@media (max-width: 340px) {
-    .viewer :deep(.icon-group) {
-        gap: 2px;
-        margin-left: 0;
     }
 }
 

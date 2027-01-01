@@ -101,8 +101,7 @@ watch(() => props.index, () => {
 
 <style scoped>
 .reel {
-  /* 夜间：黑色胶片 */
-  --film-base: #0b0b0b;
+  --film-base: var(--c-surface);
   --film-frame: #181816;
   --film-accent: #e0a63a;
   --hole-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='6'%3E%3Crect x='0' y='0' width='9' height='6' rx='1.5' fill='%23d9d2c0' fill-opacity='.5'/%3E%3C/svg%3E");
@@ -116,18 +115,11 @@ watch(() => props.index, () => {
   scrollbar-width: none; /* 不显示滚动条，胶片本身就是滚动的提示 */
   overscroll-behavior-x: contain;
   background-color: var(--film-base);
-  transition: background-color 0.4s;
+  box-shadow: var(--v-row-line);
 }
 
 .reel::-webkit-scrollbar {
   display: none;
-}
-
-/* 日间：淡黑——炭灰片基，暖纸色齿孔 */
-html:not(.dark) .reel {
-  --film-base: rgba(34, 32, 28, 0.88);
-  --film-frame: rgba(255, 255, 255, 0.06);
-  --hole-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='6'%3E%3Crect x='0' y='0' width='9' height='6' rx='1.5' fill='%23f3f0ea' fill-opacity='.7'/%3E%3C/svg%3E");
 }
 
 .track {

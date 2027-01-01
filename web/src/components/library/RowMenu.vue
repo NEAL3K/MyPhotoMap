@@ -248,7 +248,7 @@ html[data-motion='low'] .rm-btn {
   font-family: var(--sd-font, var(--font-kaiti));
 }
 
-html.dark .rm-pop {
+.dark .rm-pop {
   border-color: #3d3d42;
   background: #28282c;
   color: #ececee;

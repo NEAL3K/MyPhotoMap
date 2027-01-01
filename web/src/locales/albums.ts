@@ -122,6 +122,7 @@ export const albumsText = {
   '排布 · {0}': 'Layout · {0}',
   '画布排布方式': 'Album layout',
   '加入相册': 'Add to album',
+  '已收进 {0} 本相册': 'In {0} {0:album|albums}',
   '移出相册': 'Remove from album',
   '加入或移出相册': 'Add to or remove from albums',
   '读取相册失败': 'Could not load albums',

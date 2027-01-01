@@ -1,0 +1,122 @@
+/* 仅大图固定用夜间外观。背景、标记栏、胶片条依次加深，浮在照片上的工具与胶片条同色。 */
+.photo-view {
+  --v-bg: #32302d;
+  --v-upper: #282624;
+  --c-surface: #1f1d1b;
+  --c-border: var(--v-border);
+  --v-row-line: inset 0 1px 0 #ffffff0d;
+  --tool-ink: #f1ede6;
+  --tool-inverse: #1c1a18;
+  --tool-shadow: inset 0 0 0 1px var(--c-border), 0 4px 14px #0003;
+  --tool-pad: 6px;
+}
+
+.photo-view .nav-btn,
+.photo-view .status.zoom-indicator {
+  background: var(--c-surface);
+  color: var(--tool-ink);
+  box-shadow: var(--tool-shadow);
+}
+
+/* 底色画在四周，按钮仍在原来的高度，右边和照片信息对齐。地点窗口有自己的标题栏。 */
+.photo-view.viewer .top-actions {
+  right: calc(var(--v-card-gap) + var(--tool-pad));
+}
+
+.photo-view.viewer .source-bar {
+  left: calc(var(--v-card-gap) + var(--tool-pad));
+}
+
+.viewer .top-actions::before,
+.photo-view .source-bar::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--tool-pad));
+  border: 1px solid var(--c-border);
+  border-radius: 16px;
+  background: var(--c-surface);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+}
+
+.viewer .top-actions .counter {
+  margin: 0 8px 0 6px;
+  color: var(--tool-ink);
+  white-space: nowrap;
+}
+
+/* 对焦点、插槽里的按钮和相册选择器的入口共用尺寸和状态。 */
+.photo-view .top-actions .icon-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--v-btn-size);
+  height: var(--v-btn-size);
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: var(--tool-ink);
+  cursor: pointer;
+  opacity: 0.82;
+  transition: opacity 0.12s, scale 0.12s;
+}
+
+.photo-view .top-actions .icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.photo-view .top-actions .icon-btn:is(:hover, :focus-visible, .active):not(:disabled) {
+  opacity: 1;
+}
+
+.photo-view .top-actions .icon-btn:hover:not(:disabled) {
+  scale: 1.14;
+}
+
+.photo-view .top-actions .icon-btn:focus-visible {
+  outline: 2px solid var(--tool-ink);
+  outline-offset: -2px;
+}
+
+.photo-view .top-actions .icon-btn svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.photo-view .top-actions .icon-btn .fill {
+  stroke: none;
+}
+
+.photo-view .top-actions .icon-btn.active svg > :is(circle, rect, .icon-face, .pick-face) {
+  fill: currentColor;
+}
+
+.photo-view .top-actions .icon-btn.active .on-fill {
+  stroke: var(--tool-inverse);
+}
+
+html[data-motion='low'] .photo-view .top-actions .icon-btn:hover:not(:disabled) {
+  scale: none;
+}
+
+html[data-motion='low'] .photo-view :is(.top-actions .icon-btn, .source-seg > button) {
+  transition: none;
+}
+
+.viewer .album-anchor .album-picker {
+  top: calc(100% + 14px);
+}
+
+/* 窄屏下相册按钮左侧可能不到一个窗口宽，改为和整排工具右侧对齐。 */
+@media (max-width: 660px) {
+  .viewer .top-actions .album-anchor {
+    position: static;
+  }
+}

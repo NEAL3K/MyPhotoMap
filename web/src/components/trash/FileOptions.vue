@@ -60,7 +60,7 @@ function onKey(e: KeyboardEvent) {
 }
 html.dark .options,
 .options.dark {
-  --o-bg: #1c1c20f5;
+  --o-bg: var(--c-surface, #1c1c20f5);
   --o-text: #eee;
   --o-muted: #a9a9b0;
   --o-line: #ffffff26;

@@ -159,15 +159,15 @@
   --sg-card: rgba(255, 255, 255, 0.55);
 }
 
-.dark {
+/* 全局结果提示挂在 body 上，显示在大图上方时沿用夜间配色，关闭大图后恢复页面配色。 */
+.dark,
+body:has(.viewer) .operation-results {
   --sg-accent: #d6ae62;
   --sg-accent-soft: rgba(214, 174, 98, 0.16);
   --sg-panel: #151513;
   --sg-field: rgba(255, 255, 255, 0.05);
   --sg-card: rgba(255, 255, 255, 0.035);
-}
 
-.dark {
   --ui-text-dimmed: #6b7280;
   --ui-text-muted: #9ca3af;
   --ui-text-toned: #d1d5db;

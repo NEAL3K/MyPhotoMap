@@ -289,7 +289,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 关掉了哪些确认框（「以后不再显示」） | `settings`：`skippedConfirms`（JSON 字符串数组，元素是 `web/src/composables/confirmSkip.ts` 的 `IDS` 里登记的标识；读写只走 `server/src/services/confirmSkip.ts`，一次只追加一个或整体清空，坏值按空数组） | 设置 → 通用 → 确认弹窗 →「全部恢复」；重置数据库 |
 | 图库封面：选了哪些照片、用哪种排法 | `library_covers`（见 2.1）；`settings`：`libraryCoverLayout`（`mix` / `eight` / `four`，没有或无效时按 `mix`，所有图库共用） | 「改回自动挑选」、移除图库只清这个图库选的照片；照片行被删时清那一格；重置数据库 |
 | 图库级设置（预览方式、已关闭的项、上次扫描时间） | `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | 移除图库；重置数据库 |
-| 照片大小、搜索历史、地点页地图和照片的分界 | 浏览器 `localStorage`：`gallery.photo-size`、`search-history`（每套最近 20 条）、`places-curtain` | 清除站点数据、换浏览器；搜索历史还能在界面里删。重置数据库不清 |
+| 照片大小、搜索历史、地点页地图和照片的分界、大图是否占满屏幕 | 浏览器 `localStorage`：`gallery.photo-size`、`search-history`（每套最近 20 条）、`places-curtain`、`viewer-full` | 清除站点数据、换浏览器；搜索历史还能在界面里删。重置数据库不清 |
 | API 密钥、用量 | `api-usage.sqlite3` | 界面里删除；**重置数据库不会清** |
 
 **相册移动与移出的撤销记录**（`services/albumMoves.ts`、`albumMoveSchema.ts`，手册见 `docs/albums.md`「内页：已移出的照片」）
