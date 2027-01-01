@@ -59,8 +59,8 @@
 
 | 数据 / 判断 | 唯一来源 | 谁在用 | 自动检查 |
 |---|---|---|---|
-| 画廊排版索引与原片对应的成片 | `server/src/services/photoIndex.ts` 的 `photoIndex` 和 `editedPhotos` 共用只读快照。收到 `photos-changed`、扫描结束或更换数据库连接时失效；`albums-changed` 携带的星级、标签和成片标记按照片合并 | `web/src/stores/photos.ts` 读取索引，`server/src/routes/photos.ts` 按编号反查成片，索引未就绪时按编号查库 | 行为：`server/test/photo-index.test.ts` |
-| 按用途补充的照片信息 | `server/src/routes/photos.ts` 按编号和用途返回字段，单图详情沿用照片列表的编号查询。`web/src/composables/photoFields.ts` 校验数据库标识，单图另核对照片编号和选片版本，标记以照片 store 为准 | 画廊卡片、相册临时筛选、轨迹匹配、选片夹、大图查看器 | 行为：`server/test/photo-index.test.ts`（单图详情） |
+| 画廊排版索引与原片对应的成片 | `server/src/services/photoIndex.ts` 的 `photoIndex` 和 `editedPhotos` 共用只读快照。字段和失效条件见下方[画廊照片读取范围](#画廊照片读取范围) | `web/src/stores/photos.ts` 读取索引，`server/src/routes/photos.ts` 按编号反查成片，索引未就绪时按编号查库 | 行为：`server/test/photo-index.test.ts` |
+| 按用途补充的照片信息 | `server/src/routes/photos.ts` 按[用途和成员范围](#画廊照片读取范围)返回字段，单图详情沿用照片列表的编号查询。`web/src/composables/photoFields.ts` 校验数据库标识，单图另核对照片编号和选片版本，标记以照片 store 为准 | 画廊、相册、首页跑马灯、轨迹匹配、选片夹、重复与相似、大图查看器 | 行为：`server/test/photo-index.test.ts`（单图详情） |
 | 场景标签、匹配依据、已分类张数、可补齐的范围 | `services/scenes/rules.ts` 的 `rules`、`compatible`、`verifiedDevice`、`unit` 和 `score`；`services/scenes/index.ts` 的 `inspect` 复用 `ai/store.ts` 的 `selection` 读取已有结果（与图库开关无关），补分类和写分前再核对一次，按实际推理设备、当前类别版本、未舍入平均分与人工排除判断 | `/api/scenes`、画廊筛选和大图。更新分类与排除后发 `ai-changed`。`web/src/components/scenes/useScenes.ts` 的 `capture` 和 `restore` 只在同一图库恢复选择，按当前范围重读结果 | 行为：`server/test/scenes.test.ts`、`route-notifications.test.ts`、`scene-restore.test.ts` |
 | 批量识别的可用性、建议、选择、显存估算和本轮回退 | `server/src/services/ai/index.ts` 的 `batchState` 读取 `linkStatus()` 的共驻能力和容量、已开启项的模型、`aiBatchMode` 和 `activeRun`。只有成功响应明确报告 `oom` 才提示显存不足 | `AiState.batch`，设置或回退变化发 `ai-changed` | 行为：`ai-library.test.ts`、`route-notifications.test.ts` |
 | 智能识别的全部状态：三项功能、每个图库的开关与张数、正在识别哪一项、有没有暂停 | `server/src/services/ai/index.ts` 的 `aiLibrary.state()`，重连后继续用 `resumeAi`。每次 `aiLibrary.state()` 只读一次 `libraryRoots()`，含 MT 人物识别。批量模式复用各项的已保存开关 `saved`，运行状态复用本次人物进度。本机服务和 Immich 的分库计数用 `ai/store.ts` 的 `countByRoot`，不关联地点表。单次执行设备由 `client.ts` 的 `deviceOf` 读取，仅信任 v1 本次响应头 `X-PhotoMap-AI-Device`，缺失、无效或兼容连接均返回 null | `/api/ai/state`、各识别模块。前端只有一份：`web/src/composables/ai.ts` 的 `aiState`，变化后发 `ai-changed` | 行为：`server/test/ai-library.test.ts`、`ai-settings.test.ts`、`ai-immich.test.ts` |
@@ -231,6 +231,25 @@
 测试文件都在 `server/test/`。
 
 **核对 RAW 格式用的样片**：自动测试里的 RAW 由代码生成，不放真实文件。要增加后缀、改读取规则时，从 [raw.pixls.us](https://raw.pixls.us/) 下载对应机型的公开样片，核对识别、预览图、方向、时间和机型；下载后只读使用，不提交进仓库，授权以该网站每个文件的标注为准。
+
+### 画廊照片读取范围
+
+`server/src/index.ts` 先监听端口，健康检查无需等待索引。未被升级阻断时，后台分块准备索引，画廊请求共用同一个 `photoIndex()`，等整份就绪才返回。准备失败后下次请求重试。索引正文只缓存压缩版，按需解压。
+
+- **索引行**由 `photoIndex.ts` 的 `fields` 和 `columns` 定义。身份与排版含 `id、dateTaken、tzOffset、width、height、aspectRatio、seqGroupId、seqKind、seqIndex`，标记与文件含 `rating、isFinal、userTags、isLivePhoto、mimeType、originalPhotoId、fileKind、pickVersion`，地址含 `thumbnailUrl、originalUrl、previewUrl、scanRoot`，地点含 `latitude、longitude、manualLat、geoLat、geoLng、placeGroupId、locationName、city、country、placeOriginalName、placeOverride、manualName`。
+- **失效**。收到 `photos-changed` 或 `scan、thumb、preview、heic` 任务结束通知时丢弃索引和成片反查表。下次取索引时也检查数据库连接和 `screenPreview.ts` 的 `previewUrlRevision`，单图预览地址写入、清除或淘汰后按新版本重建。已处理照片的 `thumb` 任务完成、失败或取消时，前端照片 store 也重读。`albums-changed.photos` 的星级、标签和成片标记按照片合并，下次请求附上变更，无需重新排序。
+- **列表和详情**。`GET /api/photos` 省略 `ids` 时，带 `X-PhotoMap-Layout: 1` 取索引，否则沿用整库详情。显式传入 `ids` 优先按编号取详情，去掉空白和空项后为空就返回空数组。前端 `requestPhotos([])` 不发请求。详情中的 `exif` 字符串由 `web/src/stores/photos.ts` 的 `parsePhotos` 解析。查看器只为当前照片补详情，数据库、编号和选片版本都相同时保留已有详情，切换时取消旧请求并丢弃迟到的结果。
+
+`POST /api/photos/fields` 每批接受 1 到 256 个编号，画廊卡片每批最多 128 个。`photoFields.ts` 按用途补齐指定成员，忽略查询期间已删除的成员。各用途都返回 `id、title`，除 `compare` 外还返回 `miniThumbnailUrl`。
+
+| 用途 | 成员范围 | 其余返回字段 |
+|---|---|---|
+| `card` | 画廊视口附近卡片、相册画布未移除的格子、首页跑马灯两行 | `thumbnailHash、thumbhash` |
+| `filter` | 相册内页成员 | `photoLabels` 的 `focalMm、focalBand、lightSlot、orientation、cameraName、lensName` |
+| `track` | 轨迹匹配候选 | `filter` 的字段及 `bodySerial、timePending、timeFromFile、tzInferred、storageKey、timeMayBeFromName、hasExposure` |
+| `pick` | 选片夹分组内的照片 | `storageKey` |
+| `compare` | 当前对比组、所选类型各组和未核对项，或已忽略列表展示的照片对 | `storageKey、fileSize` 和 `rawLabels` 的 `fileKind、shotWidth、shotHeight` |
+| `link` | 查看器当前照片关联的原片或成片 | `software、creatorTool` |
 
 ### 还没统一（不要当成来源照抄；按第 1 节开 Issue 安排统一，收好后挪进上表）
 
