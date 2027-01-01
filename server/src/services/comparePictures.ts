@@ -77,8 +77,12 @@ export async function updatePictures(
   const usable = new Set<string>()
   const represented = new Set<string>()
   const rows: typeof candidates = []
-  for (const r of candidates) {
-    if (performance.now() - since >= 8) await rest()
+  ctx.report(0, candidates.length, 'vectors')
+  for (const [index, r] of candidates.entries()) {
+    if (performance.now() - since >= 8) {
+      ctx.report(index, candidates.length, 'vectors')
+      await rest()
+    }
     if (old[r.id]?.version !== r.row + ':' + r.version && !vector(r)) continue
     usable.add(r.id)
     const group = groupOf(r.id)
@@ -103,6 +107,9 @@ export async function updatePictures(
   }
 
   const work = rows.filter(r => refresh.has(r.id))
+  ctx.report(candidates.length, candidates.length, 'vectors')
+  const total = work.length * rows.length
+  if (total) ctx.report(0, total, 'similar')
   // 计算途中识别结果被清除或重写。别的照片的近邻里留着它，下次更新时才知道要补齐空位。
   const gone = (id: string) => {
     usable.delete(id)
@@ -117,7 +124,7 @@ export async function updatePictures(
     })
     for (let j = 0; j < rows.length; j++) {
       if (performance.now() - since >= 8) {
-        ctx.report(work.length * rows.length + start * rows.length + j * batch.length, 2 * work.length * rows.length)
+        ctx.report(start * rows.length + j * Math.min(128, work.length - start), total, 'similar')
         await rest()
       }
       const row = rows[j]
@@ -135,6 +142,7 @@ export async function updatePictures(
       }
     }
   }
+  if (total) ctx.report(total, total, 'similar')
   const edges = Object.entries(nodes).flatMap(([id, n]) => n.hits.flatMap(([other, score]) => nodes[other] ? [{ id, other, score }] : []))
   edges.sort((a, b) => b.score - a.score)
   return { graph: { model: source.key, nodes }, groups: similarGroups(edges.map(e => [e.id, e.other])), usable }

@@ -1,4 +1,9 @@
 export const compareText = {
+  '检查文件': 'Checking files',
+  '查找重复文件': 'Finding duplicates',
+  '核对文件内容': 'Verifying file contents',
+  '准备画面比较': 'Preparing images',
+  '比较画面': 'Comparing images',
   '无拍摄日期': 'No capture date',
   '{0} 组': '{0} {0:group|groups}',
   '下一组': 'Next group',
