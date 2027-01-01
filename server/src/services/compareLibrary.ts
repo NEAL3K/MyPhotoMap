@@ -66,7 +66,7 @@ async function checkFiles(rows: Row[], cache: State, ctx: TaskContext) {
   const old = new Map(cache.checked.map(r => [r.id, r]))
   const known = new Map([...cache.checked.map(r => [r.id, fileKey(r)] as const), ...(cache.unchecked ?? []).map(r => [r.id, r.physical] as const)])
   const dirty = new Set<number>()
-  ctx.report(0, rows.length)
+  ctx.report(0, rows.length, 'files')
   for (const row of rows) {
     ctx.signal.throwIfAborted()
     const prev = old.get(row.id)
@@ -78,12 +78,16 @@ async function checkFiles(rows: Row[], cache: State, ctx: TaskContext) {
     } catch {
       unchecked.push({ id: row.id, reason: 'unreadable', physical: known.get(row.id) ?? row.path })
     }
-    ctx.report(checked.length + unchecked.length, rows.length * 2)
+    ctx.report(checked.length + unchecked.length, rows.length, 'files')
   }
   for (const f of old.values()) dirty.add(f.size)
   const sizes = new Map(checked.map(f => [f.id, f.size]))
   const keep = cache.exact.filter(g => g.every(id => sizes.has(id) && !dirty.has(sizes.get(id)!)))
-  const changed = await findIdentical(checked.filter(r => dirty.has(r.size)), { signal: ctx.signal })
+  const candidates = checked.filter(r => dirty.has(r.size))
+  const changed = await findIdentical(candidates, {
+    signal: ctx.signal, stateOf: r => r,
+    progress: (done, total) => ctx.report(done, total, 'duplicates'),
+  })
   const keys = new Map(checked.map(f => [f.id, fileKey(f)]))
   unchecked.push(...changed.unchecked.map(f => ({ ...f, physical: keys.get(f.id)! })))
   const failed = new Set(unchecked.map(r => r.id))
@@ -131,8 +135,14 @@ async function rebuild(ctx: TaskContext, scan: boolean, onFiles: () => void): Pr
     exact = exact.map(g => g.filter(other => other !== id)).filter(g => g.length > 1)
   }
   const capture = async (groups: string[][]) => {
-    for (const id of new Set(groups.flat())) {
-      if (files[id] || !canonical.has(id)) continue
+    const ids = [...new Set(groups.flat())].filter(id => !files[id] && canonical.has(id))
+    if (!ids.length) return
+    ctx.report(0, ids.length, 'digests')
+    for (const [index, id] of ids.entries()) {
+      if (files[id] || !canonical.has(id)) {
+        ctx.report(index + 1, ids.length, 'digests')
+        continue
+      }
       const row = byId.get(id)!
       ctx.signal.throwIfAborted()
       const cached = last?.files[id]
@@ -140,15 +150,20 @@ async function rebuild(ctx: TaskContext, scan: boolean, onFiles: () => void): Pr
       if (cached && cached.version === row.version && stamps.get(id) === row.stamp) {
         digest = cached.digest
       } else try {
-        digest = await digestOf(row.path, { signal: ctx.signal })
+        digest = await digestOf(row.path, {
+          signal: ctx.signal,
+          progress: bytes => ctx.report(index + Math.min(1, bytes / Math.max(1, row.size)), ids.length, 'digests'),
+        })
         if ((await readState(row.path)).stamp !== row.stamp) throw new Error()
       } catch {
         ctx.signal.throwIfAborted()
         drop(id)
+        ctx.report(index + 1, ids.length, 'digests')
         continue
       }
       files[id] = { digest, aliases: aliases.get(id)!, version: row.version }
       for (const alias of files[id].aliases) files[alias] = { digest, aliases: [], version: byId.get(alias)!.version }
+      ctx.report(index + 1, ids.length, 'digests')
     }
   }
   const source = pictureSource()

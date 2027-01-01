@@ -133,8 +133,12 @@ export async function updatePictures(
   const usable = new Set<string>()
   const represented = new Set<string>()
   const rows: typeof candidates = []
-  for (const r of candidates) {
-    if (performance.now() - since >= 8) await rest()
+  ctx.report(0, candidates.length, 'vectors')
+  for (const [index, r] of candidates.entries()) {
+    if (performance.now() - since >= 8) {
+      ctx.report(index, candidates.length, 'vectors')
+      await rest()
+    }
     const group = groupOf(r.id)
     if (old[r.id]?.version !== r.row + ':' + r.version && !vector(r, !represented.has(group))) continue
     usable.add(r.id)
@@ -159,6 +163,9 @@ export async function updatePictures(
   }
 
   const work = rows.filter(r => refresh.has(r.id))
+  ctx.report(candidates.length, candidates.length, 'vectors')
+  const total = work.length * rows.length
+  if (total) ctx.report(0, total, 'similar')
   // 计算途中识别结果被清除或重写。别的照片的近邻里留着它，下次更新时才知道要补齐空位。
   const gone = (id: string) => {
     usable.delete(id)
@@ -195,7 +202,7 @@ export async function updatePictures(
     let next = 0
     for (let j = rebuild ? start : 0; j < rows.length; j++) {
       if (performance.now() - since >= 8) {
-        ctx.report(work.length * rows.length + start * rows.length + j * block.length, 2 * work.length * rows.length)
+        ctx.report(start * rows.length + j * block.length, total, 'similar')
         await rest()
       }
       const row = rows[j]
@@ -206,7 +213,10 @@ export async function updatePictures(
       const b = nodes[row.id] && vector(row, retainScanned)
       if (!b) { gone(row.id); continue }
       for (let i = 0; i < batch.length; i++) {
-        if (i && i % 512 === 0 && performance.now() - since >= 8) await rest()
+        if (i && i % 512 === 0 && performance.now() - since >= 8) {
+          ctx.report(start * rows.length + j * block.length + i, total, 'similar')
+          await rest()
+        }
         const { id, v } = batch[i]
         if (!nodes[id]) continue
         if (refreshing && id >= row.id) break
@@ -219,6 +229,7 @@ export async function updatePictures(
       }
     }
   }
+  if (total) ctx.report(total, total, 'similar')
   // 大块计算期间可能清除或替换了先前读出的向量，发布前复核版本，不再读取内容。
   if (databaseChanged) {
     const exists = db.prepare('SELECT 1 FROM ai_results WHERE rowid=? AND photoId=? AND model=? AND fingerprint=? AND length(payload)=?')
