@@ -15,7 +15,7 @@ export type AiModel = {
   actualDevice?: string | null
   ready: boolean
 }
-export type AiCapabilities = { features: AiTask[]; models: AiModel[] } & (
+export type AiCapabilities = { gpuMemoryGb?: number; gpuResidency?: boolean; features: AiTask[]; models: AiModel[] } & (
   { protocolVersion: 1; serviceVersion: string } | { protocolVersion: typeof immichProtocol; serviceVersion: null }
 )
 export type AiPicture = { jpeg: Buffer; width: number; height: number; source: 'original' | 'screen' | 'heic' }
@@ -70,6 +70,7 @@ export type AiConnectionStatus = {
   address: string; configured: boolean; source: 'auto' | 'env' | 'manual' | 'none'
   immich: ReturnType<typeof immichStatus>
 }
+export type BatchMode = 'fast' | 'saver'
 export type AiState = AiConnectionStatus & {
   connected: boolean
   /** 第一次检测还没有结果，不知道服务开没开 */
@@ -77,6 +78,7 @@ export type AiState = AiConnectionStatus & {
   /** 上次连接失败的原因 */
   failure: { code: AiFailure; message: string } | null
   paused: boolean
+  batch: { mode: BatchMode; recommended: BatchMode; vramGb: number; fallback: boolean } | null
   preparation: ReturnType<typeof getAiPreparation>
   /** 正在识别哪一项哪个图库 */
   running: { task: AiTask; root: string | null } | null
@@ -98,6 +100,7 @@ export type ModelInfo = Omit<ModelDownload, 'accepted'> & {
  * POST /refresh -> AiState，立即重新检测识别服务
  * PUT /switch {task, roots:(string|null)[], enabled} -> AiState，同一项可一次改多个图库
  * PUT /paused {paused} -> AiState，三项一起暂停或继续
+ * PUT /batch {mode} -> AiState，选择批量识别模式
  * PUT /preparation {photos} -> AiState，调整后台同时准备的照片张数
  * PUT /model {task, modelName, revision} -> AiState，对全部图库生效。没下载的可以先选，下载好后自动换上
  * POST /retry {task, roots?} -> AiState，只重新识别失败的照片，不传 roots 为全部图库
@@ -115,6 +118,7 @@ export interface AiLibrary {
   state(): AiState
   setSwitch(task: AiTask, roots: (string | null)[], enabled: boolean): void
   setPaused(paused: boolean): void
+  setBatch(mode: unknown): void
   setPreparation(photos: number): void
   chooseModel(task: AiTask, model: ModelId): void
   retry(task: AiTask, roots?: (string | null)[]): void

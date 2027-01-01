@@ -6,7 +6,7 @@ import { connection, connectionStatus } from './connection'
 import { AiError, capabilities, listModels, modelKey, ping, socketOf, type AiConnection } from './client'
 import type { AiFailure, AiModel, ModelInfo } from './contracts'
 
-type Link = { connected: boolean; connecting: boolean; failure: AiFailure | null; models: AiModel[]; files: ModelInfo[] }
+type Link = { gpuMemoryGb?: number; gpuResidency?: boolean; connected: boolean; connecting: boolean; failure: AiFailure | null; models: AiModel[]; files: ModelInfo[] }
 const nothing: Link = { connected: false, connecting: false, failure: null, models: [], files: [] }
 /**
  * 下载时看进度，没连上时等它打开，存放模型的硬盘不在时等它接上。
@@ -94,12 +94,12 @@ async function read(): Promise<Link> {
       await ping(service)
       return last
     }
-    const { models } = await capabilities(service)
+    const { models, gpuMemoryGb, gpuResidency } = await capabilities(service)
     confirmed = remember(service, models)
     const files = service.protocol ? [] : await listModels(service).catch(() => last.files)
     // 服务开着，但存放模型的硬盘不在
     const failure = files.some(f => f.error === 'location_missing') ? 'location_missing' : null
-    return { connected: true, connecting: false, failure, models, files }
+    return { connected: true, connecting: false, failure, models, files, gpuMemoryGb, gpuResidency }
   } catch (e) {
     return { ...last, connected: false, failure: e instanceof AiError ? e.code : 'offline' }
   }

@@ -70,6 +70,8 @@ export type AiState = {
   failure: { code: AiFailure; message: string } | null
   paused: boolean
   preparation: { photos: number; recommended: number; memoryGb: number; options: number[] }
+  /** 几项识别怎么用显存。没有能用的独立显卡时为 null。fallback：加速识别放不下，本次改用节省显存 */
+  batch: { mode: 'saver' | 'fast'; recommended: 'saver' | 'fast'; vramGb: number; fallback: boolean } | null
   running: { task: AiTask; root: string | null } | null
   features: AiFeature[]
 }
@@ -86,6 +88,7 @@ export const aiApi = {
   setSwitch: (task: AiTask, roots: (string | null)[], enabled: boolean) => send('PUT', 'switch', { task, roots, enabled }),
   setPaused: (paused: boolean) => send('PUT', 'paused', { paused }),
   setPreparation: (photos: number) => send('PUT', 'preparation', { photos }),
+  setBatch: (mode: 'saver' | 'fast') => send('PUT', 'batch', { mode }),
   /** 对所有图库生效 */
   chooseModel: ({ task, modelName, revision }: ModelId) => send('PUT', 'model', { task, modelName, revision }),
   /** 只重新识别失败的照片，不写 roots 为全部图库 */

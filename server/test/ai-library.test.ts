@@ -44,20 +44,33 @@ let hold: Promise<void> | undefined
 let refuse: (number | 'drop')[] = []
 let meta: sharp.Metadata | undefined
 let captured: string | undefined
+let gpu = false
+let residency = 'shared'
+const shared: string[][] = []
+let releases = 0
 let checks = 0
 let closeAfterPhoto = false
 const server = createServer(async (req, res) => {
+  if (req.url === '/v1/release') {
+    releases++
+    return res.end('{"released":true}')
+  }
   if (req.url === '/ping') return res.end('pong')
   if (req.url === '/v1/capabilities') {
     checks++
     return res.end(JSON.stringify({ protocolVersion: 1, serviceVersion: '1',
-      features: ['clip', 'ocr', 'facial-recognition'], models }))
+      features: ['clip', 'ocr', 'facial-recognition'], models, gpuResidency: gpu, gpuMemoryGb: 16 }))
   }
   if (req.url === '/v1/models') return res.end(JSON.stringify({ models: files }))
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
   const form = await new Response(Buffer.concat(chunks), { headers: { 'content-type': req.headers['content-type']! } }).formData()
-  const task = Object.keys(JSON.parse(String(form.get('entries'))))[0]
+  const tasks = Object.keys(JSON.parse(String(form.get('entries'))))
+  const task = tasks[0]
+  if (req.headers['x-photomap-ai-residency'] === 'shared') {
+    shared.push(tasks)
+    res.setHeader('X-PhotoMap-AI-Residency', residency)
+  }
   const image = form.get('image') as File | null
   if (image) {
     meta = await sharp(Buffer.from(await image.arrayBuffer())).metadata()
@@ -127,9 +140,13 @@ test.before(async () => {
 })
 test.beforeEach(async () => {
   suspendAi()()
+  gpu = false
+  shared.length = 0
+  releases = 0
+  residency = 'shared'
   files = []
   await connect()
-  getDB().exec("DELETE FROM photos; DELETE FROM ai_features; DELETE FROM ai_switches; DELETE FROM settings WHERE key IN ('aiPaused','aiPreparationCount','scanThreadCount')")
+  getDB().exec("DELETE FROM photos; DELETE FROM ai_features; DELETE FROM ai_switches; DELETE FROM settings WHERE key IN ('aiBatchMode','aiPaused','aiPreparationCount','scanThreadCount')")
   calls.length = 0
   checks = 0
   closeAfterPhoto = false
@@ -148,6 +165,44 @@ test.after(() => {
   closeDB()
   closeUsageDB()
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('加速共享一张图，显存不足保留成功结果，下轮恢复加速', async () => {
+  assert.equal(ai.state().batch, null)
+  gpu = true
+  residency = 'fallback'
+  await connect(clip, ocr)
+  assert.equal(ai.state().batch?.recommended, 'fast')
+  ai.setBatch('fast')
+  await settled()
+  await settled('ocr')
+  await until(() => releases === 1)
+  assert.deepEqual(shared, [['clip', 'ocr']])
+  assert.deepEqual(calls, ['clip', 'clip', 'ocr'])
+  assert.equal(ai.state().batch?.mode, 'fast')
+  assert.equal(ai.state().batch?.fallback, false)
+  residency = 'shared'
+  insert('c')
+  resumeAi()
+  await settled()
+  await until(() => releases === 2)
+  assert.deepEqual(shared[1], ['clip', 'ocr'])
+  assert.equal(library(root, 'ocr').analysed, 2)
+  assert.equal(calls.length, 4)
+})
+
+test('加速请求显存不足未返回结果时，当前照片也按单项重试', async () => {
+  gpu = true
+  residency = 'fallback'
+  refuse = [503]
+  await connect(clip, ocr)
+  await settled()
+  await settled('ocr')
+  await until(() => releases === 1)
+  assert.equal(shared.length, 1)
+  assert.equal(calls.length, 5)
+  assert.equal(library().failed, 0)
+  assert.equal(library().analysed, 1)
 })
 
 test('自动开启：没有模型不算开启，有了模型就识别全部图库，后来下载的模型也一样', async () => {

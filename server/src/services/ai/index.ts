@@ -1,14 +1,14 @@
 import { stat } from 'node:fs/promises'
-import { getDB } from '../../db'
+import { getDB, getSetting, setSetting } from '../../db'
 import { ApiError } from '../../utils/apiError'
 import { getAiPreparation, setAiPreparation } from '../librarySettings'
 import { hasActiveTask, onTaskChange, type TaskKind } from '../tasks'
 import { broadcastEvent, onAppEvent } from '../websocket'
 import { connectionStatus } from './connection'
-import { AiError, messages, modelKey } from './client'
-import { aiTasks, type AiFailure, type AiFeature, type AiLibrary, type AiLibraryState, type AiModel, type AiPicture, type AiTask, type ModelId, type ModelOption } from './contracts'
+import { release, type AiConnection, AiError, messages, modelKey } from './client'
+import { aiTasks, type BatchMode, type AiFailure, type AiFeature, type AiLibrary, type AiLibraryState, type AiModel, type AiPicture, type AiTask, type ModelId, type ModelOption } from './contracts'
 import { immichProtocol } from './immich'
-import { background, check, encode, inferPhoto, serial, signalFor, stop } from './inference'
+import { background, check, encode, inferPhoto, inferShared, serial, signalFor, stop } from './inference'
 import { forgetModels, linkStatus, onLinkChange, refreshLink, relink, watchLink } from './link'
 import { canRun, external, moduleOf } from './modules'
 import { preparePage } from './prepare'
@@ -233,7 +233,8 @@ function stopRetries() {
   retries.clear()
 }
 
-async function batch(task: AiTask, signal: AbortSignal) {
+type Run = { shared?: AiConnection; legacy: boolean }
+async function batch(task: AiTask, signal: AbortSignal, run: Run) {
   const { model, error } = loadFeature(task)
   if (!model || error) return
   badInRow = 0
@@ -253,10 +254,42 @@ async function batch(task: AiTask, signal: AbortSignal) {
         aiChanged()
       }
       after = ids[ids.length - 1]
+      const fast = !run.legacy && batchState()?.mode === 'fast'
       const page = preparePage(ids, id => plannedPhoto(model, id), signal)
       for await (const item of page) {
         if (!item) continue
-        await background(signal, () => infer(task, model, item.p, item.picture, root, signal, first))
+        await background(signal, async () => {
+          if (hasActiveTask(libraryWork)) return
+          const { p, picture } = item
+          if (fast && !run.legacy && picture && samePhoto(p, model)) {
+            // 以当前项的待处理页为准。其他项有独立的游标和完成判定，只搭配尚未写入的结果。
+            const models = [model]
+            for (const other of order) {
+              if (other === task || !queued.has(other)) continue
+              const next = loadFeature(other).model
+              if (next && samePhoto(p, next)) models.push(next)
+            }
+            const combined = AbortSignal.any(models.map(m => signalFor(m.task)))
+            try {
+              await inferShared(models, p, picture, combined, first, () => {
+                fallback = run.legacy = true
+                aiChanged()
+              }, service => { run.shared = service })
+              for (const m of models) clearRetry(m.task)
+              timing.record(rootOf(root))
+              aiChanged(true)
+              return
+            } catch {
+              check(signal)
+              if (combined.aborted || !samePhoto(p, model)) return
+              // 联合请求失败时用单项流程定位错误，不能把其他项的失败记到当前照片上。
+              run.legacy = true
+              forgetModels()
+            }
+          }
+          await infer(task, model, p, picture, root, signal, first)
+        })
+        if (hasActiveTask(libraryWork)) return
         first = false
         if (away.has(root)) break
       }
@@ -285,15 +318,19 @@ async function batch(task: AiTask, signal: AbortSignal) {
   if (switching(f)) stop(`use:${task}`)
 }
 
+function clearRetry(task: AiTask) {
+  clearTimeout(retries.get(task)?.timer)
+  retries.delete(task)
+  stuck = { id: '', times: 0 }
+  badInRow = 0
+}
+
 async function infer(task: AiTask, model: AiModel, p: Photo, picture: AiPicture | null, root: string, signal: AbortSignal, first: boolean) {
   const { id } = p
   try {
     await inferPhoto(task, model, p, signal, { prepared: picture, first })
     timing.record(rootOf(root))
-    clearTimeout(retries.get(task)?.timer)
-    retries.delete(task)
-    stuck = { id: '', times: 0 }
-    badInRow = 0
+    clearRetry(task)
   } catch (e) {
     check(signal)
     const code = failureOf(e)
@@ -319,7 +356,24 @@ async function infer(task: AiTask, model: AiModel, p: Photo, picture: AiPicture 
 const failureOf = (error: unknown): AiFailure => error instanceof AiError ? error.code : 'storage'
 
 async function drain() {
-  if (running || suspended) return
+  if (running || suspended || !queued.size) return
+  const run: Run = { legacy: false }
+  fallback = false
+  try {
+    await drainQueue(run)
+  } finally {
+    if (run.shared) {
+      const service = run.shared
+      void serial(new AbortController().signal, () => release(service)).catch(() => {})
+    }
+    if (fallback) {
+      fallback = false
+      aiChanged()
+    }
+  }
+}
+
+async function drainQueue(run: Run) {
   for (;;) {
     const task = order.find(t => queued.has(t))
     if (!task || suspended || hasActiveTask(libraryWork)) return
@@ -328,7 +382,7 @@ async function drain() {
     timing = new RecognitionTiming()
     const signal = signalFor(task)
     try {
-      await batch(task, signal)
+      await batch(task, signal, run)
     } catch (e) {
       if (!signal.aborted && !suspended) {
         const code = failureOf(e)
@@ -459,12 +513,43 @@ function oneText(id: string, persist: boolean) {
   })
 }
 
+// 每个模型的典型显存占用（GB），为系统和其他程序预留 1.5 GB。
+const memory: Record<string, number> = {
+  buffalo_l: 1.3, 'embeddinggemma-2-70-fp16': 2, 'embeddinggemma-2-70-q8': 1.5,
+  'siglip2-b16-224-fp16': 0.9, 'PP-OCRv6_medium': 1.2, 'PP-OCRv6_small': 0.8, 'PP-OCRv5_server': 1.9,
+}
+let fallback = false
+function batchState() {
+  const { connected, gpuResidency, gpuMemoryGb } = linkStatus()
+  if (!connected || !gpuResidency) return null
+  const sizes = order.flatMap(task => {
+    if (external(task) || ![...switches(task).values()].some(Boolean)) return []
+    const { model, chosen } = loadFeature(task)
+    const selected = chosen ?? model
+    return selected ? [memory[selected.modelName] ?? 2] : []
+  })
+  const total = sizes.reduce((a, b) => a + b, 0)
+  const recommended: BatchMode = total + 1.5 <= (gpuMemoryGb ?? 0) ? 'fast' : 'saver'
+  const saved = getSetting('aiBatchMode')
+  const mode: BatchMode = saved === 'fast' || saved === 'saver' ? saved : recommended
+  return { mode, recommended, vramGb: mode === 'fast' ? total : Math.max(0, ...sizes), fallback }
+}
+
 export const aiLibrary: AiLibrary = {
   state() {
     assertAiAvailable()
     const { connected, connecting, failure: code } = linkStatus()
     return { ...connectionStatus(), connected, connecting, failure: code && failure(code), paused: isPaused(),
-      preparation: getAiPreparation(), running: runningNow(), features: order.map(featureState) }
+      batch: batchState(), preparation: getAiPreparation(), running: runningNow(), features: order.map(featureState) }
+  },
+  setBatch(mode) {
+    assertAiAvailable()
+    if (mode !== 'saver' && mode !== 'fast') throw new ApiError(400, '识别操作无效')
+    setSetting('aiBatchMode', mode)
+    fallback = false
+    for (const task of order) halt(task)
+    resumeAi()
+    aiChanged()
   },
   setPreparation(photos) {
     assertAiAvailable()

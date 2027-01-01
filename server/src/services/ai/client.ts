@@ -34,13 +34,14 @@ export function withDevice<T extends AiResults[AiTask]>(result: T, device: unkno
 }
 
 /** 直接使用本机套接字，不使用系统代理、不跟随重定向，从不转发服务原文。 */
-type Endpoint = '/ping' | '/v1/capabilities' | '/predict' | '/v1/models' | '/v1/models/download' | '/v1/models/cancel'
-async function request(service: AiConnection, path: Endpoint, signal?: AbortSignal, form?: FormData | ModelDownload, meta?: { device?: unknown }): Promise<unknown> {
+type Endpoint = '/v1/release' | '/ping' | '/v1/capabilities' | '/predict' | '/v1/models' | '/v1/models/download' | '/v1/models/cancel'
+async function request(service: AiConnection, path: Endpoint, signal?: AbortSignal, form?: FormData | ModelDownload, meta?: { device?: unknown; shared?: boolean; fallback?: boolean }): Promise<unknown> {
   const url = new URL(path, normalizeFaceAddress(service.address))
   const headers: Record<string, string> = {}
   if (service.protocol) {
     if (path !== '/ping' && path !== '/predict') throw new ApiError(409, '此识别服务不支持模型管理')
   } else if (path !== '/ping') headers.Authorization = 'Bearer ' + cleanFaceKey(service.key)
+  if (meta?.shared) headers['X-PhotoMap-AI-Residency'] = 'shared'
   let data: Buffer | undefined
   if (form instanceof FormData) {
     const body = new Response(form)
@@ -60,11 +61,12 @@ async function request(service: AiConnection, path: Endpoint, signal?: AbortSign
     const fail = (code: AiFailure) => reject(new AiError(code))
     const disconnected = () => fail(signal?.aborted ? 'cancelled' : late.signal.aborted ? 'timeout' : 'offline')
     const req = http.request(url, {
-      agent: service.automatic ? automaticAgent : agent, headers, method: form ? 'POST' : 'GET', signal: signal ? AbortSignal.any([signal, late.signal]) : late.signal,
+      agent: service.automatic ? automaticAgent : agent, headers, method: form || path === '/v1/release' ? 'POST' : 'GET', signal: signal ? AbortSignal.any([signal, late.signal]) : late.signal,
     }, (res) => {
       sockets.set(service, res.socket)
       const status = res.statusCode
       if (meta && !service.protocol) meta.device = res.headers['x-photomap-ai-device']
+      if (meta?.shared) meta.fallback = res.headers['x-photomap-ai-residency'] === 'fallback'
       const management = path === '/v1/models/download' || path === '/v1/models/cancel'
       const failed = status !== 200 && !(management && status === 202)
       if (failed && (status === 401 || status === 403)) {
@@ -166,7 +168,7 @@ export async function capabilities(service: AiConnection, signal?: AbortSignal, 
     if (!models.length) throw new AiError('model')
     return { protocolVersion: service.protocol, serviceVersion: null, features: models.map(m => m.task), models }
   }
-  const { protocolVersion, serviceVersion, features, models } = record(await request(service, '/v1/capabilities', signal))
+  const { protocolVersion, serviceVersion, features, models, gpuResidency, gpuMemoryGb } = record(await request(service, '/v1/capabilities', signal))
   valid(protocolVersion === 1 && Array.isArray(features) && Array.isArray(models))
   const parsed = models.map(parseModel)
   const seen = new Set<string>()
@@ -175,7 +177,8 @@ export async function capabilities(service: AiConnection, signal?: AbortSignal, 
     valid(features.includes(m.task) && !seen.has(key) && !m.revision.startsWith(immichProtocol + ':'))
     seen.add(key)
   }
-  return { protocolVersion, serviceVersion: label(serviceVersion), features: features.filter(isAiTask), models: parsed }
+  return { ...(gpuResidency === true ? { gpuResidency, gpuMemoryGb: typeof gpuMemoryGb === 'number' ? gpuMemoryGb : undefined } : {}),
+    protocolVersion, serviceVersion: label(serviceVersion), features: features.filter(isAiTask), models: parsed }
 }
 
 function vector(value: unknown, dimension: number | null): Float32Array {
@@ -197,6 +200,33 @@ function ocr(value: unknown): OcrResult {
   return { text, box, boxScore, textScore }
 }
 
+function entry({ task, modelName }: Pick<AiModel, 'task' | 'modelName'>, text = false) {
+  return task === 'clip' ? { [text ? 'textual' : 'visual']: { modelName } }
+    : task === 'ocr' ? {
+      detection: { modelName, options: { minScore: 0.5, maxResolution: 960 } },
+      recognition: { modelName, options: { minScore: 0.5 } },
+    } : { detection: { modelName, options: { minScore: 0.5 } }, recognition: { modelName } }
+}
+
+export function release(service: AiConnection) {
+  return request(service, '/v1/release')
+}
+
+export async function predictShared(service: AiConnection, models: AiModel[], input: AiPicture, signal: AbortSignal,
+  onFallback: () => void) {
+  const form = new FormData()
+  form.append('entries', JSON.stringify(Object.fromEntries(models.map(m => [m.task, entry(m)]))))
+  form.append('image', new Blob([new Uint8Array(input.jpeg)], { type: 'image/jpeg' }), 'image.jpg')
+  const meta = { shared: true, fallback: false, device: undefined }
+  try {
+    const response = record(await request(service, '/predict', signal, form, meta))
+    valid(response.imageWidth === input.width && response.imageHeight === input.height)
+    return (model: AiModel) => parseResult(service, model.task, model, response, meta)
+  } finally {
+    if (meta.fallback && !signal.aborted) onFallback()
+  }
+}
+
 /** 按 Immich ML v4.0.1 machine-learning/immich_ml/main.py 的 entries 编码，图像仅用派生 JPEG。 */
 export async function predict<T extends AiTask>(service: AiConnection, task: T, model: Pick<AiModel, 'task' | 'modelName' | 'dimension'>, input: AiPicture | string, signal?: AbortSignal): Promise<AiResults[T]> {
   const { modelName } = model
@@ -205,18 +235,18 @@ export async function predict<T extends AiTask>(service: AiConnection, task: T, 
   if (service.protocol && !selectedModels(service, task).some(m => m.modelName === modelName && m.dimension === model.dimension)) {
     throw new AiError('model')
   }
-  const entries = task === 'clip' ? { [text ? 'textual' : 'visual']: { modelName } }
-    : task === 'ocr' ? {
-      detection: { modelName, options: { minScore: 0.5, maxResolution: 960 } },
-      recognition: { modelName, options: { minScore: 0.5 } },
-    } : { detection: { modelName, options: { minScore: 0.5 } }, recognition: { modelName } }
   const form = new FormData()
-  form.append('entries', JSON.stringify({ [task]: entries }))
+  form.append('entries', JSON.stringify({ [task]: entry(model, text) }))
   if (text) form.append('text', input)
   else form.append('image', new Blob([new Uint8Array(input.jpeg)], { type: 'image/jpeg' }), 'image.jpg')
   const meta: { device?: unknown } = {}
   const response = record(await request(service, '/predict', signal, form, meta))
   if (!text) valid(response.imageWidth === input.width && response.imageHeight === input.height)
+  return parseResult(service, task, model, response, meta)
+}
+
+function parseResult<T extends AiTask>(service: AiConnection, task: T, model: Pick<AiModel, 'dimension'>,
+  response: Record<string, unknown>, meta: { device?: unknown }): AiResults[T] {
   const result = response[task]
   if (task === 'clip') {
     const v = vector(result, model.dimension)
