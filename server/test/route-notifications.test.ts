@@ -29,6 +29,7 @@ const { confirmGeneration } = await import('../src/services/confirmSkip')
 const { duplicatePreset } = await import('../src/services/presets')
 const { setPreviewMode } = await import('../src/services/librarySettings')
 const { fillPlaces } = await import('../src/services/placeFill')
+const { hasActiveTask } = await import('../src/services/tasks')
 const { ignorePair } = await import('../src/services/compare')
 const { createFavorite } = await import('../src/services/favoritePlaces')
 const { getToken } = await import('../src/services/runtime')
@@ -441,9 +442,7 @@ const CASES: Record<string, Case> = {
       setSetting('aiPaused', '0')
       return { url: '/api/people/again' }
     },
-    bad: async () => {
-      // 等上一次识别的进度通知发完
-      await new Promise(r => setTimeout(r, 1100))
+    bad: () => {
       getUsageDB().exec('DELETE FROM api_keys')
       return { url: '/api/people/again' }
     },
@@ -600,6 +599,15 @@ async function send(method: string, request: () => Request | Promise<Request>) {
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await res.text()
+  if (url === '/api/people/again' && res.ok) {
+    // 接口只负责登记。等任务收尾和最后一轮进度推送，避免下一次 seed 在识别途中改库。
+    const deadline = Date.now() + 15_000
+    while (hasActiveTask('faces')) {
+      assert.ok(Date.now() < deadline, '人物重新识别未在规定时间内结束')
+      await new Promise(r => setTimeout(r, 20))
+    }
+    await new Promise(r => setTimeout(r, 1100))
+  }
   await new Promise((r) => setTimeout(r, 40))
   return { status: res.status, text, types: [...new Set(events.map((e) => e.type))].sort() }
 }
