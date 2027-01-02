@@ -8,24 +8,31 @@ import { ApiError, route } from '../utils/apiError'
 export const picksRouter = Router()
 let writing = false
 let changing = 0
-let exclusive = false
+let exclusive: Promise<void> | null = null
 let changingFolder = false
 
 // 重扫、换库、垃圾桶和重置不能在校验后、建立链接前改变照片归属。
 export const guardPickWrite: RequestHandler = (req, res, next) => {
   if (['GET','HEAD','OPTIONS'].includes(req.method)) return next()
-  if (exclusive || changingFolder) return res.status(409).json({ error: '图库正在更新，请稍后重试' })
+  // 残留缓存清理和其他缓存请求一样排队；扫描、移除和垃圾桶写入立即拒绝。
+  const orphanCleanup = req.method === 'DELETE' && req.path === '/orphan-cache'
+  if ((exclusive && !orphanCleanup) || changingFolder) return res.status(409).json({ error: '图库正在更新，请稍后重试' })
   if (writing) return res.status(409).json({ error: '正在加入选片夹，请稍后重试' })
   next()
 }
 
 // 必须等异步写入本身结束才释放，不能以浏览器断开时间为准。
 export async function changingLibrary<T>(change: () => Promise<T>, alone = false) {
-  if (exclusive || (alone && changing)) throw new ApiError(409, '图库正在更新，请稍后重试')
-  if (alone) exclusive = true
+  while (exclusive) await exclusive
+  if (alone && changing) throw new ApiError(409, '图库正在更新，请稍后重试')
+  let release!: () => void
+  if (alone) exclusive = new Promise<void>(resolve => { release = resolve })
   changing++
   try { return await change() }
-  finally { changing--; if (alone) exclusive = false }
+  finally {
+    changing--
+    if (alone) { exclusive = null; release() }
+  }
 }
 picksRouter.use(requireToken)
 picksRouter.get('/', route(async (req, res) => res.json(req.query.details === '1' ? await pickDetails() : await pickStatus())))

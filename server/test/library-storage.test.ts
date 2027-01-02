@@ -425,7 +425,7 @@ it('随机图库分批移除与一次删除的成员、识别进度、相册和�
 })
 
 it('移除中拒绝其他图库写入，失败后可继续，再扫描能重新加入', async () => {
-  const { changingLibrary } = await import('../src/routes/picks')
+  const { changingLibrary, guardPickWrite } = await import('../src/routes/picks')
   const { scanOnce } = await import('../src/services/scan')
   const sharp = (await import('sharp')).default
   const root = path.join(home.dir, 'again').replace(/\\/g, '/')
@@ -438,7 +438,11 @@ it('移除中拒绝其他图库写入，失败后可继续，再扫描能重新�
   const partial = left()
   assert.ok(partial > 0 && partial < 520)
   db.exec("CREATE TEMP TRIGGER simulate_failure BEFORE DELETE ON photos BEGIN SELECT RAISE(ABORT,'interrupted'); END")
-  await assert.rejects(changingLibrary(async () => scanOnce(root)), { status: 409 })
+  let status = 0
+  guardPickWrite({ method: 'POST', path: '/' } as express.Request,
+    { status(code: number) { status = code; return this }, json() {} } as express.Response,
+    () => assert.fail('移除中不能开始扫描'))
+  assert.equal(status, 409)
   await assert.rejects(running, /interrupted/)
   db.exec('DROP TRIGGER simulate_failure')
   assert.equal(left(), partial)
@@ -488,4 +492,45 @@ it('按图库统计大小只核对选中范围的文件', async t => {
     assert.equal(files.get('selected.webp')?.size, 5)
     assert.deepEqual(stat.mock.calls.map(call => path.basename(String(call.arguments[0]))), ['selected.webp'])
   }
+})
+
+it('同时清理迷你缩略图和占位图，按先后执行且两项都成功', async t => {
+  const { miniThumbsRouter } = await import('../src/routes/miniThumbs')
+  const { thumbhashRouter } = await import('../src/routes/thumbhash')
+  const app = express()
+  app.use(express.json())
+  app.use('/mini', miniThumbsRouter)
+  app.use('/hash', thumbhashRouter)
+  const server = http.createServer(app)
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port
+  const clean = async (path: string) => {
+    const res = await fetch(base + path, { method: 'DELETE', headers: { 'X-PhotoMap-Token': getToken() } })
+    assert.equal(res.status, 200)
+    const { finishedAt, ...counts } = await res.json()
+    return counts
+  }
+  const setup = () => {
+    db.exec('DELETE FROM photos')
+    seed({ root: '/photos/A', id: 'both', mini: 12 })
+    db.exec("UPDATE photos SET thumbhash='abc'")
+  }
+  const read = () => db.prepare('SELECT miniThumbnailKey,thumbhash FROM photos').all()
+  let release!: () => void
+  try {
+    setup()
+    const expected = [await clean('/mini'), await clean('/hash'), read()]
+    setup()
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let entered!: () => void
+    const waiting = new Promise<void>(resolve => { entered = resolve })
+    const unlink = fs.promises.unlink
+    t.mock.method(fs.promises, 'unlink', async file => { entered(); await gate; return unlink(file) })
+    const first = clean('/mini')
+    await waiting
+    const second = clean('/hash')
+    const both = Promise.all([first, second])
+    setTimeout(release, 30)
+    assert.deepEqual([...(await both), read()], expected)
+  } finally { release?.(); server.close() }
 })
