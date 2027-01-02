@@ -5,6 +5,7 @@ import { getDB } from '../db'
 // 未列 columns 时表内任意更新都计入。插入和删除只按行条件筛选。
 type Input = { table: string; columns?: string; filter?: string }
 const inputs = {
+  albums: [{ table: 'photos' }, { table: 'albums' }, { table: 'album_photos' }],
   people: [{ table: 'trash' }, { table: 'photos', columns: 'id' }],
   clip: [
     { table: 'photos' }, { table: 'place_groups' }, { table: 'trash' },

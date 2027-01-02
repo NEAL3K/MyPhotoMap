@@ -6,6 +6,7 @@ import { invalidateLibraryStorage, pauseLibraryStorage } from './libraryStorage'
 import { forgetVectors } from './people'
 import { pauseComparison } from './compareLibrary'
 import { stopFaceTask } from './faceTask'
+import { pauseAlbumReads, resumeAlbumReads } from './albumWorkers'
 import { suspendAi } from './ai'
 
 export interface ResetResult {
@@ -24,7 +25,10 @@ export function isResettingDatabase() {
 }
 
 export function resetDatabase(): Promise<ResetResult> {
-  return pendingReset ??= reset().finally(() => { pendingReset = undefined })
+  return pendingReset ??= reset().finally(() => {
+    resumeAlbumReads()
+    pendingReset = undefined
+  })
 }
 
 async function reset(): Promise<ResetResult> {
@@ -32,7 +36,10 @@ async function reset(): Promise<ResetResult> {
   let releaseComparison: (() => void) | undefined
   let releaseAi: (() => void) | undefined
   try {
+    // 第一次让出执行权之前先关入口，准备期间也不允许新建相册线程。
+    const stopped = pauseAlbumReads()
     resumeStorage = await pauseLibraryStorage()
+    await stopped
     releaseAi = suspendAi()
     releaseComparison = await pauseComparison()
     const result: ResetResult = {

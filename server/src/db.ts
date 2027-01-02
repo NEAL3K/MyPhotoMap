@@ -75,6 +75,14 @@ export function getDB() {
   return db
 }
 
+/** 仅供独立工作线程使用，禁止创建新库或执行写操作。 */
+export function openAlbumSnapshot() {
+  if (db) throw new Error('Database already open')
+  db = new Database(PATHS.DB_PATH, { readonly: true, fileMustExist: true })
+  registerPhotoFunctions(db)
+  return db
+}
+
 function registerPhotoFunctions(db: Database.Database) {
   // SQL 里的“一天”：与 services/days.ts 是同一个函数，筛选、分组统计和画廊的分天结果一致。无日期返回 NULL
   db.function('local_day', { deterministic: true }, (dateTaken: unknown) => dayKey(typeof dateTaken === 'string' ? dateTaken : null))
@@ -803,6 +811,10 @@ export function prepareDB() {
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
   // 扫描按 rawKey 找回只剩 RAW 的照片
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_rawKey ON photos(rawKey)')
+  // 手动相册汇总只读编号、城市、日期和成片标记。背景排除缺缩略图的成片，散页保留。
+  d.exec('CREATE INDEX IF NOT EXISTS idx_photos_album ON photos(id,city,dateTaken,isFinal)')
+  d.exec("CREATE INDEX IF NOT EXISTS idx_photos_backdrop ON photos(isFinal DESC,id,dateTaken,tzOffset) WHERE thumbnailUrl IS NOT NULL AND thumbnailUrl != ''")
+  d.exec("CREATE INDEX IF NOT EXISTS idx_photos_final ON photos(isFinal,id,dateTaken,tzOffset) WHERE isFinal=1")
   // 大图详情按原片编号反查成片，只索引有配对的照片。
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_originalPhotoId ON photos(originalPhotoId) WHERE originalPhotoId IS NOT NULL')
   // 只按文件名搜索时，两个文件名都能从索引里取到，不用读整行

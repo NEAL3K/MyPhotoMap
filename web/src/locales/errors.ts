@@ -78,6 +78,7 @@ const messages = new Map([
   ['移动记录不完整', 'Incomplete move record'],
   ['无效的移动记录', 'Invalid move record'],
   ['图库不存在', 'Library not found'],
+  ['数据库已更换，请刷新页面', 'The database has changed. Refresh the page.'],
   ['数据库已更换或正在重置，请重新选择图库', 'The database has changed or is being reset. Select the library again.'],
   ['找不到新位置的文件夹', 'Folder not found at the new location'],
   ['这就是现在的位置，请选别的文件夹', 'This is the current location. Choose a different folder.'],

@@ -1,10 +1,12 @@
 <template>
   <div ref="rootEl" class="album-canvas" :aria-label="ui('相册概览画布')" @pointerdown="onDown" @pointermove="onMove"
     @pointerup="onUp" @pointercancel="onUp">
+    <div ref="icons" hidden><LiveIcon /><TrashTag /></div>
+    <canvas ref="overviewEl" hidden class="overview" aria-hidden="true"></canvas>
     <!-- 世界层：相机只改它的 transform，缩略图列表不依赖相机，平移缩放时不会重渲染 -->
-    <div ref="worldEl" class="world">
+    <div ref="worldEl" class="world" :class="{ overviewMode: inOverview }">
       <!-- 团：只留标签，位置写在容器上（可平移），缩放写在 .label 上，两者互不干扰 -->
-      <div v-for="c in layout.shown" :key="c.rkey" class="cluster" :class="{ morph }" :data-fresh="c.fresh ? '' : null"
+      <div v-for="c in layout.shown.slice(0, mountedGroups)" :key="c.rkey" v-memo="[c, morph, selecting, selected, onlyEdited, isEnglish]" class="cluster" :class="{ morph }" :data-fresh="c.fresh ? '' : null"
         :style="{ transform: `translate(${c.x}px, ${c.y}px)` }">
         <!-- 拆分选择状态：整个标题区（两行字加方框）都是「选这一团」的点击区，未选 / 半选时全选，全选时取消 -->
         <div class="label" :class="{ pickable: selecting }" :data-group="selecting ? c.key : null" :data-w="c.fw + LABEL_SPILL"
@@ -26,8 +28,8 @@
         </div>
       </div>
       <!-- 照片：平铺在世界层，按照片 id 做 key，排布变化时同一张照片是同一个元素，位移才接得上 -->
-      <div v-for="c in cells" :key="c.id" class="cell" tabindex="-1" :class="{
-        morph, picked: selecting && selected.has(c.id), trashed: trash.byId.has(c.id),
+      <div v-for="c in cards" :key="c.id" class="cell" tabindex="-1" :class="{
+        morph, backed: hasBackdrop, picked: selecting && selected.has(c.id), trashed: trash.byId.has(c.id),
         dimmed: selecting && selected.size && !selected.has(c.id) && !trash.byId.has(c.id),
       }" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
         :style="[
@@ -38,7 +40,7 @@
           },
           avgPlaceholderStyle(c.p),
         ]">
-        <img v-if="camReady && c.p.thumbnailUrl" :src="initialThumbSrc(c.p)" alt="" loading="lazy" decoding="async"
+        <img v-if="camReady && !inOverview && c.p.thumbnailUrl" :src="initialThumbSrc(c.p)" alt="" loading="lazy" decoding="async"
           draggable="false" @load="onImgLoad" @error="onImgError($event, c.p)" @vue:mounted="onImgMounted" />
         <span v-if="c.p.isLivePhoto" class="live" role="img" :aria-label="ui('实况照片')" @vue:mounted="onTagMounted"><LiveIcon /></span>
         <TrashTag v-if="trash.byId.has(c.id)" @vue:mounted="onTagMounted" />
@@ -48,7 +50,7 @@
     <!-- 缩略总览：点击/拖动即把相机移到该处 -->
     <div ref="mmEl" class="minimap" aria-hidden="true" @pointerdown.stop="onMmDown" @pointermove="onMmMove"
       @pointerup="onMmUp" @pointercancel="onMmUp">
-      <i v-for="r in layout.mm.rects" :key="r.key" class="mm-cluster"
+      <i v-for="r in layout.mm.rects.slice(0, mountedGroups)" :key="r.key" class="mm-cluster"
         :style="{ left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' }"></i>
       <b ref="mmViewEl" class="mm-view"></b>
     </div>
@@ -69,8 +71,9 @@ export type { AlbumCluster } from './types'
 </script>
 
 <script setup lang="ts">
+import { createOverview, visibleCells } from '../../utils/albumViewport'
 import { useFilterFields } from '../../composables/photoFields'
-import { ui } from '../../composables/uiText'
+import { isEnglish, ui } from '../../composables/uiText'
 import { onMounted, onUnmounted, shallowRef, watch, nextTick, ref, type VNode } from 'vue'
 import LiveIcon from '../gallery/LiveIcon.vue'
 import type { Photo } from '../../stores/photos'
@@ -97,6 +100,7 @@ function syncThumbBand(k = cam.k) {
 }
 function initialThumbSrc(p: Photo): string | undefined {
   if (!p.thumbnailUrl) return undefined
+  if (!p.miniThumbnailUrl) upgradedIds.add(p.id)
   if (thumbBand === 'mini' && !upgradedIds.has(p.id) && p.miniThumbnailUrl) return p.miniThumbnailUrl
   return p.thumbnailUrl
 }
@@ -119,7 +123,7 @@ function maybeUpgradeThumbs() {
   const maxX = (cw - cam.x) / cam.k + pad
   const minY = -cam.y / cam.k - pad
   const maxY = (ch - cam.y) / cam.k + pad
-  for (const c of cells.value) {
+  for (const c of cards.value) {
     if (c.gone || upgradedIds.has(c.id) || upgradingIds.has(c.id)) continue
     if (!c.p.thumbnailUrl || !c.p.miniThumbnailUrl) {
       upgradedIds.add(c.id)
@@ -306,11 +310,100 @@ const zoomEl = ref<HTMLElement | null>(null)
 
 // 版式只在照片集变化时重算，相机状态全部放在普通变量里，避免触发渲染
 const layout = shallowRef<Layout>(EMPTY)
+// 超大相册可能有数千个日期。标题和小地图按帧挂载，首批照片不等所有标题完成。
+const mountedGroups = ref(0)
+let groupFrame = 0
+function mountGroups() {
+  cancelAnimationFrame(groupFrame)
+  mountedGroups.value = Math.min(layout.value.shown.length, mountedGroups.value + 64)
+  nextTick(() => {
+    if (!worldEl.value) return
+    collectLabels()
+    lastInv = NaN
+    syncCamera()
+  })
+  if (mountedGroups.value < layout.value.shown.length) groupFrame = requestAnimationFrame(mountGroups)
+}
 const cells = shallowRef<Cell[]>([]) // 顺序稳定：留下的照片保持原有先后，新来的追加在后面
 const morph = ref(false) // 位移动画进行中：照片和团标签加上过渡
-const placeholders = useFilterFields(() => cells.value.filter(c => !c.gone).map(c => c.p), 'card')
+const cards = shallowRef<Cell[]>([])
+const hasBackdrop = ref(false)
+const inOverview = ref(false)
+const overviewEl = ref<HTMLCanvasElement | null>(null)
+const overview = createOverview()
+const icons = ref<HTMLElement | null>(null)
+let dense: Cell[] = []
+let firstPaint = 0
+let buffered: { x: number; y: number; k: number } | undefined
+const hovered = shallowRef<Cell>()
+let repaint = true
+function updateViewport() {
+  // 小相册保留所有原生卡片，平移和缩放不重建图片。
+  if (cells.value.length <= 2000) {
+    cards.value = cells.value
+    dense = []
+    inOverview.value = false
+    if (!hasBackdrop.value) return
+  }
+  // 数万张同屏时，预画四周各三成的余量。只有旧画面完整覆盖新视口时才可平移复用。
+  if (!repaint && interacting && buffered && overviewEl.value && !overviewEl.value.hidden) {
+    const ratio = cam.k / buffered.k
+    const x = cam.x - buffered.x * ratio, y = cam.y - buffered.y * ratio
+    if (x <= 0 && y <= 0 && x + cw * ratio >= cw && y + ch * ratio >= ch && ratio <= 2) {
+      overviewEl.value.style.transform = `translate(${x}px,${y}px) scale(${ratio})`
+      return
+    }
+  }
+  const next = cells.value.length <= 2000
+    ? { cards: cells.value, overview: [] as Cell[] }
+    : visibleCells(cells.value, cam, cw, ch, CELL)
+  buffered = undefined
+  if (interacting && next.overview.length > 5000) {
+    buffered = { x: (cam.x + cw * .3) / 1.6, y: (cam.y + ch * .3) / 1.6, k: cam.k / 1.6 }
+    next.overview = visibleCells(cells.value, buffered, cw, ch, CELL).overview
+  }
+  repaint = false
+  if (overviewEl.value) overviewEl.value.style.transform = buffered
+    ? `translate(${-cw * .3}px,${-ch * .3}px) scale(1.6)` : ''
+  const originals = new Map<string, HTMLImageElement>()
+  if (next.overview.length && !dense.length) {
+    worldEl.value?.querySelectorAll<HTMLImageElement>('.cell img.is-loaded').forEach(img => {
+      const id = img.parentElement?.dataset.pid
+      if (id) originals.set(id, img)
+    })
+  }
+  dense = next.overview
+  inOverview.value = !!dense.length
+  if (dense.length && !hasBackdrop.value) {
+    hasBackdrop.value = true
+    // 首次全景在布局提交后再分配图集，避免与分组、测量标签挤在同一帧。
+    firstPaint = requestAnimationFrame(schedule)
+    cards.value = []
+    return
+  }
+  hovered.value = undefined
+  if (cards.value.length !== next.cards.length || next.cards.some((c, i) => cards.value[i] !== c)) cards.value = next.cards
+  if (overviewEl.value && hasBackdrop.value) {
+    const removed = trash.byId
+    overview.paint(overviewEl.value, dense.length ? dense : next.cards, buffered ?? { ...cam }, cw, ch, CELL,
+      props.selecting ? props.selected : null, id => removed.has(id), originals, !dense.length, cells.value)
+  }
+}
+function hit(e: PointerEvent) {
+  if (!dense.length || !rootEl.value) return
+  const box = rootEl.value.getBoundingClientRect()
+  const x = (e.clientX - box.left - cam.x) / cam.k
+  const y = (e.clientY - box.top - cam.y) / cam.k
+  return dense.find(c => x >= c.x && x < c.x + CELL && y >= c.y && y < c.y + CELL)
+}
+watch([() => props.selecting, () => props.selected, () => trash.rev], () => {
+  repaint = true
+  schedule()
+})
+
+const placeholders = useFilterFields(() => inOverview.value ? [] : cards.value.filter(c => !c.gone).map(c => c.p), 'card')
 watch(placeholders.loading, loading => {
-  if (!loading) nextTick(() => scheduleThumbhashes(cells.value))
+  if (!loading) nextTick(() => scheduleThumbhashes(cards.value))
 })
 let settleTimer = 0
 const cellPos = new Map<string, { cx: number; cy: number }>()
@@ -336,6 +429,7 @@ const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
 
 // ---------- 版式 ----------
 function buildLayout(animated = false) {
+  repaint = true
   const w = cw || 1600
   const h = ch || 900
   layoutGuess = !cw
@@ -448,7 +542,7 @@ function buildLayout(animated = false) {
     }
   } else nextCells.push(...placed)
   cells.value = nextCells
-  nextTick(() => scheduleThumbhashes(nextCells))
+  nextTick(() => scheduleThumbhashes(cards.value))
 
   // 团：同一种排布下改筛选，key 不变，标签平移；换排布时 rkey 全变，旧的直接换掉
   const keep = new Map(clusters.map((c) => [c.rkey, c]))
@@ -478,11 +572,7 @@ function buildLayout(animated = false) {
   }))
   layout.value = { clusters, shown, W: best.W, H: best.H, mm }
   layoutSig = signature()
-  nextTick(() => {
-    collectLabels()
-    lastInv = NaN
-    applyNow()
-  })
+  mountGroups()
 }
 
 function signature() {
@@ -546,6 +636,11 @@ function onTagMounted(vnode: VNode) {
 }
 
 function applyNow() {
+  if (!worldEl.value) return
+  updateViewport()
+  syncCamera()
+}
+function syncCamera() {
   const w = worldEl.value
   if (!w) return
   w.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.k})`
@@ -604,6 +699,7 @@ function touchWill() {
   if (!holding && !animating) {
     willTimer = window.setTimeout(() => {
       interacting = false
+      updateViewport()
       syncLabelWidths()
       maybeUpgradeThumbs()
     }, 200)
@@ -615,10 +711,12 @@ let animId = 0
 let animTo: { x: number; y: number; k: number } | null = null
 
 function cancelAnim() {
+  const interrupted = animating
   if (animId) cancelAnimationFrame(animId)
   animId = 0
   animating = false
   animTo = null
+  if (interrupted) touchWill()
 }
 
 function animateTo(to: { x: number; y: number; k: number }, ms: number, done?: () => void) {
@@ -690,8 +788,8 @@ let downGroup: string | null = null
 function onDown(e: PointerEvent) {
   if (e.button !== 0 || pointerId !== null) return
   const t = e.target as HTMLElement | null
-  downPid = t?.closest?.('[data-pid]')?.getAttribute('data-pid') ?? null
-  downGroup = t?.closest?.('[data-group]')?.getAttribute('data-group') ?? null
+  downPid = t?.closest('.label') ? null : t?.closest('[data-pid]')?.getAttribute('data-pid') ?? hit(e)?.id ?? null
+  downGroup = t?.closest('[data-group]')?.getAttribute('data-group') ?? null
   pointerId = e.pointerId
   startX = lastX = e.clientX
   startY = lastY = e.clientY
@@ -703,6 +801,13 @@ function onDown(e: PointerEvent) {
 }
 
 function onMove(e: PointerEvent) {
+  if (pointerId === null && dense.length) {
+    const c = (e.target as Element | null)?.closest('.label') ? undefined : hit(e)
+    if (hovered.value !== c) {
+      hovered.value = c
+      cards.value = c ? [c] : []
+    }
+  }
   if (e.pointerId !== pointerId) return
   if (!moved) {
     if (Math.hypot(e.clientX - startX, e.clientY - startY) < CLICK_SLOP) return
@@ -743,7 +848,13 @@ function openPhoto(id: string, range = false) {
     emit('pick', id, range)
     return
   }
-  const r = cellEl(id)?.getBoundingClientRect()
+  const pos = cellPos.get(id)
+  const box = rootEl.value?.getBoundingClientRect()
+  const r = cellEl(id)?.getBoundingClientRect() ?? (pos && box ? {
+    left: box.left + cam.x + (pos.cx - CELL / 2) * cam.k,
+    top: box.top + cam.y + (pos.cy - CELL / 2) * cam.k,
+    width: CELL * cam.k, height: CELL * cam.k,
+  } : null)
   emit('open', id, r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null)
 }
 
@@ -805,10 +916,9 @@ function pulsePhotos(ids: string[]) {
 }
 
 // 空格收回时保留画布的缩放，只有目标格在可见区域外才把它移回来。
-function revealPhoto(id: string) {
-  const el = cellEl(id)
+async function revealPhoto(id: string) {
   const pos = cellPos.get(id)
-  if (!el || !pos) return null
+  if (!pos) return null
   const top = padT() - HEAD_GAP
   const half = CELL * cam.k / 2
   const x = cam.x + pos.cx * cam.k
@@ -817,7 +927,10 @@ function revealPhoto(id: string) {
     userMoved = true
     animateTo({ k: cam.k, x: cw / 2 - pos.cx * cam.k, y: (top + ch) / 2 - pos.cy * cam.k }, 0)
   }
-  return el
+  const target = dense.find(c => c.id === id)
+  if (target) cards.value = [target]
+  await nextTick()
+  return cellEl(id)
 }
 
 defineExpose({ focusPhoto, pulsePhotos, revealPhoto, rootEl })
@@ -910,6 +1023,10 @@ function measure() {
 onMounted(() => {
   const root = rootEl.value
   if (!root) return
+  if (icons.value) {
+    const [live, trash] = icons.value.querySelectorAll('svg')
+    overview.setIcons(overview.icon(live), overview.icon(trash))
+  }
   root.addEventListener('wheel', onWheel, { passive: false })
   cw = root.clientWidth
   ch = root.clientHeight
@@ -922,6 +1039,9 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  cancelAnimationFrame(firstPaint)
+  cancelAnimationFrame(groupFrame)
+  overview.cancel()
   rootEl.value?.removeEventListener('wheel', onWheel)
   ro?.disconnect()
   cancelAnim()
@@ -951,6 +1071,7 @@ function settle() {
   settleTimer = 0
   morph.value = false
   cells.value = cells.value.filter((c) => !c.gone).map((c) => (c.fresh ? { ...c, fresh: false } : c))
+  updateViewport()
   maybeUpgradeThumbs()
   const L = layout.value
   const clear = (c: Cluster) => (c.fresh ? { ...c, fresh: false } : c)
@@ -963,12 +1084,14 @@ watch(
   () => {
     if (!rootEl.value) return
     if (signature() === layoutSig) {
+      repaint = true
       const L = layout.value
       const byKey = new Map(props.clusters.map((d) => [d.key, d]))
       const photoById = new Map(props.clusters.flatMap((d) => d.photos.map((p) => [p.id, p] as const)))
       const upd = (c: Cluster) => ({ ...c, cluster: byKey.get(c.key) ?? c.cluster })
       layout.value = { ...L, clusters: L.clusters.map(upd), shown: L.shown.map(upd) }
       cells.value = cells.value.map((c) => (c.gone ? c : { ...c, p: photoById.get(c.id) ?? c.p }))
+      updateViewport()
       nextTick(collectLabels)
       return
     }
@@ -990,6 +1113,15 @@ watch(
 </script>
 
 <style scoped>
+.overview {
+  transform-origin: top left;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
 .album-canvas {
   position: absolute;
   inset: 0;
@@ -1050,7 +1182,10 @@ watch(
   text-overflow: ellipsis;
 }
 
-/* .label 本身不接收指针；被截断的第一行要能悬浮出完整文字 */
+/* 全景里的两行标题都可能盖住照片，不能让点击穿透到画布。 */
+.overviewMode .label { pointer-events: auto; }
+
+/* 普通卡片模式下，被截断的第一行也要能悬浮出完整文字。 */
 .l1 {
   display: flex;
   align-items: center;
@@ -1080,6 +1215,9 @@ watch(
   background: color-mix(in srgb, var(--p-muted) 16%, transparent);
   contain: layout paint; /* 照片平铺后几百个元素同层，各自独立绘制，位移时互不牵连 */
 }
+
+/* 全景切到近景时，原有画面一直保留在卡片下，直到图片淡入。 */
+.cell.backed { background: transparent !important; }
 
 /* 缩放时以图标中心为原点，尺寸上限与实况标记一起由 tagTransform 控制。 */
 .cell.trashed img { filter: var(--trash-filter); }

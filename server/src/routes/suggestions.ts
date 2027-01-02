@@ -1,13 +1,19 @@
 import { Router } from 'express'
 import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
-import { batchConfirmDrafts, confirmDraft, dismissDraft, listDismissed, mergeDrafts, querySuggestions, restoreDismissed } from '../services/suggestions'
+import { batchConfirmDrafts, confirmDraft, dismissDraft, listDismissed, mergeDrafts, restoreDismissed } from '../services/suggestions'
 import { broadcastEvent } from '../services/websocket'
+import { readAlbum } from '../services/albumRead'
 
 export const suggestionsRouter = Router()
 
 // 获取建议（只读，POST 只是为了装下临时覆盖的参数）：{ presetId?, overrides?, includeDismissed? }
-suggestionsRouter.post('/query', route((req, res) => res.json(querySuggestions(req.body))))
+suggestionsRouter.post('/query', route(async (req, res) => {
+  const controller = new AbortController()
+  res.once('close', () => controller.abort())
+  const result = await readAlbum({ kind: 'suggestions', body: req.body }, controller.signal)
+  if (!res.destroyed) res.json(result)
+}))
 
 // 确认草稿 → 新建相册：{ draftId, name?, description?, coverPhotoId?, presetId?, overrides?, dryRun? }
 suggestionsRouter.post(

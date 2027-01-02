@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { requireToken } from '../middleware/auth'
 import { route } from '../utils/apiError'
 import { createPreset, deletePreset, duplicatePreset, getPreset, listPresets, resetPreset, updatePreset } from '../services/presets'
-import { countSuggestions, previewPreset } from '../services/suggestions'
+import { readAlbum } from '../services/albumRead'
 import { broadcastEvent } from '../services/websocket'
 
 export const presetsRouter = Router()
@@ -25,16 +25,22 @@ presetsRouter.use((req, res, next) => {
 // ?withCount=1：每个预设附带它现在能给出几条建议（已隐藏的不算）
 presetsRouter.get(
   '/',
-  route((req, res) => {
-    const list = listPresets()
-    if (req.query.withCount !== '1' && req.query.withCount !== 'true') return res.json(list)
-    const counts = countSuggestions(list)
-    res.json(list.map((p) => ({ ...p, draftCount: counts.get(p.id) ?? 0 })))
+  route(async (req, res) => {
+    if (req.query.withCount !== '1' && req.query.withCount !== 'true') return res.json(listPresets())
+    const controller = new AbortController()
+    res.once('close', () => controller.abort())
+    const result = await readAlbum({ kind: 'counts' }, controller.signal)
+    if (!res.destroyed) res.json(result)
   }),
 )
 
 // 表单实时预览：按这组参数会找到几个事件（只读）。必须注册在 /:id 之前
-presetsRouter.post('/preview', route((req, res) => res.json(previewPreset(req.body))))
+presetsRouter.post('/preview', route(async (req, res) => {
+  const controller = new AbortController()
+  res.once('close', () => controller.abort())
+  const result = await readAlbum({ kind: 'preview', body: req.body }, controller.signal)
+  if (!res.destroyed) res.json(result)
+}))
 
 presetsRouter.get('/:id', route((req, res) => res.json(getPreset(req.params.id))))
 
