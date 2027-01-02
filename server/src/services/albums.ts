@@ -550,8 +550,8 @@ export function backdropSample(targets: { id: number | 'loose'; count: number }[
   const db = getDB()
   const seen = new Set<string>()
   function sample({ where, params }: ReturnType<typeof membershipSql>, count: number) {
-    const source = `FROM photos p WHERE (${where}) AND p.thumbnailUrl IS NOT NULL AND p.thumbnailUrl != ''`
-    const finals = `FROM photos p INDEXED BY idx_photos_wall WHERE (${where}) AND p.isFinal=1 AND p.thumbnailUrl IS NOT NULL AND p.thumbnailUrl != ''`
+    const source = `FROM photos p INDEXED BY idx_photos_backdrop WHERE (${where}) AND p.thumbnailUrl IS NOT NULL AND p.thumbnailUrl != ''`
+    const finals = source + ' AND p.isFinal=1'
     const edited = db.prepare(`SELECT COUNT(*) ${finals}`).pluck().get(...params) as number
     const n = edited >= count ? edited : db.prepare(`SELECT COUNT(*) ${source}`).pluck().get(...params) as number
     const positions: number[] = []

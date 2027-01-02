@@ -773,7 +773,7 @@ export function prepareDB() {
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_rawKey ON photos(rawKey)')
   // 手动相册汇总只读编号、城市、日期和成片标记。背景排除缺缩略图的成片，散页保留。
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_album ON photos(id,city,dateTaken,isFinal)')
-  d.exec("CREATE INDEX IF NOT EXISTS idx_photos_wall ON photos(id,dateTaken,tzOffset) WHERE isFinal=1 AND thumbnailUrl IS NOT NULL AND thumbnailUrl != ''")
+  d.exec("CREATE INDEX IF NOT EXISTS idx_photos_backdrop ON photos(isFinal DESC,id,dateTaken,tzOffset) WHERE thumbnailUrl IS NOT NULL AND thumbnailUrl != ''")
   d.exec("CREATE INDEX IF NOT EXISTS idx_photos_final ON photos(isFinal,id,dateTaken,tzOffset) WHERE isFinal=1")
   // 只按文件名搜索时，两个文件名都能从索引里取到，不用读整行
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_fileNames ON photos(storageKey, rawKey)')
