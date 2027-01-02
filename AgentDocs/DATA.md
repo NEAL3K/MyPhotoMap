@@ -36,6 +36,7 @@
 | `album_move_items` | 逐张校验：`moveId`（主键）、`batchId`、`photoId`、本张摘要 `digest`（绑定两本相册的条件、移动前状态和照片版本列）、本张失效原因 `invalid`（`member` / `photo` / `match` / `record`） | 2、4.2 |
 | `album_presets` | 自动建议的预设（内置 + 自定义） | 4.2 |
 | `dismissed_suggestions` | 被忽略的建议草稿：只记范围（筛选条件 JSON） | 2.3、3、4.2 |
+| `place_pending` / `place_pending_groups` | 待整理的照片和地点组 | 2.1、2.3、4.1 |
 | `place_groups` / `place_raw` | 地点组与地理编码原始响应 | 2.3、4 |
 | `favorite_places` | 常用地点：`name`（唯一）、圆心 `lat` / `lng`（WGS-84）、`radius`（米）、`excludedNames`（移出的原地名，JSON 字符串数组）。不按照片 id 或路径引用任何东西，照片落在哪个圈里由 `resolvePhotos` 按坐标现算 | 4.1、4.2 |
 | `trash` | 软件垃圾桶里的照片：`photoId` 主键、`addedAt`（放入时间，同一毫秒批量放入也有先后，撤销恢复时沿用原值）、`filesAtAdd`（放入时各文件的路径、大小、修改时间，JSON，实况视频也在内；早期预览库补的可空列）、`deleteKind`（这张要删哪类文件：`both` / `jpg` / `raw`，主人选的，可空；没有或无效时按 `both`，也就是整张删）、`error`（失败原因 `DeleteFailure`，或无法核实回收结果时的 `unconfirmed:文件名`） | 2、3.2、4.2 |
@@ -93,6 +94,7 @@
 
 | 位置 | 用途 | 外键 | 删除照片后 | 重新扫描回来 |
 |---|---|---|---|---|
+| `place_pending.id` | 待检查分组和地名的照片 | 无 | `place_removed` 触发器删除该条，保留原组待办 | 入库触发器按坐标、组号或手填地名重新登记 |
 | `scene_scores.photoId` | 每类的平均分与各条描述得分 | 无 | 对应搜图向量替换或清除时由 `scene_replace` / `scene_clear` 同步删除，垃圾桶内不显示 | 按需重算，不从 RAW 转移 |
 | `scene_exclusions.photoId` | 人工排除的标签，按照片和类别保留 | 无 | 软件删除满保留期随 `purgeDeletedPhotos` 清理。移除图库不删 | 同 id 重新生效，`mergeRawRecord` 将 RAW 和 JPG 的排除取并集 |
 | `ai_results.photoId` | 按用途和模型保存向量、原文与文字框、模块完成标志或失败码 | 无 | `ai_drop_photo` 同事务删除，放进垃圾桶只排除命中 | 重新计算。合并 RAW 与 JPEG 不转移派生结果，人工数据由对应模块维护 |
@@ -142,6 +144,7 @@
 
 | 位置 | 用途 | 组被删（组内照片全没了）后 |
 |---|---|---|
+| `place_pending_groups.id` | 成员或统计依据变化的组，无外键 | 保留到同一次地点整理末尾，随统计和空组清理一起提交 |
 | `photos.placeGroupId` | 所属组 | `assignPlaceGroups` 末尾把指向不存在的组的照片置 NULL |
 | `deleted_photos.placeGroupId` | 由软件删除时照片所在的组 | 不处理；`applyDeletedMarks` 在原组还在时把照片先放回原组；`finishRestores` 用它判断原来的组还在不在：不在了才把 `groupName` 写到还原照片新分进、且没有 `overrideName` 的组上 |
 | `place_raw.groupId` | 地理编码原始响应 | 随组一起删（同函数） |
@@ -255,7 +258,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 连拍 / 包围分组：`seqGroupId`、`seqKind`、`seqIndex` | `photos` | 连拍线索列 + `isEdited`（挑重复文件时用，所以**先成片、后连拍**） | `sequenceGroups.ts` 的 `recomputeSequenceGroups()`；`pnpm recompute-sequence-groups`。扫描、垃圾桶删除、移除图库和修改成片文件夹的收尾见下文。重新指定位置或运行 `pnpm recompute-edit-detection` 时，判定成片后立即重算连拍。线索列：`pnpm backfill-sequence-signals` |
 | 拍摄时间来源：`timeFromFile`（1 = 照片和文件名里都没有时间，用的是文件修改时间） | `photos` | 扫描。旧库升级时 `db.ts` 的 `markFileTimes` 按「拍摄时间和文件修改时间相符且没有品牌、型号和曝光时间」只给还是 NULL 的照片补标，与 `settings.fileTimesMarked` 同一事务写入，中断后下次启动重来。同一事务把没有坐标、只有单张手动名的照片的 `locationName` 补成 `placeOverride` | 扫描时随整行重写。推荐地点（`placeSuggest.ts`）两边都排除这类照片 |
 | 有效坐标：`geoLat`、`geoLng` | `photos` 的虚拟计算列 | 完整的 `manualLat/manualLng` 优先，否则 `latitude/longitude`；定义只在 `db.ts` 的 `GEO_COLUMNS` | 读取时现算。旧库的表达式不同时 `prepareDB` 删列重建，记下 `rebuildManualGps`，启动时 `index.ts` 重新分组、解析地名后删掉这个标记 |
-| 地点组：`placeGroupId`、`place_groups` 的坐标均值与时间范围 | `photos`、`place_groups` | 照片的有效坐标与拍摄时间 | 扫描、垃圾桶删除、移除图库、填地点和撤销填地点调用 `places.ts` 的 `settlePlaces()`，只处理待办。完整入口 `assignPlaceGroups()` 共用分组逻辑。`pnpm backfill-places` |
+| 地点组：`placeGroupId`、`place_groups` 的坐标均值与时间范围 | `photos`、`place_groups` | 照片的有效坐标与拍摄时间 | 扫描、垃圾桶删除、移除图库、填地点和撤销填地点调用 `places.ts` 的 `settlePlaces()`，只处理待办。启动时补读拍摄时间、旧坐标升级和 `pnpm backfill-places` 用完整入口 `assignPlaceGroups()`，两者共用分组逻辑。 |
 | 地名解析结果：`photos.locationName`、`placeOriginalName`、`favoritePlaceId`、`city`、`country` | `photos` | `placeOverride` → 常用地点 → 组的 `overrideName` → `manualName` → `autoName` → 组的 `city`（例外由 `placeNameMode` 决定，优先级只在 `placeName.ts`）；`favoritePlaceId` 按有效坐标和 `favorite_places` 算，重叠取圆心最近、跳过 `excludedNames`；`city` / `country` 先取组的，组里没有时取 `manualCity` / `manualCountry`，没有坐标为 NULL | `places.ts` 的 `resolvePhotos()`（可只算一个组或一批照片）。常用地点增删改时，`favoritePlaces.ts` 的 `change` 按原归属和新圆筛选，只更新变动的归属和名字。纬度预筛走自带 GPS 与手动纬度索引，距离按有效坐标核对 |
 | 组的自动地名：`autoName` 等、`place_raw` | `place_groups`、`place_raw` | 外部地图服务；已存候选可免费重新挑选 | `geocodePendingGroups`（**走外部 API，花额度**）；`recomputeAutoNames()`（只用已存候选，不花额度）；清掉：`libraries.ts` 的 `clearLibraryAutoPlaceNames`（保留手动名） |
 | 没有自带预览图：`rawNoPreview`（1 = 只有 RAW 且画面是占位图；不是只有 RAW 的为 NULL） | `photos` | RAW 文件 | 扫描；文件变了或换了文件时随整行重写 |
@@ -268,11 +271,13 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 图库列表与维护共用的照片汇总、图库封面 | 按根目录缓存在内存中，连接内临时触发器将变化记入 `library_dirty` | `photos` 相关字段变化标记新旧根。只有增删已入组照片、改变所属组或已入组照片换库时，才使跨库地点归属失效。`place_groups` 变化只重算地点归属。垃圾桶、手选或自动封面、预览方式变化刷新对应库封面，缺失缩略图清单变化刷新所有库封面 | `libraries.ts` 的 `libraryStats` 按标记重算汇总，首次读取、换连接或其他连接提交导致 `data_version` 变化时全量重算。列表与维护汇总共用 `currentLibraryCovers`，由它调用 `libraryCovers` 补齐失效的封面 |
 | 相册成员、散页、建议草稿 | **不落库**，每次查询实时算 | — | — |
 
-**地点待办**。`placePending.ts` 的持久触发器与原写入一起提交。`place_pending.id` 记照片编号（含组消失、组名或城市、国家变化的成员），`place_pending_groups.id` 记需要重新统计的旧组和新组。删除照片时移除照片待办，保留旧组号以清空组。两表不保存手动数据，丢失时需完整分组并解析地名。旧库首次升级若有未完成的匹配，保守地登记全部照片和组。
+**地点待办**。`placePending.ts` 的持久触发器与原写入一起提交。`place_pending.id` 记照片编号（含组消失、组名或城市、国家变化的成员），`place_pending_groups.id` 记需要重新统计的旧组和新组。删除照片时移除照片待办，保留旧组号以清空组。两表不保存手动数据，丢失时需完整分组并解析地名。旧库首次升级时登记全部照片和组，修正组号仍然有效但地名过期的记录。分组或地名计算新读取一列时，同步加进触发器的监听列，否则改动后不会重新整理。单独更改文件路径不影响地点。
 
-`settlePlaces` 在同一写事务内按原先顺序分配照片、统计受影响的组、接回还原的组名、按待办写回地名并清除待办。中心移动后，越界成员记入下一轮待办。地点待办独立于成片、连拍，出错回滚后无变化扫描也会重试。
+`settlePlaces` 在同一写事务内按原先顺序分配照片、统计受影响的组、接回还原的组名、按待办写回地名并清除待办。中心移动后，越界成员记入下一轮待办。地点待办独立于成片、连拍，出错回滚后无变化扫描也会重试。`settlePlaces` 返回组号或地名（含原地名、城市和国家）实际变化的照片编号。无文件变化的扫描据此通知。填地点和撤销先接回新组的地名再写回，变动超出本次选择时另发不带操作编号和照片清单的刷新通知。
 
-**扫描、垃圾桶删除、移除图库和修改成片文件夹的成片和连拍匹配**。改动匹配依据时用 `markMatchingPending()` 给 `settings` 的 `scanMatchingPending` 写入新值。扫描外删除照片记录、只删 JPG 后改用 RAW、修改成片文件夹、补读拍摄时间和补写成片线索也要在写入事务中标记。没有待办就跳过匹配。有待办时，`scanMatching.ts` 的 `settleMatching` 按 `rowid` 顺序分批读取全库所需字段，保留机型尺寸平票时的先后顺序。先判定成片，再用本轮结果挑选连拍中的重复文件，只写回有变化的行。
+**与整库重算的已知差异**。照片离组中心超过 400 米、离原锚点不超过 200 米时，可能重分后仍回到原组。若中心没有移动，不再登记越界复查。以后附近新建更近的组，整库重算可能将它移入新组，增量整理仍保留原组。反复小幅改坐标或跨越 180° 经线时可能出现。若每轮都登记，待办可能一直存在，还会反复清除单张的组名例外。
+
+**扫描、垃圾桶删除、移除图库和修改成片文件夹的成片和连拍匹配**。改动匹配依据时用 `markMatchingPending()` 给 `settings` 的 `scanMatchingPending` 写入新值。扫描外删除照片记录、只删 JPG 后改用 RAW、修改成片文件夹、补读拍摄时间和补写成片线索也要在写入事务中标记。没有待办就跳过匹配。有待办时，`scanMatching.ts` 的 `settleMatching` 按 `rowid` 顺序分批读取全库所需字段，保留机型尺寸平票时的先后顺序。先判定成片，再用本轮结果挑选连拍中的重复文件，只写回有变化的行。不同窗口保存成片文件夹时依次执行保存和匹配。设置已提交后若匹配失败，保留待办并通知页面，下次扫描重新统计。
 
 写回前核对待办值和其他连接的 `data_version`，同一连接写入地名不影响匹配。连续两次被打断时，在一个同步事务中读完、匹配并写回。没有差异或末批提交时只清除本轮开始时看到的待办。扫描时地点处理或匹配出错会记录日志，继续发送通知、保存错误明细和扫描时间。中断或出错后保留的待办由下次扫描补算，即使没有新照片也会处理。垃圾桶删除和移除图库后，地点、匹配分别捕获错误，不影响已完成的删除、占用统计刷新和页面通知。
 

@@ -67,10 +67,12 @@ placesRouter.post('/nearby', route(async (req, res) => {
 const MAX_PATCH = 500
 
 /** 通知已打开的界面，返回发起的窗口用来认出自己这次改动的编号 */
-function announce(updated: PhotoPlacePatch[], moved: boolean, albumsChanged = false): string {
+function announce(updated: PhotoPlacePatch[], moved: boolean, albumsChanged = false, othersChanged = false): string {
   const rev = randomUUID()
   if (updated.length > MAX_PATCH) broadcastEvent({ type: 'photos-changed', rev })
   else broadcastEvent({ type: 'photos-changed', rev, photos: updated, ...(moved ? { moved } : {}) })
+  // 发起窗口会忽略带本次 rev 的通知。其他照片也有改动时，所有窗口都要重读。
+  if (othersChanged) broadcastEvent({ type: 'photos-changed' })
   broadcastEvent({ type: 'suggestions-changed' }) // 旅行识别用到城市和地点
   if (albumsChanged) broadcastEvent({ type: 'albums-changed' })
   return rev
@@ -120,16 +122,16 @@ placesRouter.post(
   '/fill', checkPlaceDatabase,
   route((req, res) => {
     const items = validateFill(req.body?.items)
-    const r = fillPlaces(items, validateExpect(req.body?.expected, items))
-    res.json({ ...r, rev: announce(r.updated, true, r.albumsChanged) })
+    const { othersChanged, ...r } = fillPlaces(items, validateExpect(req.body?.expected, items))
+    res.json({ ...r, rev: announce(r.updated, true, r.albumsChanged, othersChanged) })
   }),
 )
 
 placesRouter.post(
   '/fill/restore', checkPlaceDatabase,
   route((req, res) => {
-    const r = restoreFills(req.body?.previous)
-    res.json({ ...r, rev: announce(r.updated, true, r.albumsChanged) })
+    const { othersChanged, ...r } = restoreFills(req.body?.previous)
+    res.json({ ...r, rev: announce(r.updated, true, r.albumsChanged, othersChanged) })
   }),
 )
 

@@ -77,6 +77,9 @@ configRouter.get('/edited-folders', (_req, res) => {
   res.json({ folders: getEditedFolders() })
 })
 
+// 多个窗口保存时，上一轮的匹配和张数必须先完成，下一轮才可改变依据。
+let folderWrites = Promise.resolve()
+
 configRouter.put('/edited-folders', async (req, res) => {
   try {
     const raw = req.body?.folders
@@ -84,14 +87,24 @@ configRouter.put('/edited-folders', async (req, res) => {
     const folders = [...new Set(raw.map((f) => String(f ?? '').trim()).filter(Boolean))]
     if (folders.length > 20) return res.status(400).json({ error: 'too many folders (max 20)' })
     if (folders.some((f) => /[\\/]/.test(f))) return res.status(400).json({ error: 'folder names must not contain path separators' })
-    const token = getDB().transaction(() => {
-      setEditedFolders(folders)
-      return markMatchingPending()
-    })()
-    let summary: EditSummary | undefined
-    await settleMatching(token, result => { summary = result })
-    res.json({ folders, summary })
-    broadcastEvent({ type: 'photos-changed' })
+    const db = getDB()
+    const save = folderWrites.then(async () => {
+      const token = db.transaction(() => {
+        setEditedFolders(folders)
+        return markMatchingPending()
+      })()
+      let summary: EditSummary | undefined
+      try {
+        await settleMatching(token, result => { summary = result })
+      } catch (error) {
+        console.error('[Config] 成片文件夹已保存，匹配失败，保留待办:', error)
+        summary = undefined
+      }
+      broadcastEvent({ type: 'photos-changed' })
+      return summary ? { folders, summary } : { folders, pending: true }
+    })
+    folderWrites = save.then(() => {}, () => {})
+    res.json(await save)
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }

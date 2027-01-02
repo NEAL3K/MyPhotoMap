@@ -9,7 +9,7 @@ import type { PhotoPlacePatch } from './websocket'
 
 /**
  * 常用地点：主人给一个圆形范围起的名字（如「家」）。范围内的照片显示这个名字，原地名一起保留（见 placeName.ts）。
- * 哪些照片在范围内由 resolvePhotos 按坐标算，这里只管增删改
+ * 照片归哪个常用地点由 places.ts 的 favoriteIdSql 判断。增删改时只更新受影响的照片。
  */
 
 // 前端 web/src/utils/placesApi.ts 的同名常量用于拖动范围时即时限制滑块。

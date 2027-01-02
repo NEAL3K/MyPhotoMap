@@ -60,6 +60,7 @@ it('中心移走后下一轮才重新分配，失败回滚并在重开后补算'
   db.exec("UPDATE photos SET latitude=CASE WHEN id='a' THEN 0.997 ELSE 1.003 END")
   compare()
   assert.equal(db.prepare('SELECT COUNT(*) FROM place_groups').pluck().get(), 1)
+  db.exec("UPDATE photos SET locationName='旧地名' WHERE id='a'")
   db.exec("CREATE TEMP TRIGGER reject BEFORE UPDATE OF locationName ON photos BEGIN SELECT RAISE(ABORT,'failed'); END")
   assert.throws(() => settlePlaces(), /failed/)
   closeDB()
@@ -68,7 +69,7 @@ it('中心移走后下一轮才重新分配，失败回滚并在重开后补算'
   assert.equal(getDB().prepare('SELECT COUNT(*) FROM place_groups').pluck().get(), 2)
 })
 
-it('只改一张的时间时只写回这一张，组名改变才写回同组成员', () => {
+it('只改时间不重写相同地名，组名改变才写回同组成员', () => {
   const db = getDB()
   db.exec(`DELETE FROM photos;
     INSERT INTO photos(id,storageKey,latitude,longitude) VALUES('a','a',1,2),('b','b',1,2),('c','c',3,4)`)
@@ -78,11 +79,28 @@ it('只改一张的时间时只写回这一张，组名改变才写回同组成�
     UPDATE photos SET dateTaken='2025-01-01T00:00:00' WHERE id='a'`)
   compare()
   const ids = () => db.prepare('SELECT id FROM writes ORDER BY id').pluck().all()
-  assert.deepEqual(ids(), ['a'])
+  assert.deepEqual(ids(), [])
   db.exec("DELETE FROM writes; UPDATE place_groups SET city='城市' WHERE id=(SELECT placeGroupId FROM photos WHERE id='a')")
   compare()
   assert.deepEqual(ids(), ['a', 'b'])
   db.exec('DELETE FROM writes')
   settlePlaces()
   assert.deepEqual(ids(), [])
+})
+
+it('旧库没有匹配待办时也修正组号有效但已过期的地名和城市，只登记一次', () => {
+  const db = getDB()
+  db.exec(`DELETE FROM photos; DELETE FROM place_groups; DELETE FROM settings; DELETE FROM favorite_places;
+    INSERT INTO place_groups(id,lat,lng,anchorLat,anchorLng,autoName,city) VALUES(71,1,2,1,2,'湖边','新城');
+    INSERT INTO photos(id,storageKey,latitude,longitude,placeGroupId,locationName,city)
+      VALUES('old','old',1,2,71,'旧名','旧城');
+    DROP TABLE place_pending; DROP TABLE place_pending_groups`)
+  prepareDB()
+  assert.deepEqual(db.prepare('SELECT id FROM place_pending_groups').pluck().all(), [71])
+  assert.deepEqual([...settlePlaces().changed], ['old'])
+  assert.deepEqual(db.prepare('SELECT locationName,city FROM photos').get(), { locationName: '湖边', city: '新城' })
+  prepareDB()
+  assert.equal(db.prepare('SELECT count(*) FROM place_pending').pluck().get(), 0)
+  db.exec("UPDATE photos SET storageKey='new'")
+  assert.equal(db.prepare('SELECT count(*) FROM place_pending').pluck().get(), 0)
 })
