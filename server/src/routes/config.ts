@@ -8,6 +8,7 @@ import { checkApiKey } from '../services/geo'
 import { getApiKeyStatus, getMapboxToken, setApiKey, deleteApiKeys, type KeyProvider } from '../services/apiKeys'
 import { getEditedFolders, setEditedFolders, recomputeEditDetection } from '../services/editDetection'
 import { recomputeSequenceGroups } from '../services/sequenceGroups'
+import { markMatchingPending, matchingPending } from '../services/scanMatching'
 import { getDB } from '../db'
 import { getResidence, setResidence } from '../services/residence'
 import {
@@ -85,6 +86,7 @@ configRouter.put('/edited-folders', (req, res) => {
     if (folders.length > 20) return res.status(400).json({ error: 'too many folders (max 20)' })
     if (folders.some((f) => /[\\/]/.test(f))) return res.status(400).json({ error: 'folder names must not contain path separators' })
     const summary = getDB().transaction(() => {
+      if (matchingPending()) markMatchingPending()
       setEditedFolders(folders)
       const result = recomputeEditDetection()
       // 同一次快门有多份文件时，连拍优先保留未修过的那份。

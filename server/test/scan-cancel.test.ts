@@ -106,7 +106,7 @@ it('入库后中断保留缩略图和匹配待办，再扫无变化也补齐，�
   }, 1), /interrupted/)
   const row = db.prepare("SELECT id, thumbnailKey FROM photos WHERE title='interrupted'").get() as { id: string; thumbnailKey: string }
   assert.ok(fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, row.thumbnailKey)))
-  assert.equal(getSetting('scanMatchingPending'), '1')
+  assert.ok(getSetting('scanMatchingPending'))
   const resume = await scanOnce(folder)
   assert.equal(resume.existingPhotos, 1)
   assert.equal(resume.added, 0)
@@ -121,4 +121,30 @@ it('入库后中断保留缩略图和匹配待办，再扫无变化也补齐，�
   } finally {
     db.exec('DROP TRIGGER forbid_match')
   }
+})
+
+it('地点写回失败后仍发出完成通知、记录扫描时间并保留待办', async () => {
+  const { markMatchingPending, matchingPending } = await import('../src/services/scanMatching')
+  const { getLastScanAt } = await import('../src/services/librarySettings')
+  const { onTaskChange } = await import('../src/services/tasks')
+  const folder = path.join(home.dir, 'place-error')
+  fs.mkdirSync(folder)
+  fs.copyFileSync(path.join(lib, 'p00.jpg'), path.join(folder, 'sample.jpg'))
+  markMatchingPending()
+  db.exec("CREATE TEMP TRIGGER reject_place BEFORE UPDATE OF favoritePlaceId ON photos BEGIN SELECT RAISE(ABORT,'place failure'); END")
+  const events: string[] = []
+  const off = onTaskChange(t => { if (t.kind === 'scan' && t.finishedAt) events.push(t.status) })
+  try {
+    const { task } = startScanTask(folder, 1)
+    for (let i = 0; i < 200 && !getTask(task.id)?.finishedAt; i++) await wait(25)
+    assert.deepEqual(events, ['done'])
+    assert.ok(getLastScanAt(task.target))
+    assert.ok(matchingPending())
+    assert.equal((getTask(task.id)?.result as any).added, 1)
+  } finally {
+    off()
+    db.exec('DROP TRIGGER reject_place')
+  }
+  await scanOnce(folder)
+  assert.equal(matchingPending(), false)
 })
