@@ -45,9 +45,11 @@ export type BriefPhoto = {
 
 /** BRIEF_COLUMNS 查出来的行都经过它：补上 previewUrl，去掉只为算它取的 mimeType，标签从存的 JSON 读成数组 */
 export function briefRows<T extends BriefPhoto>(rows: T[]): T[] {
+  if (!rows.length) return []
+  const mode = photoPreviewUrl.batch()
   return rows.map((r) => {
     const { mimeType, ...rest } = r as T & { mimeType?: string | null; scanRoot?: string | null }
-    return { ...rest, userTags: parseTags(rest.userTags), previewUrl: photoPreviewUrl({ ...rest, mimeType }) } as unknown as T
+    return { ...rest, userTags: parseTags(rest.userTags), previewUrl: photoPreviewUrl({ ...rest, mimeType }, mode) } as unknown as T
   })
 }
 

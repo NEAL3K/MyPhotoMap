@@ -22,6 +22,7 @@ export function prepareAi(db: Database.Database) {
         payload BLOB, error TEXT, PRIMARY KEY (task, model, photoId)
       );
       CREATE INDEX IF NOT EXISTS ai_photo ON ai_results(photoId);
+      CREATE INDEX IF NOT EXISTS ai_missing ON ai_results(task,model,photoId,error) WHERE payload IS NULL;
       CREATE TRIGGER IF NOT EXISTS ai_drop_photo AFTER DELETE ON photos BEGIN
         DELETE FROM ai_results WHERE photoId=OLD.id;
       END;
