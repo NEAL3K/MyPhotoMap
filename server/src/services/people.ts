@@ -1569,15 +1569,18 @@ export function forgetVectors(): void {
  * 清掉这些照片的人脸识别结果。只清一种服务的，另一种的留着，换回去还能用；local 为 true 是 MyPhotoMap AI，否则是 MT Photos AI。
  * 换服务期间人物页还显示原来那种的结果，所以正在显示的总会清掉。人工整理都留着
  */
-export function clearAnalysis(photoIds: readonly string[], local = false, limit?: { face: number; scan: number }, model = getFaceModel()): void {
-  const ids = JSON.stringify(photoIds)
-  getDB().transaction(() => {
-    for (const table of ['faces', 'face_scans']) getDB().prepare(`DELETE FROM ${table} WHERE photoId IN (SELECT value FROM json_each(?))
-      AND rowid<=? AND (model=? OR (model LIKE 'ai:%' OR model LIKE 'pending:ai:%')=?)`).run(ids,
-        limit ? (table === 'faces' ? limit.face : limit.scan) : Number.MAX_SAFE_INTEGER, model, Number(local))
+export function clearAnalysis(photoIds: readonly string[], scope: {
+  local: boolean; model: string; face: number; scans: Map<string, number[]>
+}): void {
+  const db = getDB()
+  const remove = db.prepare('DELETE FROM face_scans WHERE rowid=? AND photoId=?')
+  db.transaction(() => {
+    db.prepare(`DELETE FROM faces WHERE photoId IN (SELECT value FROM json_each(?))
+      AND id<=? AND (model=? OR (model LIKE 'ai:%' OR model LIKE 'pending:ai:%')=?)`)
+      .run(JSON.stringify(photoIds), scope.face, scope.model, Number(scope.local))
+    for (const id of photoIds) for (const row of scope.scans.get(id) ?? []) remove.run(row, id)
   })()
   forgetVectors()
-  if (!limit) broadcastEvent({ type: 'people-changed' })
 }
 
 const CLEARING = 'clearingPeople'

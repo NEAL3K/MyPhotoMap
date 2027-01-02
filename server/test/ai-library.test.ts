@@ -971,18 +971,25 @@ test('清除过程中能读取进度，单张新结果保留，旧结果全部�
   await connect(clip)
   db.transaction(() => {
     for (let i = 0; i < 180; i++) {
-      const id = 'image-' + i
+      const id = 'image-' + String(i).padStart(3, '0')
       db.prepare('INSERT INTO photos(id, storageKey, scanRoot) VALUES(?,?,?)').run(id, id + '.jpg', root)
       writeResult(clip, photo(id)!, Buffer.alloc(8), null)
     }
   })()
+  insert('outside', other)
+  const max = db.prepare('SELECT MAX(rowid) FROM ai_results').pluck().get()
   const last = db.prepare('SELECT MAX(photoId) FROM ai_results').pluck().get() as string
   const clearing = ai.clear('clip', [root])
   assert.equal(library().enabled, false)
   assert.ok([...ai.vectors()].length > 0)
+  db.prepare('DELETE FROM ai_results WHERE rowid=?').run(max)
+  writeResult(clip, photo('outside')!, Buffer.alloc(8), null)
+  assert.equal(db.prepare("SELECT rowid FROM ai_results WHERE photoId='outside'").pluck().get(), max)
   writeResult(clip, photo(last)!, Buffer.alloc(8, 1), null)
   await clearing
-  assert.deepEqual(db.prepare('SELECT photoId,payload FROM ai_results').all(), [{ photoId: last, payload: Buffer.alloc(8, 1) }])
+  assert.deepEqual(db.prepare('SELECT photoId,payload FROM ai_results ORDER BY photoId').all(), [
+    { photoId: last, payload: Buffer.alloc(8, 1) }, { photoId: 'outside', payload: Buffer.alloc(8) },
+  ])
 })
 
 test('清除按图库按功能，清除后算手动关过，在途结果不回写', async () => {

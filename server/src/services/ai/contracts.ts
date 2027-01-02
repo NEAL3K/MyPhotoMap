@@ -161,5 +161,5 @@ export interface AiModule<T extends AiTask> {
   activate?(model: AiModel): void
   partial?(model: AiModel): boolean
   clear?(photoIds: readonly string[]): void
-  prepareClear?(): (photoIds: readonly string[]) => void
+  prepareClear?(ids: readonly string[]): (photoIds: readonly string[]) => void
 }

@@ -756,7 +756,7 @@ export const aiLibrary: AiLibrary = {
     halt(task)
     const ids = photosIn(keys)
     const rows = remote ? [] : resultRows(task, ids)
-    const clearModule = plugin?.prepareClear?.() ?? plugin?.clear
+    const clearModule = plugin?.prepareClear?.(ids) ?? plugin?.clear
     const checkDatabase = () => {
       if (db !== getDB()) throw new AiError('cancelled')
     }
