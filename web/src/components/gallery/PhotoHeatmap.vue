@@ -1,6 +1,6 @@
 <template>
   <!-- 拍摄热力图：一年里每天一格，拍得越多越显眼，超过 500 张的会呼吸。点某一天或月份名跳过去 -->
-  <div ref="root" class="heat-box heat-cells" :class="{ resting: covered || !onScreen }">
+  <div ref="root" class="heat-box heat-cells" :class="{ entering, resting: covered || !onScreen }">
     <div ref="scroller" class="heat-scroll" @scroll.passive="tip = null">
       <svg class="heat" :viewBox="`0 0 ${grid.width} 115`" role="group" :aria-label="ui('{0} 年拍摄热力图', year.year)"
         @click="onClick" @mouseover="onHover" @mouseleave="tip = null">
@@ -13,6 +13,13 @@
               :data-day="c.count ? c.day : undefined" :data-count="c.count || undefined" />
             <rect v-if="c.breath" class="heat-glow" :style="{ '--s': `${c.breath}s`, '--i': c.row }" :x="c.x" :y="c.y" width="11" height="11" rx="2.5" />
           </template>
+          <!-- 原格留在原位接收点击和悬停。只有年度画册入场时才叠加色块。 -->
+          <g v-if="entering" class="drops" pointer-events="none">
+            <g v-for="group in drops" :key="group.cells[0].day" :style="{ '--fall': group.delay + 'ms' }">
+              <rect v-for="c in group.cells" :key="c.day" class="heat-cell" :class="`l${heatLevel(c.count)}`"
+                :x="c.x" :y="c.y" width="11" height="11" rx="2.5" />
+            </g>
+          </g>
           <!-- 单独画在最上面，不跟着格子一起变淡 -->
           <rect v-if="nowCell" class="now" :x="nowCell.x" :y="nowCell.y" width="11" height="11" rx="2.5" />
         </template>
@@ -35,6 +42,7 @@ import { useOnScreen } from './useOnScreen'
 const props = defineProps<{
   year: YearGroup
   deferred?: boolean
+  entering?: boolean
   /** 正在看的那一天，描白边 */
   now?: string | null
   /** 被别的窗口整个盖住了，停下呼吸 */
@@ -73,6 +81,19 @@ const grid = computed(() => {
     }
   }
   return { cells, months, width: Math.max(762, cells[cells.length - 1].x + 11) }
+})
+
+// 密集年份按周合并，避免四年同时启动上千个动画。
+const drops = computed(() => {
+  const active = grid.value.cells.filter(c => c.count)
+  const weekly = active.length > 200
+  const groups: { delay: number; cells: typeof active }[] = []
+  for (const cell of active) {
+    const last = groups[groups.length - 1]
+    if (weekly && last?.cells[0].x === cell.x) last.cells.push(cell)
+    else groups.push({ delay: (cell.x - LEFT) / STEP * 8 + (weekly ? 0 : cell.row * 7), cells: [cell] })
+  }
+  return groups
 })
 
 const nowCell = computed(() => grid.value.cells.find((c) => c.day === props.now))
@@ -150,6 +171,28 @@ watch([scroller, () => props.deferred], ([, deferred]) => {
 .heat text:focus-visible {
   outline: 2px solid var(--gold);
   outline-offset: 2px;
+}
+
+html:not([data-motion='low']) .entering .heat > rect[data-day] {
+  fill: var(--g-surface);
+}
+
+.drops,
+html:not([data-motion='low']) .entering .heat-glow {
+  display: none;
+}
+
+html:not([data-motion='low']) .playing .drops {
+  display: inline;
+}
+
+.playing .drops > g {
+  animation: fall calc(280ms * var(--speed)) var(--close)
+    calc(var(--delay) + (60ms + var(--fall)) * var(--speed)) backwards;
+}
+
+@keyframes fall {
+  from { opacity: 0; transform: translateY(-18px); }
 }
 
 .heat rect[data-day] {
