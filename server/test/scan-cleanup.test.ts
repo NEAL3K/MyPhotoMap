@@ -541,3 +541,19 @@ it('只剩越界待办时无变化扫描也要通知一次，结果相同不通�
     db.exec('DROP TRIGGER IF EXISTS reject_names')
   }
 })
+
+it('移除图库让出执行机会后立即重扫，保留重新入库的照片', async () => {
+  const { removeLibrary } = await import('../src/services/libraries')
+  const dir = path.join(home.dir, 'remove-rescan')
+  const file = path.join(dir, 'a.jpg')
+  await makeJpeg(file)
+  await scanOnce(dir)
+  const removing = removeLibrary(dir)
+  assert.equal(rowByKey(file), undefined)
+  const scanning = scanOnce(dir)
+  const [removed, scanned] = await Promise.all([removing, scanning])
+  assert.equal(removed?.removedPhotos, 1)
+  assert.equal(scanned.added, 1)
+  assert.ok(rowByKey(file))
+  assert.equal(db.prepare('SELECT isEdited FROM photos').pluck().get(), 0)
+})
