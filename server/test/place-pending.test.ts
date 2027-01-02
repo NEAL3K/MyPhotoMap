@@ -5,7 +5,7 @@ import { useTempHome } from './helpers'
 const home = useTempHome()
 after(home.cleanup)
 const { prepareDB, getDB, closeDB } = await import('../src/db')
-const { assignPlaceGroups, resolvePhotos, settlePlaces } = await import('../src/services/places')
+const { assignPlaceGroups, checkUnchangedPlaces, resolvePhotos, settlePlaces } = await import('../src/services/places')
 prepareDB()
 
 // 先在保存点内走完整入口，退回到完全相同的输入（包括自增组号），再走增量入口。
@@ -103,4 +103,19 @@ it('旧库没有匹配待办时也修正组号有效但已过期的地名和城�
   assert.equal(db.prepare('SELECT count(*) FROM place_pending').pluck().get(), 0)
   db.exec("UPDATE photos SET storageKey='new'")
   assert.equal(db.prepare('SELECT count(*) FROM place_pending').pluck().get(), 0)
+})
+
+it('移除后分批核对升级待办，保留过期地名、失效组号和越界照片', async () => {
+  const db = getDB()
+  db.exec(`DELETE FROM photos; DELETE FROM place_groups;
+    INSERT INTO place_groups(id,lat,lng,anchorLat,anchorLng,autoName,city) VALUES(72,1,2,1,2,'湖边','新城');
+    INSERT INTO photos(id,storageKey,latitude,longitude,placeGroupId,locationName) VALUES
+      ('old','old',1,2,72,'旧地名'), ('missing','missing',1,2,73,NULL), ('far','far',3,4,72,NULL);
+    INSERT INTO photos(id,storageKey) WITH RECURSIVE seq(n) AS (
+      SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<1200
+    ) SELECT 'photo-'||n,'file-'||n FROM seq;
+    INSERT OR IGNORE INTO place_pending SELECT id FROM photos`)
+  await checkUnchangedPlaces()
+  assert.ok((db.prepare('SELECT count(*) FROM place_pending').pluck().get() as number) < 1024)
+  compare()
 })

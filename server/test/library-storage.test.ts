@@ -384,3 +384,67 @@ it('移除未归属图库只删除空值，保留空字符串根目录', async (
   assert.equal((await removeLibrary(''))?.removedPhotos, 1)
   assert.deepEqual(db.prepare('SELECT id,scanRoot FROM photos').all(), [{ id: 'unassigned', scanRoot: null }])
 })
+
+it('随机图库分批移除与一次删除的成员、识别进度、相册和文件一致', async () => {
+  const { createAlbum, addPhotos, getAlbum } = await import('../src/services/albums')
+  const { listLibraries } = await import('../src/services/libraries')
+  const { countByRoot, photo, writeResult } = await import('../src/services/ai/store')
+  const model = { task: 'clip', modelName: 'test', dimension: 2, revision: '1', preprocessing: 'rgb', normalization: 'l2', device: 'cpu', ready: true } as const
+  let state = 8321
+  const random = () => (state = state * 16807 % 2147483647) % 3
+  const rows = Array.from({ length: 420 }, (_, i) => ({
+    id: 'sample-' + i, root: random() ? '/photos/A' : '/photos/B', thumb: random(), mini: random(), screen: random(), heic: random(),
+  }))
+  db.transaction(() => {
+    for (const r of rows) {
+      seed(r)
+      if (random()) writeResult(model, photo(r.id)!, Buffer.alloc(8), null)
+    }
+  })()
+  const album = createAlbum({ name: '风景' })
+  addPhotos(album.id, { ids: rows.map(r => r.id) })
+  const snapshot = () => ({
+    photos: db.prepare('SELECT id, storageKey, scanRoot, thumbnailKey, miniThumbnailKey, previewKey FROM photos ORDER BY id').all(),
+    results: db.prepare('SELECT * FROM ai_results ORDER BY photoId').all(),
+    counts: countByRoot('clip', model),
+    album: getAlbum(album.id, false).photoCount,
+  })
+  snapshot()
+  db.exec("SAVEPOINT original; DELETE FROM photos WHERE scanRoot='/photos/A'")
+  const expected = snapshot()
+  db.exec('ROLLBACK TO original; RELEASE original')
+  const result = await removeLibrary('/photos/A')
+  assert.deepEqual(snapshot(), expected)
+  const kept = rows.filter(r => r.root === '/photos/B')
+  assert.equal(result?.removedPhotos, rows.length - kept.length)
+  assert.deepEqual((await listLibraries(false)).map(l => [l.root, l.photoCount]), [['/photos/B', kept.length]])
+  for (const [dir, key, name] of [
+    [PATHS.THUMBS_BASE_PATH, 'thumb', thumbFileName], [PATHS.MINI_THUMBS_BASE_PATH, 'mini', miniThumbFileName],
+    [PATHS.SCREEN_PREVIEWS_BASE_PATH, 'screen', screenPreviewFileName], [PATHS.PREVIEWS_BASE_PATH, 'heic', heicPreviewFileName],
+  ] as const) assert.deepEqual(fs.readdirSync(dir).sort(), kept.filter(r => r[key]).map(r => name(r.id)).sort())
+})
+
+it('移除中拒绝其他图库写入，失败后可继续，再扫描能重新加入', async () => {
+  const { changingLibrary } = await import('../src/routes/picks')
+  const { scanOnce } = await import('../src/services/scan')
+  const sharp = (await import('sharp')).default
+  const root = path.join(home.dir, 'again').replace(/\\/g, '/')
+  fs.mkdirSync(root)
+  const original = path.join(root, 'original.jpg')
+  await sharp({ create: { width: 20, height: 20, channels: 3, background: 'white' } }).jpeg().toFile(original)
+  db.transaction(() => { for (let i = 0; i < 520; i++) seed({ id: 'sample-' + i, root }) })()
+  const left = () => db.prepare('SELECT count(*) FROM photos').pluck().get() as number
+  const running = changingLibrary(() => removeLibrary(root), true)
+  const partial = left()
+  assert.ok(partial > 0 && partial < 520)
+  db.exec("CREATE TEMP TRIGGER simulate_failure BEFORE DELETE ON photos BEGIN SELECT RAISE(ABORT,'interrupted'); END")
+  await assert.rejects(changingLibrary(async () => scanOnce(root)), { status: 409 })
+  await assert.rejects(running, /interrupted/)
+  db.exec('DROP TRIGGER simulate_failure')
+  assert.equal(left(), partial)
+  assert.equal((await removeLibrary(root))?.removedPhotos, partial)
+  assert.ok(fs.existsSync(original))
+  await scanOnce(root)
+  assert.equal(left(), 1)
+  await (await import('exiftool-vendored')).exiftool.end()
+})

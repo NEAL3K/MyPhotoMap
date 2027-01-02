@@ -1,4 +1,4 @@
-import { route } from '../utils/apiError'
+import { ApiError, route } from '../utils/apiError'
 import { Router } from 'express'
 import { clearLibraryAutoPlaceNames, currentLibraryCovers, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
 import { hasActiveTask, listTasks } from '../services/tasks'
@@ -74,9 +74,9 @@ librariesRouter.post('/storage/refresh', requireToken, (_req, res) => {
 // 清理四个缓存目录第一层里没有对应照片的残留缓存文件；不改数据库；有任何后台任务排队或运行中时拒绝（409）
 librariesRouter.delete('/orphan-cache', requireToken, async (_req, res) => {
   try {
-    res.json(await cleanOrphanCache())
+    res.json(await changingLibrary(cleanOrphanCache, true))
   } catch (e: any) {
-    if (e instanceof OrphanCleanupBusyError) {
+    if (e instanceof OrphanCleanupBusyError || e instanceof ApiError) {
       return res.status(409).json({ error: e.message })
     }
     res.status(500).json({ error: e?.message || String(e) })
@@ -279,11 +279,16 @@ librariesRouter.delete('/', async (req, res) => {
     return res.status(409).json({ error: '正在更新地名，请等结束后再移除' })
   }
   try {
-    const result = await removeLibrary(root)
+    if (hasActiveTask(['thumb', 'mini-thumb', 'preview', 'thumbhash', 'heic'])) {
+      return res.status(409).json({ error: '正在生成缓存，请等结束后再移除图库' })
+    }
+    const result = await changingLibrary(() => removeLibrary(root), true)
     if (!result) return res.status(404).json({ error: '图库不存在' })
     res.json(result)
     broadcastLibraryChanged()
   } catch (e: any) {
+    if (e instanceof ApiError) return res.status(e.status).json({ error: e.message })
+    broadcastLibraryChanged()
     res.status(500).json({ error: e?.message || String(e) })
   }
 })
