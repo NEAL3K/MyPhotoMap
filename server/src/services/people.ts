@@ -1041,9 +1041,29 @@ async function groupUnassigned(paged = false) {
   const db = getDB()
   bumpFaces()
   const model = getFaceModel()
-  const ids = db.prepare('SELECT id FROM faces WHERE model = ? ORDER BY score DESC').pluck().all(model) as number[]
-  const scope = paged ? new Set(db.prepare('SELECT DISTINCT photoId FROM faces WHERE model=?').pluck().all(model) as string[]) : undefined
-  await placeFaces(ids, scope ? { scope, cancelled: () => !db.open || model !== getFaceModel() } : {})
+  if (!paged) {
+    const ids = db.prepare('SELECT id FROM faces WHERE model = ? ORDER BY score DESC').pluck().all(model) as number[]
+    return placeFaces(ids)
+  }
+
+  const cancelled = () => !db.open || model !== getFaceModel()
+  const page = db.prepare('SELECT id, score, photoId FROM faces NOT INDEXED WHERE id > ? AND model = ? ORDER BY id LIMIT 256')
+  const rows: { id: number; score: number; photoId: string }[] = []
+  const scope = new Set<string>()
+  let after = 0
+  while (!cancelled()) {
+    const part = page.all(after, model) as typeof rows
+    for (const row of part) {
+      rows.push(row)
+      scope.add(row.photoId)
+      after = row.id
+    }
+    if (part.length < 256) break
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  if (cancelled()) return
+  rows.sort((a, b) => b.score - a.score || a.id - b.id)
+  await placeFaces(rows.map(row => row.id), { scope, cancelled })
 }
 
 // ---------- 改动 ----------
@@ -1706,14 +1726,23 @@ export function clearAnalysis(photoIds: readonly string[], scope: {
 }
 
 const CLEARING = 'clearingPeople'
+const clearing = new WeakMap<ReturnType<typeof getDB>, Promise<void>>()
 
 export async function resumeClearPeople() {
-  if (getSetting(CLEARING)) await clearPeople()
+  if (!clearing.has(getDB()) && getSetting(CLEARING)) await clearPeople()
 }
 
 /** 删掉主人起的名字、所有整理和操作历史，按现有特征重新分组 */
-export async function clearPeople(): Promise<void> {
+export function clearPeople(): Promise<void> {
   const db = getDB()
+  const running = clearing.get(db)
+  if (running) return running
+  const task = runClearPeople(db).finally(() => clearing.delete(db))
+  clearing.set(db, task)
+  return task
+}
+
+async function runClearPeople(db: ReturnType<typeof getDB>) {
   setSetting(CLEARING, '1')
   const forgetClear = () => db.prepare('DELETE FROM settings WHERE key=?').run(CLEARING)
   try {
@@ -1735,6 +1764,7 @@ export async function clearPeople(): Promise<void> {
     throw error
   }
   await new Promise(resolve => setImmediate(resolve))
+  if (!db.open) return
   await groupUnassigned(true)
   broadcastEvent({ type: 'people-changed' })
 }
