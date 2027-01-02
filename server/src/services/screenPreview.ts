@@ -278,39 +278,22 @@ export type PreviewModeOverrides = ReadonlyMap<string, PreviewMode>
 
 async function listOnDemandPreviewCandidates(overrides?: PreviewModeOverrides) {
   const db = getDB()
-  const rows = db
-    .prepare(
-      `SELECT id, scanRoot, previewKey, previewSize, previewLastViewedAt
-       FROM photos
-       WHERE previewKey IS NOT NULL`,
-    )
-    .all() as {
-      id: string
-      scanRoot: string | null
-      previewKey: string
-      previewSize: number | null
-      previewLastViewedAt: string | null
+  const roots = db.prepare('SELECT DISTINCT scanRoot FROM photos WHERE previewKey IS NOT NULL')
+    .pluck().all() as (string | null)[]
+  const mode = previewModes()
+  const byRoot = db.prepare(`SELECT id, previewKey, previewSize, previewLastViewedAt
+    FROM photos WHERE scanRoot IS ? AND previewKey IS NOT NULL`)
+  const rows = roots.filter(root => (overrides?.get(libraryScopeKey(root)) ?? mode(root)) === 'on-demand')
+    .flatMap(root => byRoot.all(root)) as {
+      id: string; previewKey: string; previewSize: number | null; previewLastViewedAt: string | null
     }[]
-
-  // 按图库缓存 mode 判定，减少重复读 settings
-  const modeCache = new Map<string, boolean>()
-  const isOnDemand = (root: string | null) => {
-    const k = libraryScopeKey(root)
-    let hit = modeCache.get(k)
-    if (hit === undefined) {
-      hit = (overrides?.get(k) ?? getPreviewMode(root)) === 'on-demand'
-      modeCache.set(k, hit)
-    }
-    return hit
-  }
 
   const candidates: { id: string; previewKey: string; size: number; lastViewed: string }[] = []
   let totalBytes = 0
   // 只有旧记录缺少大小时才读目录，正常查看预览不访问整份文件清单。
-  const missing = rows.filter(r => !r.previewSize && isOnDemand(r.scanRoot)).map(r => r.previewKey)
+  const missing = rows.filter(r => !r.previewSize).map(r => r.previewKey)
   const sizes = missing.length ? await listDir(PATHS.SCREEN_PREVIEWS_BASE_PATH, true, missing) : undefined
   for (const r of rows) {
-    if (!isOnDemand(r.scanRoot ?? null)) continue
     const size = r.previewSize || sizes?.get(foldFile(r.previewKey))?.size || 0
     totalBytes += size
     candidates.push({

@@ -111,3 +111,21 @@ describe('改成按需前的清理预估', () => {
     assert.ok(!mayEvict([{ kind: 'feature', feature: 'heic', disabled: true, roots: [A] }]))
   })
 })
+
+it('淘汰只按索引读取按需图库，最久未看的先删，保留预先生成的预览', async t => {
+  const { evictOnDemandPreviews } = await import('../src/services/screenPreview')
+  await seed({ a: 'eager', b: 'on-demand' })
+  const db = getDB()
+  db.exec("UPDATE photos SET previewLastViewedAt='2025-01-01' WHERE id='b2'")
+  const prepare = t.mock.method(db, 'prepare')
+  assert.deepEqual(await evictOnDemandPreviews(), { evicted: 1, freedBytes: 10 * MB })
+  const queries = prepare.mock.calls.map(c => String(c.arguments[0])).filter(sql => /^SELECT .* FROM photos.*previewKey IS NOT NULL/s.test(sql))
+  prepare.mock.restore()
+  assert.equal(queries.length, 2)
+  for (const sql of queries) {
+    const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...(sql.includes('?') ? [B] : []))
+    assert.match(JSON.stringify(plan), /USING COVERING INDEX idx_photos_preview/)
+  }
+  assert.deepEqual(kept(), ['a0', 'a1', 'a2', 'b0', 'b1'])
+  assert.deepEqual(files(), kept())
+})

@@ -53,9 +53,9 @@ const refs = (day?: string) =>
     .prepare(
       `SELECT ${ROW_SQL}, p.locationName AS name, p.country, p.city, p.geoLat AS lat, p.geoLng AS lng, p.placeGroupId AS groupId
        FROM photos p WHERE p.latitude IS NOT NULL AND p.longitude IS NOT NULL AND p.dateTaken IS NOT NULL AND COALESCE(p.timeFromFile, 0) = 0
-       ${day ? `AND ${DAY_SQL()} = ?` : ''}`,
+       ${day ? `AND p.dateTaken >= ? AND p.dateTaken < ? || '~' AND ${DAY_SQL()} = ?` : ''}`,
     )
-    .all(...(day ? [day] : [])) as Ref[]
+    .all(...(day ? [day, day, day] : [])) as Ref[]
 
 function sameCamera(a: Row, b: Row): boolean {
   if (a.serial && b.serial) return a.serial === b.serial
