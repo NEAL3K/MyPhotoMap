@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { getDB, getSetting, setSetting } from '../db'
 import { editBatches, getEditedFolders, type DetectionRow } from './editDetection'
@@ -8,7 +9,7 @@ const pending = 'scanMatchingPending'
 export const matchingPending = () => !!getSetting(pending)
 
 export function markMatchingPending() {
-  setSetting(pending, '1')
+  setSetting(pending, randomUUID())
 }
 
 type Row = DetectionRow & SequenceRow & {
@@ -30,7 +31,7 @@ const sql = `SELECT rowid AS pos, id, title, dateTaken, tzOffset, storageKey, sc
   bracketShot, focusPosition, isEdited, editReasons, originalPhotoId, seqGroupId, seqKind, seqIndex
   FROM photos WHERE rowid > ? ORDER BY rowid LIMIT 512`
 
-async function calculate() {
+function* calculate() {
   const read = getDB().prepare(sql)
   const rows: Row[] = []
   let pos = -Infinity
@@ -45,20 +46,13 @@ async function calculate() {
       rows.push(row)
       pos = row.pos
     }
-    await nextTurn()
+    yield
   }
 
-  const work = editBatches(rows, getEditedFolders())
-  let step = work.next()
-  while (!step.done) {
-    await nextTurn()
-    step = work.next()
-  }
-  const edits = step.value
-  const candidates: Row[] = []
+  const edits = yield* editBatches(rows, getEditedFolders())
   const changed = new Set<Row>()
   for (let i = 0; i < rows.length; i++) {
-    if (i % 1024 === 0) await nextTurn()
+    if (i % 1024 === 0) yield
     const row = rows[i]
     const edit = edits.get(row.id)!
     const reasons = edit.isEdited ? JSON.stringify(edit.editReasons) : null
@@ -68,13 +62,12 @@ async function calculate() {
       row.editReasons = reasons
       row.originalPhotoId = edit.originalPhotoId
     }
-    if (row.burstUuid || (row.bodySerial && (row.bracketShot != null || row.shutterCount != null))) candidates.push(row)
   }
 
-  await nextTurn()
-  const { assignments } = detectSequences(candidates)
+  yield
+  const { assignments } = detectSequences(rows)
   for (let i = 0; i < rows.length; i++) {
-    if (i % 1024 === 0) await nextTurn()
+    if (i % 1024 === 0) yield
     const row = rows[i]
     const a = assignments.get(row.id)
     if (row.seqGroupId === (a?.groupId ?? null) && row.seqKind === (a?.kind ?? null) && row.seqIndex === (a?.index ?? null)) continue
@@ -87,36 +80,53 @@ async function calculate() {
 }
 
 export async function settleMatching() {
-  if (!matchingPending()) return false
+  const initial = getSetting(pending)
+  if (!initial) return false
   const db = getDB()
-  // 同一连接的写入看 total_changes，其他连接的提交看 data_version。
-  const version = db.prepare("SELECT total_changes() || ':' || data_version FROM pragma_data_version").pluck()
+  // 同一连接只跟踪匹配输入，其他连接提交的变化由 SQLite 标识。
+  const version = db.prepare('SELECT data_version FROM pragma_data_version').pluck()
   const update = db.prepare(`UPDATE photos SET isEdited=@isEdited, editReasons=@editReasons,
     originalPhotoId=@originalPhotoId, seqGroupId=@seqGroupId, seqKind=@seqKind, seqIndex=@seqIndex WHERE id=@id`)
-  const clear = db.prepare('DELETE FROM settings WHERE key=?')
-  for (let attempt = 0; attempt < 3; attempt++) {
-    let before = version.get()
-    const changes = await calculate()
-    if (before !== version.get()) continue
-    if (!changes.length) {
-      clear.run(pending)
-      return false
+  const clear = db.prepare('DELETE FROM settings WHERE key=? AND value=?')
+  let changed = false
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const before = version.get()
+    const token = getSetting(pending)
+    const work = calculate()
+    let step = work.next()
+    while (!step.done) {
+      await nextTurn()
+      if (token !== getSetting(pending)) break
+      step = work.next()
     }
-    // 首次建库可能有数万行。末批提交前保留标记，中断后仍会重算。
+    if (!step.done) continue
+    const changes = step.value
     const batchSize = changes.length <= 512 ? changes.length : 128
     const write = db.transaction((offset: number) => {
+      if (before !== version.get() || token !== getSetting(pending)) return null
       const end = Math.min(offset + batchSize, changes.length)
       for (let i = offset; i < end; i++) update.run(changes[i])
-      if (end === changes.length) clear.run(pending)
+      if (end === changes.length) clear.run(pending, initial)
       return end
     })
     let offset = 0
-    while (before === version.get()) {
-      offset = write(offset)
-      if (offset === changes.length) return true
-      before = version.get()
+    for (;;) {
+      const end = write.immediate(offset)
+      if (end === null) break
+      changed ||= end > offset
+      if (end === changes.length) return changed
+      offset = end
       await nextTurn()
     }
   }
-  return false
+
+  // 连续两次被打断时锁定写入，一次算完。只清本轮开始时的待办。
+  return db.transaction(() => {
+    const work = calculate()
+    let step = work.next()
+    while (!step.done) step = work.next()
+    for (const row of step.value) update.run(row)
+    clear.run(pending, initial)
+    return changed || step.value.length > 0
+  }).immediate()
 }

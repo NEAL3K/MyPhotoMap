@@ -1,5 +1,6 @@
 import { existsSync } from 'fs'
 import { exiftool } from 'exiftool-vendored'
+import { markMatchingPending } from '../services/scanMatching'
 import { getDB, prepareDB } from '../db'
 import { buildEditSignals, readExifTags, type EditSignals } from '../services/exif'
 
@@ -49,7 +50,10 @@ async function main() {
     // 串行写库，避免 SQLite 锁冲突
     for (const r of results) {
       if (r.status === 'updated') {
-        update.run({ id: r.row.id, ...r.signals })
+        db.transaction(() => {
+          markMatchingPending()
+          update.run({ id: r.row.id, ...r.signals })
+        })()
         updated++
       } else if (r.status === 'failed') {
         console.error(`✗ 处理失败 ${r.row.storageKey}: ${r.error}`)
