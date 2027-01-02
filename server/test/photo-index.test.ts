@@ -31,6 +31,15 @@ test('排版索引按拍摄时间和入库顺序排列，不预读详情，打�
   db.prepare("UPDATE photos SET locationName='外滩',storageKey='example/2024/a.jpg' WHERE id='a'").run()
   db.prepare("UPDATE photos SET locationName='园林',city='苏州' WHERE id='b'").run()
   const writes = () => db.prepare('SELECT total_changes()').pluck().get()
+  // 模拟准备期间表不可读。两个窗口共享失败，修复后下一次读取可重新建立。
+  db.exec('ALTER TABLE pick_sources RENAME TO hidden_sources')
+  try {
+    const failed = photoIndex()
+    assert.equal(photoIndex(), failed)
+    await assert.rejects(failed, /pick_sources/)
+  } finally {
+    db.exec('ALTER TABLE hidden_sources RENAME TO pick_sources')
+  }
   const before = writes()
   const index = await photoIndex()
   assert.equal(writes(), before)

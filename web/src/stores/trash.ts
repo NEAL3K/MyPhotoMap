@@ -24,10 +24,11 @@ export type TrashAdded = TrashState & { added: string[]; skipped: string[]; adde
 export type TrashInput = { ids: string[]; files: TrashFiles | Record<string, TrashFiles>; addedAt?: Record<string, string> }
 
 let syncing = false
+let reading: { seq: number; promise: Promise<TrashState> } | undefined
 let seq = 0 // 只采用最后一次请求的结果
 
 /** 垃圾桶内的文件类型与版本由 services/trash.ts 提供 */
-export const useTrashStore = defineStore('trash', {
+const trashStore = defineStore('trash', {
   state: () => ({
     items: [] as TrashItem[],
     defaultFiles: 'both' as TrashFiles,
@@ -39,11 +40,11 @@ export const useTrashStore = defineStore('trash', {
     count: (s) => s.items.length,
   },
   actions: {
-    /** 整个应用只订阅一次（App.vue） */
+    /** 第一次使用垃圾桶的页面订阅，后续页面共用 */
     startSync() {
       if (syncing) return
       syncing = true
-      const reload = () => void this.load().catch(() => {}) // 读不到时保持原样，重连后会再读
+      const reload = () => void this.load(true).catch(() => {}) // 读不到时保持原样，重连后会再读
       subscribeTrashEvents(reload)
       // 照片整体变了（扫描、移除图库、重置数据库）：垃圾桶里的可能已经不在了。改地名（带 photos）不影响
       subscribeAppEvents((e) => {
@@ -65,12 +66,15 @@ export const useTrashStore = defineStore('trash', {
       }
       return s
     },
-    load() {
-      return this.run(async () => {
+    load(changed = false) {
+      if (!changed && reading?.seq === seq) return reading.promise
+      const promise: Promise<TrashState> = this.run(async () => {
         const res = await fetch('/api/trash')
         if (!res.ok) throw new Error(ui('读取失败（{0}）', res.status))
         return (await res.json()) as TrashState
-      })
+      }).finally(() => { if (reading?.promise === promise) reading = undefined })
+      reading = { seq, promise }
+      return promise
     },
     /** 先改界面再请求，图标和下一张不用等；失败时重新读取，回到原样 */
     async optimistic<T extends TrashState>(change: () => void, request: () => Promise<T>): Promise<T> {
@@ -111,3 +115,9 @@ export const useTrashStore = defineStore('trash', {
     },
   },
 })
+
+export function useTrashStore() {
+  const store = trashStore()
+  if (typeof window !== 'undefined' && !syncing) store.startSync()
+  return store
+}

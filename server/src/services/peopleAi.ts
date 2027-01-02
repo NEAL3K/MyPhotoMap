@@ -6,7 +6,7 @@ import type { AiFailure, AiModel, AiModule, FaceResult } from './ai/contracts'
 import { aiChanged, aiLibrary, assertAiAvailable, peopleProgress, providerChanged, recognitionFeature, registerAiModule } from './ai'
 import { isPaused, loadFeature, rootProgress, selection, switching } from './ai/store'
 import { checkFaceService, getFaceService, normalizeEmbedding, PREFERRED_MODEL } from './faceClient'
-import { groupInBackground, groupPublished, publishFaces, staged, stageFaces, type FoundFace } from './faceResults'
+import { groupPublished, publishFaces, staged, stageFaces, type FoundFace } from './faceResults'
 import { analyseAgain, faceCounts, faceProgress, mtLibraries, peopleProvider, peopleStatus, prepareFaces, resumeFaceTask, savePeopleProvider, stopFaceTask,
   usingLocalFaces, watchFaceTask } from './faceTask'
 import { clearAnalysis, getFaceModel, photoFaces } from './people'
@@ -125,7 +125,6 @@ async function publishPending() {
 export function registerPeopleAi() {
   registerAiModule(faceTask, peopleModule)
   watchFaceTask(() => { if (!isPaused()) aiLibrary.setPaused(true) }, () => aiChanged(true))
-  groupInBackground()
 }
 
 /** 只读照片与失败记录。普通浏览不会调用推理服务。 */
@@ -139,14 +138,24 @@ export function photoRecognition(id: string) {
 
 /** 首次读取分段统计，让其他请求能在段间处理。最后同步读取当前模型和开关。 */
 export async function prepareRecognitionStatus(peopleOnly = false) {
-  assertAiAvailable()
-  await faceProgress().prepare()
-  for (const task of aiTasks) {
-    if (task === faceTask ? peopleProvider() === 'mt' : peopleOnly) continue
+  const db = getDB()
+  function counts() {
+    const list: { ready(): boolean; prepare(): Promise<void> }[] = [faceProgress()]
+    for (const task of aiTasks) {
+      if (task === faceTask ? peopleProvider() === 'mt' : peopleOnly) continue
+      const f = loadFeature(task)
+      list.push(rootProgress(task, f.model))
+      if (task !== faceTask && switching(f)) list.push(rootProgress(task, f.active))
+    }
+    return list
+  }
+  // 后面的项目统计期间可能换模型，或扫描使前面的统计失效。
+  for (;;) {
     assertAiAvailable()
-    const f = loadFeature(task)
-    await rootProgress(task, f.model).prepare()
-    if (task !== faceTask && switching(f)) await rootProgress(task, f.active).prepare()
+    if (!db.open || db !== getDB()) throw new AiError('cancelled')
+    const missing = counts().find(item => !item.ready())
+    if (!missing) return
+    await missing.prepare()
   }
 }
 

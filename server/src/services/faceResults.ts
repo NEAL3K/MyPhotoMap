@@ -98,6 +98,22 @@ export function groupInBackground() {
   void groupPublished().catch(() => console.warn('[Faces] 人物分组失败，下次刷新或重启后重试'))
 }
 
+/** 启动时通常没有待整理项。分段检查，发现后仍走已有的全组排序和整理。 */
+export async function resumeGrouping() {
+  const db = getDB()
+  const model = getFaceModel()
+  const page = db.prepare(`SELECT rowid AS pos, needsGrouping=1 AND model=? AS pending
+    FROM face_scans WHERE rowid>? ORDER BY rowid LIMIT 1024`)
+  let pos = Number.MIN_SAFE_INTEGER
+  while (db.open && getFaceModel() === model) {
+    const rows = page.all(model, pos) as { pos: number; pending: number }[]
+    if (rows.some(row => row.pending)) return groupInBackground()
+    if (rows.length < 1024) return
+    pos = rows[rows.length - 1].pos
+    await new Promise(resolve => setImmediate(resolve))
+  }
+}
+
 async function groupPending() {
   try {
     const db = getDB()

@@ -196,7 +196,7 @@ test('连接支持加速的服务后，批量模式和三项进度每次读取�
   ai.setSwitch('ocr', [root, other], false)
   let reads = 0
   db.prepare = ((sql: string) => {
-    if (/SELECT DISTINCT .*scanRoot.* FROM photos p/i.test(sql)) reads++
+    if (sql.startsWith('WITH RECURSIVE roots(library)')) reads++
     return prepare.call(db, sql)
   }) as typeof prepare
   for (const provider of ['ai', 'mt'] as const) {
@@ -709,6 +709,25 @@ test('后台已在等前一个交互请求时，后来的交互也优先', async
   gate.resolve()
   await Promise.all([first, queued, search])
   assert.deepEqual(order, ['search', 'background'])
+})
+
+test('先订阅扫描事件，首屏前不连接识别服务，连接后保留暂停', async () => {
+  const { startAi } = await import('../src/services/ai')
+  ai.setPaused(true)
+  models = [clip]
+  const unwatch = watchAi(true)
+  try {
+    await delay(20)
+    assert.equal(checks, 0)
+    startAi()
+    startAi()
+    await until(() => checks > 0)
+    assert.equal(checks, 1)
+    assert.equal(ai.state().paused, true)
+    assert.equal(calls.length, 0)
+  } finally {
+    unwatch()
+  }
 })
 
 test('扫描打断后台识别，取消后等所有补图结束再继续，期间仍可搜图和识别文字', async () => {
@@ -1279,7 +1298,10 @@ test('首次分段统计期间写入、补缩略图和更新画面信息只修�
     db.prepare(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4500)
       INSERT INTO photos(id,storageKey,scanRoot) SELECT printf('sample%04d', x),'test.jpg',? FROM n`).run(root)
     const clipCounts = rootProgress('clip', clip), faces = faceProgress()
-    const ready = Promise.all([clipCounts.prepare(), faces.prepare()])
+    const first = clipCounts.prepare()
+    assert.equal(rootProgress('clip', clip).prepare(), first)
+    assert.equal(clipCounts.ready(), false)
+    const ready = Promise.all([first, faces.prepare()])
     db.prepare("INSERT INTO photos(id,storageKey,scanRoot) VALUES ('early','early.jpg',?),('z','z.jpg',?)").run(root, root)
     for (const table of ['progress_ai_results', 'progress_face_scans']) {
       assert.ok(db.prepare(`SELECT 1 FROM ${table} WHERE root=? AND cursor IS NOT NULL`).get(root))
@@ -1291,6 +1313,7 @@ test('首次分段统计期间写入、补缩略图和更新画面信息只修�
       scan.run(id, p.fingerprint)
     }
     await Promise.all([ready, clipCounts.prepare(), faces.prepare()])
+    assert.equal(clipCounts.ready(), true)
     const check = (expected: number) => {
       for (const table of ['progress_ai_results', 'progress_face_scans']) {
         assert.ok(db.prepare(`SELECT 1 FROM ${table} WHERE root=? AND cursor IS NULL`).get(root))

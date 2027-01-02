@@ -4,7 +4,7 @@ import { FROM_PHOTOS } from '../photoQuery'
 import { AiError, isAiTask, modelKey, withDevice } from './client'
 import { type AiFailure, type AiModel, type AiTask, type Clause, type ModelId, type OcrResult } from './contracts'
 import { moduleOf } from './modules'
-import { progressCounts } from './progressCounts'
+import { progressCounts, rootListSql } from './progressCounts'
 import { fingerprint } from './schema'
 
 /** model 是要用来识别的，active 是正在提供结果的，两者不同就是正在换模型。chosen 是用户选中的，可能还没下载 */
@@ -51,7 +51,7 @@ export const savePaused = (paused: boolean) => setSetting(KEY_PAUSED, paused ? '
 const compareRoots = (a: string, b: string) => !a ? 1 : !b ? -1 : a.toLowerCase() < b.toLowerCase() ? -1 : 1
 /** 现有的图库，顺序与图库列表相同 */
 export function libraryRoots() {
-  return (getDB().prepare(`SELECT DISTINCT ${ROOT} FROM photos p`).pluck().all() as string[]).sort(compareRoots)
+  return (getDB().prepare(rootListSql(ROOT)).pluck().all() as string[]).sort(compareRoots)
 }
 
 /**
@@ -132,6 +132,15 @@ const metrics = {
   failed: `COALESCE(sum(${FAILED}),0)`, pending: 'COALESCE(sum(r.photoId IS NULL),0)',
 }
 const COUNTS = Object.entries(metrics).map(([name, sql]) => `${sql} ${name}`).join(',')
+/** 只有切换来源时，已关闭图库的部分照片仍然在计划里。 */
+export function countsForPlan(f: Feature) {
+  if (previous(f)) return null
+  const progress = rootProgress(f.task, f.model)
+  if (!progress.ready()) return null
+  const roots = new Set(enabledRoots(f.task))
+  const rows = progress.read()
+  return [...rows.values()].filter(row => roots.has(row.root))
+}
 export function count(f: Feature): Counts {
   const q = selection(f.task, f.model, plan(f))
   return getDB().prepare(`SELECT ${COUNTS} ${q.sql}`).get(...q.params) as Counts

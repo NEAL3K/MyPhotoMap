@@ -58,6 +58,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../../composables/firstPage'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { refreshStatus, usePeople, usePeopleActions, usePeopleList } from '../../composables/people'
@@ -296,8 +297,10 @@ if (props.windowed) local.person = personWindow.value
 const organizing = ref(false)
 let closed = false
 onBeforeUnmount(() => { closed = true })
+const firstRead = ref(false)
 async function openPeople() {
   await load()
+  firstRead.value = true
   // 列表和各个子页共用这次挂载，页内前进、返回和通知重读都不再整理。
   if (closed || props.windowed) return
   const timer = window.setTimeout(() => { organizing.value = true }, 200)
@@ -318,6 +321,8 @@ onMounted(() => {
   if (!props.windowed) document.addEventListener('keydown', onKeydown)
 })
 onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+
+useFirstPage(() => !props.windowed && firstRead.value)
 </script>
 
 <style scoped>

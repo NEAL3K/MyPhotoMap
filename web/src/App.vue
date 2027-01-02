@@ -7,12 +7,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import SideNav from './components/nav/SideNav.vue'
 import SettingsCenter from './components/SettingsCenter.vue'
 import { usePhotosStore } from './stores/photos'
-import { useTrashStore } from './stores/trash'
+import { useFirstPage } from './composables/firstPage'
+import { refreshAi } from './composables/ai'
 
 const route = useRoute()
 const showNav = computed(() => route.matched.length > 0 && !route.meta.noNav)
@@ -24,7 +25,10 @@ photos.startSync()
 const router = useRouter()
 const initial = router.resolve(router.options.history.location)
 if (initial.matched.some(record => record.path === '/' || record.path === '/gallery')) void photos.fetchAll()
-useTrashStore().startSync()
+watch(() => route.path, path => {
+  if (/^\/(people|compare)(\/|$)/.test(path)) void refreshAi()
+}, { immediate: true })
+useFirstPage(() => !!route.meta.noNav)
 </script>
 
 <style>

@@ -37,7 +37,7 @@ import { peopleRouter } from './routes/people'
 import { ocrRouter } from './routes/ocr'
 import { aiRouter } from './routes/ai'
 import { findPhotosRouter } from './routes/findPhotos'
-import { suspendAi, watchAi } from './services/ai'
+import { startAi, suspendAi, watchAi } from './services/ai'
 import { resumeFaceTask } from './services/faceTask'
 import { registerPeopleAi } from './services/peopleAi'
 import { upgradeHistory } from './services/people'
@@ -49,6 +49,8 @@ import { loopbackGuard, requireToken } from './middleware/auth'
 import { guardPickWrite, picksRouter } from './routes/picks'
 import { getToken, removeRuntimeFile, writeRuntimeFile } from './services/runtime'
 import { photoIndex } from './services/photoIndex'
+import { resumeGrouping } from './services/faceResults'
+import { afterFirstPage } from './services/startup'
 import { mountStaticWeb } from './services/staticWeb'
 
 const SERVER_BUILD_ID = crypto.randomBytes(8).toString('hex')
@@ -93,6 +95,7 @@ let shuttingDown = false
 async function gracefulShutdown(reason: string): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true
+  startup?.cancel()
   suspendAi()
   await pauseComparison()
   console.log(`[shutdown] 正在停止服务（${reason}）...`)
@@ -174,6 +177,11 @@ app.get('/health', (_req, res) => {
 })
 
 // 打包模式下由后端直接托管构建好的网页（开发模式仍由 Vite 提供）
+// 仅请求画廊网页时并行准备，其他直达页面不抢读排版数据。
+app.get(['/', '/gallery'], (_req, _res, next) => {
+  if (!upgradeBlocked) void photoIndex().catch(e => console.error('[Gallery] 排版索引准备失败', e))
+  next()
+})
 const staticWebMounted = mountStaticWeb(app, PATHS.WEB_DIST_DIR)
 
 // 创建 HTTP 服务器
@@ -219,12 +227,15 @@ function purgeExpired(): void {
     console.error('[Trash] 清除已删除照片的信息失败：', e)
   }
 }
+let startup: ReturnType<typeof afterFirstPage> | undefined
 if (!upgradeBlocked) {
-  watchAi()
+  watchAi(true)
   watchComparison()
-  purgeExpired()
-  setInterval(purgeExpired, 86_400_000).unref()
 }
+app.post('/api/first-page', requireToken, (_req, res) => {
+  res.json({ ok: true })
+  startup?.start()
+})
 
 // 启动服务器
 // 只监听本机回环地址：API 密钥可经接口修改，不对局域网开放
@@ -236,9 +247,10 @@ httpServer.listen(APP.PORT, '127.0.0.1', () => {
   console.log(`WebSocket server ready on ws://localhost:${port}/ws/events`)
   if (staticWebMounted) console.log(`Static web mounted from ${PATHS.WEB_DIST_DIR}`)
   writeRuntimeFile(port)
-  if (!upgradeBlocked) void photoIndex().catch(e => console.error('[Gallery] 排版索引准备失败', e))
-  if (!upgradeBlocked) void catchUpCaptureTimes().catch((e) => console.error('[upgrade] 补读拍摄时间失败：', e))
-  if (!upgradeBlocked) void resumeFaceTask().catch((e) => console.error('[Faces] 接着分析人物失败：', e))
+  if (!upgradeBlocked) startup = afterFirstPage([
+    () => { purgeExpired(); setInterval(purgeExpired, 86_400_000).unref() },
+    catchUpCaptureTimes, resumeGrouping, resumeFaceTask, startAi,
+  ])
 })
 
 // 控制程序以管道方式拉起后端时：父进程异常退出会关闭 stdin，后端随之优雅退出不留孤儿进程

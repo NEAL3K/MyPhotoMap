@@ -249,6 +249,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../composables/firstPage'
 import { isEnglish, photoCountText, ui, uiLabel, trashLabel } from '../composables/uiText'
 import { onMounted, onUnmounted, computed, ref, shallowRef, watch, nextTick } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -1613,6 +1614,8 @@ onMounted(() => {
     if (hasActiveFilter.value) ensureFacets(0)
   }
 })
+
+useFirstPage(() => !store.loading)
 </script>
 
 <style scoped src="../components/gallery/galleryPills.css"></style>

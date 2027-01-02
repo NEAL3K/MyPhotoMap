@@ -21,6 +21,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../composables/firstPage'
 /** 年度画册：每年一行，封面、统计和拍摄热力图。统计图库里全部有拍摄时间的照片，不受画廊的筛选影响 */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -94,6 +95,8 @@ watch(() => years.value.length, async (n) => {
 }, { immediate: true })
 
 onMounted(() => { if (!store.items.length && !store.loading) void store.fetchAll() })
+
+useFirstPage(() => !store.loading)
 </script>
 
 <style scoped src="../components/gallery/galleryBackground.css"></style>
