@@ -25,7 +25,7 @@ import { resolveWithinBase } from '../utils/folderPath'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { markMatchingPending, matchingPending, matchingToken, settleMatching } from './scanMatching'
-import { assignPlaceGroups, resolvePhotos } from './places'
+import { settlePlaces } from './places'
 import { mergeRawTags } from './tags'
 import { applyDeletedMarks, deletedPhotoOf, filesOf, finishRestores, isDeletedPhotoId, keepDeletedPhoto, moveTrashPaths, purgeDeletedPhotos, stampOf, type FileStamp } from './deletedPhotos'
 import { classifyScanError, recordScanErrors, type ScanErrorReason } from './scanErrors'
@@ -935,13 +935,11 @@ export async function scanOnce(
   shouldCancel?: () => boolean
 ): Promise<ScanResult> {
   let added = 0, updated = 0, moved = 0, skippedFiles = 0, existingPhotos = 0, errors = 0, cleaned = 0, removed = 0
-  // 上一轮在写入后中断，地点和匹配都要补齐。
-  let placesChanged = matchingPending()
-  let ownToken: string | null = null
+  let marked = false
   const mark = () => {
-    if (ownToken) return
-    if (matchingPending()) placesChanged = true
-    ownToken = markMatchingPending()
+    if (marked) return
+    markMatchingPending()
+    marked = true
   }
   const rawBase = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
   // 入口统一改写成硬盘真实大小写；库里已有同一图库时沿用库里的写法，保证 storageKey / scanRoot 精确命中且不重复入库
@@ -1085,7 +1083,7 @@ export async function scanOnce(
       } else if (result.status === 'existing') {
         if (result.id && uncertain.has(result.id)) reviewed.add(result.id)
         existingPhotos++
-        if (result.timeRefreshed) placesChanged = changedQuietly = true
+        if (result.timeRefreshed) changedQuietly = true
         if (result.id && result.rawKeyChange !== undefined) rawKeyChanges.push({ id: result.id, rawKey: result.rawKeyChange })
         if (result.id && result.liveChange) {
           const c = result.liveChange
@@ -1103,7 +1101,6 @@ export async function scanOnce(
         console.error('Scan error for', result.file, result.error)
       } else if (result.status === 'added' || result.status === 'updated') {
         mark()
-        if (result.status === 'updated' || result.photoData?.latitude != null) placesChanged = true
         await writeProcessed(result)
         if (result.photoData && uncertain.has(result.photoData.id)) reviewed.add(result.photoData.id)
         if (result.status === 'added') {
@@ -1165,7 +1162,6 @@ export async function scanOnce(
       const rawId = idOf.get(raw) as string | undefined
       const jpegId = rawId && (idOf.get(jpeg) as string | undefined)
       if (!rawId || !jpegId) continue
-      placesChanged = true
       mergeRawRecord(jpegId, rawId)
       removed++
     }
@@ -1240,22 +1236,12 @@ export async function scanOnce(
     // ignore cleanup failures
   }
 
-  // 清理计数只算删掉的缩略图，不能用它判断垃圾桶是否变了。
-  if (trashChanged || moved || updated) broadcastEvent({ type: 'trash-changed' })
-
   try {
     // 纯新增且没有坐标的照片不会改变已有地点。还原可能带回手动坐标或组名。
     await nextTurn()
     const token = matchingToken()
-    if (token && token !== ownToken) placesChanged = true
     const restores = getDB().prepare('SELECT 1 FROM deleted_photos d JOIN photos p ON p.id=d.photoId LIMIT 1').get()
-    if (placesChanged || removed || restores) {
-      getDB().transaction(() => {
-        assignPlaceGroups()
-        if (restores) finishRestores()
-        resolvePhotos()
-      })()
-    }
+    settlePlaces(restores ? finishRestores : undefined)
 
     await nextTurn()
     if (await settleMatching(token)) changedQuietly = true
@@ -1264,6 +1250,9 @@ export async function scanOnce(
     console.error('[Scan] 地点或照片匹配失败，保留待办:', error)
     if (!matchingPending()) markMatchingPending()
   }
+
+  // 清理计数只算删掉的缩略图，不能用它判断垃圾桶是否变了。
+  if (trashChanged || moved || updated) broadcastEvent({ type: 'trash-changed' })
 
   // 删除记录时立即作废各窗口的旧照片。普通增改由任务完成通知刷新，避免同一次扫描重复读取。
   if (removed) broadcastEvent({ type: 'photos-changed', invalidated: true })

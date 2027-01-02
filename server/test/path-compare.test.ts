@@ -245,7 +245,7 @@ describe('resolveCanonicalPath 与端到端扫描/维护一致性', () => {
     assert.deepEqual(JSON.parse(album.filter).folders, [movedCanonical])
 
     // 移除图库：传不同写法也能移除
-    const removed = removeLibrary(process.platform === 'win32' ? movedCanonical.toLowerCase() : `${movedCanonical}/`)
+    const removed = await removeLibrary(process.platform === 'win32' ? movedCanonical.toLowerCase() : `${movedCanonical}/`)
     assert.equal(removed?.removedPhotos, 2)
     assert.equal(hasPhotos(movedCanonical), false)
   })

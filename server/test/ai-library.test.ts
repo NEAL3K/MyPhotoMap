@@ -481,7 +481,7 @@ test('新图库跟着开启，其他图库全被手动关掉时不开', async ()
   assert.equal(library(root + '-four').enabled, false)
   assert.equal(ai.vector('d'), null)
   // 移除后重新添加的算新图库
-  removeLibrary(root)
+  await removeLibrary(root)
   ai.setSwitch('clip', [other], true)
   insert('a', root, true)
   resumeAi()
@@ -1242,8 +1242,8 @@ test('识别增量计数在照片、开关、模型和结果变化后与重新�
     libraries: feature().libraries, clip: countByRoot('clip', clip), next: countByRoot('clip', next),
     ocr: countByRoot('ocr', ocr), faces: faceCounts(),
   })
-  const check = (change: () => unknown, incremental = false) => {
-    change()
+  const check = (change?: () => unknown, incremental = false) => {
+    change?.()
     if (incremental) {
       for (const table of ['progress_ai_results', 'progress_face_scans']) {
         assert.ok(db.prepare(`SELECT 1 FROM ${table}`).get(), table)
@@ -1280,7 +1280,8 @@ test('识别增量计数在照片、开关、模型和结果变化后与重新�
     check(() => writeResult(next, photo('b')!, null, 'image'), true)
     check(() => ai.clear('clip', [other]))
     check(() => db.exec("DELETE FROM photos WHERE id='added'"), true)
-    check(() => removeLibrary(other))
+    await removeLibrary(other)
+    check()
   } finally {
     setFaceModel(original)
   }

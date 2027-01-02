@@ -1,3 +1,4 @@
+import { preparePlacePending } from './services/placePending'
 import { prepareLayoutCache } from './services/layoutCache'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ApiError } from './utils/apiError'
@@ -809,6 +810,8 @@ export function prepareDB() {
     })()
   }
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
+  d.exec('CREATE INDEX IF NOT EXISTS idx_photos_scanRoot ON photos(scanRoot)')
+  preparePlacePending(d, !!getSetting('scanMatchingPending'))
   // 扫描按 rawKey 找回只剩 RAW 的照片
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_rawKey ON photos(rawKey)')
   // 手动相册汇总只读编号、城市、日期和成片标记。背景排除缺缩略图的成片，散页保留。

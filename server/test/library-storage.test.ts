@@ -172,7 +172,7 @@ describe('缓存与刷新', () => {
 
     let notified = 0
     const off = storage.onStorageChange(() => notified++)
-    const r = removeLibrary('/photos/A')
+    const r = await removeLibrary('/photos/A')
     assert.ok(r)
     await storage.flushLibraryStorage()
     off()

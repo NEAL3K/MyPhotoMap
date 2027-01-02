@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
 import { getDB } from '../db'
 import { PATHS } from '../config'
@@ -7,9 +8,8 @@ import { heicPreviewFileName, miniThumbFileName } from '../utils/cacheNames'
 import { removeScreenPreview } from './screenPreview'
 import { changeAiRoot } from './ai/schema'
 import { dropPhotoFaces } from './people'
-import { recomputeEditDetection } from './editDetection'
-import { recomputeSequenceGroups } from './sequenceGroups'
-import { assignPlaceGroups, resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, PENDING_SQL, type GeocodeQueue } from './places'
+import { markMatchingPending, settleMatching } from './scanMatching'
+import { settlePlaces, resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, PENDING_SQL, type GeocodeQueue } from './places'
 import type { GeoError } from './geoErrors'
 import { getApiUsage } from './apiUsage'
 import { getMissingThumbIds, getLibraryStorage, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
@@ -98,7 +98,7 @@ function tryUnlink(file: string): boolean {
 }
 
 // 移除图库：只删数据库记录和自己生成的缩略图/预览图，不碰原图
-export function removeLibrary(rootIn: string | null): RemoveLibraryResult | null {
+export async function removeLibrary(rootIn: string | null): Promise<RemoveLibraryResult | null> {
   const root = rootIn === null ? null : resolveExistingLibraryRoot(rootIn)
   const db = getDB()
   const where = root === null ? 'scanRoot IS NULL' : 'scanRoot = ?'
@@ -110,6 +110,7 @@ export function removeLibrary(rootIn: string | null): RemoveLibraryResult | null
   const removedPhotos = db.transaction(() => {
     db.prepare("DELETE FROM auto_covers WHERE kind='library' AND owner=?").run(libraryKeyOf(root))
     db.prepare('DELETE FROM library_covers WHERE library=?').run(libraryKeyOf(root))
+    markMatchingPending()
     changeAiRoot(db, root)
     db.prepare(`DELETE FROM trash WHERE photoId IN (SELECT id FROM photos WHERE ${where})`).run(...args)
     dropPhotoFaces(where, ...args)
@@ -139,34 +140,14 @@ export function removeLibrary(rootIn: string | null): RemoveLibraryResult | null
     }
   }
 
-  // 被移除的照片可能是别的照片的原片，也可能让地点组变空
-  try {
-    recomputeEditDetection()
-  } catch (e) {
-    console.error('[Library] 重算修图判定失败:', e)
-  }
-  try {
-    recomputeSequenceGroups()
-  } catch (e) {
-    console.error('[Library] 重算连拍分组失败:', e)
-  }
-  let placeGroupsRemoved = 0
-  try {
-    placeGroupsRemoved = assignPlaceGroups().removed
-  } catch (e) {
-    console.error('[Library] 重算地点组失败:', e)
-  }
-  try {
-    resolvePhotos()
-  } catch (e) {
-    console.error('[Library] 重算地点名失败:', e)
-  }
-
   // 文件删了，占用空间的统计要重算；同时清掉该图库的设置记录
   deleteLibrarySettings(root)
   deleteScanErrors(root)
-  invalidateLibraryStorage()
 
+  await nextTurn()
+  const placeGroupsRemoved = settlePlaces()
+  await settleMatching()
+  invalidateLibraryStorage()
   return { removedPhotos, thumbnailsDeleted, previewsDeleted, placeGroupsRemoved }
 }
 

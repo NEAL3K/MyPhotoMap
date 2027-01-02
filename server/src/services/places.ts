@@ -1,3 +1,4 @@
+import { REASSIGN_DISTANCE } from './placePending'
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
@@ -18,7 +19,6 @@ import type { PhotoPlacePatch } from './websocket'
 export type { PlaceCandidate }
 
 const JOIN_DISTANCE = 200 // 米：与组锚点的最大距离
-const REASSIGN_DISTANCE = 400 // 米：已入组照片偏离组中心超过此值则重新分配
 const TIME_MARGIN = 6 * 3600 * 1000 // 6 小时：入组时间窗口
 export const MAX_NAME_LENGTH = 100
 
@@ -52,8 +52,13 @@ function canJoin(g: GroupState, p: PhotoPoint, t: number | null): number | null 
   return t >= g.start - TIME_MARGIN && t <= g.end + TIME_MARGIN ? d : null
 }
 
-export function assignPlaceGroups(createdBy?: Map<number, string>): { created: number; assigned: number; removed: number } {
+export function assignPlaceGroups(createdBy?: Map<number, string>) {
+  return assign(createdBy)
+}
+
+function assign(createdBy?: Map<number, string>, finish?: () => void): { created: number; assigned: number; removed: number } {
   const db = getDB()
+  const targeted = !!finish
   let created = 0
   let assigned = 0
   let removed = 0
@@ -63,11 +68,14 @@ export function assignPlaceGroups(createdBy?: Map<number, string>): { created: n
       .prepare(
         `SELECT id, geoLat AS latitude, geoLng AS longitude, dateTaken, tzOffset, placeGroupId FROM photos
          WHERE geoLat IS NOT NULL AND geoLng IS NOT NULL
+         ${targeted ? 'AND id IN (SELECT id FROM place_pending)' : ''}
          ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`,
       )
       .all() as PhotoPoint[]
     const groups = new Map<number, GroupState>()
-    for (const g of db.prepare('SELECT id, lat, lng, anchorLat, anchorLng, startTime, endTime FROM place_groups').all() as any[]) {
+    // 只有要分配照片时才需要全体候选组。单纯删除只取成员变化的组。
+    const scope = targeted && !photos.length ? 'WHERE id IN (SELECT id FROM place_pending_groups)' : ''
+    for (const g of db.prepare(`SELECT id, lat, lng, anchorLat, anchorLng, startTime, endTime FROM place_groups ${scope} ORDER BY id`).all() as any[]) {
       groups.set(g.id, { id: g.id, lat: g.lat, lng: g.lng, anchorLat: g.anchorLat, anchorLng: g.anchorLng, start: toMs(g.startTime), end: toMs(g.endTime) })
     }
 
@@ -119,7 +127,8 @@ export function assignPlaceGroups(createdBy?: Map<number, string>): { created: n
     const stats = db
       .prepare(
         `SELECT placeGroupId AS id, AVG(geoLat) AS lat, AVG(geoLng) AS lng, MIN(${TAKEN_SQL('photos')}) AS startMs, MAX(${TAKEN_SQL('photos')}) AS endMs
-         FROM photos WHERE placeGroupId IS NOT NULL AND geoLat IS NOT NULL GROUP BY placeGroupId`,
+         FROM photos WHERE placeGroupId IS NOT NULL AND geoLat IS NOT NULL
+           ${targeted ? 'AND placeGroupId IN (SELECT id FROM place_pending_groups)' : ''} GROUP BY placeGroupId`,
       )
       .all() as { id: number; lat: number; lng: number; startMs: number | null; endMs: number | null }[]
     const alive = new Set(stats.map((s) => s.id))
@@ -127,18 +136,43 @@ export function assignPlaceGroups(createdBy?: Map<number, string>): { created: n
     for (const { startMs, endMs, ...s } of stats) upd.run({ ...s, startTime: toIso(startMs), endTime: toIso(endMs) })
     const del = db.prepare('DELETE FROM place_groups WHERE id = ?')
     const delRaw = db.prepare('DELETE FROM place_raw WHERE groupId = ?')
-    for (const id of groups.keys()) {
+    const touched = targeted ? db.prepare('SELECT id FROM place_pending_groups').pluck().all() as number[] : groups.keys()
+    for (const id of touched) {
       if (!alive.has(id)) {
-        del.run(id)
+        removed += del.run(id).changes
         delRaw.run(id)
-        removed++
       }
     }
     // 指向已不存在的组、或已没有坐标的照片：清掉分组
-    db.prepare('UPDATE photos SET placeGroupId = NULL, placeNameMode = NULL WHERE placeGroupId IS NOT NULL AND (geoLat IS NULL OR geoLng IS NULL OR placeGroupId NOT IN (SELECT id FROM place_groups))').run()
+    db.prepare(`UPDATE photos SET placeGroupId = NULL, placeNameMode = NULL WHERE placeGroupId IS NOT NULL
+      ${targeted ? 'AND id IN (SELECT id FROM place_pending)' : ''}
+      AND (geoLat IS NULL OR geoLng IS NULL OR placeGroupId NOT IN (SELECT id FROM place_groups))`).run()
+
+    finish?.()
+    // 用本轮开始时的组中心判断分配。重算后才越界的成员留到下一轮，全量入口也一样。
+    const check = db.prepare(`INSERT OR IGNORE INTO place_pending SELECT id FROM photos
+      WHERE placeGroupId=@id AND dist_m(@lat,@lng,geoLat,geoLng) > ${REASSIGN_DISTANCE}`)
+    for (const s of stats) {
+      const old = groups.get(s.id)
+      if (old?.lat !== s.lat || old.lng !== s.lng) check.run(s)
+    }
   })
   run()
   return { created, assigned, removed }
+}
+
+// 还原整组地名可能影响同组其他照片，在读写回名单之前完成。清待办与写回一起提交。
+export function settlePlaces(afterAssign?: () => void) {
+  const db = getDB()
+  return db.transaction(() => {
+    if (!afterAssign && !db.prepare('SELECT 1 FROM place_pending UNION ALL SELECT 1 FROM place_pending_groups LIMIT 1').get()) return 0
+    return assign(undefined, () => {
+      afterAssign?.()
+      const ids = db.prepare('SELECT id FROM place_pending').pluck().all() as string[]
+      if (ids.length) resolvePhotos({ ids })
+      db.exec('DELETE FROM place_pending; DELETE FROM place_pending_groups')
+    }).removed
+  }).immediate()
 }
 
 // ---------- 解析写回 ----------

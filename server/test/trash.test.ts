@@ -972,3 +972,35 @@ describe('从回收站还原', () => {
     assert.equal(exists('photomap-test-real.arw'), false)
   })
 })
+
+for (const action of ['垃圾桶删除', '移除图库']) {
+  it(action + '完成时已经解除原片配对和连拍，并清掉空地点组', async () => {
+    const { removeLibrary } = await import('../src/services/libraries')
+    const { recomputeSequenceGroups } = await import('../src/services/sequenceGroups')
+    const { settlePlaces } = await import('../src/services/places')
+    const { matchingPending } = await import('../src/services/scanMatching')
+    await put('a.jpg')
+    await put('b.jpg')
+    await scan()
+    const db = getDB()
+    const a = id('a.jpg')
+    db.prepare("UPDATE photos SET burstUuid='burst',subSecTimeOriginal=CASE WHEN id=? THEN '1' ELSE '2' END").run(a)
+    db.prepare("UPDATE photos SET latitude=1,longitude=2 WHERE id=?").run(a)
+    db.prepare("UPDATE photos SET originalPhotoId=?,scanRoot=? WHERE id<>?").run(a, normalizeKey(path.join(home.dir, 'other')), a)
+    recomputeSequenceGroups()
+    settlePlaces()
+    assert.ok(row('b.jpg').seqGroupId)
+    assert.equal(count('place_groups'), 1)
+    if (action === '垃圾桶删除') {
+      await addToTrash({ ids: [a] })
+      await deleteAll(fakeBin())
+    } else {
+      await removeLibrary(lib)
+    }
+    assert.equal(count('photos'), 1)
+    assert.equal(count('place_groups'), 0)
+    assert.equal(row('b.jpg').originalPhotoId, null)
+    assert.equal(row('b.jpg').seqGroupId, null)
+    assert.equal(matchingPending(), false)
+  })
+}

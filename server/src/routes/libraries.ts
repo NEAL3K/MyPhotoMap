@@ -267,7 +267,7 @@ librariesRouter.get('/folders', (_req, res) => {
 })
 
 // 移除图库：删除该图库的照片记录及其缩略图/预览图（不动原图）
-librariesRouter.delete('/', (req, res) => {
+librariesRouter.delete('/', async (req, res) => {
   const p = parseRoot(req.body)
   if ('error' in p) return res.status(400).json({ error: p.error })
   const { root } = p
@@ -279,7 +279,7 @@ librariesRouter.delete('/', (req, res) => {
     return res.status(409).json({ error: '正在更新地名，请等结束后再移除' })
   }
   try {
-    const result = removeLibrary(root)
+    const result = await removeLibrary(root)
     if (!result) return res.status(404).json({ error: '图库不存在' })
     res.json(result)
     broadcastLibraryChanged()

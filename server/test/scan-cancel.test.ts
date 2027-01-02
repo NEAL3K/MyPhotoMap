@@ -130,6 +130,8 @@ it('地点写回失败后仍发出完成通知、记录扫描时间并保留待�
   const folder = path.join(home.dir, 'place-error')
   fs.mkdirSync(folder)
   fs.copyFileSync(path.join(lib, 'p00.jpg'), path.join(folder, 'sample.jpg'))
+  // 纯新增的无坐标照片无需写回，另外留下实际待处理的坐标变化。
+  db.exec('UPDATE photos SET latitude=1, longitude=2 WHERE rowid=(SELECT MIN(rowid) FROM photos)')
   markMatchingPending()
   db.exec("CREATE TEMP TRIGGER reject_place BEFORE UPDATE OF favoritePlaceId ON photos BEGIN SELECT RAISE(ABORT,'place failure'); END")
   const events: string[] = []

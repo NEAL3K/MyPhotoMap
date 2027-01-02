@@ -78,7 +78,7 @@
 
 - **改路径不等于改 id**：搬家、改图库位置一律保留 id，只改路径字段（`services/libraryRelocate.ts` 的 `applyRelocate`）。不要用「删掉图库再重扫」代替搬家。
 - **删除后重扫回来，id 不一定相同**：
-  - 在垃圾桶页删除的整张照片：`deleted_photos` 还有记录（30 天内），而且新出现的文件（JPG 或配对的 RAW 任一个）路径与 `deleted_files` 相同、大小和 `mtime.toISOString()` 都相等时，`processPhotoFile` 沿用原 id，入库后 `applyDeletedMarks` 写回手动成片标记、星级、标签、单张地名和手动地点各列，原组还在时把 `placeGroupId` 先设回原组（`assignPlaceGroups` 仍按距离复查）；扫描收尾 `finishRestores` 写回整组地名、在原组或重建的同名组里接回 `placeNameMode`，并删掉保留记录。`favoritePlaceId`、`placeOriginalName` 不保留，由 `resolvePhotos` 按还原时的常用地点重算。对不上就按新照片处理，且新 id 避开保留中的 id。
+  - 在垃圾桶页删除的整张照片：`deleted_photos` 还有记录（30 天内），而且新出现的文件（JPG 或配对的 RAW 任一个）路径与 `deleted_files` 相同、大小和 `mtime.toISOString()` 都相等时，`processPhotoFile` 沿用原 id，入库后 `applyDeletedMarks` 写回手动成片标记、星级、标签、单张地名和手动地点各列，原组还在时把 `placeGroupId` 先设回原组（分组时仍按距离复查）；扫描收尾 `finishRestores` 写回整组地名、在原组或重建的同名组里接回 `placeNameMode`，并删掉保留记录。`favoritePlaceId`、`placeOriginalName` 不保留，由 `resolvePhotos` 按还原时的常用地点重算。对不上就按新照片处理，且新 id 避开保留中的 id。
   - 其他删除（软件外删文件、移除图库）：新 id = `sha1(当前路径)`。照片 id 恰好等于 `sha1(现路径)`（从没搬过家）时，手动记录能接上；搬过家的照片被删后在新路径重扫，id 是新的，旧的手动记录接不上。
 - **同一张照片换了文件，id 不变**：只有 RAW 的补上同名 JPG，或 JPG 被删只剩 RAW，下次扫描由 `scan.ts` 的 `findExisting` 找回原来那一行，改 `storageKey`、`rawKey`，重做画面。垃圾桶页只删 JPG 时不等扫描，立即调 `scan.ts` 的 `switchToRaw` 走同一套处理（RAW 读不了返回 false，留到下次扫描）。原来各有一行的 JPG 和 RAW 放到一起时，`mergeRawRecord` 保留 JPG 的 id，把 RAW 那行的 `album_photos`、`album_moves`、`albums.coverPhotoId`、`library_covers`、`auto_covers`、`portfolioPick`、`rating`、`placeOverride`、`placeNameMode` 并过来（两边都有时以 JPG 的为准），`userTags` 两边的都留，手动地点的 `manual*`、`gpsArea` 整套搬：JPG 已有 `manualLat` 或 `manualName` 时整套保留 JPG 的，不逐列拼；RAW 那行的 `trash` 记录直接删掉，不转给 JPG。**新增引用照片 id 的表或照片行上的手动数据时，这个函数也要补**。
 - **磁盘上直接移动文件 / 文件夹（同图库、不改名）**：下一次扫描在第一遍收集后、第二遍处理前按配对规则自动认出，保留 id 和手动数据（`services/scan.ts` 的 `detectAndApplyMoves`）；**改名、跨图库移动、文件内容变更，或在磁盘上直接把子目录 / 文件名仅变更大小写**（Windows 下旧路径仍可访问，不会被判作已删除）：不会配对。仅在扫描时对未改名的**图库根**传入不同大小写、斜杠或尾斜杠写法，入口 `resolveScanRoot` 会自动对齐并沿用已有写法，不会重复入库。
@@ -250,12 +250,12 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 重复与相似的待办和版本 | `compare_runs.mode` | `pending-files` 记全局文件变化，`pending-root:` 加 `JSON.stringify(root)` 记单库待办（含 null）。`library-index-v1` 保存文件版本及实际参与的向量版本，`library-v1` 保存分组快照 | 完整发布在同一事务写入版本和快照。文件核对清对应库待办，全库核对清全部库待办，无新文件变化时清全局标记。仅更新向量不清文件待办。启动时的 `observedAi` 只去重通知，不能替代发布版本 |
 | 重复与相似的分组、文件摘要 | `compare_runs`、`file_digests` | 文件内容，和 `ai_features` 里正在生效的搜图模型的 `ai_results`。模型或相近标准变了整体重算，其余只补变化的部分 | `services/compareLibrary.ts` 的 `watchComparison`，按库开关安排扫描后和识别收尾的更新，照片范围或垃圾桶变化也会触发核对。手动更新走 `updateComparison`。图库页的 `libraryComparisonStatus` 分批核对搜图结果和文件版本，同一连接上 `total_changes()` 相同的请求共用计算和结果，计算期间有写入则不缓存结果 |
 | 拍摄时间：`dateTaken`（照片里记录的钟点，不带时区）、`tzOffset`、`tzInferred` | `photos` | 原图的日期标签 → 文件名 → 文件修改时间；时区只有来自日期标签的才有：取照片里的记录，没有则按 GPS 等推断（`tzInferred = 1`） | 扫描；`services/captureTime.ts`。比较先后用 `days.ts` 的 `takenMs`（SQL 里 `taken_ms`），不直接排钟点。`timePending = 1` 表示升级时还没从原图补读，首屏后（或启动超时后）和扫描时接着补（`services/captureTimeUpgrade.ts`） |
-| 成片判定：`isEdited`、`editReasons`、`originalPhotoId` | `photos` | 照片行里的线索列、路径（`storageKey`、`scanRoot`、`title`）、设置 `editedFolders`；**不读文件** | `editDetection.ts` 的 `recomputeEditDetection()`；`pnpm recompute-edit-detection`。扫描收尾见下文。其他触发条件：`removeLibrary`、`applyRelocate`、改成片文件夹。线索列本身要读文件重取：`pnpm backfill-edit-signals` |
+| 成片判定：`isEdited`、`editReasons`、`originalPhotoId` | `photos` | 照片行里的线索列、路径（`storageKey`、`scanRoot`、`title`）、设置 `editedFolders`；**不读文件** | `editDetection.ts` 的 `recomputeEditDetection()`；`pnpm recompute-edit-detection`。扫描、垃圾桶删除和移除图库的收尾见下文。其他触发条件：`applyRelocate`、改成片文件夹。线索列本身要读文件重取：`pnpm backfill-edit-signals` |
 | 最终成片结果：`isFinal` | `photos` 的虚拟计算列（不占存储） | `portfolioPick`，为 NULL 时取 `isEdited`；定义只在 `db.ts` 的 `FINAL_EXPR` | 不用重算，读取时现算。改表达式要在迁移里删列重建 |
-| 连拍 / 包围分组：`seqGroupId`、`seqKind`、`seqIndex` | `photos` | 连拍线索列 + `isEdited`（挑重复文件时用，所以**先成片、后连拍**） | `sequenceGroups.ts` 的 `recomputeSequenceGroups()`；`pnpm recompute-sequence-groups`。扫描收尾见下文。移除图库、重新指定位置、修改成片文件夹或运行 `pnpm recompute-edit-detection` 时，判定成片后立即重算连拍。线索列：`pnpm backfill-sequence-signals` |
+| 连拍 / 包围分组：`seqGroupId`、`seqKind`、`seqIndex` | `photos` | 连拍线索列 + `isEdited`（挑重复文件时用，所以**先成片、后连拍**） | `sequenceGroups.ts` 的 `recomputeSequenceGroups()`；`pnpm recompute-sequence-groups`。扫描、垃圾桶删除和移除图库的收尾见下文。重新指定位置、修改成片文件夹或运行 `pnpm recompute-edit-detection` 时，判定成片后立即重算连拍。线索列：`pnpm backfill-sequence-signals` |
 | 拍摄时间来源：`timeFromFile`（1 = 照片和文件名里都没有时间，用的是文件修改时间） | `photos` | 扫描。旧库升级时 `db.ts` 的 `markFileTimes` 按「拍摄时间和文件修改时间相符且没有品牌、型号和曝光时间」只给还是 NULL 的照片补标，与 `settings.fileTimesMarked` 同一事务写入，中断后下次启动重来。同一事务把没有坐标、只有单张手动名的照片的 `locationName` 补成 `placeOverride` | 扫描时随整行重写。推荐地点（`placeSuggest.ts`）两边都排除这类照片 |
 | 有效坐标：`geoLat`、`geoLng` | `photos` 的虚拟计算列 | 完整的 `manualLat/manualLng` 优先，否则 `latitude/longitude`；定义只在 `db.ts` 的 `GEO_COLUMNS` | 读取时现算。旧库的表达式不同时 `prepareDB` 删列重建，记下 `rebuildManualGps`，启动时 `index.ts` 重新分组、解析地名后删掉这个标记 |
-| 地点组：`placeGroupId`、`place_groups` 的坐标均值与时间范围 | `photos`、`place_groups` | 照片的有效坐标与拍摄时间 | `places.ts` 的 `assignPlaceGroups()`；扫描收尾有照片更新、删除、合并、补读时间、还原，新增带坐标的照片，或有遗留待办时才调用。`removeLibrary` 也会调用。`pnpm backfill-places` |
+| 地点组：`placeGroupId`、`place_groups` 的坐标均值与时间范围 | `photos`、`place_groups` | 照片的有效坐标与拍摄时间 | 扫描、垃圾桶删除、移除图库调用 `places.ts` 的 `settlePlaces()`，只处理待办。完整入口 `assignPlaceGroups()` 共用分组逻辑。`pnpm backfill-places` |
 | 地名解析结果：`photos.locationName`、`placeOriginalName`、`favoritePlaceId`、`city`、`country` | `photos` | `placeOverride` → 常用地点 → 组的 `overrideName` → `manualName` → `autoName` → 组的 `city`（例外由 `placeNameMode` 决定，优先级只在 `placeName.ts`）；`favoritePlaceId` 按有效坐标和 `favorite_places` 算，重叠取圆心最近、跳过 `excludedNames`；`city` / `country` 先取组的，组里没有时取 `manualCity` / `manualCountry`，没有坐标为 NULL | `places.ts` 的 `resolvePhotos()`（可只算一个组或一批照片）。常用地点增删改时整库重算 |
 | 组的自动地名：`autoName` 等、`place_raw` | `place_groups`、`place_raw` | 外部地图服务；已存候选可免费重新挑选 | `geocodePendingGroups`（**走外部 API，花额度**）；`recomputeAutoNames()`（只用已存候选，不花额度）；清掉：`libraries.ts` 的 `clearLibraryAutoPlaceNames`（保留手动名） |
 | 没有自带预览图：`rawNoPreview`（1 = 只有 RAW 且画面是占位图；不是只有 RAW 的为 NULL） | `photos` | RAW 文件 | 扫描；文件变了或换了文件时随整行重写 |
@@ -268,9 +268,13 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 图库列表与维护共用的照片汇总、图库封面 | 按根目录缓存在内存中，连接内临时触发器将变化记入 `library_dirty` | `photos` 相关字段变化标记新旧根。只有增删已入组照片、改变所属组或已入组照片换库时，才使跨库地点归属失效。`place_groups` 变化只重算地点归属。垃圾桶、手选或自动封面、预览方式变化刷新对应库封面，缺失缩略图清单变化刷新所有库封面 | `libraries.ts` 的 `libraryStats` 按标记重算汇总，首次读取、换连接或其他连接提交导致 `data_version` 变化时全量重算。列表与维护汇总共用 `currentLibraryCovers`，由它调用 `libraryCovers` 补齐失效的封面 |
 | 相册成员、散页、建议草稿 | **不落库**，每次查询实时算 | — | — |
 
-**扫描收尾的成片和连拍匹配**。改动匹配依据时用 `markMatchingPending()` 给 `settings` 的 `scanMatchingPending` 写入新值。扫描外删除照片记录、只删 JPG 后改用 RAW、修改成片文件夹、补读拍摄时间和补写成片线索也要在写入事务中标记。没有待办就跳过匹配。有待办时，`scanMatching.ts` 的 `settleMatching` 按 `rowid` 顺序分批读取全库所需字段，保留机型尺寸平票时的先后顺序。先判定成片，再用本轮结果挑选连拍中的重复文件，只写回有变化的行。
+**地点待办**。`placePending.ts` 的持久触发器与原写入一起提交。`place_pending.id` 记照片编号（含组消失、组名或城市、国家变化的成员），`place_pending_groups.id` 记需要重新统计的旧组和新组。删除照片时移除照片待办，保留旧组号以清空组。两表不保存手动数据，丢失时需完整分组并解析地名。旧库首次升级若有未完成的匹配，保守地登记全部照片和组。
 
-写回前核对待办值和其他连接的 `data_version`，同一连接写入地名不影响匹配。连续两次被打断时，在一个同步事务中读完、匹配并写回。扫描期间其他操作留下的待办也会触发地点重算。没有差异或末批提交时只清除核对地点时看到的待办。地点处理或匹配出错时记录日志，继续发送通知、保存错误明细和扫描时间。中断或出错后保留的待办由下次扫描补算，即使没有新照片也会处理。
+`settlePlaces` 在同一写事务内按原先顺序分配照片、统计受影响的组、接回还原的组名、按待办写回地名并清除待办。中心移动后，越界成员记入下一轮待办。地点待办独立于成片、连拍，出错回滚后无变化扫描也会重试。
+
+**扫描、垃圾桶删除和移除图库的成片和连拍匹配**。改动匹配依据时用 `markMatchingPending()` 给 `settings` 的 `scanMatchingPending` 写入新值。扫描外删除照片记录、只删 JPG 后改用 RAW、修改成片文件夹、补读拍摄时间和补写成片线索也要在写入事务中标记。没有待办就跳过匹配。有待办时，`scanMatching.ts` 的 `settleMatching` 按 `rowid` 顺序分批读取全库所需字段，保留机型尺寸平票时的先后顺序。先判定成片，再用本轮结果挑选连拍中的重复文件，只写回有变化的行。
+
+写回前核对待办值和其他连接的 `data_version`，同一连接写入地名不影响匹配。连续两次被打断时，在一个同步事务中读完、匹配并写回。没有差异或末批提交时只清除本轮开始时看到的待办。扫描时地点处理或匹配出错会记录日志，继续发送通知、保存错误明细和扫描时间。中断或出错后保留的待办由下次扫描补算，即使没有新照片也会处理。
 
 **搜图结果索引**。`ai/schema.ts` 在 `ai_results` 上为 `task='clip' AND payload IS NOT NULL` 的记录建立局部索引 `ai_clip_valid`。`compareLibrary.ts` 的 `aiSignature` 统计结果数量、最大行号与行号之和，`comparePictures.ts` 的 `picturePages` 核对照片编号、向量长度和指纹。两处都要显式指定 `INDEXED BY ai_clip_valid`，否则 SQLite 可能选用主键索引，逐行回表访问带向量的记录。
 

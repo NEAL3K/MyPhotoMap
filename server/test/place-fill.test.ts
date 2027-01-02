@@ -837,6 +837,8 @@ describe('旧库升级', () => {
     closeDB()
     const d = new Database(file)
     d.prepare('UPDATE photos SET lastModified = ?').run(mtime.toISOString())
+    // 旧版没有引用 manualLat 的入库触发器。
+    d.exec('DROP TRIGGER place_added')
     d.exec('ALTER TABLE photos DROP COLUMN geoLat; ALTER TABLE photos DROP COLUMN geoLng')
     for (const c of ['manualLat', 'manualLng', 'manualName', 'manualCity', 'manualCountry', 'favoritePlaceId', 'placeOriginalName', 'timeFromFile', 'placeNameMode']) d.exec(`ALTER TABLE photos DROP COLUMN ${c}`)
     d.exec('DROP TABLE favorite_places')

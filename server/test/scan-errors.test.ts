@@ -96,7 +96,7 @@ describe('扫描出错明细', () => {
     await applyRelocate(lib, next)
     assert.equal(listScanErrors(next).items[0].path, `${next}/broken.jpg`)
     assert.equal(getScanErrorCount(lib), 0)
-    removeLibrary(next)
+    await removeLibrary(next)
     assert.equal(getScanErrorCount(next), 0)
   })
 
