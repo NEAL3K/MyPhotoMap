@@ -93,6 +93,14 @@ test('保存后：没勾的还在就留在这一组，否则去下一组，最�
   assert.equal(photoAfterSave([list[0]], list[0], ids('a', 'b')), null)
 })
 
+test('地点页初始化时，GPX 筛选器首次读取候选照片前已创建轨迹引用', () => {
+  const source = readFileSync(new URL('../../web/src/components/gallery/gpx/GpxPane.vue', import.meta.url), 'utf8')
+  // useFilterFields 注册监听时就会求值，即使还没切到 GPX 标签。
+  const watchAt = source.search(/\buseFilterFields\s*\(/)
+  assert.ok(watchAt >= 0)
+  assert.match(source.slice(0, watchAt), /\bconst\s+track\s*=/)
+})
+
 test('勾选只改变应用范围，输入地名、选择新名字或移动图钉才改变草稿', () => {
   // 两个面板都只把地名、图钉、输入框交给草稿判断，防止把勾选或翻页写回比较条件。
   for (const pane of ['GroupNamePane', 'PlaceFillPane']) {

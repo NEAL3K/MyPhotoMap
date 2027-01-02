@@ -130,12 +130,12 @@ const fileRef = ref<HTMLInputElement | null>(null)
 const footer = ref<HTMLElement | null>(null)
 
 const picked = ref(new Set<string>())
+const track = shallowRef<GpxTrack | null>(null)
 const candidates = computed(() => track.value ? trackCandidates(store.items, track.value) : [])
 const { loading: readingTimes, failed: timesFailed } = useFilterFields(() => candidates.value, 'track')
 const photos = computed(() => readingTimes.value || timesFailed.value ? [] : orderTrackPhotos(candidates.value))
 
 // ---- 轨迹文件：换文件时停掉上一次读取，迟到的结果不会覆盖新文件 ----
-const track = shallowRef<GpxTrack | null>(null)
 const fileName = ref('')
 const reading = ref(false)
 const fileError = ref<GpxErrorCode | null>(null)
