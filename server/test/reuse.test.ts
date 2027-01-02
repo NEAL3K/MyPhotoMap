@@ -10,6 +10,7 @@ const { assignPlaceGroups, resolvePhotos, settlePlaces } = await import('../src/
 const { listLibraries, listLibraryMaintSummary } = await import('../src/services/libraries')
 const { pictureSource } = await import('../src/services/comparePictures')
 const { keyOf } = await import('../src/services/librarySettings')
+const { mergeLocations } = await import('../../web/src/utils/locationData')
 const { locationData } = await import('../src/services/locationData')
 const { ApiError } = await import('../src/utils/apiError')
 const { readPage } = await import('../src/services/albumRead')
@@ -122,19 +123,8 @@ function seed() {
 
 // 位置字典是每次响应各自编号的，先解码，再按照片编号合并增量。
 function points(previous?: ReturnType<typeof locationData>) {
-  const result = new Map()
-  const apply = (page: ReturnType<typeof locationData>) => {
-    if (page.full) result.clear()
-    for (const id of page.removed) result.delete(id)
-    for (const row of page.rows)
-      result.set(
-        row[1],
-        row.map((v, i) => (i < 6 ? v : page.names[Number(v)])),
-      )
-  }
-  if (previous) apply(previous)
-  apply(locationData(previous?.version ?? ''))
-  return result
+  const initial = previous ? mergeLocations([], previous) : []
+  return mergeLocations(initial, locationData(previous?.version ?? ''))
 }
 async function read(previous?: ReturnType<typeof locationData>) {
   const database = currentDatabaseId()!

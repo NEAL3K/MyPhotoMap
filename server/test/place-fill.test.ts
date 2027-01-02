@@ -1064,7 +1064,9 @@ it('足迹保留位置顺序，改名和补点只传变化', async () => {
   const { mergeLocations } = await import('../../web/src/utils/locationData')
   const { DAY_SQL } = await import('../src/services/photoFilter')
   for (let i = 0; i < 60; i++) add('p' + i, { gps: LAKE })
-  const old = () => getDB().prepare(`SELECT rowid AS seq,id,isFinal,geoLat AS latitude,geoLng AS longitude,thumbnailUrl,dateTaken,tzOffset,country,city,locationName,${DAY_SQL('photos')} AS localDay FROM photos WHERE geoLat IS NOT NULL AND geoLng IS NOT NULL`).all()
+  getDB().exec("UPDATE photos SET miniThumbnailUrl='/mini-thumb/p2.webp?v=01' WHERE id='p2'")
+  getDB().exec("UPDATE photos SET miniThumbnailUrl='/mini-thumb/old.webp?v=02' WHERE id='p4'")
+  const old = () => getDB().prepare(`SELECT rowid AS seq,id,isFinal,geoLat AS latitude,geoLng AS longitude,thumbnailUrl,miniThumbnailUrl,dateTaken,tzOffset,country,city,locationName,${DAY_SQL('photos')} AS localDay FROM photos WHERE geoLat IS NOT NULL AND geoLng IS NOT NULL`).all()
   const first = locationData('')
   const list = mergeLocations([], first)
   assert.deepEqual(list, old())
@@ -1088,8 +1090,19 @@ it('足迹保留位置顺序，改名和补点只传变化', async () => {
   assert.equal(restored.rows.length, 1)
   assert.deepEqual(mergeLocations(mergeLocations(added, removed), restored), old())
 
+  assert.equal(list.find(p => p.id === 'p1')?.miniThumbnailUrl, null)
+  assert.equal(first.rows.find(row => row[1] === 'p2')?.[12], '01')
   let version = restored.version
   let merged = mergeLocations(mergeLocations(added, removed), restored)
+  for (const url of ['/mini-thumb/p2.webp?v=03', null]) {
+    getDB().prepare("UPDATE photos SET miniThumbnailUrl=? WHERE id='p2'").run(url)
+    const next = locationData(version)
+    assert.equal(next.full, false)
+    assert.equal(next.rows.length, 1)
+    merged = mergeLocations(merged, next)
+    assert.deepEqual(merged, old())
+    version = next.version
+  }
   for (const change of ['portfolioPick=1', 'portfolioPick=-1', 'portfolioPick=NULL,isEdited=0', 'isEdited=1', 'isEdited=0']) {
     getDB().exec(`UPDATE photos SET ${change} WHERE id='p2'`)
     const next = locationData(version)

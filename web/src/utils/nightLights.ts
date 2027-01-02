@@ -112,36 +112,55 @@ export function buildLights(markers: PhotoMarker[]): NightLight[] {
 // 以编号最小的照片为固定中心。球面直角坐标分桶，跨格、跨日期变更线也能找到近邻。
 export function buildSpots(markers: PhotoMarker[]): NightLight[] {
   const size = 0.005 // 公里
-  const bins = new Map<string, NightLight[]>()
+  const r = EARTH_KM / size
+  // y、z 的绝对值不超过 r + 1，留出相邻格的空间后仍能用安全整数作键。
+  const stride = 2 * Math.ceil(r) + 5
+  const bins = new Map<number, Map<number, NightLight[]>>()
   const spots: NightLight[] = []
   for (const p of [...markers].sort((a, b) => a.id.localeCompare(b.id))) {
     const lat = p.latitude * DEG, lon = p.longitude * DEG
-    const r = EARTH_KM / size
-    const [x, y, z] = [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]
-      .map(v => Math.floor(v * r))
-    const lngLat: [number, number] = [p.longitude, p.latitude]
-    let nearest: NightLight | undefined
-    let best = size
-    for (let i = x - 1; i <= x + 1; i++)
-      for (let j = y - 1; j <= y + 1; j++)
-        for (let k = z - 1; k <= z + 1; k++) {
-          for (const spot of bins.get([i, j, k].join()) ?? []) {
-            const d = distanceKm(spot.lngLat, lngLat)
-            if (d <= best) { best = d; nearest = spot }
+    const x = Math.floor(Math.cos(lat) * Math.cos(lon) * r)
+    const y = Math.floor(Math.cos(lat) * Math.sin(lon) * r)
+    const z = Math.floor(Math.sin(lat) * r)
+    const key = y * stride + z
+    const own = bins.get(x)?.get(key)
+    // 只有与固定中心重合才能直接复用。普通成员附近以后可能出现更近的中心。
+    let nearest = own?.find(s => s.lngLat[0] === p.longitude && s.lngLat[1] === p.latitude)
+    if (!nearest) {
+      const lngLat: [number, number] = [p.longitude, p.latitude]
+      let best = size
+      for (let i = x - 1; i <= x + 1; i++) {
+        const plane = bins.get(i)
+        if (!plane) continue
+        for (let j = y - 1; j <= y + 1; j++) {
+          for (let k = z - 1; k <= z + 1; k++) {
+            const candidates = plane.get(j * stride + k)
+            if (!candidates) continue
+            for (const spot of candidates) {
+              const d = distanceKm(spot.lngLat, lngLat)
+              if (d <= best) { best = d; nearest = spot }
+            }
           }
         }
-    if (!nearest) {
-      nearest = { lngLat, photos: [], count: 0, name: '' }
-      const key = [x, y, z].join()
-      if (!bins.has(key)) bins.set(key, [])
-      bins.get(key)!.push(nearest)
-      spots.push(nearest)
+      }
+      if (!nearest) {
+        nearest = { lngLat, photos: [], count: 0, name: '' }
+        if (own) own.push(nearest)
+        else {
+          if (!bins.has(x)) bins.set(x, new Map())
+          bins.get(x)!.set(key, [nearest])
+        }
+        spots.push(nearest)
+      }
     }
     nearest.photos.push(p)
     nearest.count++
   }
   for (const spot of spots) {
-    spot.photos.sort((a, b) => (takenMs(a) ?? Infinity) - (takenMs(b) ?? Infinity))
+    if (spot.count > 1) {
+      spot.photos = spot.photos.map(p => ({ p, time: takenMs(p) ?? Infinity }))
+        .sort((a, b) => a.time - b.time).map(entry => entry.p)
+    }
     spot.name = spot.photos.find(p => p.locationName?.trim())?.locationName?.trim() || ''
   }
   return spots

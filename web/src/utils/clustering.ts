@@ -5,6 +5,7 @@ export interface PhotoMarker {
   isFinal?: number
   title?: string
   thumbnailUrl?: string
+  miniThumbnailUrl?: string | null
   thumbnailHash?: string
   dateTaken?: string
   tzOffset?: string | null
@@ -25,6 +26,7 @@ export function photosToMarkers(photos: any[]): PhotoMarker[] {
       isFinal: p.isFinal,
       title: p.title,
       thumbnailUrl: p.thumbnailUrl,
+      miniThumbnailUrl: p.miniThumbnailUrl,
       thumbnailHash: p.thumbnailHash,
       dateTaken: p.dateTaken,
       tzOffset: p.tzOffset,

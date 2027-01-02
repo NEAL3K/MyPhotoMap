@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { getDB } from '../db'
+import { miniThumbFileName } from '../utils/cacheNames'
 import { DAY_SQL } from './photoFilter'
 
 // 每个数据库连接独立记录变化。连接重建或日志截断后客户端重新取完整范围。
@@ -13,9 +14,9 @@ export function locationData(since: string) {
       CREATE TEMP TRIGGER map_remove AFTER DELETE ON photos WHEN OLD.geoLat IS NOT NULL
         BEGIN INSERT INTO map_changes(id) VALUES(OLD.id); END;
       CREATE TEMP TRIGGER map_change AFTER UPDATE OF id,rowid,latitude,longitude,manualLat,manualLng,
-        isEdited,portfolioPick,thumbnailUrl,dateTaken,tzOffset,country,city,locationName ON photos
+        isEdited,portfolioPick,thumbnailUrl,miniThumbnailUrl,dateTaken,tzOffset,country,city,locationName ON photos
         WHEN (OLD.geoLat IS NOT NULL OR NEW.geoLat IS NOT NULL) AND
-        (${['id','rowid','geoLat','geoLng','isFinal','thumbnailUrl','dateTaken','tzOffset','country','city','locationName']
+        (${['id','rowid','geoLat','geoLng','isFinal','thumbnailUrl','miniThumbnailUrl','dateTaken','tzOffset','country','city','locationName']
           .map(k => 'OLD.' + k + ' IS NOT NEW.' + k).join(' OR ')})
         BEGIN
           INSERT INTO map_changes(id) VALUES(NEW.id);
@@ -41,13 +42,16 @@ export function locationData(since: string) {
   }
   const rows: (string | number | null)[][] = []
   if (full || removed.size) {
-    const sql = `SELECT rowid,id,isFinal,geoLat,geoLng,dateTaken,tzOffset,${DAY_SQL('photos')},country,city,locationName,thumbnailUrl
+    const sql = `SELECT rowid,id,isFinal,geoLat,geoLng,dateTaken,tzOffset,${DAY_SQL('photos')},country,city,locationName,thumbnailUrl,miniThumbnailUrl
       FROM photos WHERE geoLat IS NOT NULL AND geoLng IS NOT NULL
       ${full ? '' : 'AND id IN (SELECT value FROM json_each(?))'} ORDER BY rowid`
-    const data = db.prepare(sql).raw().all(...(full ? [] : [JSON.stringify([...removed])])) as [number,string,number,number,number,string,string,string,string,string,string,string][]
-    for (const [seq,id,final,lat,lng,date,tz,day,country,city,name,thumb] of data) {
+    const data = db.prepare(sql).raw().all(...(full ? [] : [JSON.stringify([...removed])])) as [number,string,number,number,number,string,string,string,string,string,string,string,string | null][]
+    for (const [seq,id,final,lat,lng,date,tz,day,country,city,name,thumb,mini] of data) {
       removed.delete(id)
-      rows.push([seq,id,final,lat,lng,date,intern(tz),intern(day),intern(country),intern(city),intern(name),intern(thumb)])
+      // 与网页 mergeLocations 约定：标准地址只传版本，旧文件名用字典下标。
+      const prefix = mini && `/mini-thumb/${miniThumbFileName(id)}?v=`
+      const miniRef = mini && prefix ? (mini.startsWith(prefix) ? mini.slice(prefix.length) : intern(mini)) : null
+      rows.push([seq,id,final,lat,lng,date,intern(tz),intern(day),intern(country),intern(city),intern(name),intern(thumb),miniRef])
     }
   }
   return { full, version, names, rows, removed: [...removed] }
