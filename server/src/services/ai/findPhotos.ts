@@ -7,7 +7,7 @@ import { filterToSql, type PhotoFilter } from '../photoFilter'
 import { eligible, FAILED, loadFeature, photo, selection } from './store'
 import { inferPhoto, serial, signalFor } from './inference'
 import { AiError, modelKey } from './client'
-import { assertAiAvailable } from './index'
+import { aiLibrary, assertAiAvailable } from './index'
 import type { AiLibrary } from './contracts'
 
 type Library = Pick<AiLibrary, 'vector' | 'vectors' | 'encodeImage' | 'encodeText'>
@@ -117,13 +117,15 @@ export function previewFind(database: string, filter: PhotoFilter) {
 }
 
 export type Ranking = {
-  kind: 'rank'; database: string; identity: string; filter: PhotoFilter; target: Float32Array; exclude?: string
+  kind: 'rank'; database: string; identity: string; filter: PhotoFilter; target: Float32Array; exclude?: string; stored?: boolean
 }
 
-export function rankSnapshot({ database, identity, filter, target, exclude }: Ranking) {
+export function rankSnapshot({ database, identity, filter, target, exclude, stored }: Ranking) {
   const current = scope(database, filter)
   if (current.identity !== identity || !current.model?.dimension) throw new AiError('model')
-  const result = rankPhotos(current.candidates(), target, current.model.dimension, exclude)
+  // 参考照片在排队时可能刚好完成识别，优先读取与候选同一快照中的特征。
+  const reference = stored && exclude ? aiLibrary.vector(exclude) ?? target : target
+  const result = rankPhotos(current.candidates(), reference, current.model.dimension, exclude)
   return { ...current.coverage(), identity, ...result }
 }
 
@@ -182,32 +184,30 @@ export function createFinder(library: Library) {
         break
       }
     }
-    signal.throwIfAborted()
-    const current = scope(database, filter)
-    if (current.identity !== identity) throw new AiError('model')
+    const check = () => {
+      signal.throwIfAborted()
+      if (db !== getOpenDB()) throw new FindError('library')
+      if (scope(database, filter).identity !== identity) throw new AiError('model')
+    }
+    check()
     if (query.kind === 'image') {
       magnitude(target, model.dimension)
       return { key: remember(version, target) }
     }
     const exclude = query.kind === 'photo' ? query.photoId : source?.id
-    const check = () => {
-      signal.throwIfAborted()
-      if (db !== getOpenDB() || scope(database, filter).identity !== identity || readRevision('clip') !== revision) {
-        throw new FindError('expired')
-      }
-    }
-    check()
     const cacheKey = JSON.stringify([revision, identity, filter, exclude, createHash('sha256').update(target).digest('hex')])
-    const hit = last.get(db)
+    const hit = readRevision('clip') === revision ? last.get(db) : undefined
     let result = hit?.key === cacheKey ? hit.result : undefined
     if (!result) {
       try {
-        result = await readAlbum({ kind: 'rank', database, identity, filter, target, exclude }, signal) as ReturnType<typeof rankSnapshot>
+        const stored = query.kind === 'photo' && !source
+        result = await readAlbum({ kind: 'rank', database, identity, filter, target, exclude, stored }, signal) as ReturnType<typeof rankSnapshot>
       } finally {
-        // 切换模型可能早于只读事务建立，统一按原查询已过期处理。
+        // 即使线程先发现模型切换，也在这里核对主连接和请求。
         check()
       }
-      last.set(db, { key: cacheKey, result })
+      // 扫描和识别持续写入时，当前事务的结果仍完整，只是不再适合下次复用。
+      if (readRevision('clip') === revision) last.set(db, { key: cacheKey, result })
     }
     if (query.kind === 'text' || query.kind === 'photo' && source) key = remember(version, target, source)
     return { ...result, key }
