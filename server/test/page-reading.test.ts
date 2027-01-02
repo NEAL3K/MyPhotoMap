@@ -36,8 +36,14 @@ test('相册、地点与年度封面逐项对照，复用和失效不改变字�
   await all()
   const { setPreviewMode } = await import('../src/services/librarySettings')
   const preview = { kind: 'filterPreview' as const, body: { filter } }
+  db.exec(`INSERT INTO photos(id,dateTaken,width,height,mimeType,exif) VALUES
+    ('large','2024-01-01T12:00:00',6000,4000,'image/jpeg',NULL),
+    ('camera','2024-01-01T12:00:00',1200,800,'image/jpeg','{"Model":"Test Camera"}')`)
+  const cover = { kind: 'years' as const, years: '2024' }
+  await compare(cover, { 2024: 'large' })
   const before = await readPage(preview, signal)
   setPreviewMode(null, 'off')
+  await compare(cover, { 2024: 'camera' })
   assert.notEqual(await readPage(preview, signal), before)
   await all()
   db.exec("UPDATE place_groups SET overrideName='新地名'; UPDATE photos SET rating=5,portfolioPick=1,city='山城' WHERE id='b'")

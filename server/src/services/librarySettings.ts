@@ -1,4 +1,5 @@
 import os from 'node:os'
+import { KEY_PREVIEW_MODES } from './librarySettingKeys'
 import { getDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { pathCompareKey } from '../utils/folderPath'
@@ -16,7 +17,6 @@ export type DisabledFeaturesMap = Record<FeatureKey, boolean>
 
 export const FEATURE_KEYS: readonly FeatureKey[] = ['mini-thumb', 'thumbhash', 'heic', 'geocode', 'compare']
 
-export const KEY_PREVIEW_MODES = 'libraryPreviewModes'
 const KEY_DISABLED_FEATURES = 'libraryDisabledFeatures'
 const KEY_LAST_SCAN_AT = 'libraryLastScanAt'
 const KEY_PREVIEW_CACHE_LIMIT = 'previewCacheLimitBytes'
