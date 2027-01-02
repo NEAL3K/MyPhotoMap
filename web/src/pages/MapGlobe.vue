@@ -48,7 +48,8 @@ import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../composables/useMapCommon'
 import { bubbleMarker, photosToMarkers, type PhotoMarker } from '../utils/clustering'
-import { clusterByGrid, type ScreenNode } from '../utils/screenCluster'
+import { clusterByGrid } from '../utils/screenCluster'
+import { indexPositions, toEcef } from '../utils/mapPositions'
 import { bubbleGroup, createBubblePreview, sharedPlace, startPhoto, type Bubble } from '../utils/mapBubblePreview'
 import { createMarkerPool, type MarkerItem } from '../utils/mapMarkerPool'
 import {
@@ -85,8 +86,9 @@ onBeforeUnmount(() => clearTimeout(mapWait))
 useFirstPage(() => mapUnavailable.value || (tokenLoaded.value && (!token.value || mapReady.value)))
 let markersData: PhotoMarker[] = []
 let bubbles: PhotoMarker[] = []
-// 每张照片在单位球上的坐标，用于判断它是否在地球背面
-let markersEcef = new Float64Array(0)
+// 同一坐标的照片共用背面判断和屏幕投影
+let projectPositions = indexPositions([])
+let latestById: Map<string, PhotoMarker> | undefined
 const { colorMode, mapTheme, lang, applyStyle, applyFog, applyTerrain, switchBasemap, setupMapWatchers, createMapboxMap } = useMapCommon()
 
 const CLUSTER_PX = 50 // 两个气泡中心在屏幕上小于这个距离就合并
@@ -157,7 +159,7 @@ const bubblePlace = ref('') // 单张的地名
 function refreshBubbleCard() {
   const item = bubble.value?.item
   if (!item) { bubbleCard.value = undefined; bubblePlace.value = ''; return }
-  const latest = new Map(markersData.map(p => [p.id, p]))
+  const latest = latestById ??= new Map(markersData.map(p => [p.id, p]))
   const photos = item.photos.map(p => latest.get(p.id) ?? p)
   if (item.isCluster) bubbleCard.value = spotCard(bubbleGroup(photos, bubbleCard.value?.thumbs))
   else bubblePlace.value = sharedPlace(photos)
@@ -270,12 +272,6 @@ watch(() => [layers.value.terrain3d, layers.value.terrainExaggeration] as const,
   syncOcclusion()
 })
 
-// 点在单位球上的坐标
-const toEcef = (lngDeg: number, latDeg: number): [number, number, number] => {
-  const lat = latDeg * DEG, lng = lngDeg * DEG
-  return [Math.cos(lat) * Math.cos(lng), Math.cos(lat) * Math.sin(lng), Math.sin(lat)]
-}
-
 // 地球背面判断：基于地图中心、pitch、bearing 与相机真实球面距离构造 ECEF 相机位置 C。
 // 球面单位向量 u 在地平线背面当且仅当 u 与 (C - u) 夹角 > π/2 * 1.01（对齐 Mapbox Globe 自身遮挡容差）。
 // 不能用 getFreeCameraOptions().position.toAltitude()，其为 Mercator 投影高度，在高纬度与 pitch > 0 时会严重偏小导致误裁正面点。
@@ -316,10 +312,8 @@ const setMarkersData = (list: PhotoMarker[]) => {
   // 气泡池按对象引用判断变化，避免每次移动重新复制，或被池内的 reactive 转成代理。
   const previous = new Map(bubbles.map(p => [p.id, p]))
   bubbles = list.map(p => markRaw(bubbleMarker(p, previous.get(p.id))))
-  markersEcef = new Float64Array(list.length * 3)
-  list.forEach((m, i) => {
-    markersEcef.set(toEcef(m.longitude, m.latitude), i * 3)
-  })
+  projectPositions = indexPositions(bubbles)
+  latestById = undefined
   invalidateLights()
   refreshBubbleCard()
 }
@@ -357,14 +351,7 @@ const computeAndUpdate = () => {
   const behind = makeBehindTest(m)
 
   // 只聚合视口（加缓冲）内、且在地球正面的照片
-  const nodes: ScreenNode<PhotoMarker>[] = []
-  for (let i = 0; i < markersData.length; i++) {
-    if (behind && behind(markersEcef[i * 3], markersEcef[i * 3 + 1], markersEcef[i * 3 + 2])) continue
-    const pm = bubbles[i]
-    const p = m.project([pm.longitude, pm.latitude])
-    if (p.x < -VIEW_BUFFER || p.y < -VIEW_BUFFER || p.x > W + VIEW_BUFFER || p.y > H + VIEW_BUFFER) continue
-    nodes.push({ x: p.x, y: p.y, lon: pm.longitude, lat: pm.latitude, children: [pm], level: 0 })
-  }
+  const nodes = projectPositions(behind, (lon, lat) => m.project([lon, lat]), W, H, VIEW_BUFFER)
   const clustered = clusterByGrid(nodes, CLUSTER_PX, (lon, lat) => m.project([lon, lat]))
 
   const items: MarkerItem[] = clustered.map((nd) => {
