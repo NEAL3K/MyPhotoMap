@@ -310,7 +310,11 @@ export function recomputeEditDetection(): EditSummary {
     }
   })()
 
-  const summary: EditSummary = { total: rows.length, edited: 0, paired: 0, byReason: {} }
+  return editSummary(results)
+}
+
+export function editSummary(results: Map<string, DetectionResult>): EditSummary {
+  const summary: EditSummary = { total: results.size, edited: 0, paired: 0, byReason: {} }
   for (const r of results.values()) {
     if (!r.isEdited) continue
     summary.edited++

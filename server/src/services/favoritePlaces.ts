@@ -1,14 +1,15 @@
+import { latitudeMargin } from '../utils/gcj02'
 import { getDB } from '../db'
 import { withAlbumFilterRewrites, rewriteAlbumFilter } from './albumMoves'
 import { ApiError } from '../utils/apiError'
 import { TAKEN_SQL } from './photoFilter'
-import { ORIGINAL_SQL } from './placeName'
-import { favoriteIdSql, placePatches, resolvePhotos } from './places'
+import { ORIGINAL_SQL, PHOTO_PLACE_NAMES_SQL } from './placeName'
+import { favoriteIdSql, placePatches } from './places'
 import type { PhotoPlacePatch } from './websocket'
 
 /**
  * 常用地点：主人给一个圆形范围起的名字（如「家」）。范围内的照片显示这个名字，原地名一起保留（见 placeName.ts）。
- * 哪些照片在范围内由 resolvePhotos 按坐标算，这里只管增删改
+ * 照片归哪个常用地点由 places.ts 的 favoriteIdSql 判断。增删改时只更新受影响的照片。
  */
 
 // 前端 web/src/utils/placesApi.ts 的同名常量用于拖动范围时即时限制滑块。
@@ -105,20 +106,32 @@ export function assertCoords(lat: unknown, lng: unknown): asserts lat is number 
   if (!ok) throw new ApiError(400, '坐标不正确')
 }
 
-type NameRow = { id: string; locationName: string | null; placeOriginalName: string | null }
-const names = () => getDB().prepare('SELECT id, locationName, placeOriginalName FROM photos WHERE geoLat IS NOT NULL').all() as NameRow[]
-
-/** 改动常用地点并重算全部照片的名字，返回名字变了的照片 */
-function change(write: () => number | null, albums: () => Partial<FavoriteChange> = () => ({})): FavoriteChange {
+// 只有原来归这个圆的照片、或落入新圆的照片可能换归属。重叠、排除名单仍由 favoriteIdSql 决定。
+// 单张手填名可能遮住归属变化；变化清单只返回最终地名或原地名有差异的照片。
+function change(write: () => number | null, albums: () => Partial<FavoriteChange> = () => ({}), removedId?: number): FavoriteChange {
   return withAlbumFilterRewrites(() => {
-    const before = new Map(names().map((p) => [p.id, p]))
+    const db = getDB()
     const id = write()
-    resolvePhotos()
-    const changed = names().filter((p) => {
-      const old = before.get(p.id)
-      return old?.locationName !== p.locationName || old?.placeOriginalName !== p.placeOriginalName
+    const circle = id == null ? null : rowOf(id)
+    // 同时查两种纬度，最后只按有效坐标算距离，覆盖手动纠偏、跨日期变更线和极区。
+    const ids = db.prepare(`SELECT id FROM photos WHERE favoritePlaceId = @id
+      UNION SELECT id FROM photos WHERE (latitude BETWEEN @lat-@margin AND @lat+@margin
+        OR manualLat BETWEEN @lat-@margin AND @lat+@margin)
+        AND dist_m(@lat,@lng,geoLat,geoLng) <= @radius`).pluck().all({
+      id: id ?? removedId, lat: circle?.lat ?? null, lng: circle?.lng ?? null,
+      radius: circle?.radius ?? null, margin: circle ? latitudeMargin(circle.radius) : null,
     })
-    return { favorite: id == null ? null : one(id), updated: placePatches(changed.map((p) => p.id)), albumsRenamed: 0, albumsAffected: [], ...albums() }
+    const json = JSON.stringify(ids)
+    db.prepare(`WITH choices AS MATERIALIZED (
+        SELECT p.id, ${favoriteIdSql()} AS chosen FROM photos p WHERE p.id IN (SELECT value FROM json_each(?))
+      ) UPDATE photos AS p SET favoritePlaceId=c.chosen FROM choices c
+      WHERE p.id=c.id AND p.favoritePlaceId IS NOT c.chosen`).run(json)
+    const names = PHOTO_PLACE_NAMES_SQL('p')
+    const changed = db.prepare(`UPDATE photos AS p SET (locationName, placeOriginalName) = (${names})
+      WHERE p.id IN (SELECT value FROM json_each(?)) AND (locationName, placeOriginalName) IS NOT (${names})
+      RETURNING id, rowid AS pos`).all(json) as { id: string; pos: number }[]
+    changed.sort((a, b) => a.pos - b.pos)
+    return { favorite: id == null ? null : one(id), updated: placePatches(changed.map(p => p.id)), albumsRenamed: 0, albumsAffected: [], ...albums() }
   })
 }
 
@@ -163,6 +176,7 @@ export function deleteFavorite(id: number): FavoriteChange {
       return null
     },
     () => ({ albumsAffected: stillUsed(old.name) ? [] : albumsUsing(old.name).map((a) => a.name) }),
+    id,
   )
 }
 

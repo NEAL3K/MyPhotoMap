@@ -10,14 +10,11 @@ import { getDB, getSetting, setSetting } from '../db'
 import { createLimiter } from '../utils/concurrency'
 import { ApiError } from '../utils/apiError'
 import { isRawPath } from '../utils/rawFile'
-import { recomputeEditDetection } from './editDetection'
-import { recomputeSequenceGroups } from './sequenceGroups'
-import { assignPlaceGroups, resolvePhotos } from './places'
 import { filesOf, keepDeletedFile, keepDeletedPhoto, stampOf, type FileStamp } from './deletedPhotos'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { isLiveVideoPath, liveProblem, liveVideoStamp, type LiveProblem } from './livePhotos'
 import { openRecycler, type Recycler, type RecycleFailure } from './recycleBin'
-import { removePhotoRecord, switchToRaw } from './scan'
+import { removePhotoRecord, settleAfterRemoval, switchToRaw } from './scan'
 import { enqueueTask, hasActiveTask, type TaskInfo } from './tasks'
 import { releaseTileSource, tileKey } from './tiles'
 import { broadcastEvent } from './websocket'
@@ -377,14 +374,9 @@ async function deleteOne(row: Row, files: string[], bin: Recycler, counts: Count
 }
 
 /** 照片少了：成片配对、连拍、地点组都要重算，再通知界面 */
-function settle(): void {
-  for (const step of [recomputeEditDetection, recomputeSequenceGroups, assignPlaceGroups, resolvePhotos, invalidateLibraryStorage]) {
-    try {
-      step()
-    } catch (e) {
-      console.error(`[Trash] ${step.name} 失败：`, e)
-    }
-  }
+async function settle() {
+  await settleAfterRemoval()
+  invalidateLibraryStorage()
   broadcastEvent({ type: 'trash-changed' })
   broadcastEvent({ type: 'photos-changed', invalidated: true })
   broadcastEvent({ type: 'albums-changed' })
@@ -414,7 +406,7 @@ export function startDelete(input: { rev?: unknown; ids?: unknown; counts?: unkn
         return await deletePlan(plan, bin, ctx)
       } finally {
         bin.close()
-        settle()
+        await settle()
       }
     },
   })

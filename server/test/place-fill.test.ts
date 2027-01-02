@@ -837,6 +837,8 @@ describe('旧库升级', () => {
     closeDB()
     const d = new Database(file)
     d.prepare('UPDATE photos SET lastModified = ?').run(mtime.toISOString())
+    // 旧版没有引用 manualLat 的入库触发器。
+    d.exec('DROP TRIGGER place_added; DROP INDEX idx_photos_favorite; DROP INDEX idx_photos_manualLat')
     d.exec('ALTER TABLE photos DROP COLUMN geoLat; ALTER TABLE photos DROP COLUMN geoLng')
     for (const c of ['manualLat', 'manualLng', 'manualName', 'manualCity', 'manualCountry', 'favoritePlaceId', 'placeOriginalName', 'timeFromFile', 'placeNameMode']) d.exec(`ALTER TABLE photos DROP COLUMN ${c}`)
     d.exec('DROP TABLE favorite_places')
@@ -1145,4 +1147,53 @@ it('新增照片后选组和翻页复用原快照，重读列表才重新分组'
   assert.notEqual(refreshed.version, next.version)
   assert.deepEqual(refreshed.groups.map(g => g.id), ['b'])
   assert.deepEqual(unplacedLayout(refreshed.version, 'b')?.layout.map(p => p.id), ['b'])
+})
+
+it('填地点、撤销和常用地点增删改与完整整理一致，手填名遮住的照片只改归属', () => {
+  const db = getDB()
+  add('lake', { gps: LAKE })
+  add('hill', { gps: HILL })
+  add('manual', { gps: HILL })
+  add('empty')
+  settle()
+  const read = () => ({
+    photos: db.prepare('SELECT * FROM photos ORDER BY rowid').all() as ReturnType<typeof row>[],
+    groups: db.prepare('SELECT * FROM place_groups ORDER BY id').all(),
+  })
+  const verify = () => {
+    const actual = read()
+    db.exec('SAVEPOINT full')
+    assignPlaceGroups()
+    resolvePhotos()
+    assert.deepEqual(actual, read())
+    db.exec('ROLLBACK TO full; RELEASE full')
+  }
+  const fill = fillPlaces([{ photoIds: ['manual', 'empty'], place: place({ ...LAKE, name: '手填' }) }])
+  verify()
+  db.exec(`CREATE TEMP TABLE name_writes(id TEXT);
+    CREATE TEMP TRIGGER changed_name AFTER UPDATE OF locationName ON photos BEGIN INSERT INTO name_writes VALUES(NEW.id); END`)
+  const check = (run: () => ReturnType<typeof createFavorite>) => {
+    const before = read().photos
+    db.exec('DELETE FROM name_writes')
+    const result = run()
+    const changed = read().photos.filter((p, i) => p.locationName !== before[i].locationName || p.placeOriginalName !== before[i].placeOriginalName)
+    assert.deepEqual(result.updated.map(p => p.id), changed.map(p => p.id))
+    assert.deepEqual(db.prepare('SELECT id FROM name_writes ORDER BY id').pluck().all(), changed.map(p => p.id).sort())
+    verify()
+    return result.favorite?.id
+  }
+  try {
+    const first = check(() => createFavorite({ ...LAKE, name: '公园' }))!
+    assert.equal(row('manual').favoritePlaceId, first)
+    assert.equal(name('manual'), '手填')
+    const second = check(() => createFavorite({ ...north(LAKE, 20), name: '桥' }))!
+    check(() => updateFavorite(first, { excludedNames: ['湖边'], name: '湖畔' }))
+    check(() => updateFavorite(first, { ...HILL }))
+    check(() => deleteFavorite(second))
+    check(() => deleteFavorite(first))
+  } finally {
+    db.exec('DROP TRIGGER changed_name; DROP TABLE name_writes')
+  }
+  restoreFills(fill.previous)
+  verify()
 })

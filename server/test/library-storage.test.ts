@@ -172,7 +172,7 @@ describe('缓存与刷新', () => {
 
     let notified = 0
     const off = storage.onStorageChange(() => notified++)
-    const r = removeLibrary('/photos/A')
+    const r = await removeLibrary('/photos/A')
     assert.ok(r)
     await storage.flushLibraryStorage()
     off()
@@ -373,4 +373,14 @@ describe('清理残留缓存', () => {
       await new Promise<void>((r) => server.close(() => r()))
     }
   })
+})
+
+it('移除未归属图库只删除空值，保留空字符串根目录', async () => {
+  seed({ id: 'none', root: null })
+  seed({ id: 'empty', root: '' })
+  assert.equal((await removeLibrary(null))?.removedPhotos, 1)
+  assert.deepEqual(db.prepare('SELECT id,scanRoot FROM photos').all(), [{ id: 'empty', scanRoot: '' }])
+  seed({ id: 'unassigned', root: null })
+  assert.equal((await removeLibrary(''))?.removedPhotos, 1)
+  assert.deepEqual(db.prepare('SELECT id,scanRoot FROM photos').all(), [{ id: 'unassigned', scanRoot: null }])
 })

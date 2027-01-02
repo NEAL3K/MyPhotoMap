@@ -50,3 +50,6 @@ export function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: n
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2
   return 2 * R * Math.asin(Math.sqrt(h))
 }
+
+// 圆形范围的纬度预筛稍向外放宽，最终始终按球面距离判断。
+export const latitudeMargin = (meters: number) => (meters / 111195) * 1.01

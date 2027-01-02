@@ -332,7 +332,7 @@ describe('清理', () => {
     const keyA = rowOf('la').previewKey!
     const keyB = rowOf('lb').previewKey!
 
-    const r = removeLibrary('/lib/a')
+    const r = await removeLibrary('/lib/a')
     assert.equal(r?.previewsDeleted, 1)
     assert.ok(!fs.existsSync(sp.screenPreviewPath(keyA)))
     assert.ok(fs.existsSync(sp.screenPreviewPath(keyB)))
