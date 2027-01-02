@@ -180,6 +180,8 @@ const addRecord = (kind: string): number =>
 export type OpResult = { opId: number; personId: number | null; skipped: number }
 
 const isCorrection = (kind: string) => kind === 'reject' || kind === 'allow'
+// 连续被打断后同步读最新数据，避免识别一直发布时整理操作无法推进。
+const MAX_BATCH_ATTEMPTS = 2
 
 /** 移出、取消排除只给放开的脸找已有的空位。和操作记录一起提交，不启动整批分组。 */
 function matchReleased(ids: ReadonlySet<number>, candidates?: MatchCandidates): void {
@@ -209,13 +211,15 @@ async function change(
     if (isCorrection(kind)) matchReleased(op.replace, candidates)
     return { opId: op.save(kind), personId, skipped }
   })
-  let result: OpResult | null
+  let result: OpResult | null = null
   if (correction && Array.isArray(correction.refs) && correction.refs.length === 1) {
-    do {
+    for (let attempt = 0; attempt < MAX_BATCH_ATTEMPTS && !result; attempt++) {
       const candidates = await matchCandidates(correction.refs[0], kind, correction.personId)
       if (getOpenDB() !== db) throw new ApiError(409, '图库已更改')
       result = commit.immediate(candidates)
-    } while (!result)
+    }
+    // 不带候选时，matchReleased 在同一个写事务中按整库最新归属匹配。
+    result ??= commit.immediate()!
   } else {
     result = commit()!
   }
@@ -975,10 +979,12 @@ export async function placeFaces(ids: Iterable<number>, { scope, cancelled }: { 
   const save = getDB().prepare('UPDATE faces SET personId = ? WHERE id = ?')
   let index: FaceIndex | null = null
   let rev = -1
+  let attempts = 0
   while (placer.left && !cancelled?.()) {
     if (!index || rev !== facesRev) {
       rev = facesRev
-      if (scope && cancelled) {
+      if (scope && cancelled && attempts < MAX_BATCH_ATTEMPTS) {
+        attempts++
         index = await readPublishedIndex(scope, rev)
         if (!index || rev !== facesRev || cancelled()) continue
         if (index.nodes.size > 256) {
@@ -989,6 +995,8 @@ export async function placeFaces(ids: Iterable<number>, { scope, cancelled }: { 
         index = loadIndex(scope)
       }
     }
+    // 读完索引后让出的那一轮也可能被打断，真正开始处理人脸才清零。
+    attempts = 0
     const current = index
     const until = performance.now() + (cancelled ? 20 : SLICE_MS)
     do placer.step(current)

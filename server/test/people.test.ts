@@ -9,6 +9,7 @@ import { useTempHome } from './helpers'
 const home = useTempHome()
 const { closeDB, getDB, prepareDB } = await import('../src/db')
 const { analyseAgain, faceCounts, saveFaces } = await import('../src/services/faceTask')
+const { stageFaces, publishFaces } = await import('../src/services/faceResults')
 const { saveSwitches } = await import('../src/services/ai/store')
 const { saveFaceService } = await import('../src/services/faceClient')
 const { onTaskChange } = await import('../src/services/tasks')
@@ -366,6 +367,53 @@ describe('整理人物', () => {
     assert.equal(face('a1').personId, yi)
     assert.equal(people.personDetail(jia).name, '甲')
     assert.equal(people.personDetail(yi).photoCount, 5)
+  })
+
+  // 每让出一次就发布一批，最多六批，避免回归时测试本身一直等待。
+  async function interrupt<T>(pending: Promise<T>, owner: number) {
+    let done = false
+    const result = pending.finally(() => { done = true })
+    const db = getDB()
+    let batches = 0
+    while (!done && batches < 6) {
+      const id = 'batch' + ++batches
+      db.transaction(() => {
+        db.prepare('INSERT INTO photos (id, storageKey) VALUES (?, ?)').run(id, id)
+        // 只有第二批带来和 a1 相似、已经归给乙的脸。
+        stageFaces(id, MODEL, '1', PIC, [{ box: BOXES[0], score: 1, vec: vec(batches === 2 ? 0 : 2), crop: null }])
+        publishFaces(MODEL, [id], true)
+        db.prepare('UPDATE faces SET personId = ? WHERE photoId = ?').run(owner, id)
+      })()
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    const value = await result
+    assert.equal(batches, 2)
+    return value
+  }
+
+  it('持续发布时单脸纠错只尝试两次，结果与整库匹配一致', async () => {
+    const { jia, yi } = await two()
+    for (let i = 0; i < 260; i++) detect('extra' + i, [vec(3)])
+    people.forgetVectors()
+    const [ref] = refsOf(jia, 'a1')
+    const op = await interrupt(people.rejectFaces([ref]), yi)
+    assert.equal(face('a1').personId, yi)
+    assert.equal(people.listHistory().items.filter(item => item.kind === 'reject').length, 1)
+    const state = () => [face('a1'), people.personDetail(jia), people.personDetail(yi)]
+    const actual = state()
+    await people.undoOp(op.opId)
+    // 多选走原有整库入口，targetsOf 会把重复引用去重。
+    await people.rejectFaces([ref, ref])
+    assert.deepEqual(state(), actual)
+  })
+
+  it('持续发布时后台分组仍能推进，保留本批范围', async () => {
+    const { yi } = await two()
+    for (let i = 0; i < 260; i++) detect('extra' + i, [vec(3)])
+    const ids = detect('pending', [vec(1)])
+    await interrupt(people.placeFaces(ids, { scope: new Set(['pending']), cancelled: () => false }), yi)
+    assert.equal(face('pending').personId, yi)
+    assert.equal(face('extra0').personId, null)
   })
 
   it('名字可以起、改、去掉；重名不行；新照片自动算进来', async () => {
