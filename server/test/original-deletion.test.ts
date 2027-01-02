@@ -21,7 +21,7 @@ const internal: Record<string, string[]> = {
   miniThumbBackfill: ['fs.unlinkSync(abs)'],
   raw: ['fsp.rm(tmp, { force: true })'],
   reset: [
-    'fsp.unlink(filePath)', 'fsp.rm(thumbPath, { recursive: true, force: true })', 'fsp.unlink(thumbPath)',
+    'fsp.unlink(PATHS.DB_PATH + suffix)', 'fsp.rm(thumbPath, { recursive: true, force: true })', 'fsp.unlink(thumbPath)',
     'fsp.rm(path.join(dir, item.name), { recursive: true, force: true })',
     'fsp.rm(itemPath, { recursive: true, force: true })', 'fsp.unlink(itemPath)',
     'fsp.rm(path.join(dir, item.name), { recursive: true, force: true })',

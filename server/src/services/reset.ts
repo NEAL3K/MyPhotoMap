@@ -68,6 +68,8 @@ async function reset(): Promise<ResetResult> {
       if (removed) throw error
       console.error('重置数据库失败', error)
       getDB()
+      // 已停稳就调用 resumeFaceTask，仍在取消的等任务结束再按原开关恢复。
+      stopFaceTask(true)
       return { ...result, success: false, error: '无法删除数据库文件，数据未改变。' }
     }
 

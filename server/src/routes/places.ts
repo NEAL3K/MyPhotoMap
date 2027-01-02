@@ -27,7 +27,7 @@ placesRouter.get('/groups/:id', (req, res) => {
 })
 
 // 重新获取候选：立即请求并返回新的组信息
-placesRouter.post('/groups/:id/regeocode', async (req, res) => {
+placesRouter.post('/groups/:id/regeocode', route(async (req, res) => {
   const id = Number(req.params.id)
   if (!getPlaceGroup(id)) return res.status(404).json({ error: 'Not found' })
   const r = await geocodeGroup(id)
@@ -36,16 +36,16 @@ placesRouter.post('/groups/:id/regeocode', async (req, res) => {
   const group = getPlaceGroup(id)
   if (!r.ok) return res.status(502).json({ error: group?.geocodeError || '获取失败', group })
   res.json(group)
-})
+}))
 
 // 按需获取远处知名景点（3 km）；已获取过直接返回组详情
-placesRouter.post('/groups/:id/far', async (req, res) => {
+placesRouter.post('/groups/:id/far', route(async (req, res) => {
   const id = Number(req.params.id)
   if (!getPlaceGroup(id)) return res.status(404).json({ error: 'Not found' })
   const r = await fetchFarCandidates(id)
   if (!r.ok) return res.status(r.quota ? 429 : 502).json({ error: r.error || '获取失败', group: getPlaceGroup(id) })
   res.json(getPlaceGroup(id))
-})
+}))
 
 // 图钉是未保存的草稿，按 WGS-84 查询，不覆盖原地点组的候选。
 placesRouter.post('/nearby', route(async (req, res) => {

@@ -88,3 +88,80 @@ describe('重置与只读快照', () => {
     for (const file of files) assert.equal(await fs.readFile(file, 'utf8'), 'fixture')
   })
 })
+
+it('重置期间和查询候选途中换库，两个地点接口都返回冲突，重置后仍可请求', { timeout: 10000 }, async t => {
+  assert.match(PATHS.DB_PATH, /photomap-test-/)
+  const { default: express } = await import('express')
+  const { once } = await import('node:events')
+  const { placesRouter } = await import('../src/routes/places')
+  const { setApiKey } = await import('../src/services/apiKeys')
+  prepareDB()
+  getDB().exec("INSERT INTO place_groups(id,lat,lng,anchorLat,anchorLng,provider) VALUES(1,31,121,31,121,'amap')")
+  setApiKey('amap', 'default', 'test')
+  const server = express().use(placesRouter).listen(0, '127.0.0.1')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  await once(server, 'listening')
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  const request = fetch
+  const post = (action: string) => request(`http://127.0.0.1:${address.port}/groups/1/${action}`, { method: 'POST' })
+  const both = () => Promise.all(['regeocode', 'far'].map(post))
+  const started = Promise.withResolvers<void>()
+  const reply = Promise.withResolvers<void>()
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (++calls === 2) started.resolve()
+    await reply.promise
+    return Response.json({ status: '1', regeocode: { addressComponent: {} }, pois: [] })
+  })
+  const pending = both()
+  await started.promise
+  const unlink = fs.unlink
+  const closed = Promise.withResolvers<void>()
+  const proceed = Promise.withResolvers<void>()
+  t.mock.method(fs, 'unlink', async (file: string) => {
+    if (file === PATHS.DB_PATH) {
+      closed.resolve()
+      await proceed.promise
+    }
+    return unlink(file)
+  })
+  const resetting = resetDatabase()
+  try {
+    await closed.promise
+    for (const res of await both()) {
+      assert.equal(res.status, 409)
+      assert.deepEqual(await res.json(), { error: '正在重置数据库' })
+    }
+  } finally {
+    proceed.resolve()
+    reply.resolve()
+  }
+  assert.equal((await resetting).success, true)
+  for (const res of await pending) {
+    assert.equal(res.status, 409)
+    assert.deepEqual(await res.json(), { error: '图库已更改' })
+  }
+  assert.deepEqual((await both()).map(r => r.status), [404, 404])
+})
+
+it('主库删除失败后只为开启的 MT 人物识别重新检查服务', { timeout: 10000 }, async t => {
+  assert.match(PATHS.DB_PATH, /photomap-test-/)
+  const { default: http } = await import('node:http')
+  const { saveFaceService } = await import('../src/services/faceClient')
+  const { savePeopleProvider } = await import('../src/services/faceTask')
+  const { saveSwitches } = await import('../src/services/ai/store')
+  const requests = t.mock.method(http, 'request', () => { throw new Error('模拟服务未连接') })
+  prepareDB()
+  getDB().exec("INSERT INTO photos(id,storageKey) VALUES('face','face.jpg')")
+  saveFaceService({ address: 'http://127.0.0.1:5250', key: 'test' })
+  savePeopleProvider('mt')
+  t.mock.method(fs, 'unlink', async () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }) })
+  saveSwitches('facial-recognition', [''], false)
+  assert.equal((await resetDatabase()).success, false)
+  assert.equal(requests.mock.callCount(), 0)
+  saveSwitches('facial-recognition', [''], true)
+  assert.equal((await resetDatabase()).success, false)
+  assert.equal(requests.mock.callCount(), 1)
+  assert.equal(String(requests.mock.calls[0].arguments[0]), 'http://127.0.0.1:5250/check')
+})
