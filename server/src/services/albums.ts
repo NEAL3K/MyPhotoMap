@@ -128,7 +128,6 @@ function albumCovers(albumId: number | undefined, { where, params }: Scope, sele
   const rows = albumId ? savedCovers('album', owner) : []
   const member = `(${where}) AND p.id NOT IN (SELECT photoId FROM trash)`
   const previous = exclude && albumId ? getRow(albumId).coverPhotoId : null
-  const usable = `${member} AND NULLIF(p.thumbnailUrl, '') IS NOT NULL`
   const ids = [...rows.map(r => r.photoId), selected, requested, exclude, previous].filter(Boolean)
   const valid = new Set(db.prepare(`SELECT p.id FROM photos p WHERE p.id IN (SELECT value FROM json_each(?)) AND ${member}`)
     .pluck().all(JSON.stringify(ids), ...params) as string[])
@@ -137,7 +136,7 @@ function albumCovers(albumId: number | undefined, { where, params }: Scope, sele
   const legacy = albumId && !rows.length && !exclude && !requested && getRow(albumId).createdAt < (getSetting('autoCoversSince') ?? '')
   const order = legacy ? 'p.isFinal DESC' : 'CASE WHEN p.rating=5 THEN 0 WHEN p.isFinal=1 THEN 1 WHEN p.rating=4 THEN 2 ELSE 3 END'
   const candidates = (skip: string[], limit: number) => db.prepare(`
-    SELECT p.id FROM photos p WHERE ${usable} AND p.id NOT IN (SELECT value FROM json_each(?))
+    SELECT p.id FROM photos p WHERE ${member} AND p.id NOT IN (SELECT value FROM json_each(?))
     ORDER BY ${order},
       (p.dateTaken IS NULL), ${TAKEN_SQL()} ASC, p.id LIMIT ?`)
     .pluck().all(...params, JSON.stringify([...getMissingThumbIds(false), ...skip]), limit) as string[]
@@ -152,7 +151,7 @@ function albumCovers(albumId: number | undefined, { where, params }: Scope, sele
   // 相册统计含垃圾桶和缺图记录。格数不足时只探测是否还有可用照片，避免反复排序。
   if (slots.size < Math.min(count, 3) && !exclude && !requested) {
     const unavailable = [...getMissingThumbIds(false), ...slots.values()]
-    if (!db.prepare(`SELECT 1 FROM photos p WHERE ${usable} AND p.id NOT IN (SELECT value FROM json_each(?)) LIMIT 1`)
+    if (!db.prepare(`SELECT 1 FROM photos p WHERE ${member} AND p.id NOT IN (SELECT value FROM json_each(?)) LIMIT 1`)
       .get(...params, JSON.stringify(unavailable))) count = slots.size
   }
   const next = chosen ? selected : requested ?? (exclude
@@ -171,7 +170,7 @@ function albumCovers(albumId: number | undefined, { where, params }: Scope, sele
   if (slots.size < Math.min(3, count) && slots.has(0)) {
     const free = [1, 2].filter(i => !slots.has(i))
     const pool = !rows.length && free.length === 2
-      ? pickPreviewIds(`${usable} AND p.id NOT IN (SELECT value FROM json_each(?))`, [...params, JSON.stringify(getMissingThumbIds(false))], slots.get(0)!).slice(1)
+      ? pickPreviewIds(`${member} AND p.id NOT IN (SELECT value FROM json_each(?))`, [...params, JSON.stringify(getMissingThumbIds(false))], slots.get(0)!).slice(1)
       : candidates([...slots.values()], free.length)
     for (const [i, id] of pool.entries()) assign(free[i], id)
   }

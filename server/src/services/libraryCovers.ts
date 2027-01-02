@@ -71,7 +71,7 @@ const POOL = 200
 const COLUMNS = `id, scanRoot AS root, thumbnailUrl, previewUrl, mimeType, width, height, fileSize, storageKey,
   aspectRatio, dateTaken, placeGroupId, ${EXTREME} AS extreme`
 /** 缩略图文件不在的照片做封面会是裂图，垃圾桶里的也不用 */
-const USABLE = "NULLIF(thumbnailUrl, '') IS NOT NULL AND id NOT IN (SELECT value FROM json_each(@missing)) AND id NOT IN (SELECT photoId FROM trash)"
+const USABLE = 'id NOT IN (SELECT value FROM json_each(@missing)) AND id NOT IN (SELECT photoId FROM trash)'
 
 function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
   const out = new Map<K, T[]>()
@@ -163,7 +163,7 @@ function prepareLibrary(root: string | null, missingIds: string[], canSave: bool
   // 少于九张时最多数到九。已选照片缺缩略图也占格，不再为其找替代。
   const missing = holes.length ? JSON.stringify(missingIds.filter(id => !used.has(id))) : '[]'
   const more = holes.length && db.prepare(`SELECT 1 FROM photos WHERE scanRoot IS @root AND ${USABLE}
-    LIMIT 1 OFFSET @shown`).get({ root, missing, shown: [...slots.values()].filter(id => photos.get(id)?.thumbnailUrl).length })
+    LIMIT 1 OFFSET @shown`).get({ root, missing, shown: slots.size })
   const skip = more && rows.length ? [...used] : []
   function finish(pool: Candidate[]): LibraryCover[] {
     for (const p of pool) photos.set(p.id, p)

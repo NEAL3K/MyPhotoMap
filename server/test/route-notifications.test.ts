@@ -99,6 +99,7 @@ const SILENT: Record<string, string> = {
   'POST /api/photos/stats': '只读：分组统计',
   'DELETE /api/photos/:id/tiles': '只释放内存里的放大用整图',
   'POST /api/scan/validate': '只读：检查路径',
+  'POST /api/libraries/cover/available': '只读：检查是否有其他封面可换',
   'POST /api/libraries/preview-mode/eviction-estimate': '只读：预估清理量',
   'POST /api/libraries/geocode/estimate': '只读：预估额度',
   'POST /api/libraries/scan-errors/reveal': '只在系统文件管理器里选中文件',
@@ -379,6 +380,11 @@ const CASES: Record<string, Case> = {
 
   'PUT /api/libraries/preview-mode': { sends: ['libraries-changed', 'photos-changed'], ok: post('/api/libraries/preview-mode', { root, mode: 'off' }), bad: post('/api/libraries/preview-mode', { root, mode: 'x' }) },
   'PUT /api/libraries/cover': { sends: ['libraries-changed'], ok: post('/api/libraries/cover', { root, slot: 0, photoId: PHOTO }), bad: post('/api/libraries/cover', { root, slot: 0, photoId: 'none' }) },
+  'POST /api/libraries/cover/change': {
+    sends: ['libraries-changed'],
+    ok: post('/api/libraries/cover/change', { root, action: 'reset' }),
+    bad: post('/api/libraries/cover/change', { root, action: 'invalid' }),
+  },
   'DELETE /api/libraries/cover': { sends: ['libraries-changed'], ok: post('/api/libraries/cover', { root }), bad: post('/api/libraries/cover', {}) },
   'PUT /api/libraries/cover-layout': { sends: ['libraries-changed'], ok: post('/api/libraries/cover-layout', { layout: 'four' }), bad: post('/api/libraries/cover-layout', { layout: 'x' }) },
   'PUT /api/libraries/feature-state': {
