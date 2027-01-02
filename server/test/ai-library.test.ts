@@ -964,6 +964,34 @@ test('离线的图库接回来以后自动接着识别', async () => {
   assert.deepEqual(numbers(other), { total: 1, analysed: 1, failed: 0 })
 })
 
+test('清除过程中能读取进度，单张新结果保留，旧结果全部删除', async () => {
+  const { photo, writeResult } = await import('../src/services/ai/store')
+  const db = getDB()
+  ai.setPaused(true)
+  await connect(clip)
+  db.transaction(() => {
+    for (let i = 0; i < 180; i++) {
+      const id = 'image-' + String(i).padStart(3, '0')
+      db.prepare('INSERT INTO photos(id, storageKey, scanRoot) VALUES(?,?,?)').run(id, id + '.jpg', root)
+      writeResult(clip, photo(id)!, Buffer.alloc(8), null)
+    }
+  })()
+  insert('outside', other)
+  const max = db.prepare('SELECT MAX(rowid) FROM ai_results').pluck().get()
+  const last = db.prepare('SELECT MAX(photoId) FROM ai_results').pluck().get() as string
+  const clearing = ai.clear('clip', [root])
+  assert.equal(library().enabled, false)
+  assert.ok([...ai.vectors()].length > 0)
+  db.prepare('DELETE FROM ai_results WHERE rowid=?').run(max)
+  writeResult(clip, photo('outside')!, Buffer.alloc(8), null)
+  assert.equal(db.prepare("SELECT rowid FROM ai_results WHERE photoId='outside'").pluck().get(), max)
+  writeResult(clip, photo(last)!, Buffer.alloc(8, 1), null)
+  await clearing
+  assert.deepEqual(db.prepare('SELECT photoId,payload FROM ai_results ORDER BY photoId').all(), [
+    { photoId: last, payload: Buffer.alloc(8, 1) }, { photoId: 'outside', payload: Buffer.alloc(8) },
+  ])
+})
+
 test('清除按图库按功能，清除后算手动关过，在途结果不回写', async () => {
   await connect(clip, ocr)
   await settled('ocr')
@@ -972,7 +1000,7 @@ test('清除按图库按功能，清除后算手动关过，在途结果不回�
   try {
     resumeAi()
     await until(() => calls.length === 5)
-    ai.clear('clip', [root])
+    await ai.clear('clip', [root])
     release()
   } finally { release() }
   await settled('ocr')
@@ -1117,7 +1145,7 @@ test('单张文字识别和开关、暂停无关；提取不保存；清除一�
   await connect(ocr)
   ai.setSwitch('ocr', [root, other], false)
   await delay(20)
-  ai.clear('ocr', [root, other])
+  await ai.clear('ocr', [root, other])
   ai.setPaused(true)
   assert.deepEqual(await ai.extractText('a'), result)
   assert.equal(ai.ocr('a'), null)
@@ -1278,7 +1306,8 @@ test('识别增量计数在照片、开关、模型和结果变化后与重新�
     check(() => db.exec("UPDATE photos SET exif='{}' WHERE id='a'"), true)
     check(() => db.exec("UPDATE photos SET fileSize=fileSize+1 WHERE id='a'"), true)
     check(() => writeResult(next, photo('b')!, null, 'image'), true)
-    check(() => ai.clear('clip', [other]))
+    await ai.clear('clip', [other])
+    check()
     check(() => db.exec("DELETE FROM photos WHERE id='added'"), true)
     await removeLibrary(other)
     check()

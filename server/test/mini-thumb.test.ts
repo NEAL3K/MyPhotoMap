@@ -63,12 +63,12 @@ describe('迷你缩略图生成与补生成任务', () => {
     const { task: scan } = startScanTask(lib, 2)
     await until(() => finished(scan.id), '扫描结束')
 
-    const status = getMiniThumbStatus()
+    const status = await getMiniThumbStatus()
     assert.equal(status.total, N)
     assert.equal(status.done, N)
     assert.equal(status.pending, 0)
     assert.ok(status.bytes > 0)
-    assert.equal(countPendingMiniThumbs(), 0)
+    assert.equal(await countPendingMiniThumbs(), 0)
 
     const app = express()
     app.use('/api/photos', photosRouter)
@@ -99,8 +99,8 @@ describe('迷你缩略图生成与补生成任务', () => {
       moved.push([dst, src])
     }
     try {
-      assert.equal(countPendingMiniThumbs(), N)
-      const r = startMiniThumbTask()
+      assert.equal(await countPendingMiniThumbs(), N)
+      const r = await startMiniThumbTask()
       assert.equal(r.started, true)
       assert.equal(r.task?.kind, 'mini-thumb')
       await until(() => finished(r.task!.id), '补生成结束')
@@ -109,7 +109,7 @@ describe('迷你缩略图生成与补生成任务', () => {
       assert.equal(t.result?.generated, N)
       assert.equal(t.result?.failed, 0)
       assert.ok(Number(t.result?.bytes) > 0)
-      assert.equal(getMiniThumbStatus().done, N)
+      assert.equal((await getMiniThumbStatus()).done, N)
     } finally {
       for (const [dst, src] of moved) fs.renameSync(dst, src)
     }
@@ -126,10 +126,10 @@ describe('迷你缩略图生成与补生成任务', () => {
     fs.rmSync(miniAbs, { force: true })
     db.prepare('UPDATE photos SET miniThumbnailKey = NULL, miniThumbnailUrl = NULL WHERE id = ?').run(first.id)
     try {
-      const s = getMiniThumbStatus()
+      const s = await getMiniThumbStatus()
       assert.equal(s.pending, 0)
       assert.equal(s.missing, 1)
-      const r = startMiniThumbTask()
+      const r = await startMiniThumbTask()
       assert.equal(r.started, false)
     } finally {
       fs.renameSync(bak, thumbAbs)

@@ -200,7 +200,7 @@ test('MT 与本机服务按图库开关，来回切换、重启、清除都保�
   await t.test('清除一个图库的识别结果后关闭，名字和手动整理还在，重新开启后接回', async () => {
     const marks = () => getDB().prepare('SELECT id,photoId,personId,lost,confirmedAt FROM face_marks ORDER BY id').all()
     const before = [marks(), p.listHistory(), getDB().prepare('SELECT id,name,hidden FROM people ORDER BY id').all()]
-    ai.clear(task, [root])
+    await ai.clear(task, [root])
     assert.equal(photo(0).analysed, false)
     assert.equal(photo(6).analysed, true)
     assert.equal(library().state, 'off')
@@ -218,7 +218,7 @@ test('MT 与本机服务按图库开关，来回切换、重启、清除都保�
     await settled()
     assert.equal(photo(0).analysed, true)
     assert.equal(face(0).box.x, 70 / 400)
-    ai.clear(task, [second])
+    await ai.clear(task, [second])
     assert.equal(photo(6).analysed, false)
     await usePeopleProvider('ai')
     ai.setSwitch(task, [root], true)
@@ -251,4 +251,39 @@ test('MT 与本机服务按图库开关，来回切换、重启、清除都保�
     assert.equal(ai.state().paused, true)
     assert.equal(face(0).name, '甲')
   })
+  await t.test('清除先删最大行号，重新开启后复用行号的新脸仍能发布', async () => {
+    await usePeopleProvider('ai')
+    ai.setPaused(true)
+    const { photosIn, photo, writeResult } = await import('../src/services/ai/store')
+    const { stageFaces, publishFaces } = await import('../src/services/faceResults')
+    const { faceModelKey } = await import('../src/services/peopleAi')
+    const folder = root + '/batch'
+    const db = getDB()
+    const key = faceModelKey(model)
+    const pic = { width: 400, height: 300, source: 'original' as const }
+    for (let i = 0; i < 200; i++) add('batch-' + i, folder, '1')
+    const ids = photosIn([folder])
+    for (const id of [...ids].reverse()) stageFaces(id, key, 'old', pic, [])
+    const max = () => db.prepare('SELECT MAX(rowid) FROM face_scans').pluck().get() as number
+    const before = max()
+    const clearing = ai.clear(task, [folder])
+    await Promise.resolve() // 识别结果为空，进入人脸清单的第一批
+    assert.equal(max(), before - 96)
+    ai.setSwitch(task, [folder], true)
+    const id = ids.at(-1)!
+    const current = photo(id)!
+    db.transaction(() => {
+      stageFaces(id, key, current.fingerprint, pic, [{
+        box: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 }, score: 1, vec: new Float32Array([1, 0]), crop: Buffer.from('crop'),
+      }])
+      writeResult(model, current, Buffer.alloc(0), null)
+    })()
+    assert.equal(max(), before - 95)
+    await clearing
+    publishFaces(key, [id])
+    assert.ok(db.prepare('SELECT 1 FROM face_scans WHERE photoId=? AND model=?').get(id, key))
+    assert.ok(db.prepare('SELECT 1 FROM faces WHERE photoId=? AND model=?').get(id, key))
+    assert.ok(db.prepare('SELECT 1 FROM ai_results WHERE photoId=? AND task=?').get(id, task))
+  })
+
 })

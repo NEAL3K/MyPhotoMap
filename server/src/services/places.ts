@@ -189,6 +189,44 @@ export const favoriteIdSql = (skip = 'NULL') => `(SELECT id FROM (
   WHERE d <= radius AND NOT EXISTS (SELECT 1 FROM json_each(excludedNames) e WHERE e.value = ${ORIGINAL_SQL('p')})
   ORDER BY d, id LIMIT 1)`
 
+function placeResolution() {
+  const area = (column: string, manual: string) =>
+    `CASE WHEN p.geoLat IS NOT NULL THEN COALESCE((SELECT g.${column} FROM place_groups g WHERE g.id = p.placeGroupId), p.${manual}) END`
+  const names = PHOTO_PLACE_NAMES_SQL('p')
+  const city = area('city', 'manualCity')
+  const country = area('country', 'manualCountry')
+  const differs = `(p.locationName, p.placeOriginalName) IS NOT (${names})
+    OR p.city IS NOT ${city} OR p.country IS NOT ${country}`
+  return { names, city, country, differs }
+}
+
+// 旧库首次升级把每张照片都登记为待办。只提前核销分组和地名均无需改写的记录。
+// 组的待办全部保留，中心移动后的越界复查、空组清理和实际写回仍在 settlePlaces 的事务内。
+export async function checkUnchangedPlaces() {
+  const db = getDB()
+  const page = db.prepare('SELECT rowid FROM place_pending WHERE rowid > ? ORDER BY rowid LIMIT 1024').pluck()
+  const { differs } = placeResolution()
+  const unchanged = db.prepare(`DELETE FROM place_pending WHERE rowid IN (
+    SELECT q.rowid FROM place_pending q CROSS JOIN photos p ON p.id=q.id
+    WHERE q.rowid>? AND q.rowid<=?
+      AND (((p.geoLat IS NULL OR p.geoLng IS NULL) AND p.placeGroupId IS NULL)
+        OR EXISTS (SELECT 1 FROM place_groups g WHERE g.id=p.placeGroupId
+          AND dist_m(g.lat,g.lng,p.geoLat,p.geoLng)<=${REASSIGN_DISTANCE}))
+      AND p.favoritePlaceId IS ${favoriteIdSql()}
+      AND NOT (${differs})
+  )`)
+  let after = 0
+  for (;;) {
+    if (!db.open) return
+    const ids = page.all(after) as number[]
+    if (ids.length < 1024) return
+    const end = ids[ids.length - 1]
+    unchanged.run(after, end)
+    after = end
+    await new Promise(resolve => setImmediate(resolve))
+  }
+}
+
 // 地名的取法见 placeName.ts；city / country 取自组，组里还没有时用填地点时记下的。
 // 只写了名字的照片没有组，只有地名
 export function resolvePhotos(scope?: number | { ids: string[] } | { pending: Set<string> }) {
@@ -197,11 +235,7 @@ export function resolvePhotos(scope?: number | { ids: string[] } | { pending: Se
   const where = scope == null ? '' : typeof scope === 'number' ? 'WHERE p.placeGroupId = ?'
     : 'ids' in scope ? 'WHERE p.id IN (SELECT value FROM json_each(?))' : `WHERE p.rowid IN (${pendingRows})`
   const args = typeof scope === 'number' ? [scope] : scope && 'ids' in scope ? [JSON.stringify(scope.ids)] : []
-  const area = (column: string, manual: string) =>
-    `CASE WHEN p.geoLat IS NOT NULL THEN COALESCE((SELECT g.${column} FROM place_groups g WHERE g.id = p.placeGroupId), p.${manual}) END`
-  const names = PHOTO_PLACE_NAMES_SQL('p')
-  const city = area('city', 'manualCity')
-  const country = area('country', 'manualCountry')
+  const { names, city, country, differs } = placeResolution()
   db.transaction(() => {
     if (!pending || db.prepare('SELECT 1 FROM favorite_places UNION ALL SELECT 1 FROM photos WHERE favoritePlaceId IS NOT NULL LIMIT 1').get()) {
       db.prepare(`UPDATE photos AS p SET favoritePlaceId = ${favoriteIdSql()} ${where}
@@ -213,8 +247,7 @@ export function resolvePhotos(scope?: number | { ids: string[] } | { pending: Se
       return
     }
     // 首次升级可能有整库待办。只改写真的变化，避免空扫描也通知所有窗口。
-    const ids = db.prepare(`${update} AND ((locationName, placeOriginalName) IS NOT (${names})
-      OR city IS NOT ${city} OR country IS NOT ${country}) RETURNING id`).pluck().all() as string[]
+    const ids = db.prepare(`${update} AND (${differs}) RETURNING id`).pluck().all() as string[]
     for (const id of ids) pending.add(id)
   })()
 }

@@ -89,7 +89,7 @@ test('图库设置、查看时预览 LRU 淘汰与各类缓存维护（fill / re
 
     // 3. 设上限为 16 MB：on-demand 的 a1/a2/a3 共 24 MB，应只淘汰最久没看过的 a1（NULL 最早）
     setPreviewCacheLimitBytes(16 * 1024 * 1024)
-    const ev = evictOnDemandPreviews()
+    const ev = await evictOnDemandPreviews()
     assert.equal(ev.evicted, 1)
     assert.equal(ev.freedBytes, pvSize)
     assert.equal(fs.existsSync(path.join(PATHS.SCREEN_PREVIEWS_BASE_PATH, 'a1.jpg')), false)
@@ -98,41 +98,41 @@ test('图库设置、查看时预览 LRU 淘汰与各类缓存维护（fill / re
     assert.equal(fs.existsSync(path.join(PATHS.SCREEN_PREVIEWS_BASE_PATH, 'b1.jpg')), true)
 
     // 4. 缩略图补齐与重新生成（顺带产生 thumbhash 与 mini-thumb）
-    const tsBefore = getThumbStatus(rootA)
+    const tsBefore = await getThumbStatus(rootA)
     assert.equal(tsBefore.done, 0)
     assert.equal(tsBefore.pending, 2) // origA1, origA2 存在；origA3 不存在
     assert.equal(tsBefore.missingSource, 1)
 
     const thumbRun = await runThumbBackfill({ root: rootA, mode: 'fill', concurrency: 1 })
     assert.equal(thumbRun.generated, 2)
-    assert.equal(getThumbStatus(rootA).done, 2)
-    assert.equal(getThumbhashStatus(rootA).done, 2)
-    assert.ok(getThumbhashStatus(rootA).bytes > 0)
-    assert.equal(getMiniThumbStatus(rootA).done, 2)
+    assert.equal((await getThumbStatus(rootA)).done, 2)
+    assert.equal((await getThumbhashStatus(rootA)).done, 2)
+    assert.ok((await getThumbhashStatus(rootA)).bytes > 0)
+    assert.equal((await getMiniThumbStatus(rootA)).done, 2)
 
     // 5. 占位图删除 + 补算 + rebuild
-    const delTh = deleteLibraryThumbhashes(rootA)
+    const delTh = await deleteLibraryThumbhashes(rootA)
     assert.equal(delTh.clearedPhotos, 2)
-    assert.equal(getThumbhashStatus(rootA).done, 0)
-    assert.equal(getThumbhashStatus(rootA).bytes, 0)
+    assert.equal((await getThumbhashStatus(rootA)).done, 0)
+    assert.equal((await getThumbhashStatus(rootA)).bytes, 0)
     const thFill = await runThumbhashBackfill({ root: rootA, mode: 'fill', concurrency: 1 })
     assert.equal(thFill.generated, 2)
     const thRebuild = await runThumbhashBackfill({ root: rootA, mode: 'rebuild', concurrency: 1 })
     assert.equal(thRebuild.generated, 2)
 
     // 6. 迷你缩略图删除 + 补齐 + rebuild
-    const delMt = deleteLibraryMiniThumbs(rootA)
+    const delMt = await deleteLibraryMiniThumbs(rootA)
     assert.equal(delMt.deletedFiles, 2)
-    assert.equal(getMiniThumbStatus(rootA).done, 0)
+    assert.equal((await getMiniThumbStatus(rootA)).done, 0)
     const mtFill = await runMiniThumbBackfill({ root: rootA, mode: 'fill', concurrency: 1 })
     assert.equal(mtFill.generated, 2)
     const mtRebuild = await runMiniThumbBackfill({ root: rootA, mode: 'rebuild', concurrency: 1 })
     assert.equal(mtRebuild.generated, 2)
 
     // 7. 高像素预览删除 + 补齐 + rebuild
-    const delPv = deleteLibraryPreviews(rootA)
+    const delPv = await deleteLibraryPreviews(rootA)
     assert.equal(delPv.deletedFiles, 2) // a2, a3
-    assert.equal(getPreviewStatus(rootA).done, 0)
+    assert.equal((await getPreviewStatus(rootA)).done, 0)
     // 「查看时生成」的图库不会被批量补齐 / 重新生成（详见 cache-rules.test.ts），改成预先生成后才处理
     assert.equal((await runPreviewBackfill({ root: rootA, mode: 'fill', concurrency: 1 })).total, 0)
     setPreviewMode(rootA, 'eager')

@@ -7,32 +7,33 @@ import { countPendingMiniThumbs, getMiniThumbStatus, runMiniThumbBackfill, type 
  * 传 root 时只处理该图库（null 为未归属图库）；不传 root 时处理全库。
  * 与扫描、预览、thumbhash 补算共用读盘车道，一次只跑一个，其余排队；可随时取消，已生成的保留，再开始从没做的接着做。
  */
-export function startMiniThumbTask(
+export async function startMiniThumbTask(
   root?: string | null,
   mode: MiniThumbBackfillMode = 'fill',
-): { started: boolean; pending: number; task?: TaskInfo; duplicate?: boolean } {
+): Promise<{ started: boolean; pending: number; task?: TaskInfo; duplicate?: boolean; status?: Awaited<ReturnType<typeof getMiniThumbStatus>> }> {
   const normRoot = resolveRootOpt(root)
   const target = normRoot ?? null
   const existing = findActiveTask('mini-thumb', target)
   if (existing) {
-    return { started: false, pending: countPendingMiniThumbs(normRoot, mode), task: existing, duplicate: true }
+    return { started: false, pending: await countPendingMiniThumbs(normRoot, mode), task: existing, duplicate: true }
   }
 
-  const pending = countPendingMiniThumbs(normRoot, mode)
-  if (pending === 0) return { started: false, pending: 0 }
+  const status = mode === 'fill' ? await getMiniThumbStatus(normRoot) : undefined
+  const pending = status?.pending ?? await countPendingMiniThumbs(normRoot, mode)
+  if (pending === 0) return { started: false, pending: 0, status }
 
   const { task, duplicate } = enqueueTask({
     kind: 'mini-thumb',
     target,
     run: async (ctx) => {
-      ctx.report(0, countPendingMiniThumbs(normRoot, mode))
+      ctx.report(0, pending)
       const run = await runMiniThumbBackfill({
         root: normRoot,
         mode,
         signal: ctx.signal,
         onProgress: (r) => ctx.report(r.processed, r.total),
       })
-      const status = getMiniThumbStatus(normRoot)
+      const status = await getMiniThumbStatus(normRoot)
       if (!run.stopped && run.generated === 0 && run.failed > 0) {
         throw new Error(`迷你缩略图补生成失败：${run.lastError ?? '未知错误'}`)
       }

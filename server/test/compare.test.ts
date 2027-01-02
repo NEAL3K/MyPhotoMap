@@ -15,7 +15,8 @@ const { compareView, ignoredPairs, ignorePair, restorePair } = await import('../
 const { comparisonStatus, updateComparison, pace, pauseComparison, watchComparison } = await import('../src/services/compareLibrary')
 const { findIdentical, sameBytes, digestOf } = await import('../src/services/fileContent')
 const { similarGroups } = await import('../src/services/similarPairs')
-const { loadFeature, photo, removeResults, saveFeature, saveSwitches, writeResult } = await import('../src/services/ai/store')
+const { aiLibrary } = await import('../src/services/ai')
+const { loadFeature, photo, saveFeature, saveSwitches, writeResult } = await import('../src/services/ai/store')
 const { setBackgroundRecognition, enqueueTask, cancelTask, listTasks, onTaskChange } = await import('../src/services/tasks')
 const { broadcastEvent } = await import('../src/services/websocket')
 const { purgeDeletedPhotos } = await import('../src/services/deletedPhotos')
@@ -385,7 +386,7 @@ describe('后台分组', () => {
     saveSwitches('clip', [root, file('other')], false)
     await update()
     assert.deepEqual([run().analysed, sorted(run().similar)], [3, [['a', 'a2', 'b']]])
-    removeResults('clip', ['a', 'a2', 'b'])
+    await aiLibrary.clear('clip', [root, file('other')])
     await update({ type: 'ai-changed' })
     assert.deepEqual([run().analysed, run().similar, sorted(run().exact)], [0, [], [['a', 'a2']]])
   })
@@ -474,7 +475,7 @@ describe('更新中途出问题', () => {
 
   it('算到一半识别结果被清除：不报错，新文件照常查重，画面分组不留旧的', async () => {
     await seed()
-    when(READ_VECTOR, () => removeResults('clip', ['a', 'b', 'c', 'near']))
+    when(READ_VECTOR, () => aiLibrary.clear('clip', [root]))
     await update({ type: 'photos-changed' })
     assert.deepEqual(sorted(run().exact), all)
     await update({ type: 'ai-changed' })
@@ -682,9 +683,9 @@ it('旧索引没有图库路径时按当前归属补入向量，清除不受其�
   assert.deepEqual(sorted(run().similar), [['a', 'b']])
   setFeatureDisabled(other, 'compare', true)
   try {
+    saveSwitches('clip', [other], false) // 保持另一库关闭，避免真的派发识别
     setBackgroundRecognition('ocr')
-    removeResults('clip', ['a'])
-    broadcastEvent({ type: 'ai-changed' })
+    await aiLibrary.clear('clip', [root])
     await new Promise(r => setTimeout(r, 15))
     await complete(() => setBackgroundRecognition(undefined))
     assert.deepEqual([run().similar, run().analysed], [[], 1])

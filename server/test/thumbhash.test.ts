@@ -68,11 +68,11 @@ describe('thumbhash 生成与补算任务', () => {
     const { task: scan } = startScanTask(lib, 2)
     await until(() => finished(scan.id), '扫描结束')
 
-    const status = getThumbhashStatus()
+    const status = await getThumbhashStatus()
     assert.equal(status.total, N)
     assert.equal(status.done, N)
     assert.equal(status.pending, 0)
-    assert.equal(countPendingThumbhashes(), 0)
+    assert.equal(await countPendingThumbhashes(), 0)
 
     const app = express()
     app.use('/api/photos', photosRouter)
@@ -103,8 +103,8 @@ describe('thumbhash 生成与补算任务', () => {
       moved.push([dst, src])
     }
     try {
-      assert.equal(countPendingThumbhashes(), N)
-      const r = startThumbhashTask()
+      assert.equal(await countPendingThumbhashes(), N)
+      const r = await startThumbhashTask()
       assert.equal(r.started, true)
       assert.equal(r.task?.kind, 'thumbhash')
       await until(() => finished(r.task!.id), '补算结束')
@@ -129,10 +129,10 @@ describe('thumbhash 生成与补算任务', () => {
     fs.renameSync(thumbAbs, bak)
     db.prepare('UPDATE photos SET thumbhash = NULL WHERE id = ?').run(first.id)
     try {
-      const s = getThumbhashStatus()
+      const s = await getThumbhashStatus()
       assert.equal(s.pending, 0)
       assert.equal(s.missing, 1)
-      const r = startThumbhashTask()
+      const r = await startThumbhashTask()
       assert.equal(r.started, false)
     } finally {
       fs.renameSync(bak, thumbAbs)

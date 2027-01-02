@@ -180,6 +180,10 @@ export function hasActiveTask(kind?: TaskKind | TaskKind[], target?: string | nu
   return findActiveTask(kind, target) !== null
 }
 
+export function hasLibraryTask(kinds: TaskKind[], root?: string | null) {
+  return hasActiveTask(kinds, root) || hasActiveTask(kinds, null)
+}
+
 export function findActiveTask(kind?: TaskKind | TaskKind[], target?: string | null): TaskInfo | null {
   const kinds = kind === undefined ? null : Array.isArray(kind) ? kind : [kind]
   const e = entries.find(

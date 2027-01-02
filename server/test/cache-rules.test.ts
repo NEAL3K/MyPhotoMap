@@ -65,25 +65,25 @@ after(async () => {
 })
 
 describe('批量补齐 / 重新生成的规则：只处理「预先生成」的图库', () => {
-  it('「查看时生成」的图库不计入待处理张数，状态里说明跳过原因', () => {
+  it('「查看时生成」的图库不计入待处理张数，状态里说明跳过原因', async () => {
     setup()
     setPreviewMode(rootA, 'on-demand')
-    assert.equal(countPendingPreviews(rootA), 0)
-    assert.equal(countPendingPreviews(rootA, 'rebuild'), 0)
-    assert.equal(countPendingPreviews(rootB), N)
-    assert.equal(countPendingPreviews(rootB, 'rebuild'), N)
+    assert.equal(await countPendingPreviews(rootA), 0)
+    assert.equal(await countPendingPreviews(rootA, 'rebuild'), 0)
+    assert.equal(await countPendingPreviews(rootB), N)
+    assert.equal(await countPendingPreviews(rootB, 'rebuild'), N)
     // 不指定图库：只算预先生成的那个
-    assert.equal(countPendingPreviews(), N)
-    assert.equal(countPendingPreviews(undefined, 'rebuild'), N)
+    assert.equal(await countPendingPreviews(), N)
+    assert.equal(await countPendingPreviews(undefined, 'rebuild'), N)
 
-    const sA = getPreviewStatus(rootA)
+    const sA = await getPreviewStatus(rootA)
     assert.equal(sA.skipReason, 'on-demand')
     assert.equal(sA.eligible, N, '需要预览的张数照实统计')
     assert.equal(sA.pending, 0, '被跳过的图库「还差」为 0')
-    const sB = getPreviewStatus(rootB)
+    const sB = await getPreviewStatus(rootB)
     assert.equal(sB.skipReason, null)
     assert.equal(sB.pending, N)
-    const sAll = getPreviewStatus()
+    const sAll = await getPreviewStatus()
     assert.equal(sAll.skipReason, null)
     assert.equal(sAll.eligible, N * 2)
     assert.equal(sAll.pending, N)
@@ -93,7 +93,7 @@ describe('批量补齐 / 重新生成的规则：只处理「预先生成」的�
     setup()
     setPreviewMode(rootA, 'on-demand')
     for (const mode of ['fill', 'rebuild'] as const) {
-      const r = startPreviewTask(rootA, mode)
+      const r = await startPreviewTask(rootA, mode)
       assert.equal(r.started, false, `${mode} 不应登记任务`)
       assert.equal(r.task, undefined)
       const run = await runPreviewBackfill({ root: rootA, mode, concurrency: 1 })
@@ -150,9 +150,9 @@ describe('批量补齐 / 重新生成的规则：只处理「预先生成」的�
   it('改回「预先生成」后又会被补齐', async () => {
     setup()
     setPreviewMode(rootA, 'on-demand')
-    assert.equal(countPendingPreviews(rootA), 0)
+    assert.equal(await countPendingPreviews(rootA), 0)
     setPreviewMode(rootA, 'eager')
-    assert.equal(countPendingPreviews(rootA), N)
+    assert.equal(await countPendingPreviews(rootA), N)
     const run = await runPreviewBackfill({ root: rootA, mode: 'fill', concurrency: 1 })
     assert.equal(run.generated, N)
   })
@@ -199,15 +199,15 @@ describe('停用的项与停用预览的图库：补齐和重新生成一律跳�
   it('预览「停用」的图库：补齐与重新生成都不处理，force 也不能强制生成', async () => {
     setup()
     setPreviewMode(rootA, 'off')
-    assert.equal(countPendingPreviews(rootA), 0)
-    assert.equal(countPendingPreviews(rootA, 'rebuild'), 0)
-    assert.equal(countPendingPreviews(), N, '不指定图库时只算预先生成的那个')
-    const s = getPreviewStatus(rootA)
+    assert.equal(await countPendingPreviews(rootA), 0)
+    assert.equal(await countPendingPreviews(rootA, 'rebuild'), 0)
+    assert.equal(await countPendingPreviews(), N, '不指定图库时只算预先生成的那个')
+    const s = await getPreviewStatus(rootA)
     assert.equal(s.skipReason, 'off')
     assert.equal(s.pending, 0)
 
     for (const mode of ['fill', 'rebuild'] as const) {
-      assert.equal(startPreviewTask(rootA, mode).started, false)
+      assert.equal((await startPreviewTask(rootA, mode)).started, false)
       const run = await runPreviewBackfill({ root: rootA, mode, concurrency: 1 })
       assert.equal(run.total, 0)
     }
@@ -242,18 +242,18 @@ describe('停用的项与停用预览的图库：补齐和重新生成一律跳�
 
     // 单独补齐 / 重新生成这两项
     for (const mode of ['fill', 'rebuild'] as const) {
-      assert.equal(countPendingMiniThumbs(rootA, mode), 0)
-      assert.equal(countPendingThumbhashes(rootA, mode), 0)
+      assert.equal(await countPendingMiniThumbs(rootA, mode), 0)
+      assert.equal(await countPendingThumbhashes(rootA, mode), 0)
       assert.equal((await runMiniThumbBackfill({ root: rootA, mode, concurrency: 1 })).total, 0)
       assert.equal((await runThumbhashBackfill({ root: rootA, mode, concurrency: 1 })).total, 0)
     }
-    assert.equal(getMiniThumbStatus(rootA).skipReason, 'disabled')
-    assert.equal(getMiniThumbStatus(rootA).pending, 0)
-    assert.equal(getThumbhashStatus(rootA).skipReason, 'disabled')
-    assert.equal(getMiniThumbStatus(rootB).skipReason, null)
+    assert.equal((await getMiniThumbStatus(rootA)).skipReason, 'disabled')
+    assert.equal((await getMiniThumbStatus(rootA)).pending, 0)
+    assert.equal((await getThumbhashStatus(rootA)).skipReason, 'disabled')
+    assert.equal((await getMiniThumbStatus(rootB)).skipReason, null)
     // 全库范围同样只处理没停用的图库：B 已齐全，所以没有要做的
-    assert.equal(countPendingMiniThumbs(undefined, 'fill'), 0)
-    assert.equal(countPendingMiniThumbs(undefined, 'rebuild'), N)
+    assert.equal(await countPendingMiniThumbs(undefined, 'fill'), 0)
+    assert.equal(await countPendingMiniThumbs(undefined, 'rebuild'), N)
 
     // 缩略图重新生成会连带刷新派生的项，但停用的那项不碰
     await runThumbBackfill({ root: rootA, mode: 'rebuild', concurrency: 1 })
@@ -261,30 +261,30 @@ describe('停用的项与停用预览的图库：补齐和重新生成一律跳�
 
     // 重新开启后又能补齐
     setFeatureDisabled(rootA, 'mini-thumb', false)
-    assert.equal(countPendingMiniThumbs(rootA), N)
+    assert.equal(await countPendingMiniThumbs(rootA), N)
     assert.equal((await runMiniThumbBackfill({ root: rootA, mode: 'fill', concurrency: 1 })).generated, N)
-    assert.equal(countPendingThumbhashes(rootA), 0, '占位图仍然停用')
+    assert.equal(await countPendingThumbhashes(rootA), 0, '占位图仍然停用')
     setFeatureDisabled(rootA, 'thumbhash', false)
   })
 
-  it('停用 HEIC 转换的图库：补齐与重新转换都不处理', () => {
+  it('停用 HEIC 转换的图库：补齐与重新转换都不处理', async () => {
     setup()
     db.exec("UPDATE photos SET mimeType = 'image/heic'")
     // 补齐 / 重新转换只看原图在不在，这里用原图本身占位
-    assert.equal(countPendingHeic(rootA), N)
+    assert.equal(await countPendingHeic(rootA), N)
     setFeatureDisabled(rootA, 'heic', true)
     for (const mode of ['fill', 'rebuild'] as const) {
-      assert.equal(countPendingHeic(rootA, mode), 0)
-      assert.equal(countPendingHeic(rootB, mode), N)
+      assert.equal(await countPendingHeic(rootA, mode), 0)
+      assert.equal(await countPendingHeic(rootB, mode), N)
     }
-    assert.equal(countPendingHeic(), N, '不指定图库时只算没停用的图库')
-    const s = getHeicStatus(rootA)
+    assert.equal(await countPendingHeic(), N, '不指定图库时只算没停用的图库')
+    const s = await getHeicStatus(rootA)
     assert.equal(s.skipReason, 'disabled')
     assert.equal(s.pending, 0)
     assert.equal(s.eligible, N, '总数照实统计')
-    assert.equal(getHeicStatus(rootB).skipReason, null)
+    assert.equal((await getHeicStatus(rootB)).skipReason, null)
     setFeatureDisabled(rootA, 'heic', false)
-    assert.equal(countPendingHeic(rootA), N)
+    assert.equal(await countPendingHeic(rootA), N)
   })
 
   it('接口：停用迷你缩略图后发起补齐，返回未开始并带跳过原因', async () => {

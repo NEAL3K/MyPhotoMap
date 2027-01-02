@@ -55,7 +55,7 @@ test('文字向量返回前索引被清除，不再给照片评分', async () =>
   index('a')
   const revoke = async (prompt: string) => {
     calls.push(prompt)
-    ai.clear('clip', [null])
+    await ai.clear('clip', [null])
     return vector(1)
   }
   assert.equal(await classifyScenes({ ...ai, encodeText: revoke }, ['a']), 0)
@@ -170,7 +170,7 @@ test('批量纠正原子生效，垃圾桶、内容变更、换模型、局部�
   activate({ ...model, revision: 'new' })
   assert.ok(queryScenes(library, ids).matches.every(m => m.excluded && m.score === null))
   activate()
-  ai.clear('clip', [null])
+  await ai.clear('clip', [null])
   assert.equal(db.prepare('SELECT count(*) FROM scene_scores').pluck().get(), 0)
   assert.equal(count(), 2)
   index('a')

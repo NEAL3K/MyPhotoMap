@@ -234,7 +234,7 @@ test('临时提取、单张保存、图库关闭后照常搜索、离线订正�
   put('a', result.text)
   assert.deepEqual(await galleryIds({ query: '星屿' }), [])
   await t.test('按图库清除后搜不到，订正过的文字还留着', async () => {
-    aiLibrary.clear('ocr', [null])
+    await aiLibrary.clear('ocr', [null])
     assert.deepEqual(await galleryIds(), [])
     assert.equal((await gallery()).coverage.pending, 6)
     assert.deepEqual((await read()).retained, ['星屿书屋'])

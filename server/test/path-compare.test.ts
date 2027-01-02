@@ -212,9 +212,9 @@ describe('resolveCanonicalPath 与端到端扫描/维护一致性', () => {
 
     // 补齐任务状态查询 & hasPhotos / estimateLibraryGeocode
     for (const v of [upperSlash, lowerSlash, backSlashTrail]) {
-      assert.equal(getThumbStatus(v).total, 2, `thumb.total for ${v}`)
-      assert.equal(getMiniThumbStatus(v).total, 2, `miniThumb.total for ${v}`)
-      assert.equal(getThumbhashStatus(v).total, 2, `thumbhash.total for ${v}`)
+      assert.equal((await getThumbStatus(v)).total, 2, `thumb.total for ${v}`)
+      assert.equal((await getMiniThumbStatus(v)).total, 2, `miniThumb.total for ${v}`)
+      assert.equal((await getThumbhashStatus(v)).total, 2, `thumbhash.total for ${v}`)
       assert.equal(hasPhotos(v), true, `hasPhotos for ${v}`)
       assert.ok(estimateLibraryGeocode(v, 'fill'), `estimateGeocode for ${v}`)
     }

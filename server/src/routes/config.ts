@@ -164,18 +164,18 @@ configRouter.put('/picture-memory', route((req, res) => {
 }))
 
 // 「查看时生成」高像素预览的全局缓存上限（默认 1 GB）
-configRouter.get('/preview-cache-limit', route((_req, res) => {
+configRouter.get('/preview-cache-limit', route(async (_req, res) => {
   const limitBytes = getPreviewCacheLimitBytes()
   res.json({
     limitBytes,
     limitMb: Math.round(limitBytes / 1024 / 1024),
-    usedBytes: getOnDemandPreviewDisplayBytes(),
+    usedBytes: await getOnDemandPreviewDisplayBytes(),
     defaultMb: DEFAULT_PREVIEW_CACHE_LIMIT_MB,
     minMb: MIN_PREVIEW_CACHE_LIMIT_MB,
   })
 }))
 
-configRouter.put('/preview-cache-limit', route((req, res) => {
+configRouter.put('/preview-cache-limit', route(async (req, res) => {
   const rawMb = req.body?.limitMb
   const rawBytes = req.body?.limitBytes
   let bytes: number
@@ -195,11 +195,11 @@ configRouter.put('/preview-cache-limit', route((req, res) => {
     return res.status(400).json({ error: '缺少 limitMb 或 limitBytes' })
   }
   const savedBytes = setPreviewCacheLimitBytes(bytes)
-  const evict = evictOnDemandPreviews()
+  const evict = await evictOnDemandPreviews()
   res.json({
     limitBytes: savedBytes,
     limitMb: Math.round(savedBytes / 1024 / 1024),
-    usedBytes: getOnDemandPreviewDisplayBytes(),
+    usedBytes: await getOnDemandPreviewDisplayBytes(),
     evicted: evict.evicted,
     freedBytes: evict.freedBytes,
   })

@@ -1,7 +1,7 @@
-import { route } from '../utils/apiError'
+import { ApiError, route } from '../utils/apiError'
 import { Router } from 'express'
 import { clearLibraryAutoPlaceNames, currentLibraryCovers, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
-import { hasActiveTask, listTasks } from '../services/tasks'
+import { hasActiveTask, hasLibraryTask, listTasks } from '../services/tasks'
 import { cleanOrphanCache, settleLibraryStorage, missingThumbVersion, getLibraryStorage, invalidateLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
 import { FEATURE_KEYS, getLibrarySettingsState, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { libraryScopeKey } from '../services/libraryRoot'
@@ -74,9 +74,9 @@ librariesRouter.post('/storage/refresh', requireToken, (_req, res) => {
 // 清理四个缓存目录第一层里没有对应照片的残留缓存文件；不改数据库；有任何后台任务排队或运行中时拒绝（409）
 librariesRouter.delete('/orphan-cache', requireToken, async (_req, res) => {
   try {
-    res.json(await cleanOrphanCache())
+    res.json(await changingLibrary(cleanOrphanCache, 'exclusive'))
   } catch (e: any) {
-    if (e instanceof OrphanCleanupBusyError) {
+    if (e instanceof OrphanCleanupBusyError || e instanceof ApiError) {
       return res.status(409).json({ error: e.message })
     }
     res.status(500).json({ error: e?.message || String(e) })
@@ -136,7 +136,7 @@ librariesRouter.put('/cover-layout', requireToken, (req, res) => {
 const settingsOf = (roots: (string | null)[]) => roots.map((root) => ({ root, ...getLibrarySettingsState(root) }))
 
 // 设置单个或批量图库的高像素图片预览生成方式（eager / on-demand / off）
-librariesRouter.put('/preview-mode', requireToken, (req, res) => {
+librariesRouter.put('/preview-mode', requireToken, async (req, res) => {
   const body = req.body ?? {}
   const mode = body.mode as PreviewMode
   if (mode !== 'eager' && mode !== 'on-demand' && mode !== 'off') {
@@ -160,7 +160,7 @@ librariesRouter.put('/preview-mode', requireToken, (req, res) => {
     }
     // 只有「常驻」的图库有缺口、要核对原图，改了方式要重新统计
     invalidateLibraryStorage()
-    const evict = mode === 'on-demand' ? evictOnDemandPreviews() : { evicted: 0, freedBytes: 0 }
+    const evict = mode === 'on-demand' ? await evictOnDemandPreviews() : { evicted: 0, freedBytes: 0 }
     res.json({ ok: true, mode, ...evict, libraries: settingsOf(roots) })
     broadcastEvent({ type: 'libraries-changed' })
     broadcastEvent({ type: 'photos-changed' })
@@ -170,7 +170,7 @@ librariesRouter.put('/preview-mode', requireToken, (req, res) => {
 })
 
 // 预估这批改动会清掉多少预览（只读），界面在改成按需前据此决定要不要先确认
-librariesRouter.post('/preview-mode/eviction-estimate', (req, res) => {
+librariesRouter.post('/preview-mode/eviction-estimate', async (req, res) => {
   const changes = req.body?.changes
   if (!Array.isArray(changes)) return res.status(400).json({ error: 'changes 必须是数组' })
   const overrides = new Map<string, PreviewMode>()
@@ -187,7 +187,7 @@ librariesRouter.post('/preview-mode/eviction-estimate', (req, res) => {
     }
   }
   try {
-    res.json(estimateOnDemandEviction(overrides))
+    res.json(await estimateOnDemandEviction(overrides))
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }
@@ -271,19 +271,22 @@ librariesRouter.delete('/', async (req, res) => {
   const p = parseRoot(req.body)
   if ('error' in p) return res.status(400).json({ error: p.error })
   const { root } = p
-  if (hasActiveTask('delete')) return res.status(409).json({ error: '正在删除照片，请等结束后再移除图库' })
-  if (hasActiveTask('scan')) {
-    return res.status(409).json({ error: '正在扫描，请等扫描结束后再移除' })
-  }
-  if (hasActiveTask('geocode')) {
-    return res.status(409).json({ error: '正在更新地名，请等结束后再移除' })
-  }
   try {
-    const result = await removeLibrary(root)
+    const result = await changingLibrary(async () => {
+      if (hasActiveTask('delete')) throw new ApiError(409, '正在删除照片，请等结束后再移除图库')
+      if (hasActiveTask('scan')) throw new ApiError(409, '正在扫描，请等扫描结束后再移除')
+      if (hasActiveTask('geocode')) throw new ApiError(409, '正在更新地名，请等结束后再移除')
+      if (hasLibraryTask(['thumb', 'mini-thumb', 'preview', 'thumbhash', 'heic'], root)) {
+        throw new ApiError(409, '正在生成缓存，请等结束后再移除图库')
+      }
+      return removeLibrary(root)
+    }, 'exclusive')
     if (!result) return res.status(404).json({ error: '图库不存在' })
     res.json(result)
     broadcastLibraryChanged()
   } catch (e: any) {
+    if (e instanceof ApiError) return res.status(e.status).json({ error: e.message })
+    broadcastLibraryChanged()
     res.status(500).json({ error: e?.message || String(e) })
   }
 })

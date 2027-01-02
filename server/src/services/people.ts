@@ -1,3 +1,4 @@
+import { batches } from './cacheFiles'
 import { readRevision } from './readRevision'
 /**
  * 人物：自动聚好的每一组脸就是一个人物，可以一直不起名。谁有哪些脸、几张照片只在这里算。
@@ -1032,9 +1033,37 @@ export async function placeFaces(ids: Iterable<number>, { scope, cancelled }: { 
 /** 全部重新分组：主人整理过的人物不动 */
 export async function regroupAll(): Promise<void> {
   const db = getDB()
-  db.prepare('UPDATE faces SET personId = NULL').run()
+  db.prepare('UPDATE faces SET personId = NULL WHERE personId IS NOT NULL').run()
+  await groupUnassigned()
+}
+
+async function groupUnassigned(paged = false) {
+  const db = getDB()
   bumpFaces()
-  await placeFaces(db.prepare('SELECT id FROM faces WHERE model = ? ORDER BY score DESC').pluck().all(getFaceModel()) as number[])
+  const model = getFaceModel()
+  if (!paged) {
+    const ids = db.prepare('SELECT id FROM faces WHERE model = ? ORDER BY score DESC').pluck().all(model) as number[]
+    return placeFaces(ids)
+  }
+
+  const cancelled = () => !db.open || model !== getFaceModel()
+  const page = db.prepare('SELECT id, score, photoId FROM faces NOT INDEXED WHERE id > ? AND model = ? ORDER BY id LIMIT 256')
+  const rows: { id: number; score: number; photoId: string }[] = []
+  const scope = new Set<string>()
+  let after = 0
+  while (!cancelled()) {
+    const part = page.all(after, model) as typeof rows
+    for (const row of part) {
+      rows.push(row)
+      scope.add(row.photoId)
+      after = row.id
+    }
+    if (part.length < 256) break
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  if (cancelled()) return
+  rows.sort((a, b) => b.score - a.score || a.id - b.id)
+  await placeFaces(rows.map(row => row.id), { scope, cancelled })
 }
 
 // ---------- 改动 ----------
@@ -1682,23 +1711,60 @@ export function forgetVectors(): void {
  * 清掉这些照片的人脸识别结果。只清一种服务的，另一种的留着，换回去还能用；local 为 true 是 MyPhotoMap AI，否则是 MT Photos AI。
  * 换服务期间人物页还显示原来那种的结果，所以正在显示的总会清掉。人工整理都留着
  */
-export function clearAnalysis(photoIds: readonly string[], local = false): void {
-  const ids = JSON.stringify(photoIds)
-  getDB().transaction(() => {
-    for (const table of ['faces', 'face_scans']) getDB().prepare(`DELETE FROM ${table} WHERE photoId IN (SELECT value FROM json_each(?))
-      AND (model=? OR (model LIKE 'ai:%' OR model LIKE 'pending:ai:%')=?)`).run(ids, getFaceModel(), Number(local))
+export function clearAnalysis(photoIds: readonly string[], scope: {
+  local: boolean; model: string; face: number; scans: Map<string, number[]>
+}): void {
+  const db = getDB()
+  const remove = db.prepare('DELETE FROM face_scans WHERE rowid=? AND photoId=?')
+  db.transaction(() => {
+    db.prepare(`DELETE FROM faces WHERE photoId IN (SELECT value FROM json_each(?))
+      AND id<=? AND (model=? OR (model LIKE 'ai:%' OR model LIKE 'pending:ai:%')=?)`)
+      .run(JSON.stringify(photoIds), scope.face, scope.model, Number(scope.local))
+    for (const id of photoIds) for (const row of scope.scans.get(id) ?? []) remove.run(row, id)
   })()
   forgetVectors()
-  broadcastEvent({ type: 'people-changed' })
+}
+
+const CLEARING = 'clearingPeople'
+const clearing = new WeakMap<ReturnType<typeof getDB>, Promise<void>>()
+
+export async function resumeClearPeople() {
+  if (!clearing.has(getDB()) && getSetting(CLEARING)) await clearPeople()
 }
 
 /** 删掉主人起的名字、所有整理和操作历史，按现有特征重新分组 */
-export async function clearPeople(): Promise<void> {
-  getDB().transaction(() => {
-    getDB().exec(`UPDATE faces SET markId = NULL; DELETE FROM face_exclusions; DELETE FROM face_marks; DELETE FROM people;
-      DELETE FROM people_ops; DELETE FROM people_op_links; DELETE FROM people_op_faces; DELETE FROM people_op_crops; DELETE FROM people_steps; DELETE FROM people_undone_marks`)
-  })()
-  bumpFaces()
-  await regroupAll()
+export function clearPeople(): Promise<void> {
+  const db = getDB()
+  const running = clearing.get(db)
+  if (running) return running
+  const task = runClearPeople(db).finally(() => clearing.delete(db))
+  clearing.set(db, task)
+  return task
+}
+
+async function runClearPeople(db: ReturnType<typeof getDB>) {
+  setSetting(CLEARING, '1')
+  const forgetClear = () => db.prepare('DELETE FROM settings WHERE key=?').run(CLEARING)
+  try {
+    const linked = 'SELECT id FROM faces INDEXED BY idx_faces_summary WHERE markId IS NOT NULL OR personId IS NOT NULL'
+    const clear = `UPDATE faces SET markId = NULL, personId = NULL WHERE id IN`
+    const ids = db.prepare(linked).pluck().all() as number[]
+    const reset = db.prepare(clear + ' (SELECT value FROM json_each(?))')
+    await batches(ids, part => { reset.run(JSON.stringify(part)); bumpFaces() }, 256)
+    // 人工记录保留到最后一个事务，和分批期间产生的新归属一起清除。
+    db.transaction(() => {
+      forgetClear()
+      db.exec(`${clear} (${linked});
+        DELETE FROM face_exclusions; DELETE FROM face_marks; DELETE FROM people;
+        DELETE FROM people_ops; DELETE FROM people_op_links; DELETE FROM people_op_faces; DELETE FROM people_op_crops; DELETE FROM people_steps; DELETE FROM people_undone_marks`)
+    })()
+  } catch (error) {
+    // 请求失败后由用户决定是否重试。退出时原连接已关闭，保留标记供下次启动继续。
+    try { forgetClear() } catch { /* 保留原始错误 */ }
+    throw error
+  }
+  await new Promise(resolve => setImmediate(resolve))
+  if (!db.open) return
+  await groupUnassigned(true)
   broadcastEvent({ type: 'people-changed' })
 }

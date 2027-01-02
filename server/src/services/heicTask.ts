@@ -5,32 +5,33 @@ import { countPendingHeic, getHeicStatus, runHeicBackfill, type HeicBackfillMode
 /**
  * 把「HEIC 转换补齐 / 重新生成」登记成后台任务（disk 车道，排队、进度、取消统一管理）。
  */
-export function startHeicTask(
+export async function startHeicTask(
   root?: string | null,
   mode: HeicBackfillMode = 'fill',
-): { started: boolean; pending: number; task?: TaskInfo; duplicate?: boolean } {
+): Promise<{ started: boolean; pending: number; task?: TaskInfo; duplicate?: boolean; status?: Awaited<ReturnType<typeof getHeicStatus>> }> {
   const normRoot = resolveRootOpt(root)
   const target = normRoot ?? null
   const existing = findActiveTask('heic', target)
   if (existing) {
-    return { started: false, pending: countPendingHeic(normRoot, mode), task: existing, duplicate: true }
+    return { started: false, pending: await countPendingHeic(normRoot, mode), task: existing, duplicate: true }
   }
 
-  const pending = countPendingHeic(normRoot, mode)
-  if (pending === 0) return { started: false, pending: 0 }
+  const status = mode === 'fill' ? await getHeicStatus(normRoot) : undefined
+  const pending = status?.pending ?? await countPendingHeic(normRoot, mode)
+  if (pending === 0) return { started: false, pending: 0, status }
 
   const { task, duplicate } = enqueueTask({
     kind: 'heic',
     target,
     run: async (ctx) => {
-      ctx.report(0, countPendingHeic(normRoot, mode))
+      ctx.report(0, pending)
       const run = await runHeicBackfill({
         root: normRoot,
         mode,
         signal: ctx.signal,
         onProgress: (r) => ctx.report(r.processed, r.total),
       })
-      const status = getHeicStatus(normRoot)
+      const status = await getHeicStatus(normRoot)
       if (!run.stopped && run.generated === 0 && run.failed > 0) {
         throw new Error(`HEIC 转换失败：${run.lastError ?? '未知错误'}`)
       }

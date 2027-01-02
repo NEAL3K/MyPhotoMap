@@ -1197,3 +1197,15 @@ it('填地点、撤销和常用地点增删改与完整整理一致，手填名�
   restoreFills(fill.previous)
   verify()
 })
+
+it('单张照片的地点建议通过拍摄日期索引定位当天', t => {
+  add('day-index', { at: at('12:00:00') })
+  const db = getDB()
+  const prepare = t.mock.method(db, 'prepare')
+  suggestPlaces('day-index')
+  const sql = prepare.mock.calls.map(c => String(c.arguments[0])).find(q => q.includes('p.latitude IS NOT NULL'))
+  prepare.mock.restore()
+  assert.ok(sql)
+  const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...Array(sql.split('?').length - 1).fill('2026-05-01'))
+  assert.match(JSON.stringify(plan), /SEARCH p USING INDEX idx_photos_dateTaken/)
+})

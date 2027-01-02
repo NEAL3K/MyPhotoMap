@@ -210,9 +210,19 @@ export function photosIn(roots: string[]) {
   const s = inRoots(roots)
   return getDB().prepare(`SELECT p.id FROM photos p WHERE ${s.where}`).pluck().all(...s.params) as string[]
 }
-/** 去掉这些照片这一项的全部结果 */
-export function removeResults(task: AiTask, ids: string[]) {
-  getDB().prepare('DELETE FROM ai_results WHERE task=? AND photoId IN (SELECT value FROM json_each(?))').run(task, JSON.stringify(ids))
+// 主键索引同时含有任务、照片编号和行号，固定旧版本不需要读取向量或文字正文。
+// 沿模型、照片编号的索引顺序取行，减少相邻批次反复改写同一批索引页。
+export function resultRows(task: AiTask, ids: string[]) {
+  return getDB().prepare(`SELECT rowid, photoId FROM ai_results WHERE task=? AND photoId IN (SELECT value FROM json_each(?))
+    ORDER BY model, photoId`).all(task, JSON.stringify(ids)) as { rowid: number; photoId: string }[]
+}
+export function removeResultRows(task: AiTask, rows: ReturnType<typeof resultRows>) {
+  // 行号可能被其他照片复用。按行号定位，再核对照片和任务。
+  const db = getDB()
+  const remove = db.prepare('DELETE FROM ai_results NOT INDEXED WHERE rowid=? AND photoId=? AND task=?')
+  db.transaction(() => {
+    for (const row of rows) remove.run(row.rowid, row.photoId, task)
+  })()
 }
 /** 只留正在用的和正要换成的模型 */
 export function dropUnselected(f: Feature) {
