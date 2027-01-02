@@ -19,6 +19,8 @@
 
 主库 `server/data/app.sqlite3`（路径见 `server/src/config.ts` 的 `PATHS.DB_PATH`，相对启动工作目录），建表和迁移都在 `server/src/db.ts` 的 `prepareDB()`：`CREATE TABLE IF NOT EXISTS` 建表，后加的列靠 `ALTER TABLE ADD COLUMN` 补，旧库不用重置。
 
+跨批次另开的只读连接用 `openReader` 登记，在 `finally` 里关闭，批次间只用 `getOpenDB()` 核对主连接。重置时关闭主连接并禁止重开，最多等 2 秒让只读连接退出。主库文件删除成功或已不存在后，才清理辅助文件和缓存。等待超时或主库删除失败时重新打开原库，保留辅助文件和缓存。
+
 | 表 | 存什么 | 本页哪一节 |
 |---|---|---|
 | `scene_prompts` / `scene_rules` / `scene_scores` / `scene_exclusions` | 场景描述向量、规则版本、各候选得分和人工排除。由 `services/scenes/schema.ts` 的 `prepareScenes` 随主库建立 | 2、4 |
@@ -236,6 +238,9 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 场景分类 | `scene_prompts`、`scene_rules`、`scene_scores` | 文字缓存按模型、实际设备、查询前缀和原文分开。`ai_results.device` 记录图像的实际执行器，`scene_rules.device` 记录文字的实际执行器，混用时按描述顺序用逗号分隔。得分按规则版本隔离。规则变化后旧分不参与筛选 | `services/scenes/index.ts` 的 `classifyScenes` 只补指定照片缺失或已失效的类别 |
 | 分图库识别进度 | 当前连接的临时表 `progress_ai_results`、`progress_face_scans` | 按识别项、模型和图库汇总。结果变化时在同一事务内修正单张计数 | `services/ai/progressCounts.ts` 按需重建。已有图库新增照片时只补入该照片。新增图库、移走照片或垃圾桶变化时失效，关闭连接后丢弃，不影响识别结果 |
 | 本机识别结果 | `ai_results` | 按照片 id、用途、模型身份与画面版本。大小、修改时间、类型、尺寸、方向或缩略图版本变化时由 `ai_version` 失效。向量、文字和人物的 `device` 记录该次推理的设备，缺失为 NULL，不参与模型身份 | `services/ai` 按图库开关自动识别；大图「识别并保存」单独写入一张文字。主人清除的文字记 `error='cleared'`，不自动重做 |
+| 全画廊文字搜索索引 | 每个连接在内存中保留一份规范化文字行、结果行号和覆盖计数。估算超过 24 MiB 时仍搜完全部照片，但不保留索引 | 生效的文字模型、文字识别结果、人工订正、垃圾桶、照片增删及 id、存储路径、RAW 预览可用性或画面版本字段变化时失效 | `services/ocr/gallery.ts` 的 `searchAll` 分批核对画面指纹，按需重建。未识别清单单独查 |
+| 人物列表汇总 | 每个连接在内存中保留一份人物列表，不限字节数 | `people`、`faces`、`face_marks` 的临时触发器把新旧归属涉及的根人物记入 `changed_people`。换模型、照片增删或 id 更新、垃圾桶变化时整份失效 | `services/people.ts` 的 `listPeople` 在变动的根人物少于原列表一半时只重算这些人物，否则重算全部。`idx_faces_summary` 覆盖按模型和标记查询的汇总字段，跳过向量和头像内容 |
+| 搜图范围预览 | 每个连接在内存中只保留最近一组条件和计数，不限字节数 | 生效的搜图模型、筛选条件、照片、地点分组、垃圾桶或搜图识别结果变化时失效 | `services/ai/findPhotos.ts` 的 `previewFind` 按需统计。用主键统计已有记录，再用只收录 `payload IS NULL` 记录的部分索引 `ai_missing` 扣除没有向量的记录并区分失败和清除 |
 | 重复与相似的待办和版本 | `compare_runs.mode` | `pending-files` 记全局文件变化，`pending-root:` 加 `JSON.stringify(root)` 记单库待办（含 null）。`library-index-v1` 保存文件版本及实际参与的向量版本，`library-v1` 保存分组快照 | 完整发布在同一事务写入版本和快照。文件核对清对应库待办，全库核对清全部库待办，无新文件变化时清全局标记。仅更新向量不清文件待办。启动时的 `observedAi` 只去重通知，不能替代发布版本 |
 | 重复与相似的分组、文件摘要 | `compare_runs`、`file_digests` | 文件内容，和 `ai_features` 里正在生效的搜图模型的 `ai_results`。模型或相近标准变了整体重算，其余只补变化的部分 | `services/compareLibrary.ts` 的 `watchComparison`，按库开关安排扫描后和识别收尾的更新，照片范围或垃圾桶变化也会触发核对。手动更新走 `updateComparison` |
 | 拍摄时间：`dateTaken`（照片里记录的钟点，不带时区）、`tzOffset`、`tzInferred` | `photos` | 原图的日期标签 → 文件名 → 文件修改时间；时区只有来自日期标签的才有：取照片里的记录，没有则按 GPS 等推断（`tzInferred = 1`） | 扫描；`services/captureTime.ts`。比较先后用 `days.ts` 的 `takenMs`（SQL 里 `taken_ms`），不直接排钟点。`timePending = 1` 表示升级时还没从原图补读，启动和扫描时接着补（`services/captureTimeUpgrade.ts`） |
@@ -256,6 +261,8 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 找到的脸、特征、自动分组：`faces`、`face_scans` | 同名表 | 高像素预览（没有时用 HEIC 转换图或原图现缩）+ 本机识别服务 | MT 用 `faceTask.ts` 的 `startFaceTask()`、`analyseAgain()`，MyPhotoMap AI 由 `peopleAi.ts` 注册任务。`faceResults.ts` 的 `publishFaces` 在同一模型下只替换成功项并接回人工整理，切换来源需整批成功，`groupPublished` 完成分组；只重新分组用 `people.ts` 的 `regroupAll()`，不连识别服务。都不改 `people`、`face_marks` 的归属和 `face_exclusions`，只更新 `face_marks` 对上的位置和 `lost` |
 | 图库列表与维护共用的照片汇总、图库封面 | 按根目录缓存在内存中，连接内临时触发器将变化记入 `library_dirty` | `photos` 相关字段变化标记新旧根，同时使跨库地点归属失效。`place_groups` 变化只重算地点归属。垃圾桶、手选封面或预览方式变化刷新对应库封面，缺失缩略图清单变化刷新所有库封面 | `libraries.ts` 的 `libraryStats` 按标记重算汇总，首次读取、换连接或其他连接提交导致 `data_version` 变化时全量重算。列表与维护汇总共用 `currentLibraryCovers`，由它调用 `libraryCovers` 补齐失效的封面 |
 | 相册成员、实际封面、散页、相纸预览、建议草稿 | **不落库**，每次查询实时算 | — | — |
+
+文字搜索索引、人物列表汇总和搜图范围预览都按数据库连接复用。`services/readRevision.ts` 用临时触发器在同一事务内更新本连接的版本，回滚时一并撤销。其他连接提交写入后，SQLite 的 `data_version` 变化，三份结果都失效。换连接后重新按需计算。
 
 **判断「是不是成片」一律读 `isFinal`**（SQL、接口返回、前端、命令行相同）。`isEdited` 只表示自动识别结果，仅识别过程、原片配对、修图信息、连拍挑重复文件使用；`server/test/final-rule.test.ts` 限定了能读 `isEdited` / `portfolioPick` 的文件和次数。`PRAGMA table_info` 不列出计算列，判断它是否存在要用 `table_xinfo`。
 

@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import { ApiError } from './utils/apiError'
 import { upgradeMoveItems } from './services/albumMoves'
 import { prepareMoveHistory, watchRuleMatches } from './services/albumMoveSchema'
 import { fingerprint, prepareAi } from './services/ai/schema'
@@ -23,7 +25,42 @@ export function getOpenDB() {
   return db?.open ? db : null
 }
 
+const readers = new Set<Database.Database>()
+let resetting = false
+
+// 跨批次持有的快照必须在 finally 中关闭。主连接关闭后，下一批会因连接不再匹配而退出。
+export function openReader(main: Database.Database) {
+  if (main !== getOpenDB()) throw new ApiError(409, '图库已更改')
+  const reader = new Database(main.name, { readonly: true, fileMustExist: true })
+  readers.add(reader)
+  return {
+    reader,
+    close() {
+      reader.close()
+      readers.delete(reader)
+    },
+  }
+}
+
+export async function resetDBFiles(removeFiles: () => Promise<void>) {
+  resetting = true
+  try {
+    closeDB()
+    const deadline = performance.now() + 2000
+    while (readers.size) {
+      if (performance.now() >= deadline) throw new Error('等待只读连接关闭超时')
+      await delay(5)
+    }
+    await removeFiles()
+  } finally {
+    resetting = false
+  }
+  // 解除限制后同步建好新库，不让其他请求先打开空文件。
+  prepareDB()
+}
+
 export function getDB() {
+  if (resetting) throw new ApiError(409, '正在重置数据库')
   if (!db) {
     const dbDir = path.dirname(PATHS.DB_PATH)
     fs.mkdirSync(dbDir, { recursive: true })
@@ -151,7 +188,7 @@ export function closeUsageDB() {
 function migrateUsageFromMainDB(u: Database.Database) {
   try {
     if ((u.prepare('SELECT COUNT(*) AS n FROM api_usage').get() as { n: number }).n > 0) return
-    if (!fs.existsSync(PATHS.DB_PATH)) return
+    if (resetting || !fs.existsSync(PATHS.DB_PATH)) return
     const old = new Database(PATHS.DB_PATH, { readonly: true, fileMustExist: true })
     try {
       const has = old.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_usage'").get()
@@ -774,6 +811,8 @@ export function prepareDB() {
   upgradeFaceGroups(d)
   splitPeopleOps(d)
   d.exec('CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(personId)')
+  // 按模型和标记读取汇总字段，跳过向量和头像。
+  d.exec('CREATE INDEX IF NOT EXISTS idx_faces_summary ON faces(model,markId,id,personId,photoId,w,h,crop IS NOT NULL)')
 
   prepareMoveHistory(d, upgradeMoveItems)
   prepareAi(d)

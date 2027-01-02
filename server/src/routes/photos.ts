@@ -146,11 +146,16 @@ photosRouter.post(
 photosRouter.post(
   '/search',
   requireToken,
-  route((req, res) => {
+  route(async (req, res) => {
     const { query, databaseId } = req.body ?? {}
     if (typeof query !== 'string' || !query.trim()) throw new ApiError(400, '请输入要找的文字')
     if (!databaseId || databaseId !== currentDatabaseId()) throw new ApiError(409, '无法确认照片仍在当前图库')
-    res.set('Cache-Control', 'no-store').json(searchPhotos(query))
+    try {
+      const result = await searchPhotos(query, () => res.destroyed)
+      if (!res.destroyed) res.set('Cache-Control', 'no-store').json(result)
+    } catch (error) {
+      if (!res.destroyed) throw error
+    }
   }),
 )
 

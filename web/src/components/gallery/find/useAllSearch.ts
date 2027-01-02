@@ -1,4 +1,4 @@
-import { computed, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, onUnmounted, ref, shallowRef, watch, type Ref } from 'vue'
 import { awaitingReconnect } from '../../../composables/appEvents'
 import { ui } from '../../../composables/uiText'
 import { usePhotosStore } from '../../../stores/photos'
@@ -22,8 +22,12 @@ export function useAllSearch() {
   const folded = ref(new Set<string>())
   const whole = ref(new Set<string>())
   let seq = 0
+  let controller: AbortController | undefined
+  onUnmounted(clear)
 
   async function load() {
+    controller?.abort()
+    controller = new AbortController()
     const mine = ++seq
     const check = () => {
       if (mine !== seq || store.writesInvalid) throw new Error(ui('无法确认照片仍在当前图库'))
@@ -32,7 +36,7 @@ export function useAllSearch() {
     error.value = ''
     try {
       const body = { query: query.value, databaseId: store.databaseId }
-      const { names, texts } = await mutate<{ names: string[]; texts: string[] }>('POST', '/api/photos/search', body, check)
+      const { names, texts } = await mutate<{ names: string[]; texts: string[] }>('POST', '/api/photos/search', body, check, controller.signal)
       if (mine === seq) found.value = { name: new Set(names), ocr: new Set(texts) }
     } catch (e) {
       if (mine === seq) error.value = (e as Error).message
@@ -42,6 +46,7 @@ export function useAllSearch() {
   }
   function clear() {
     seq++
+    controller?.abort()
     query.value = error.value = ''
     busy.value = false
     found.value = undefined
