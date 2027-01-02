@@ -187,10 +187,15 @@ export function getLibrarySettingsState(root: string | null): LibrarySettingsSta
 
 /** 没有记录的图库（新添加的）默认按需；改默认值之前就有的图库已由 db.ts 补写过「常驻」 */
 export function getPreviewMode(root: string | null): PreviewMode {
+  return previewModes()(root)
+}
+
+export function previewModes() {
   const map = readMap<string>(KEY_PREVIEW_MODES)
-  const v = map[keyOf(root)]
-  if (v === 'eager' || v === 'off') return v
-  return NEW_LIBRARY_PREVIEW_MODE
+  return (root: string | null): PreviewMode => {
+    const v = map[keyOf(root)]
+    return v === 'eager' || v === 'off' ? v : NEW_LIBRARY_PREVIEW_MODE
+  }
 }
 
 export function setPreviewMode(root: string | null, mode: PreviewMode): void {

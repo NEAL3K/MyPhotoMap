@@ -6,6 +6,7 @@ import { checkPlaceDatabase } from '../middleware/placeDatabase'
 import { currentDatabaseId, getDB } from '../db'
 import { pickColumns, pickVersion } from '../services/picks'
 import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
+import { locationData } from '../services/locationData'
 import { DAY_SQL, TAKEN_SQL, validateFilter } from '../services/photoFilter'
 import { generateScreenPreview, planScreenPreview, withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
 import { isLiveVideoPath } from '../services/livePhotos'
@@ -108,7 +109,8 @@ function fullPhotos(req: Request, res: Response) {
   res.set('X-PhotoMap-Database', currentDatabaseId()!).json(withEditedIds(rows as { id: string }[]))
 }
 
-photosRouter.get('/locations', (_req, res) => {
+photosRouter.get('/locations', (req, res) => {
+  if (typeof req.query.since === 'string') return res.json(locationData(req.query.since))
   const db = getDB()
   const rows = db
     .prepare(`SELECT id, isFinal, geoLat AS latitude, geoLng AS longitude, thumbnailUrl, originalUrl, dateTaken, tzOffset, country, city, locationName, ${DAY_SQL('photos')} AS localDay FROM photos WHERE geoLat IS NOT NULL AND geoLng IS NOT NULL`)
@@ -146,11 +148,16 @@ photosRouter.post(
 photosRouter.post(
   '/search',
   requireToken,
-  route((req, res) => {
+  route(async (req, res) => {
     const { query, databaseId } = req.body ?? {}
     if (typeof query !== 'string' || !query.trim()) throw new ApiError(400, '请输入要找的文字')
     if (!databaseId || databaseId !== currentDatabaseId()) throw new ApiError(409, '无法确认照片仍在当前图库')
-    res.set('Cache-Control', 'no-store').json(searchPhotos(query))
+    try {
+      const result = await searchPhotos(query, () => res.destroyed)
+      if (!res.destroyed) res.set('Cache-Control', 'no-store').json(result)
+    } catch (error) {
+      if (!res.destroyed) throw error
+    }
   }),
 )
 

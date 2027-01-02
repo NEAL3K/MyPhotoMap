@@ -241,6 +241,7 @@ export async function geocodeGroup(id: number, ctx?: GeoContext): Promise<GroupO
   if (!g) return { ok: false, error: '地点组不存在' }
   try {
     const r = await geocodePlace(g.lat, g.lng, ctx)
+    if (!db.open) throw new ApiError(409, '图库已更改')
     // 重新获取只重算 near 部分，已有的远处候选（及 farFetchedAt）保留
     const keptFar = parseCandidates(g.candidates).filter(isFar)
     db.transaction(() => {
@@ -268,6 +269,7 @@ export async function geocodeGroup(id: number, ctx?: GeoContext): Promise<GroupO
     resolvePhotos(id)
     return r.partial ? { ok: false, error: r.warning, quota: r.failure?.kind === 'quota', failure: r.failure } : { ok: true }
   } catch (e: any) {
+    if (!db.open) throw new ApiError(409, '图库已更改')
     const failure = e instanceof GeoError ? e : undefined
     const msg = e?.message || String(e)
     db.prepare('UPDATE place_groups SET geocodeError = ? WHERE id = ?').run(msg, id)
@@ -625,6 +627,7 @@ export async function fetchFarCandidates(id: number): Promise<{ ok: boolean; quo
   try {
     // 按坐标选服务，和查询地名一致：旧版本用高德查过的港澳组，远处景点也走 Google
     const r = await farAt(g.lat, g.lng)
+    if (!db.open) throw new ApiError(409, '图库已更改')
     const near = parseCandidates(g.candidates).filter((c) => !isFar(c))
     // 与已有近处候选重复的去掉（按 placeId 或同名）；远处结果里同名的（如一串同名小湖）只留最近的
     const nearIds = new Set(near.map((c) => c.placeId).filter(Boolean))
@@ -636,6 +639,7 @@ export async function fetchFarCandidates(id: number): Promise<{ ok: boolean; quo
     })()
     return { ok: true }
   } catch (e: any) {
+    if (!db.open) throw new ApiError(409, '图库已更改')
     if (e instanceof GeoError && e.kind === 'quota') return { ok: false, quota: true, error: e.message }
     return { ok: false, error: e?.message || String(e) }
   }

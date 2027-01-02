@@ -14,11 +14,11 @@ ocrRouter.use(requireToken)
 
 // 搜索词和订正只放请求体，禁止缓存响应。错误日志不带文字或服务原文。
 type Body = Record<string, unknown>
-function handle(run: (body: Body) => unknown): RequestHandler {
+function handle(run: (body: Body, cancelled: () => boolean) => unknown): RequestHandler {
   return async (req, res) => {
     try {
       assertAiAvailable()
-      res.set('Cache-Control', 'no-store').json(await run(req.body ?? {}))
+      res.set('Cache-Control', 'no-store').json(await run(req.body ?? {}, () => res.destroyed))
     } catch (e) {
       if (e instanceof ApiError) return res.status(e.status).json({ error: e.message })
       if (e instanceof AiError) return res.status(e.code === 'cancelled' ? 409 : 503).json({ error: e.message, code: e.code })
@@ -70,7 +70,7 @@ function checkLibrary(id: unknown) {
 }
 
 // 找全部识别过的照片，和图库的开关无关
-ocrRouter.post('/gallery', handle(body => {
+ocrRouter.post('/gallery', handle((body, cancelled) => {
   checkLibrary(body.databaseId)
-  return galleryText(body)
+  return galleryText(body, false, cancelled)
 }))

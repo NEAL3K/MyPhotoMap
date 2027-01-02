@@ -25,6 +25,7 @@ export function prepareAi(db: Database.Database) {
       CREATE INDEX IF NOT EXISTS ai_clip_valid ON ai_results(task,model,photoId,length(payload),fingerprint)
         WHERE task='clip' AND payload IS NOT NULL;
       CREATE INDEX IF NOT EXISTS ai_photo ON ai_results(photoId);
+      CREATE INDEX IF NOT EXISTS ai_missing ON ai_results(task,model,photoId,error) WHERE payload IS NULL;
       CREATE TRIGGER IF NOT EXISTS ai_drop_photo AFTER DELETE ON photos BEGIN
         DELETE FROM ai_results WHERE photoId=OLD.id;
       END;

@@ -1040,3 +1040,109 @@ describe('地点窗口撤掉已保存的修改', () => {
     }
   })
 })
+
+it('摘要与逐批读取的未标地点照片能还原原分组', async () => {
+  const { unplacedSummary, unplacedPage, unplacedLayout } = await import('../src/services/placeSuggest')
+  add('ref', { gps: LAKE })
+  for (let i = 0; i < 125; i++) add('p' + i)
+  const old = listUnplaced()
+  const { groups, version } = unplacedSummary(['p99'])
+  assert.equal(groups[0].photos.some(p => p.id === 'p99'), true)
+  assert.deepEqual(groups.map(g => {
+    const { layout, suggestions } = unplacedLayout(version, g.id)!
+    const photos = []
+    for (let i = 0; i < g.photoCount; i += 60) photos.push(...unplacedPage(version, g.id, i)!)
+    assert.deepEqual(layout.map(p => p.id), photos.map(p => p.id))
+    return { ...g, photos, suggestions }
+  }), old)
+})
+
+it('足迹保留位置顺序，改名和补点只传变化', async () => {
+  const { locationData } = await import('../src/services/locationData')
+  const { mergeLocations } = await import('../../web/src/utils/locationData')
+  const { DAY_SQL } = await import('../src/services/photoFilter')
+  for (let i = 0; i < 60; i++) add('p' + i, { gps: LAKE })
+  const old = () => getDB().prepare(`SELECT rowid AS seq,id,isFinal,geoLat AS latitude,geoLng AS longitude,thumbnailUrl,dateTaken,tzOffset,country,city,locationName,${DAY_SQL('photos')} AS localDay FROM photos WHERE geoLat IS NOT NULL AND geoLng IS NOT NULL`).all()
+  const first = locationData('')
+  const list = mergeLocations([], first)
+  assert.deepEqual(list, old())
+  assert.equal(locationData(first.version).rows.length, 0)
+  getDB().exec("UPDATE photos SET locationName='湖' WHERE id='p3'")
+  const patch = locationData(first.version)
+  assert.equal(patch.rows.length, 1)
+  const renamed = mergeLocations(list, patch)
+  assert.deepEqual(renamed, old())
+  add('new', { gps: HILL })
+  const delta = locationData(patch.version)
+  assert.equal(delta.rows.length, 1)
+  const added = mergeLocations(renamed, delta)
+  assert.deepEqual(added, old())
+  getDB().exec("UPDATE photos SET latitude=NULL WHERE id='new'; DELETE FROM photos WHERE id='p1'")
+  const removed = locationData(delta.version)
+  assert.equal(removed.rows.length, 0)
+  assert.deepEqual(mergeLocations(added, removed), old())
+  getDB().exec("UPDATE photos SET manualLat=10,manualLng=20 WHERE id='new'")
+  const restored = locationData(removed.version)
+  assert.equal(restored.rows.length, 1)
+  assert.deepEqual(mergeLocations(mergeLocations(added, removed), restored), old())
+
+  let version = restored.version
+  let merged = mergeLocations(mergeLocations(added, removed), restored)
+  for (const change of ['portfolioPick=1', 'portfolioPick=-1', 'portfolioPick=NULL,isEdited=0', 'isEdited=1', 'isEdited=0']) {
+    getDB().exec(`UPDATE photos SET ${change} WHERE id='p2'`)
+    const next = locationData(version)
+    assert.equal(next.full, false)
+    assert.equal(next.rows.length, change.startsWith('portfolioPick=NULL') ? 0 : 1)
+    merged = mergeLocations(merged, next)
+    assert.deepEqual(merged, old())
+    version = next.version
+  }
+})
+
+it('另一个连接写入后重新读取未标地点和足迹，分组相同时旧窗口仍能翻页', async () => {
+  const { default: Database } = await import('better-sqlite3')
+  const { unplacedSummary, unplacedPage, unplacedLayout } = await import('../src/services/placeSuggest')
+  const { locationData } = await import('../src/services/locationData')
+  add('a')
+  add('b')
+  const first = unplacedSummary([])
+  const before = locationData('')
+  const other = new Database(getDB().name)
+  try {
+    other.exec("UPDATE photos SET title='new' WHERE id='b'")
+    assert.equal(unplacedSummary([]).version, first.version)
+    assert.equal(unplacedPage(first.version, 'a', 0)?.length, 2)
+    other.exec("UPDATE photos SET latitude=10,longitude=20 WHERE id='a'")
+    assert.equal(unplacedPage(first.version, 'a', 0)?.length, 2)
+    assert.equal(unplacedLayout(first.version, 'a')?.layout.length, 2)
+    const next = unplacedSummary([])
+    assert.notEqual(next.version, first.version)
+    assert.equal(next.groups[0].id, 'b')
+    assert.equal(unplacedPage(first.version, 'a', 0), undefined)
+    assert.equal(unplacedLayout(first.version, 'a'), undefined)
+    const delta = locationData(before.version)
+    assert.equal(delta.full, true)
+    assert.notEqual(delta.version, before.version)
+    assert.deepEqual(delta.rows.map(r => r[1]), ['a'])
+    assert.equal(locationData(delta.version).full, false)
+  } finally { other.close() }
+})
+
+it('新增照片后选组和翻页复用原快照，重读列表才重新分组', async () => {
+  const { unplacedSummary, unplacedPage, unplacedLayout } = await import('../src/services/placeSuggest')
+  add('a')
+  const { version } = unplacedSummary([])
+  const first = unplacedPage(version, 'a', 0)![0]
+  add('b')
+  assert.equal(unplacedLayout(version, 'a')?.layout.length, 1)
+  assert.strictEqual(unplacedPage(version, 'a', 0)?.[0], first)
+  const next = unplacedSummary([])
+  assert.notEqual(next.version, version)
+  assert.equal(unplacedPage(next.version, 'a', 0)?.length, 2)
+  getDB().exec("DELETE FROM photos WHERE id='a'")
+  assert.equal(unplacedLayout(next.version, 'a'), undefined)
+  const refreshed = unplacedSummary([])
+  assert.notEqual(refreshed.version, next.version)
+  assert.deepEqual(refreshed.groups.map(g => g.id), ['b'])
+  assert.deepEqual(unplacedLayout(refreshed.version, 'b')?.layout.map(p => p.id), ['b'])
+})
