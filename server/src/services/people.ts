@@ -1580,20 +1580,29 @@ export function clearAnalysis(photoIds: readonly string[], local = false, limit?
   if (!limit) broadcastEvent({ type: 'people-changed' })
 }
 
+const CLEARING = 'clearingPeople'
+
+export async function resumeClearPeople() {
+  if (getSetting(CLEARING)) await clearPeople()
+}
+
 /** 删掉主人起的名字、所有整理和操作历史，按现有特征重新分组 */
 export async function clearPeople(): Promise<void> {
   const db = getDB()
-  const linked = 'markId IS NOT NULL OR personId IS NOT NULL'
-  const clear = `UPDATE faces SET markId = NULL, personId = NULL WHERE (${linked})`
-  const ids = db.prepare(`SELECT id FROM faces WHERE ${linked} ORDER BY id`).pluck().all() as number[]
-  const reset = db.prepare(clear + ' AND id IN (SELECT value FROM json_each(?))')
+  setSetting(CLEARING, '1')
+  const linked = 'SELECT id FROM faces INDEXED BY idx_faces_summary WHERE markId IS NOT NULL OR personId IS NOT NULL'
+  const clear = `UPDATE faces SET markId = NULL, personId = NULL WHERE id IN`
+  const ids = db.prepare(linked).pluck().all() as number[]
+  const reset = db.prepare(clear + ' (SELECT value FROM json_each(?))')
   await batches(ids, part => { reset.run(JSON.stringify(part)); bumpFaces() }, 256)
   // 人工记录保留到最后一个事务，和分批期间产生的新归属一起清除。
   db.transaction(() => {
-    db.exec(`${clear};
+    db.prepare('DELETE FROM settings WHERE key=?').run(CLEARING)
+    db.exec(`${clear} (${linked});
       DELETE FROM face_exclusions; DELETE FROM face_marks; DELETE FROM people;
       DELETE FROM people_ops; DELETE FROM people_op_links; DELETE FROM people_op_faces; DELETE FROM people_op_crops; DELETE FROM people_steps; DELETE FROM people_undone_marks`)
   })()
+  await new Promise(resolve => setImmediate(resolve))
   await groupUnassigned(true)
   broadcastEvent({ type: 'people-changed' })
 }

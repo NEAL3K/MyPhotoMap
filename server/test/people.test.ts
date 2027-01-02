@@ -457,6 +457,27 @@ describe('整理人物', () => {
     assert.equal(face('b1').personId, id)
   })
 
+  it('第一批清除后关闭数据库，下次启动接着清完并重新分组', async () => {
+    const { jia } = await two()
+    const db = getDB()
+    for (let i = 0; i < 260; i++) detect('old-' + i, [vec(0)])
+    db.prepare('UPDATE faces SET personId=? WHERE personId IS NULL').run(jia)
+    db.exec('SAVEPOINT reference')
+    await people.clearPeople()
+    const expected = list()
+    db.exec('ROLLBACK TO reference; RELEASE reference')
+    people.forgetVectors()
+    const clearing = people.clearPeople()
+    assert.equal(count('faces') - 256, db.prepare('SELECT COUNT(*) FROM faces WHERE personId IS NOT NULL OR markId IS NOT NULL').pluck().get())
+    restart()
+    await assert.rejects(clearing)
+    await people.resumeClearPeople()
+    assert.deepEqual(list(), expected)
+    for (const table of ['face_marks', 'face_exclusions', ...HISTORY]) assert.equal(count(table), 0)
+    assert.equal(getDB().prepare('SELECT 1 FROM faces WHERE markId IS NOT NULL').get(), undefined)
+    assert.equal(getDB().prepare("SELECT 1 FROM settings WHERE key='clearingPeople'").get(), undefined)
+  })
+
   it('清除途中写入新脸，最终与一次清除的分组一致且没有失效归属', async () => {
     const { jia } = await two()
     const db = getDB()

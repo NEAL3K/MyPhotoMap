@@ -40,7 +40,7 @@ import { findPhotosRouter } from './routes/findPhotos'
 import { startAi, suspendAi, watchAi } from './services/ai'
 import { resumeFaceTask } from './services/faceTask'
 import { registerPeopleAi } from './services/peopleAi'
-import { upgradeHistory } from './services/people'
+import { resumeClearPeople, upgradeHistory } from './services/people'
 import { purgeDeletedPhotos } from './services/deletedPhotos'
 import { initWebSocketServer, broadcastEvent } from './services/websocket'
 import { onTaskChange } from './services/tasks'
@@ -258,7 +258,7 @@ function startServer() {
     if (!upgradeBlocked) warmPageReader()
     if (!upgradeBlocked) startup = afterFirstPage([
       () => { purgeExpired(); setInterval(purgeExpired, 86_400_000).unref() },
-      catchUpCaptureTimes, resumeGrouping, resumeFaceTask, startAi, checkUnchangedPlaces,
+      catchUpCaptureTimes, resumeClearPeople, resumeGrouping, resumeFaceTask, startAi, checkUnchangedPlaces,
     ], 10_000, isResettingDatabase)
   })
 
