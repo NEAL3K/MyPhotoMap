@@ -280,3 +280,60 @@ describe('高像素预览「关闭」后', () => {
     await assert.rejects(acquireTileSource('has'), /原图文件不存在/)
   })
 })
+
+describe('填地点同时整理了其他照片', () => {
+  const fill = (place: object | null) => call('POST', '/api/places/fill', { items: [{ photoIds: ['m'], place }] })
+  function checkRefresh(r: { status: number; json: any }) {
+    assert.equal(r.status, 200)
+    assert.deepEqual(r.json.updated.map((p: any) => p.id), ['m'])
+    assert.equal(changed()[0].rev, r.json.rev)
+    assert.deepEqual(changed()[0].photos.map((p: any) => p.id), ['m'])
+    assert.deepEqual(changed().slice(1), [{ type: 'photos-changed' }])
+  }
+  const name = (id: string) => db.prepare('SELECT locationName FROM photos WHERE id=?').pluck().get(id)
+
+  it('上轮越界成员随无关填写换组时也刷新发起窗口', async () => {
+    const { settlePlaces } = await import('../src/services/places')
+    for (const id of ['a', 'b', 'c', 'm']) seed(id)
+    db.exec("UPDATE photos SET latitude=1,longitude=2 WHERE id<>'m'")
+    settlePlaces()
+    db.exec("UPDATE place_groups SET autoName='湖边'; UPDATE photos SET latitude=CASE WHEN id='a' THEN 0.997 ELSE 1.003 END WHERE id<>'m'")
+    settlePlaces()
+    assert.equal(name('a'), '湖边')
+    checkRefresh(await fill({ name: '山上' }))
+    assert.equal(name('a'), null)
+  })
+
+  it('并入未查过的组时，带来的地名同时刷新原有成员', async () => {
+    db.exec(`INSERT INTO place_groups(id,lat,lng,anchorLat,anchorLng,autoName,geocodedAt) VALUES
+      (1,1.001,2,1.001,2,'湖边','2025-01-01'),(2,1,2,1,2,NULL,NULL)`)
+    seed('source', { placeGroupId: 1 })
+    seed('x', { placeGroupId: 2 })
+    seed('m')
+    db.exec("UPDATE photos SET latitude=CASE id WHEN 'x' THEN 1 ELSE 1.001 END,longitude=2 WHERE id<>'m'")
+    const { settlePlaces } = await import('../src/services/places')
+    settlePlaces()
+    db.exec("UPDATE place_groups SET startTime=NULL,endTime=NULL WHERE id=1")
+    assert.equal(name('x'), null)
+    checkRefresh(await fill({ lat: 1, lng: 2, groupId: 1 }))
+    assert.equal(name('x'), '湖边')
+  })
+
+  for (const action of ['撤销', '清除']) {
+    it(action + '后同轮越界并入新组的其他成员立即接回组名', async () => {
+      const { settlePlaces } = await import('../src/services/places')
+      for (const id of ['a', 'b', 'c', 'm']) seed(id)
+      db.exec('UPDATE photos SET latitude=1,longitude=2')
+      settlePlaces()
+      db.exec("UPDATE place_groups SET autoName='湖边',city='湖城'; UPDATE photos SET latitude=CASE WHEN id IN ('a','m') THEN 0.997 ELSE 1.003 END")
+      settlePlaces()
+      const r = await fill({ lat: 3, lng: 4 })
+      assert.equal(r.status, 200)
+      assert.equal(name('a'), '湖边')
+      assert.deepEqual(db.prepare('SELECT id FROM place_pending').pluck().all(), ['a'])
+      checkRefresh(action === '撤销' ? await call('POST', '/api/places/fill/restore', { previous: r.json.previous }) : await fill(null))
+      assert.equal(name('a'), '湖边')
+      assert.equal(db.prepare("SELECT city FROM photos WHERE id='a'").pluck().get(), '湖城')
+    })
+  }
+})

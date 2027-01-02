@@ -508,3 +508,36 @@ it('扫描外删记录后，无变化扫描补算原片配对和空地点组', a
   assert.equal(db.prepare('SELECT 1 FROM place_groups WHERE id=77').get(), undefined)
   assert.equal(matchingPending(), false)
 })
+
+it('只剩越界待办时无变化扫描也要通知一次，结果相同不通知，地点出错不新建匹配待办', async () => {
+  const { onAppEvent } = await import('../src/services/websocket')
+  const { settlePlaces } = await import('../src/services/places')
+  const { matchingPending } = await import('../src/services/scanMatching')
+  const dir = path.join(home.dir, 'pending-place')
+  fs.mkdirSync(dir)
+  db.exec(`DELETE FROM place_groups;
+    INSERT INTO photos(id,storageKey,latitude,longitude) VALUES('a','a',1,2),('b','b',1,2),('c','c',1,2)`)
+  settlePlaces()
+  db.exec("UPDATE photos SET latitude=CASE WHEN id='a' THEN 0.997 ELSE 1.003 END")
+  settlePlaces()
+  assert.deepEqual(db.prepare('SELECT id FROM place_pending').pluck().all(), ['a'])
+  const events: string[] = []
+  const off = onAppEvent(event => { if (event.type === 'photos-changed') events.push(event.type) })
+  try {
+    const result = await scanOnce(dir)
+    assert.equal(result.added + result.updated + result.removed + result.moved, 0)
+    assert.deepEqual(events, ['photos-changed'])
+    db.exec("UPDATE photos SET latitude=latitude WHERE id='a'")
+    await scanOnce(dir)
+    assert.equal(events.length, 1)
+    db.exec("UPDATE photos SET placeOverride='公园' WHERE id='a'; CREATE TEMP TRIGGER reject_names BEFORE UPDATE OF locationName ON photos BEGIN SELECT RAISE(ABORT,'failure'); END")
+    await scanOnce(dir)
+    assert.equal(matchingPending(), false)
+    db.exec('DROP TRIGGER reject_names')
+    await scanOnce(dir)
+    assert.equal(db.prepare("SELECT locationName FROM photos WHERE id='a'").pluck().get(), '公园')
+  } finally {
+    off()
+    db.exec('DROP TRIGGER IF EXISTS reject_names')
+  }
+})

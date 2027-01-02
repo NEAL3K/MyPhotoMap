@@ -52,11 +52,14 @@ function canJoin(g: GroupState, p: PhotoPoint, t: number | null): number | null 
   return t >= g.start - TIME_MARGIN && t <= g.end + TIME_MARGIN ? d : null
 }
 
+// 用编号索引取得行号，再按表顺序读取照片，避免旧库首次整理按随机编号反复读大行。
+const pendingRows = 'SELECT p.rowid FROM place_pending q CROSS JOIN photos p ON p.id=q.id'
+
 export function assignPlaceGroups(createdBy?: Map<number, string>) {
   return assign(createdBy)
 }
 
-function assign(createdBy?: Map<number, string>, finish?: () => void): { created: number; assigned: number; removed: number } {
+function assign(createdBy?: Map<number, string>, finish?: () => void, changed?: Set<string>): { created: number; assigned: number; removed: number } {
   const db = getDB()
   const targeted = !!finish
   let created = 0
@@ -68,7 +71,7 @@ function assign(createdBy?: Map<number, string>, finish?: () => void): { created
       .prepare(
         `SELECT id, geoLat AS latitude, geoLng AS longitude, dateTaken, tzOffset, placeGroupId FROM photos
          WHERE geoLat IS NOT NULL AND geoLng IS NOT NULL
-         ${targeted ? 'AND id IN (SELECT id FROM place_pending)' : ''}
+         ${targeted ? `AND rowid IN (${pendingRows})` : ''}
          ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`,
       )
       .all() as PhotoPoint[]
@@ -91,7 +94,6 @@ function assign(createdBy?: Map<number, string>, finish?: () => void): { created
         const g = groups.get(p.placeGroupId)
         if (g && distanceMeters(g.lat, g.lng, p.latitude, p.longitude) <= REASSIGN_DISTANCE) continue
         setGroup.run(null, p.id)
-        p.placeGroupId = null
       }
       pending.push(p)
     }
@@ -119,7 +121,7 @@ function assign(createdBy?: Map<number, string>, finish?: () => void): { created
         best.end = best.end == null ? t : Math.max(best.end, t)
       }
       setGroup.run(best.id, p.id)
-      p.placeGroupId = best.id
+      if (p.placeGroupId !== best.id) changed?.add(p.id)
       assigned++
     }
 
@@ -144,9 +146,11 @@ function assign(createdBy?: Map<number, string>, finish?: () => void): { created
       }
     }
     // 指向已不存在的组、或已没有坐标的照片：清掉分组
-    db.prepare(`UPDATE photos SET placeGroupId = NULL, placeNameMode = NULL WHERE placeGroupId IS NOT NULL
-      ${targeted ? 'AND id IN (SELECT id FROM place_pending)' : ''}
-      AND (geoLat IS NULL OR geoLng IS NULL OR placeGroupId NOT IN (SELECT id FROM place_groups))`).run()
+    const cleared = db.prepare(`UPDATE photos SET placeGroupId = NULL, placeNameMode = NULL WHERE placeGroupId IS NOT NULL
+      ${targeted ? `AND rowid IN (${pendingRows})` : ''}
+      AND (geoLat IS NULL OR geoLng IS NULL OR placeGroupId NOT IN (SELECT id FROM place_groups))
+      RETURNING id`).pluck().all() as string[]
+    for (const id of cleared) changed?.add(id)
 
     finish?.()
     // 用本轮开始时的组中心判断分配。重算后才越界的成员留到下一轮，全量入口也一样。
@@ -165,13 +169,14 @@ function assign(createdBy?: Map<number, string>, finish?: () => void): { created
 export function settlePlaces(afterAssign?: () => void, createdBy?: Map<number, string>) {
   const db = getDB()
   return db.transaction(() => {
-    if (!afterAssign && !db.prepare('SELECT 1 FROM place_pending UNION ALL SELECT 1 FROM place_pending_groups LIMIT 1').get()) return 0
-    return assign(createdBy, () => {
+    const changed = new Set<string>()
+    if (!afterAssign && !db.prepare('SELECT 1 FROM place_pending UNION ALL SELECT 1 FROM place_pending_groups LIMIT 1').get()) return { removed: 0, changed }
+    const { removed } = assign(createdBy, () => {
       afterAssign?.()
-      const ids = db.prepare('SELECT id FROM place_pending').pluck().all() as string[]
-      if (ids.length) resolvePhotos({ ids })
+      resolvePhotos({ pending: changed })
       db.exec('DELETE FROM place_pending; DELETE FROM place_pending_groups')
-    }).removed
+    }, changed)
+    return { removed, changed }
   }).immediate()
 }
 
@@ -186,21 +191,31 @@ export const favoriteIdSql = (skip = 'NULL') => `(SELECT id FROM (
 
 // 地名的取法见 placeName.ts；city / country 取自组，组里还没有时用填地点时记下的。
 // 只写了名字的照片没有组，只有地名
-export function resolvePhotos(scope?: number | { ids: string[] }) {
+export function resolvePhotos(scope?: number | { ids: string[] } | { pending: Set<string> }) {
   const db = getDB()
-  const where = scope == null ? '' : typeof scope === 'number' ? 'WHERE p.placeGroupId = ?' : 'WHERE p.id IN (SELECT value FROM json_each(?))'
-  const args = scope == null ? [] : [typeof scope === 'number' ? scope : JSON.stringify(scope.ids)]
+  const pending = typeof scope === 'object' && 'pending' in scope ? scope.pending : null
+  const where = scope == null ? '' : typeof scope === 'number' ? 'WHERE p.placeGroupId = ?'
+    : 'ids' in scope ? 'WHERE p.id IN (SELECT value FROM json_each(?))' : `WHERE p.rowid IN (${pendingRows})`
+  const args = typeof scope === 'number' ? [scope] : scope && 'ids' in scope ? [JSON.stringify(scope.ids)] : []
   const area = (column: string, manual: string) =>
     `CASE WHEN p.geoLat IS NOT NULL THEN COALESCE((SELECT g.${column} FROM place_groups g WHERE g.id = p.placeGroupId), p.${manual}) END`
+  const names = PHOTO_PLACE_NAMES_SQL('p')
+  const city = area('city', 'manualCity')
+  const country = area('country', 'manualCountry')
   db.transaction(() => {
-    db.prepare(`UPDATE photos AS p SET favoritePlaceId = ${favoriteIdSql()} ${where}`).run(...args)
-    db.prepare(
-      `UPDATE photos AS p SET
-         (locationName, placeOriginalName) = (${PHOTO_PLACE_NAMES_SQL('p')}),
-         city = ${area('city', 'manualCity')},
-         country = ${area('country', 'manualCountry')}
-       ${where}`,
-    ).run(...args)
+    if (!pending || db.prepare('SELECT 1 FROM favorite_places UNION ALL SELECT 1 FROM photos WHERE favoritePlaceId IS NOT NULL LIMIT 1').get()) {
+      db.prepare(`UPDATE photos AS p SET favoritePlaceId = ${favoriteIdSql()} ${where}
+        ${pending ? `AND favoritePlaceId IS NOT ${favoriteIdSql()}` : ''}`).run(...args)
+    }
+    const update = `UPDATE photos AS p SET (locationName, placeOriginalName) = (${names}), city = ${city}, country = ${country} ${where}`
+    if (!pending) {
+      db.prepare(update).run(...args)
+      return
+    }
+    // 首次升级可能有整库待办。只改写真的变化，避免空扫描也通知所有窗口。
+    const ids = db.prepare(`${update} AND ((locationName, placeOriginalName) IS NOT (${names})
+      OR city IS NOT ${city} OR country IS NOT ${country}) RETURNING id`).pluck().all() as string[]
+    for (const id of ids) pending.add(id)
   })()
 }
 

@@ -24,7 +24,7 @@ import { createLimiter, mapInOrder, type Limiter } from '../utils/concurrency'
 import { resolveWithinBase } from '../utils/folderPath'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import { markMatchingPending, matchingPending, matchingToken, settleMatching } from './scanMatching'
+import { markMatchingPending, matchingToken, settleMatching } from './scanMatching'
 import { settlePlaces } from './places'
 import { mergeRawTags } from './tags'
 import { applyDeletedMarks, deletedPhotoOf, filesOf, finishRestores, isDeletedPhotoId, keepDeletedPhoto, moveTrashPaths, purgeDeletedPhotos, stampOf, type FileStamp } from './deletedPhotos'
@@ -931,7 +931,7 @@ export function removePhotoRecord(r: { id: string; thumbnailKey: string | null; 
 export async function settleAfterRemoval() {
   let removed = 0
   try {
-    removed = settlePlaces()
+    removed = settlePlaces().removed
   } catch (error) {
     console.error('[Scan] 删除后整理地点失败，保留待办:', error)
   }
@@ -1065,7 +1065,7 @@ export async function scanOnce(
   const rawKeyChanges: { id: string; rawKey: string | null }[] = []
   const pickStamps: [string, string, string | null][] = []
   const failedRaws = new Set<string>()
-  let changedQuietly = false // 只补读了时间，或只有配对变化
+  let changedQuietly = false // 只补读了时间，或只有地点、配对变化
 
   const gates = scanGates(threads)
   const uncertain = new Set(getDB().prepare("SELECT photoId FROM trash WHERE error LIKE 'unconfirmed:%'").pluck().all() as string[])
@@ -1253,18 +1253,16 @@ export async function scanOnce(
   }
 
   try {
-    // 纯新增且没有坐标的照片不会改变已有地点。还原可能带回手动坐标或组名。
     await nextTurn()
     const token = matchingToken()
     const restores = getDB().prepare('SELECT 1 FROM deleted_photos d JOIN photos p ON p.id=d.photoId LIMIT 1').get()
-    settlePlaces(restores ? finishRestores : undefined)
+    if (settlePlaces(restores ? finishRestores : undefined).changed.size) changedQuietly = true
 
     await nextTurn()
     if (await settleMatching(token)) changedQuietly = true
   } catch (error) {
     changedQuietly = true
     console.error('[Scan] 地点或照片匹配失败，保留待办:', error)
-    if (!matchingPending()) markMatchingPending()
   }
 
   // 清理计数只算删掉的缩略图，不能用它判断垃圾桶是否变了。
