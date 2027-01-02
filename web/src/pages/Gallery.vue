@@ -726,7 +726,10 @@ function toggleSortOrder() {
 }
 
 // 将当前展示的照片（无筛选时为全量）按日期分组
-const groupedPhotos = computed(() => undated.value ? [] : groupPhotosByDate(displayPhotos.value, sortAscending.value))
+function dateGroups(items: Photo[]) {
+  return items === store.items && !sortAscending.value ? store.timeline.years : groupPhotosByDate(items, sortAscending.value)
+}
+const groupedPhotos = computed(() => undated.value ? [] : dateGroups(displayPhotos.value))
 
 // ---- 照片区：等高行 ----
 const SIZES: { value: PhotoSize; label: string }[] = [
@@ -736,7 +739,7 @@ const SIZES: { value: PhotoSize; label: string }[] = [
 ]
 // 综合搜索：每段按拍摄时间排，一张照片一格。只剩一段时直接全部显示
 const partPhotos = computed(() => {
-  const order = mixing.value ? galleryViewerOrder(groupPhotosByDate(displayPhotos.value, sortAscending.value), sortAscending.value) : []
+  const order = mixing.value ? galleryViewerOrder(dateGroups(displayPhotos.value), sortAscending.value) : []
   return PARTS.map(key => ({ key, photos: order.filter(p => all.found.value?.[key].has(p.id)) })).filter(part => part.photos.length)
 })
 const parts = computed(() => partPhotos.value.map(({ key, photos }) => ({
@@ -762,9 +765,10 @@ const galleryScope = computed<GalleryScope | undefined>(() =>
 const openedPart = ref<string>()
 const gridOrder = computed(() => finding.value ? finder.results.value
   : mixing.value ? (partPhotos.value.find(part => part.key === openedPart.value) ?? partPhotos.value[0])?.photos ?? []
+  : displayPhotos.value === store.items && !sortAscending.value ? store.viewerOrder
   : galleryViewerOrder(groupedPhotos.value, sortAscending.value))
 // 只有第一次切到整个画廊才需要额外分组，反复切换时复用，照片或排序变动后自动失效。
-const wholeOrder = computed(() => galleryViewerOrder(groupPhotosByDate(photos.value, sortAscending.value), sortAscending.value))
+const wholeOrder = computed(() => sortAscending.value ? galleryViewerOrder(dateGroups(photos.value), true) : store.viewerOrder)
 const viewerPhotos = computed(() => galleryScope.value === 'all' ? wholeOrder.value : gridOrder.value)
 
 // 从照片文字找来的，大图里标出这几个字

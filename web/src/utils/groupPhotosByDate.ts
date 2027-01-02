@@ -29,23 +29,25 @@ export interface DayGroup {
  * 按服务端写入的组 id 收集连拍 / 包围曝光组：成员按拍摄顺序（组内序号，缺失时按拍摄时间）。
  * 只有一张的「组」不算（例如另一部分成员没被载入时）
  */
-export function buildSequences(photos: Photo[]): Map<string, SequenceInfo> {
+export function buildSequences(photos: Photo[], read = (p: Photo) => p): Map<string, SequenceInfo> {
     const map = new Map<string, SequenceInfo>()
-    for (const p of photos) {
+    for (const photo of photos) {
+        const p = read(photo)
         if (!p.seqGroupId || !p.seqKind) continue
         let s = map.get(p.seqGroupId)
         if (!s) {
             s = { id: p.seqGroupId, kind: p.seqKind, members: [] }
             map.set(p.seqGroupId, s)
         }
-        s.members.push(p)
+        s.members.push(photo)
     }
     for (const [id, s] of map) {
         if (s.members.length < 2) {
             map.delete(id)
             continue
         }
-        s.members.sort((a, b) => {
+        s.members.sort((left, right) => {
+            const a = read(left), b = read(right)
             if (a.seqIndex != null && b.seqIndex != null && a.seqIndex !== b.seqIndex) return a.seqIndex - b.seqIndex
             return (takenMs(a) ?? 0) - (takenMs(b) ?? 0)
         })
@@ -76,10 +78,10 @@ export interface YearGroup {
  * @param sortAscending 是否按时间正序排列每天的照片，默认 false（倒序）
  * @returns 按年分组的嵌套结构，时间倒序排列
  */
-export function groupPhotosByDate(photos: Photo[], sortAscending: boolean = false): YearGroup[] {
+export function groupPhotosByDate(photos: Photo[], sortAscending: boolean = false, read = (p: Photo) => p): YearGroup[] {
     // const start = performance.now() // 获取高精度开始时间
 
-    const sequences = buildSequences(photos)
+    const sequences = buildSequences(photos, read)
 
     // 用于临时存储的 Map 结构
     const yearMap = new Map<string, Map<string, Map<string, Photo[]>>>()
@@ -92,7 +94,7 @@ export function groupPhotosByDate(photos: Photo[], sortAscending: boolean = fals
         let fullMonth: string
 
         // “一天”就是拍摄钟点的日期，规则见 localDay.ts
-        const key = photoDayKey(photo)
+        const key = photoDayKey(read(photo))
         if (key) {
             // YYYY-MM-DD 和 MM（带前导零）可以保证 字符串排序 与 时间排序 一致
             ;[year, month, day] = key.split('-')
@@ -136,15 +138,16 @@ export function groupPhotosByDate(photos: Photo[], sortAscending: boolean = fals
             for (const [fullDate, photoList] of dayMap) {
                 // 对每天的照片按时间排列（正序或倒序）
                 photoList.sort((a, b) => {
-                    const ta = takenMs(a) ?? 0
-                    const tb = takenMs(b) ?? 0
+                    const ta = takenMs(read(a)) ?? 0
+                    const tb = takenMs(read(b)) ?? 0
                     return sortAscending ? ta - tb : tb - ta
                 })
 
                 // 卡片：一组连拍 / 包围只在封面（组内拍摄最早的一张）所在的那天出现一次，成员不单独成卡
                 const cards: PhotoCard[] = []
                 for (const p of photoList) {
-                    const seq = p.seqGroupId ? sequences.get(p.seqGroupId) : undefined
+                    const id = read(p).seqGroupId
+                    const seq = id ? sequences.get(id) : undefined
                     if (!seq) cards.push({ photo: p, seq: null })
                     else if (seq.members[0] === p) cards.push({ photo: p, seq })
                 }

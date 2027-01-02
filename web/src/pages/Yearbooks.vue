@@ -7,12 +7,15 @@
       </div>
       <GalleryEmptyState v-else-if="!store.loading && !store.items.length" />
       <div v-else class="lines">
-        <article v-for="(y, i) in years" :key="y.year" class="line">
+        <article v-for="(y, i) in years" :key="y.year" class="line" :class="entrance.get(y.year)?.phase"
+          :style="entrance.get(y.year)?.style">
           <button type="button" class="vol" :aria-label="ui('打开 {0} 年度画册', y.year)" @click="bookYear = y.year">
-            <BookImage thumbnail-only v-if="coverOf(y.year)" :photo="coverOf(y.year)!" />
+            <span class="cover" @load.capture="ready(y.year)" @error.capture="ready(y.year)">
+              <BookImage thumbnail-only v-if="coverOf(y.year)" :photo="coverOf(y.year)!" />
+            </span>
           </button>
           <div class="facts"><strong>{{ y.year }}</strong><YearStats :year="y"><HelpTip v-if="!i" :label="ui('颜色说明')"><HeatLegend /></HelpTip></YearStats></div>
-          <PhotoHeatmap class="heat" :year="y" :covered="!!bookYear" @pick="openDay" />
+          <PhotoHeatmap class="heat" :entering="entrance.has(y.year)" :deferred="!drawn.has(y.year)" :year="y" :covered="!!bookYear" @pick="openDay" />
         </article>
       </div>
     </main>
@@ -23,7 +26,7 @@
 <script setup lang="ts">
 import { useFirstPage } from '../composables/firstPage'
 /** 年度画册：每年一行，封面、统计和拍摄热力图。统计图库里全部有拍摄时间的照片，不受画廊的筛选影响 */
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import '../components/gallery/galleryTheme.css'
 import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
@@ -35,7 +38,7 @@ import BookImage from '../components/yearbook/BookImage.vue'
 import { ui } from '../composables/uiText'
 import { usePhotosStore } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
-import { groupPhotosByDate, UNKNOWN_YEAR } from '../utils/groupPhotosByDate'
+import { UNKNOWN_YEAR } from '../utils/groupPhotosByDate'
 import { loadYearBookCovers } from '../utils/yearBook'
 
 const YearBook = defineAsyncComponent(() => import('../components/yearbook/YearBook.vue'))
@@ -43,16 +46,14 @@ const YearBook = defineAsyncComponent(() => import('../components/yearbook/YearB
 const router = useRouter()
 const store = usePhotosStore()
 const trash = useTrashStore()
-const years = computed(() => groupPhotosByDate(store.items).filter((y) => y.year !== UNKNOWN_YEAR))
+const years = computed(() => store.timeline.years.filter((y) => y.year !== UNKNOWN_YEAR))
 
 // 统计和热力图复用已有日期分组，列表额外只取封面编号。
+let coversLoaded = false
 const covers = shallowRef<Record<string, string | null>>({})
-const byId = computed(() => {
-  const ids = new Set(Object.values(covers.value))
-  return new Map(store.items.filter((p) => ids.has(p.id)).map((p) => [p.id, p]))
-})
-const coverOf = (year: string) => byId.value.get(covers.value[year] ?? '')
+const coverOf = (year: string) => store.timeline.byId.get(covers.value[year] ?? '')
 watch([() => years.value.map((y) => y.year).join(), () => store.version, () => trash.rev], async ([list, version, trashRev], _, onCleanup) => {
+  coversLoaded = false
   const request = new AbortController()
   onCleanup(() => request.abort())
   if (!list) {
@@ -64,6 +65,11 @@ watch([() => years.value.map((y) => y.year).join(), () => store.version, () => t
     if (!request.signal.aborted) covers.value = result
   } catch {
     if (!request.signal.aborted) covers.value = {}
+  } finally {
+    if (!request.signal.aborted) {
+      coversLoaded = true
+      checkBatches()
+    }
   }
 }, { immediate: true })
 
@@ -81,19 +87,118 @@ function savePlace() {
   clearTimeout(timer)
   history.replaceState({ ...history.state, yearbookTop: page.value?.scrollTop ?? 0 }, '')
 }
+// 空 SVG 按原 viewBox 占位。先批量读取行位置，再画可见年份，滚动时优先补齐新视口。
+const drawn = ref(new Set<string>())
+let frame = 0
+// 只登记首次拿到的年份。等待封面、打开内页或数据刷新都不重新登记。
+type Entrance = { phase: 'waiting' | 'playing'; style?: Record<string, string> }
+const entrance = ref(new Map<string, Entrance>())
+const pending = new Set<string>()
+const loaded = new Set<string>()
+const batches = new Set<() => void>()
+const timers = new Set<number>()
+let first = true
+const lowMotion = () => document.documentElement.dataset.motion === 'low'
+
+function later(fn: () => void, ms: number) {
+  const id = window.setTimeout(() => {
+    timers.delete(id)
+    fn()
+  }, ms)
+  timers.add(id)
+  return id
+}
+function checkBatches() {
+  batches.forEach(check => check())
+}
+function ready(year: string) {
+  loaded.add(year)
+  checkBatches()
+}
+
+// 同一屏共用起点，避免封面返回顺序打乱从上往下的节奏。
+function play(rows: string[], speed: number) {
+  function start() {
+    batches.delete(check)
+    clearTimeout(timeout)
+    timers.delete(timeout)
+    rows.forEach((year, i) => {
+      const delay = Math.min(i * 70, 280) * speed
+      entrance.value.set(year, { phase: 'playing', style: { '--delay': delay + 'ms', '--speed': String(speed) } })
+      // 最后一格约 806ms 落定，随后恢复静态格子和书。
+      later(() => entrance.value.delete(year), delay + 850 * speed)
+    })
+  }
+  function check() {
+    if (coversLoaded && rows.every(year => !coverOf(year)?.thumbnailUrl || loaded.has(year))) start()
+  }
+  const timeout = later(start, 350)
+  batches.add(check)
+  check()
+}
+
+function drawVisible() {
+  if (!page.value || (!pending.size && drawn.value.size === years.value.length)) return
+  const visible: string[] = []
+  page.value.querySelectorAll('.line').forEach((row, i) => {
+    const year = years.value[i].year
+    if (!pending.has(year) && drawn.value.has(year)) return
+    const box = row.getBoundingClientRect()
+    if (box.bottom <= 0 || box.top >= window.innerHeight) return
+    drawn.value.add(year)
+    if (pending.delete(year)) visible.push(year)
+  })
+  if (visible.length) {
+    if (lowMotion()) visible.forEach(year => entrance.value.delete(year))
+    else {
+      for (const year of visible) entrance.value.set(year, { phase: 'waiting' })
+      play(visible, first ? 1 : 0.65)
+    }
+  }
+}
+function drawNext() {
+  const next = years.value.find(y => !drawn.value.has(y.year))
+  if (!next) return
+  drawn.value.add(next.year)
+  frame = requestAnimationFrame(drawNext)
+}
+let place = Number(history.state?.yearbookTop) || 0
+watch([page, () => years.value.map(y => y.year).join()], ([el, list], _, cleanup) => {
+  if (!el || !list) return
+  if (place) {
+    el.scrollTo({ top: place, behavior: 'instant' })
+    place = 0
+  }
+  drawn.value = new Set(years.value.filter(y => drawn.value.has(y.year)).map(y => y.year))
+  if (first && !lowMotion()) {
+    for (const { year } of years.value) pending.add(year)
+  }
+  drawVisible()
+  first = false
+  // 窗口变高、行高改变时也可能露出下一年。
+  const resize = new ResizeObserver(drawVisible)
+  resize.observe(el)
+  const lines = el.querySelector('.lines')
+  if (lines) resize.observe(lines)
+  const resume = () => { frame = requestAnimationFrame(drawNext) }
+  const idle = later(resume, entrance.value.size && !lowMotion() ? 1500 : 0)
+  cleanup(() => {
+    resize.disconnect()
+    clearTimeout(idle)
+    timers.delete(idle)
+    cancelAnimationFrame(frame)
+  })
+}, { flush: 'post' })
+
 function onScroll() {
+  drawVisible()
   clearTimeout(timer)
   timer = window.setTimeout(savePlace, 150)
 }
-onBeforeUnmount(() => clearTimeout(timer))
-let place = Number(history.state?.yearbookTop) || 0
-watch(() => years.value.length, async (n) => {
-  if (!n || !place) return
-  await nextTick()
-  page.value?.scrollTo({ top: place, behavior: 'instant' })
-  place = 0
-}, { immediate: true })
-
+onBeforeUnmount(() => {
+  clearTimeout(timer)
+  timers.forEach(id => clearTimeout(id))
+})
 onMounted(() => { if (!store.items.length && !store.loading) void store.fetchAll() })
 
 useFirstPage(() => !store.loading)
@@ -135,11 +240,11 @@ useFirstPage(() => !store.loading)
   display: block;
   width: 100%;
   padding: 0;
-  overflow: hidden;
+  overflow: visible;
   aspect-ratio: 3 / 4;
   border: 0;
   border-radius: 4px 9px 9px 4px;
-  background: var(--g-surface);
+  background: #f7f3ea;
   box-shadow: 3px 3px 0 var(--page-1), 6px 6px 0 var(--page-2), 0 18px 34px rgb(0 0 0 / 28%);
   cursor: pointer;
   transition: transform 0.16s;
@@ -148,11 +253,78 @@ useFirstPage(() => !store.loading)
 html.dark .vol {
   --page-1: #3a3a3a;
   --page-2: #2c2c2c;
-  background: #2a2a2a;
+  background: #d8d2c4;
   box-shadow: 3px 3px 0 var(--page-1), 6px 6px 0 var(--page-2), 0 18px 34px #00000080;
 }
 
-.vol::before {
+.cover {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  transform-origin: left center;
+  background: var(--g-surface);
+}
+
+html.dark .cover {
+  background: #2a2a2a;
+}
+
+@keyframes land {
+  from { opacity: 0; transform: translateY(clamp(-18px, -1.32vw, -12px)) scale(.97); }
+}
+
+@keyframes shut {
+  from { transform: perspective(900px) rotateY(-58deg); }
+}
+
+@keyframes shade {
+  from { opacity: 1; }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+html:not([data-motion='low']) .waiting :is(.vol, .facts) {
+  opacity: 0;
+}
+
+html:not([data-motion='low']) .playing {
+  --book-time: calc(620ms * var(--speed));
+  --ease: cubic-bezier(.16, 1, .3, 1);
+  --close: cubic-bezier(.3, .7, .2, 1);
+}
+
+html:not([data-motion='low']) .playing .vol {
+  animation: land var(--book-time) var(--ease) var(--delay) backwards;
+}
+
+html:not([data-motion='low']) .playing .facts {
+  animation: rise calc(380ms * var(--speed)) var(--ease) calc(var(--delay) + 60ms * var(--speed)) backwards;
+}
+
+html:not([data-motion='low']) .playing .cover {
+  animation: shut var(--book-time) var(--close) var(--delay) backwards;
+}
+
+html:not([data-motion='low']) .playing .vol::before,
+html:not([data-motion='low']) .playing .cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #0008, #0002 45%, transparent);
+  opacity: 0;
+  animation: shade var(--book-time) var(--close) var(--delay) backwards;
+}
+
+html:not([data-motion='low']) .playing .cover::after {
+  z-index: 2;
+  background: linear-gradient(90deg, transparent, #0005);
+}
+
+.cover::before {
   content: '';
   position: absolute;
   inset: 0;
