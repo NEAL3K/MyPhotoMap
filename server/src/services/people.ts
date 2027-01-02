@@ -842,22 +842,28 @@ type MatchCandidates = {
   rows: () => IndexRow[]
 }
 
+function correctionFace(ref: unknown): IndexRow | undefined {
+  const m = typeof ref === 'string' && refPattern.exec(ref)
+  if (!m) return
+  return getDB().prepare(indexRows + ` AND f.${m[1] === 'f' ? 'id' : 'markId'} = ?`).get(getFaceModel(), Number(m[2])) as IndexRow | undefined
+}
+
 // 单脸纠错只看相近的脸和同图占位。事务外分批筛特征，归属、排除、待复核和离线标记仍在事务内读取。
 // 同分按原 idx_faces_summary 的顺序交给 FaceIndex，不能按相似度预先截断。
 async function matchCandidates(ref: unknown, kind: string, personId: unknown): Promise<MatchCandidates | undefined> {
-  const m = typeof ref === 'string' && refPattern.exec(ref)
-  if (!m) return
   const db = getDB()
   const rev = facesRev
   const version = db.pragma('data_version', { simple: true }) as number
   const model = getFaceModel()
-  const face = db.prepare(indexRows + ` AND f.${m[1] === 'f' ? 'id' : 'markId'} = ?`).get(model, Number(m[2])) as IndexRow | undefined
+  const face = correctionFace(ref)
   if (!face) return
   // 只改排除记录时不读特征。实际放开了哪些脸仍由事务中的 op.release 决定。
   if (kind === 'allow' && face.personId !== null) return
   if (kind === 'reject' && personId !== undefined && rootIn(loadPeople(), face.personId ?? face.auto) !== personOf(personId).id) return
   const get = db.prepare('SELECT embedding FROM faces WHERE id = ?').pluck()
-  const target = toVector(get.get(face.id) as Buffer)
+  const embedding = get.get(face.id) as Buffer | undefined
+  if (!embedding) return
+  const target = toVector(embedding)
   const old = vectors
   const vecs = new Map<number, Float32Array>()
   const near: number[] = []
@@ -868,7 +874,13 @@ async function matchCandidates(ref: unknown, kind: string, personId: unknown): P
     const rows = ids ? ids.slice(after, after + 256).map(id => ({ id, embedding: undefined }))
       : page.all(after, model) as { id: number; embedding: Buffer }[]
     for (const row of rows) {
-      const vec = old?.get(row.id) ?? toVector(row.embedding ?? get.get(row.id) as Buffer)
+      let vec = old?.get(row.id)
+      if (!vec) {
+        // 扫描可能在两批之间移除了这张脸。
+        const value = row.embedding ?? get.get(row.id) as Buffer | undefined
+        if (!value) continue
+        vec = toVector(value)
+      }
       vecs.set(row.id, vec)
       if (similarity(target, vec) >= MIN_SIMILARITY) near.push(row.id)
     }
@@ -1154,7 +1166,19 @@ export function assignFaces(refs: unknown, to: Destination): Promise<OpResult> {
 
 /** 移出：不是这个人，也不知道是谁。记住排除，重新识别也不会再归给他。
  *  personId：指明不是谁（从「可能遗漏」里排除）；这张脸本来就没归给这个人时，只记排除，归属不动 */
-export function rejectFaces(refs: unknown, personId?: unknown): Promise<OpResult> {
+export async function rejectFaces(refs: unknown, personId?: unknown): Promise<OpResult> {
+  // 大图未指定人物时，固定请求开始时看到的归属。提交时仍通过 personOf 跟随之后的合并。
+  const single = personId === undefined && Array.isArray(refs) && refs.length === 1
+  if (single) {
+    const face = correctionFace(refs[0])
+    let owner = face?.personId ?? face?.auto
+    if (!face && typeof refs[0] === 'string') {
+      // 重新识别后没有对应人脸的人工标记仍可移出。
+      const mark = refPattern.exec(refs[0])
+      if (mark?.[1] === 'm') owner = getDB().prepare('SELECT personId FROM face_marks WHERE id = ?').pluck().get(Number(mark[2])) as number | null
+    }
+    if (owner != null) personId = getDB().prepare('SELECT rootId FROM people WHERE id = ?').pluck().get(owner)
+  }
   return change('reject', (op) => {
     const db = getDB()
     const people = loadPeople()
@@ -1162,6 +1186,7 @@ export function rejectFaces(refs: unknown, personId?: unknown): Promise<OpResult
     const sources = new Set<number>()
     for (const t of targetsOf(op, refs)) {
       const from = people.get(people.get(t.personId ?? t.auto ?? -1)?.rootId ?? -1)
+      if (single && !not && from) throw new ApiError(409, '人脸已更新，请重新选择')
       if (not && from?.id !== not.id) {
         exclude(t.id, not.id)
         continue

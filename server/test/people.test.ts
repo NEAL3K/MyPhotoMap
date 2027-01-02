@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import Database from 'better-sqlite3'
+import { unlinkSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { after, beforeEach, describe, it } from 'node:test'
@@ -356,17 +358,151 @@ describe('整理人物', () => {
     assert.deepEqual(people.listPeople(), before)
   })
 
-  it('纠错分批计算时新识别的脸也参加匹配', async () => {
+  const setOwner = (id: number, owner: number) => getDB().prepare('UPDATE faces SET personId = ? WHERE id = ?').run(owner, id)
+  function extraFaces() {
+    return getDB().transaction(() => Array.from({ length: 270 }, (_, i) => detect('extra' + i, [vec(3)])[0]))()
+  }
+
+  it('大图移出期间另一窗口移给别人，只排除原人物', async () => {
     const { jia, yi } = await two()
-    for (let i = 0; i < 260; i++) detect('extra' + i, [vec(3)])
-    people.forgetVectors()
-    const pending = people.rejectFaces(refsOf(jia, 'a1'))
-    const [added] = detect('new', [vec(0)])
-    getDB().prepare('UPDATE faces SET personId = ? WHERE id = ?').run(yi, added)
+    extraFaces()
+    const target = refsOf(jia, 'a1')
+    const pending = people.rejectFaces(target)
+    await people.assignFaces(target, { personId: yi })
     await pending
     assert.equal(face('a1').personId, yi)
-    assert.equal(people.personDetail(jia).name, '甲')
-    assert.equal(people.personDetail(yi).photoCount, 5)
+    assert.deepEqual(getDB().prepare('SELECT personId FROM face_exclusions').pluck().all(), [jia])
+  })
+
+  it('两次计算中断后仍保留后台刚改的自动归属', async () => {
+    const { jia, yi } = await two()
+    const [id] = detect('auto', [vec(0)])
+    setOwner(id, jia)
+    extraFaces()
+    const pending = people.rejectFaces(refs(id))
+    people.bumpFaces()
+    await new Promise(resolve => setImmediate(resolve))
+    setOwner(id, yi)
+    people.bumpFaces()
+    await pending
+    assert.equal(face('auto').personId, yi)
+    assert.deepEqual(face('auto').not, [{ id: jia, name: '甲' }])
+  })
+
+  it('大图移出期间原人物被合并，按合并后的人物移出', async () => {
+    const { jia, yi } = await two()
+    await people.renamePerson(yi, '乙')
+    extraFaces()
+    const pending = people.rejectFaces(refsOf(jia, 'a1'))
+    await people.mergePeople([jia, yi], yi)
+    await pending
+    assert.equal(face('a1').personId, null)
+    assert.deepEqual(face('a1').not, [{ id: yi, name: '乙' }])
+  })
+
+  it('零散脸等待期间有了归属，不排除新人物', async () => {
+    const { yi } = await two()
+    const [id] = detect('loose', [vec(2)])
+    extraFaces()
+    const pending = people.rejectFaces(refs(id))
+    setOwner(id, yi)
+    people.bumpFaces()
+    await assert.rejects(pending, { status: 409 })
+    assert.equal(face('loose').personId, yi)
+    assert.equal(count('face_exclusions'), 0)
+  })
+
+  for (const external of [false, true]) {
+    it(`纠错等待期间${external ? '其他连接' : '识别服务'}写入的新脸参加匹配`, async () => {
+      const { jia, yi } = await two()
+      extraFaces()
+      // two 留有特征缓存，第一批之前已经取完全部编号，后加的脸必须重新取编号才能看到。
+      const pending = people.rejectFaces(refsOf(jia, 'a1'))
+      if (external) {
+        const other = new Database(getDB().name)
+        try {
+          other.prepare(`INSERT INTO faces (photoId, model, x, y, w, h, score, embedding, personId)
+            SELECT 'extra0', model, x, y, w, h, score, embedding, ? FROM faces WHERE photoId='a1'`).run(yi)
+        } finally {
+          other.close()
+        }
+      } else {
+        // 第一批已经读过 extra0，重新识别这张照片会换掉原来的脸编号。
+        setOwner(detect('extra0', [vec(0)])[0], yi)
+      }
+      await pending
+      assert.equal(face('a1').personId, yi)
+      assert.equal(people.personDetail(jia).name, '甲')
+      assert.equal(people.personDetail(yi).photoCount, 5)
+    })
+  }
+
+  it('补读特征时扫描已删掉后续批次的一张脸', async () => {
+    const { jia } = await two()
+    const ids = extraFaces()
+    const pending = people.rejectFaces(refsOf(jia, 'a1'))
+    getDB().prepare('DELETE FROM faces WHERE id=?').run(ids.at(-1))
+    await pending
+    assert.equal(face('a1').personId, null)
+  })
+
+  for (const large of [false, true]) {
+    it(`纠错${large ? '分批读取中' : '写回前'}换库返回 409 且不写新库`, async () => {
+      const { jia } = await two()
+      if (large) extraFaces()
+      const pending = people.rejectFaces(refsOf(jia, 'a1'))
+      const path = getDB().name
+      closeDB()
+      unlinkSync(path)
+      people.forgetVectors()
+      prepareDB()
+      await assert.rejects(pending, { status: 409, message: '图库已更改' })
+      assert.equal(count('people_ops'), 0)
+      assert.equal(count('face_marks'), 0)
+    })
+  }
+
+  it('固定种子小图库逐次比对单脸候选和整库匹配，覆盖门槛、同分及合照占位', async () => {
+    let seed = 159
+    const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32
+    const db = getDB()
+    for (let i = 0; i < 24; i++) {
+      const axis = i * 5
+      const sample = (score: number) => {
+        const v = new Float32Array(120)
+        if (score === 1) return v.fill(0.5, axis, axis + 4)
+        // 把舍入余量分到另外两维，使和目标的点积可以恰好等于门槛。
+        v[axis] = v[axis + 1] = score
+        let remaining = 2 * (score - v[axis])
+        v[axis + 2] = remaining
+        remaining -= v[axis + 2]
+        v[axis + 3] = remaining
+        v[axis + 4] = Math.sqrt(1 - 2 * score ** 2)
+        return v
+      }
+      const add = async (suffix: string, score: number) => {
+        const ids = detect(i + suffix, [sample(score)])
+        return (await people.assignFaces(refs(...ids), { unnamed: true })).personId!
+      }
+      const score = i % 4 === 0 ? MIN_SIMILARITY : MIN_SIMILARITY + random() * 0.1
+      const first = await add('first', score)
+      const second = await add('second', MIN_SIMILARITY - 0.000001)
+      // 先插入的脸有人工标记，后插入的自动脸同分时按原索引排在前面。
+      const [tie] = detect(i + 'tie', [sample(i % 4 === 1 ? score : random() * 0.5)])
+      setOwner(tie, second)
+      const group = i % 4 === 2
+      const [id, rival] = detect(i + 'target', group ? [sample(1), sample(0)] : [sample(1)])
+      if (group) setOwner(rival, first)
+      const source = await add('source', 1)
+      await people.assignFaces(refs(id), { personId: source })
+      const state = () => [face(i + 'target'), people.listPeople(), db.prepare('SELECT * FROM face_exclusions ORDER BY markId, personId').all()]
+      const op = await people.rejectFaces(refs(id))
+      const actual = state()
+      assert.equal(face(i + 'target').personId, group ? null : i % 4 === 1 ? second : first)
+      await people.undoOp(op.opId)
+      await people.rejectFaces(refs(id, id))
+      assert.deepEqual(state(), actual, '第 ' + i + ' 组')
+    }
   })
 
   // 每让出一次就发布一批，最多六批，避免回归时测试本身一直等待。
