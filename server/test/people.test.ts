@@ -263,6 +263,26 @@ describe('把误混的两个人拆开', () => {
 })
 
 describe('整理人物', () => {
+  it('合并、撤销、移入垃圾桶和换模型后，缓存列表与重新连接的全量汇总相同', async () => {
+    const { jia, yi } = await two()
+    const check = () => {
+      const cached = people.listPeople()
+      closeDB()
+      prepareDB()
+      assert.deepEqual(cached, people.listPeople())
+    }
+    people.listPeople()
+    const merged = await people.mergePeople([jia, yi], jia)
+    check()
+    await people.undoOp(merged.opId)
+    check()
+    getDB().exec("INSERT INTO trash(photoId,addedAt) VALUES ('a1','2026')")
+    check()
+    people.setFaceModel('ai:test')
+    check()
+  })
+
+
   it('人物状态随识别、整理、照片可见性和模型变化更新，与完整清单一致', async () => {
     const db = getDB()
     const check = () => {

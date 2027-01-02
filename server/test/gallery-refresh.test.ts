@@ -14,6 +14,8 @@ test('识别进度和完成只更新任务，手动刷新和内容修改重查�
   const calls: string[] = []
   let signal: AbortSignal | null | undefined
   let fail = false
+  let hold: Promise<void> | undefined
+  let refreshed = false
   t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
     if (url === '/api/session') return Response.json({ token: 'test' })
     calls.push(url)
@@ -22,6 +24,8 @@ test('识别进度和完成只更新任务，手动刷新和内容修改重查�
     if (JSON.parse(String(options?.body)).view === 'unsearched') {
       return Response.json({ items: [{ photoId: 'b', reason: 'pending' }, { photoId: 'c', reason: 'unavailable' }] })
     }
+    if (hold) await hold
+    if (refreshed) return Response.json({ items: [{ photoId: 'new' }], coverage: { total: 4, searchable: 2, unavailable: 1 } })
     return Response.json({ names: [], texts: [], items: [], coverage: { total: 3, searchable: 1, unavailable: 1 } })
   })
   let socket!: FakeSocket
@@ -89,6 +93,24 @@ test('识别进度和完成只更新任务，手动刷新和内容修改重查�
       await setImmediate()
       assert.deepEqual(calls, [path])
       assert.deepEqual([...text.ids.value], ['b'])
+      text.showUnsearched.value = false
+      await text.retry()
+      const gate = Promise.withResolvers<void>()
+      hold = gate.promise
+      calls.length = 0
+      const pending = text.retry()
+      await setImmediate()
+      hold = undefined
+      refreshed = true
+      text.showUnsearched.value = true
+      await setImmediate()
+      gate.resolve()
+      await pending
+      assert.deepEqual(calls, [path, path, path])
+      assert.equal(text.found.value?.coverage.searchable, 2)
+      assert.deepEqual([...text.ids.value], ['b'])
+      text.showUnsearched.value = false
+      assert.deepEqual([...text.ids.value], ['new'])
     }
     const first = signal
     search.search('山')

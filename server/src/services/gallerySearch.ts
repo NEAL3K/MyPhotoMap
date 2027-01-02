@@ -1,7 +1,6 @@
 import { galleryText } from './ocr/gallery'
 import { validateFilter } from './photoFilter'
-import Database from 'better-sqlite3'
-import { getDB } from '../db'
+import { getDB, getOpenDB, openReader } from '../db'
 import { matchesNameOrFolder } from '../utils/fileName'
 import { takenMs } from './days'
 import { orderLimitSql } from './photoQuery'
@@ -17,7 +16,7 @@ export async function searchPhotos(query: string, cancelled = () => false) {
   const filter = validateFilter({ pathNames: [query] })
   const needle = filter.pathNames![0].toLowerCase()
   const main = getDB()
-  const db = new Database(main.name, { readonly: true })
+  const { reader: db, close } = openReader(main)
   const names: string[] = []
   try {
     db.function('taken_ms', (date, zone) => takenMs(date as string, zone as string))
@@ -30,7 +29,7 @@ export async function searchPhotos(query: string, cancelled = () => false) {
       if (row.hit) names.push(row.id)
       if (++i % 512 === 0) {
         await setImmediate()
-        if (cancelled() || getDB() !== main) throw new AiError('cancelled')
+        if (cancelled() || getOpenDB() !== main) throw new AiError('cancelled')
       }
     }
     const sorted = db.prepare(`SELECT p.id FROM json_each(?) j JOIN photos p ON p.id=j.value${orderLimitSql({}).sql}`)
@@ -38,6 +37,6 @@ export async function searchPhotos(query: string, cancelled = () => false) {
     const result = await galleryText({ query }, true, cancelled)
     return { names: ordered, texts: result.items.map(item => item.photoId) }
   } finally {
-    db.close()
+    close()
   }
 }
