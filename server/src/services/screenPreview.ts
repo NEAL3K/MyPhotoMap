@@ -251,20 +251,23 @@ export function recordPreviewViewedByPhotoId(photoId: string): void {
   }
 }
 
-/** 按预览文件名更新最近查看时间（用于 /screen/* 静态预览访问） */
+// 文件名由照片编号生成。按主键定位，再核对这张照片仍引用同一个文件。
+function previewOwner(key: string) {
+  if (!key.endsWith('.jpg')) return
+  return getDB().prepare(`SELECT id, scanRoot, width, height, mimeType, storageKey FROM photos
+    WHERE id=? AND previewKey=?`).get(key.slice(0, -4), key) as (PreviewInfo & { id: string; scanRoot: string | null; storageKey: string | null }) | undefined
+}
+
+export function missingPreviewUrl(key: string) {
+  const row = previewOwner(key)
+  // 不取旧 previewUrl，避免把请求重定向回丢失的文件。
+  return row?.storageKey ? photoPreviewUrl(row) : null
+}
+
 export function recordPreviewViewedByKey(key: string): void {
   try {
-    const db = getDB()
-    const row = db
-      .prepare('SELECT id, previewLastViewedAt FROM photos WHERE previewKey = ?')
-      .get(key) as { id: string; previewLastViewedAt: string | null } | undefined
-    if (!row) return
-    const now = Date.now()
-    if (row.previewLastViewedAt) {
-      const prev = Date.parse(row.previewLastViewedAt)
-      if (!Number.isNaN(prev) && now - prev < VIEW_UPDATE_THROTTLE_MS) return
-    }
-    db.prepare('UPDATE photos SET previewLastViewedAt = ? WHERE id = ?').run(new Date(now).toISOString(), row.id)
+    const row = previewOwner(key)
+    if (row) recordPreviewViewedByPhotoId(row.id)
   } catch {
     // 非关键路径，忽略
   }
@@ -403,7 +406,9 @@ export async function clearPreviews(rows: PreviewFile[]) {
         cleared++
         clearedBytes += r.previewSize ?? 0
         const key = r.previewKey
-        const removal = unlinkCache(screenPreviewPath(key), r.previewSize || undefined)
+        let file: string
+        try { file = screenPreviewPath(key) } catch { return }
+        const removal = unlinkCache(file, r.previewSize || undefined)
         deleting.set(key, removal)
         try {
           const size = await removal

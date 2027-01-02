@@ -130,7 +130,6 @@ export async function getPreviewStatus(root?: string | null): Promise<PreviewSta
   }
 }
 
-
 export type BackfillOptions = {
   // 只给这一个图库补生成（null 表示未归属图库）；不传时处理全库
   root?: string | null

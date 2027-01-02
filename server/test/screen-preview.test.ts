@@ -478,3 +478,48 @@ describe('占用口径统一与重算合并', () => {
     }
   })
 })
+
+it('文件丢失时按照片编号重新生成预览，关闭、无需生成或引用不符时直接返回 404', async t => {
+  const express = (await import('express')).default
+  const { imagesRouter } = await import('../src/routes/images')
+  const { photosRouter } = await import('../src/routes/photos')
+  const app = express()
+  app.use('/api/photos', photosRouter)
+  app.use(imagesRouter)
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise(resolve => server.once('listening', resolve))
+  t.after(() => server.close())
+  const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port
+  const file = path.join(photosDir, 'recover.jpg')
+  await bigJpeg(file)
+  seed({ id: 'recover', file, width: 4200, height: 3000, scanRoot: '/recover' })
+  db.exec("UPDATE photos SET previewKey='recover.jpg', previewUrl='/screen/recover.jpg?v=old' WHERE id='recover'")
+  const url = base + '/screen/recover.jpg?v=old'
+  const response = await fetch(url)
+  assert.equal(response.status, 200)
+  assert.ok(response.redirected)
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), fs.readFileSync(sp.screenPreviewPath('recover.jpg')))
+  fs.unlinkSync(sp.screenPreviewPath('recover.jpg'))
+  const status = async () => (await fetch(url, { redirect: 'manual' })).status
+  setPreviewMode('/recover', 'off')
+  assert.equal(await status(), 404)
+  setPreviewMode('/recover', 'on-demand')
+  db.exec("UPDATE photos SET width=1 WHERE id='recover'")
+  assert.equal(await status(), 404)
+  db.exec("UPDATE photos SET width=4200, previewKey='other.jpg' WHERE id='recover'")
+  assert.equal(await status(), 404)
+})
+
+it('越界预览只清记录，后面的有效文件仍删除', async () => {
+  const rows = [{ id: 'bad', previewKey: '../bad.jpg' }, { id: 'good', previewKey: 'good.jpg' }]
+  for (const r of rows) {
+    seed({ id: r.id, file: r.id + '.jpg', width: 4200, height: 3000 })
+    db.prepare('UPDATE photos SET previewKey=? WHERE id=?').run(r.previewKey, r.id)
+  }
+  await sp.writeScreenPreview('good.jpg', Buffer.from('test'))
+  const result = await sp.clearPreviews(rows)
+  assert.equal(result.cleared, 2)
+  assert.equal(result.deletedFiles, 1)
+  assert.equal(rowOf('bad').previewKey, null)
+  assert.ok(!fs.existsSync(sp.screenPreviewPath('good.jpg')))
+})
