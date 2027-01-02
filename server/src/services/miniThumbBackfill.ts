@@ -81,7 +81,10 @@ async function scanAll(
   let done = 0
   let missing = 0
   let bytes = 0
-  const [miniThumbs, thumbs] = await Promise.all([listDir(PATHS.MINI_THUMBS_BASE_PATH, true), listDir(PATHS.THUMBS_BASE_PATH, false)])
+  const [miniThumbs, thumbs] = await Promise.all([
+    listDir(PATHS.MINI_THUMBS_BASE_PATH, true, rows.map(r => r.miniThumbnailKey)),
+    listDir(PATHS.THUMBS_BASE_PATH, false, rows.map(r => r.thumbnailKey)),
+  ])
   for (const r of rows) {
     const miniAbs = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, r.miniThumbnailKey)
     const exists = !!(r.miniThumbnailKey && r.miniThumbnailUrl && miniAbs && miniThumbs.has(foldFile(path.basename(miniAbs))))

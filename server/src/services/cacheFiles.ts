@@ -1,4 +1,4 @@
-import fs, { promises as fsp } from 'node:fs'
+import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 
@@ -8,15 +8,22 @@ export const foldFile = (s: string) => (process.platform === 'win32' ? s.toLower
 const STAT_CONCURRENCY = 24
 
 /** 只列出目录第一层的普通文件及其大小（不进子目录，不碰目录本身；目录不存在返回空） */
-export async function listDir(root: string, sizes = true): Promise<Map<string, { name: string; size: number }>> {
+export async function listDir(root: string, sizes = true, keys?: (string | null)[]): Promise<Map<string, { name: string; size: number }>> {
   const out = new Map<string, { name: string; size: number }>()
-  let entries: fs.Dirent[]
-  try {
-    entries = await fsp.readdir(root, { withFileTypes: true })
-  } catch {
-    return out
+  // 只接受缓存目录第一层的文件名。小范围直接异步核对，避免为几张照片列出几万项。
+  const wanted = keys && new Set(keys.filter((k): k is string => !!k && k !== '.' && k !== '..' && path.basename(k) === k).map(foldFile))
+  let names: string[]
+  if (wanted && wanted.size <= 512) {
+    names = [...wanted]
+    sizes = true
+  } else {
+    try {
+      const entries = await fsp.readdir(root, { withFileTypes: true })
+      names = entries.filter(e => !e.isDirectory() && (!wanted || wanted.has(foldFile(e.name)))).map(e => e.name)
+    } catch {
+      return out
+    }
   }
-  const names = entries.filter((e) => !e.isDirectory()).map((e) => e.name)
 
   if (!sizes) {
     for (const name of names) out.set(foldFile(name), { name, size: 0 })

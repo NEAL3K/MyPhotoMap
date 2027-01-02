@@ -1,7 +1,7 @@
 import { ApiError, route } from '../utils/apiError'
 import { Router } from 'express'
 import { clearLibraryAutoPlaceNames, currentLibraryCovers, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
-import { hasActiveTask, listTasks } from '../services/tasks'
+import { hasActiveTask, listTasks, type TaskKind } from '../services/tasks'
 import { cleanOrphanCache, settleLibraryStorage, missingThumbVersion, getLibraryStorage, invalidateLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
 import { FEATURE_KEYS, getLibrarySettingsState, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { libraryScopeKey } from '../services/libraryRoot'
@@ -279,7 +279,8 @@ librariesRouter.delete('/', async (req, res) => {
     return res.status(409).json({ error: '正在更新地名，请等结束后再移除' })
   }
   try {
-    if (hasActiveTask(['thumb', 'mini-thumb', 'preview', 'thumbhash', 'heic'])) {
+    const cacheTasks: TaskKind[] = ['thumb', 'mini-thumb', 'preview', 'thumbhash', 'heic']
+    if (hasActiveTask(cacheTasks, root) || hasActiveTask(cacheTasks, null)) {
       return res.status(409).json({ error: '正在生成缓存，请等结束后再移除图库' })
     }
     const result = await changingLibrary(() => removeLibrary(root), true)

@@ -70,7 +70,7 @@ async function listPending(root?: string | null, mode: PreviewBackfillMode = 'fi
     .all(...args) as { id: string; scanRoot: string | null; previewKey: string | null; previewUrl: string | null; eligible: number }[]
   const allowed = makeCacheAllowed('preview')
   const out: Pending[] = []
-  const screenPreviews = await listDir(PATHS.SCREEN_PREVIEWS_BASE_PATH, false)
+  const screenPreviews = await listDir(PATHS.SCREEN_PREVIEWS_BASE_PATH, false, rows.map(r => r.previewKey))
   for (const r of rows) {
     if (!allowed(r.scanRoot ?? null)) continue
     if (!r.eligible) out.push({ id: r.id }) // 留着的旧预览：ensure 会清掉
@@ -96,7 +96,7 @@ export async function getPreviewStatus(root?: string | null): Promise<PreviewSta
     .all(...args) as { root: string | null; previewKey: string | null; previewUrl: string | null }[]
   const allowed = makeCacheAllowed('preview')
   const row = { eligible: 0, done: 0, pending: 0 }
-  const screenPreviews = await listDir(PATHS.SCREEN_PREVIEWS_BASE_PATH, false)
+  const screenPreviews = await listDir(PATHS.SCREEN_PREVIEWS_BASE_PATH, false, rows.map(r => r.previewKey))
   for (const r of rows) {
     row.eligible++
     // 「已有」以硬盘上的文件为准

@@ -27,7 +27,6 @@ export async function startPreviewTask(
     kind: 'preview',
     target,
     run: async (ctx) => {
-      // 排队期间扫描可能已经顺手生成了一些，开跑时再算总数
       ctx.report(0, pending)
       const run = await runPreviewBackfill({
         root: normRoot,

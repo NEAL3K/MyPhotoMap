@@ -5,6 +5,7 @@ import crypto from 'node:crypto'
 import sharp from 'sharp'
 import { PATHS } from '../config'
 import { getDB } from '../db'
+import { resolveWithinBase } from '../utils/folderPath'
 import { screenPreviewFileName } from '../utils/cacheNames'
 import { imageSource, RAW_MIME } from './raw'
 import { getPreviewCacheLimitBytes, getPreviewMode, previewModes, type PreviewMode } from './librarySettings'
@@ -70,7 +71,7 @@ export function withPreviewUrl<T extends { id: string; previewUrl?: string | nul
   return { ...row, previewUrl: photoPreviewUrl(row) }
 }
 
-export const screenPreviewPath = (key: string) => path.join(PATHS.SCREEN_PREVIEWS_BASE_PATH, key)
+export const screenPreviewPath = (key: string) => resolveWithinBase(PATHS.SCREEN_PREVIEWS_BASE_PATH, key)
 
 // URL 带 ?v=内容版本：内容变化 URL 即变化，可以长期 immutable 缓存（做法同缩略图）
 export const screenPreviewUrl = (key: string, version: string) => `/screen/${encodeURIComponent(key)}?v=${version}`
@@ -303,8 +304,8 @@ async function listOnDemandPreviewCandidates(overrides?: PreviewModeOverrides) {
   const candidates: { id: string; previewKey: string; size: number; lastViewed: string }[] = []
   let totalBytes = 0
   // 只有旧记录缺少大小时才读目录，正常查看预览不访问整份文件清单。
-  const sizes = rows.some(r => !r.previewSize && isOnDemand(r.scanRoot))
-    ? await listDir(PATHS.SCREEN_PREVIEWS_BASE_PATH) : undefined
+  const missing = rows.filter(r => !r.previewSize && isOnDemand(r.scanRoot)).map(r => r.previewKey)
+  const sizes = missing.length ? await listDir(PATHS.SCREEN_PREVIEWS_BASE_PATH, true, missing) : undefined
   for (const r of rows) {
     if (!isOnDemand(r.scanRoot ?? null)) continue
     const size = r.previewSize || sizes?.get(foldFile(r.previewKey))?.size || 0

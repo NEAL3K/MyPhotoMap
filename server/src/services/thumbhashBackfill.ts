@@ -75,7 +75,7 @@ async function scanPending(root?: string | null, mode: ThumbhashBackfillMode = '
   const allowed = makeCacheAllowed('thumbhash')
   const list: Pending[] = []
   let missing = 0
-  const thumbs = await listDir(PATHS.THUMBS_BASE_PATH, false)
+  const thumbs = await listDir(PATHS.THUMBS_BASE_PATH, false, rows.map(r => r.thumbnailKey))
   for (const r of rows) {
     // 已停用占位图的图库：补齐和重新生成都跳过
     if (!allowed(r.scanRoot ?? null)) continue

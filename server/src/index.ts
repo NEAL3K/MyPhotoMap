@@ -51,6 +51,7 @@ import { getToken, removeRuntimeFile, writeRuntimeFile } from './services/runtim
 import { photoIndex } from './services/photoIndex'
 import { resumeGrouping } from './services/faceResults'
 import { isResettingDatabase } from './services/reset'
+import { checkUnchangedPlaces } from './services/places'
 import { afterFirstPage } from './services/startup'
 import { mountStaticWeb } from './services/staticWeb'
 import { warmPageReader } from './services/albumRead'
@@ -257,7 +258,7 @@ function startServer() {
     if (!upgradeBlocked) warmPageReader()
     if (!upgradeBlocked) startup = afterFirstPage([
       () => { purgeExpired(); setInterval(purgeExpired, 86_400_000).unref() },
-      catchUpCaptureTimes, resumeGrouping, resumeFaceTask, startAi,
+      catchUpCaptureTimes, resumeGrouping, resumeFaceTask, startAi, checkUnchangedPlaces,
     ], 10_000, isResettingDatabase)
   })
 

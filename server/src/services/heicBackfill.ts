@@ -77,7 +77,7 @@ async function scanAll(
   let missingSource = 0
   let bytes = 0
 
-  const previews = await listDir(PATHS.PREVIEWS_BASE_PATH, true)
+  const previews = await listDir(PATHS.PREVIEWS_BASE_PATH, true, rows.map(r => heicPreviewFileName(r.id)))
   const checks: SourceCheck[] = []
   const unavailable = new Set<string>()
   for (const r of rows) {

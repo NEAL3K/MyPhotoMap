@@ -114,7 +114,11 @@ async function scanAll(
   let missingSource = 0
   let bytes = 0
 
-  const [thumbs, miniThumbs, previews] = await Promise.all([listDir(PATHS.THUMBS_BASE_PATH, true), listDir(PATHS.MINI_THUMBS_BASE_PATH, false), listDir(PATHS.PREVIEWS_BASE_PATH, false)])
+  const [thumbs, miniThumbs, previews] = await Promise.all([
+    listDir(PATHS.THUMBS_BASE_PATH, true, rows.map(r => r.thumbnailKey)),
+    listDir(PATHS.MINI_THUMBS_BASE_PATH, false, rows.map(r => r.miniThumbnailKey)),
+    listDir(PATHS.PREVIEWS_BASE_PATH, false, rows.filter(r => r.mimeType === IMG_HEIC).map(r => heicPreviewFileName(r.id))),
+  ])
   const checks: SourceCheck[] = []
   const unavailable = new Set<string>()
   for (const r of rows) {

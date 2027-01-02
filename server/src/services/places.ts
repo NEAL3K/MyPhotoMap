@@ -217,6 +217,7 @@ export async function checkUnchangedPlaces() {
   )`)
   let after = 0
   for (;;) {
+    if (!db.open) return
     const ids = page.all(after) as number[]
     if (ids.length < 1024) return
     const end = ids[ids.length - 1]

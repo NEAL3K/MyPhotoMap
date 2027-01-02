@@ -448,3 +448,44 @@ it('移除中拒绝其他图库写入，失败后可继续，再扫描能重新�
   assert.equal(left(), 1)
   await (await import('exiftool-vendored')).exiftool.end()
 })
+
+it('移除只拒绝本图库和全库缓存任务，其他图库补齐时仍能移除', async () => {
+  const app = express()
+  app.use(express.json())
+  app.use('/api/libraries', librariesRouter)
+  const server = http.createServer(app)
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/libraries`
+  const root = '/photos/A'
+  seed({ id: 'a', root })
+  const remove = () => fetch(url, {
+    method: 'DELETE', headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': getToken() },
+    body: JSON.stringify({ root }),
+  })
+  try {
+    for (const target of [root, null, '/photos/B']) {
+      let release!: () => void
+      const gate = new Promise<void>(resolve => { release = resolve })
+      enqueueTask({ kind: 'thumb', target, run: () => gate })
+      try { assert.equal((await remove()).status, target === '/photos/B' ? 200 : 409) }
+      finally {
+        release()
+        await new Promise(resolve => setImmediate(resolve))
+      }
+    }
+  } finally { server.close() }
+})
+
+it('按图库统计大小只核对选中范围的文件', async t => {
+  const { listDir } = await import('../src/services/cacheFiles')
+  const dir = PATHS.THUMBS_BASE_PATH
+  put(dir, 'selected.webp', 5)
+  put(dir, 'other.webp', 2)
+  const stat = t.mock.method(fs.promises, 'stat')
+  for (const keys of [['selected.webp'], ['selected.webp', ...Array.from({ length: 520 }, (_, i) => i + '.webp')]]) {
+    stat.mock.resetCalls()
+    const files = await listDir(dir, true, keys)
+    assert.equal(files.get('selected.webp')?.size, 5)
+    assert.deepEqual(stat.mock.calls.map(call => path.basename(String(call.arguments[0]))), ['selected.webp'])
+  }
+})
