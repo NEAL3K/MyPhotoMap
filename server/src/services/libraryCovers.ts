@@ -1,8 +1,11 @@
+import { randomUUID } from 'node:crypto'
+import { dataVersion, replaceSlot, resolveSlots, retryCovers, savedCovers, saveMissing } from './autoCovers'
+import { ApiError } from '../utils/apiError'
 import { getDB, getSetting, setSetting } from '../db'
 import { dayKey } from './days'
 import { TAKEN_SQL } from './photoFilter'
 import { getMissingThumbIds } from './libraryStorage'
-import { keyOf } from './librarySettings'
+import { getLastScanAt, keyOf } from './librarySettings'
 import { photoPreviewUrl } from './screenPreview'
 
 /**
@@ -15,6 +18,9 @@ export const COVER_LAYOUTS: readonly CoverLayout[] = ['mix', 'eight', 'four']
 const KEY_LAYOUT = 'libraryCoverLayout'
 
 export type LibraryCover = {
+  slot: number
+  hasPin: boolean
+  pinCount: number
   id: string
   thumbnailUrl: string
   previewUrl: string | null
@@ -65,7 +71,7 @@ const POOL = 200
 const COLUMNS = `id, scanRoot AS root, thumbnailUrl, previewUrl, mimeType, width, height, fileSize, storageKey,
   aspectRatio, dateTaken, placeGroupId, ${EXTREME} AS extreme`
 /** 缩略图文件不在的照片做封面会是裂图，垃圾桶里的也不用 */
-const USABLE = 'id NOT IN (SELECT value FROM json_each(@missing)) AND id NOT IN (SELECT photoId FROM trash)'
+const USABLE = "NULLIF(thumbnailUrl, '') IS NOT NULL AND id NOT IN (SELECT value FROM json_each(@missing)) AND id NOT IN (SELECT photoId FROM trash)"
 
 function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
   const out = new Map<K, T[]>()
@@ -127,33 +133,72 @@ function autoCovers(roots: (string | null)[], missing: string): Map<string | nul
   return out
 }
 
-type Pin = Candidate & { slot: number; library: string }
-/** 还能用的选中照片：照片还在这个图库里，不在垃圾桶里 */
-function pinsByLibrary(missing: string): Map<string, Pin[]> {
-  const rows = getDB().prepare(`
-    SELECT c.library, c.slot, p.* FROM library_covers c
-    JOIN (SELECT ${COLUMNS} FROM photos WHERE ${USABLE}) p ON p.id = c.photoId
-  `).all({ missing }) as Pin[]
-  return groupBy(rows.filter((r) => keyOf(r.root) === r.library), (r) => r.library)
+// 仅打开选照片窗口时检查是否能再换一张，不在列表展示时探测候选。
+export function canChangeLibraryCover(root: string | null) {
+  if (!getLastScanAt(root)) return false
+  const missing = getMissingThumbIds(false)
+  const shown = readLibrary(root, missing, false).map(c => c.id)
+  return !!getDB().prepare(`SELECT 1 FROM photos WHERE scanRoot IS @root AND ${USABLE} LIMIT 1`)
+    .get({ root, missing: JSON.stringify([...missing, ...shown]) })
 }
 
-/** 各图库的封面。照片不够 9 张时有几张给几张，同一张照片不会出现两次 */
-export function libraryCovers(roots: (string | null)[], missingIds = getMissingThumbIds()): Map<string | null, LibraryCover[]> {
-  const missing = JSON.stringify(missingIds)
-  const pins = pinsByLibrary(missing)
-  const out = new Map<string | null, LibraryCover[]>()
-  for (const [root, auto] of autoCovers(roots, missing)) {
-    const bySlot = new Map((pins.get(keyOf(root)) ?? []).filter((p) => p.slot < auto.length).map((p) => [p.slot, p]))
-    const used = new Set([...bySlot.values()].map((p) => p.id))
-    // 选中的照片本来也会被自动挑到别的格子：那一格换成被它顶掉的，其他格子不动
-    const spare = auto.filter((c, i) => bySlot.has(i) && !used.has(c.id))
-    out.set(root, auto.map((c, i) => {
-      const pin = bySlot.get(i)
-      const p = pin ?? (used.has(c.id) ? spare.shift()! : c)
-      return { id: p.id, thumbnailUrl: p.thumbnailUrl, previewUrl: photoPreviewUrl({ ...p, scanRoot: p.root }), aspectRatio: p.aspectRatio, pinned: !!pin }
-    }))
+type Pin = { slot: number; photoId: string }
+function pins(owner: string) {
+  return getDB().prepare('SELECT slot, photoId FROM library_covers WHERE library=? ORDER BY slot').all(owner) as Pin[]
+}
+
+function prepareLibrary(root: string | null, missingIds: string[], canSave: boolean) {
+  const db = getDB()
+  const owner = keyOf(root)
+  if (canSave) retryCovers('library', owner)
+  const version = dataVersion()
+  const rows = savedCovers('library', owner)
+  const manual = new Map(pins(owner).map(p => [p.slot, p.photoId]))
+  const ids = [...manual.values(), ...rows.map(r => r.photoId)]
+  const existing = db.prepare(`SELECT ${COLUMNS} FROM photos WHERE id IN (SELECT value FROM json_each(?))
+    AND scanRoot IS ? AND id NOT IN (SELECT photoId FROM trash)`).all(JSON.stringify(ids), root) as Candidate[]
+  const photos = new Map(existing.map(c => [c.id, c]))
+  const state = resolveSlots(COVER_SLOTS, rows, new Set(photos.keys()), manual)
+  const { slots, holes, used, changes } = state
+  // 少于九张时最多数到九。已选照片缺缩略图也占格，不再为其找替代。
+  const missing = holes.length ? JSON.stringify(missingIds.filter(id => !used.has(id))) : '[]'
+  const more = holes.length && db.prepare(`SELECT 1 FROM photos WHERE scanRoot IS @root AND ${USABLE}
+    LIMIT 1 OFFSET @shown`).get({ root, missing, shown: [...slots.values()].filter(id => photos.get(id)?.thumbnailUrl).length })
+  const skip = more && rows.length ? [...used] : []
+  function finish(pool: Candidate[]): LibraryCover[] {
+    for (const p of pool) photos.set(p.id, p)
+    // 首次固定沿用旧版的格序，手选撞格时用被顶掉的照片补位。
+    const spare = pool.filter((p, i) => slots.has(i) && !used.has(p.id))
+    const free = pool.filter(p => !used.has(p.id))
+    for (const slot of holes) {
+      const original = pool[slot]
+      const pick = rows.length ? free.shift() : original && !used.has(original.id) ? original : spare.shift()
+      if (pick) state.fill(slot, pick.id)
+    }
+    if (canSave && !saveMissing('library', owner, changes, version)) {
+      return readLibrary(root, missingIds, false)
+    }
+    return [...slots].sort(([a], [b]) => a - b).map(([slot, id]) => {
+      const p = photos.get(id)!
+      return { slot, id, thumbnailUrl: p.thumbnailUrl, previewUrl: photoPreviewUrl({ ...p, scanRoot: p.root }),
+        aspectRatio: p.aspectRatio, pinned: manual.get(slot) === id, hasPin: manual.has(slot), pinCount: manual.size }
+    })
   }
-  return out
+  return { root, more, skip, finish }
+}
+
+function readLibrary(root: string | null, missing: string[], save: boolean) {
+  const plan = prepareLibrary(root, missing, save)
+  const pool = plan.more ? autoCovers([root], JSON.stringify([...missing, ...plan.skip])).get(root)! : []
+  return plan.finish(pool)
+}
+
+export function libraryCovers(roots: (string | null)[], missing = getMissingThumbIds()) {
+  const plans = roots.map(root => prepareLibrary(root, missing, !!getLastScanAt(root)))
+  const needed = plans.filter(p => p.more)
+  // 照片编号全库唯一。合并排除清单，保留多图库首次挑图的批量查询。
+  const pools = needed.length ? autoCovers(needed.map(p => p.root), JSON.stringify([...missing, ...needed.flatMap(p => p.skip)])) : null
+  return new Map(plans.map(p => [p.root, p.finish(pools?.get(p.root) ?? [])]))
 }
 
 /** 选一张照片放进某一格。它原来就选在另一格时，两格对调。照片不在这个图库里返回 false */
@@ -165,6 +210,13 @@ export function pinLibraryCover(root: string | null, slot: number, photoId: stri
   db.transaction(() => {
     const at = db.prepare('SELECT slot FROM library_covers WHERE library = ? AND photoId = ?').pluck().get(library, photoId) as number | undefined
     if (at === slot) return
+    const auto = savedCovers('library', library)
+    const hit = auto.find(r => r.photoId === photoId && r.slot !== slot)
+    if (at === undefined && hit) {
+      const previous = auto.filter(r => r.slot === slot)
+      replaceSlot('library', library, slot, auto.filter(r => r.slot === hit.slot))
+      replaceSlot('library', library, hit.slot, previous)
+    }
     const here = db.prepare('SELECT photoId FROM library_covers WHERE library = ? AND slot = ?').pluck().get(library, slot) as string | undefined
     db.prepare('DELETE FROM library_covers WHERE library = ? AND slot IN (?, ?)').run(library, slot, at ?? slot)
     const add = db.prepare('INSERT INTO library_covers (library, slot, photoId) VALUES (?, ?, ?)')
@@ -182,6 +234,79 @@ export const clearLibraryCovers = (root: string | null) => {
 /** 重新指定图库位置：换到新根的键下 */
 export function moveLibraryCovers(oldRoot: string, newRoot: string) {
   if (keyOf(oldRoot) === keyOf(newRoot)) return
-  clearLibraryCovers(newRoot)
+  getDB().prepare("UPDATE auto_covers SET owner=? WHERE kind='library' AND owner=?").run(keyOf(newRoot), keyOf(oldRoot))
   getDB().prepare('UPDATE library_covers SET library = ? WHERE library = ?').run(keyOf(newRoot), keyOf(oldRoot))
+}
+
+// 每次撤销只比较并恢复这次改过的格子。另一窗口随后编辑的格子不动。
+function snapshot(owner: string) {
+  const manual = pins(owner)
+  const rows = savedCovers('library', owner)
+  return Array.from({ length: COVER_SLOTS }, (_, slot) => ({
+    pin: manual.find(p => p.slot === slot)?.photoId,
+    rows: rows.filter(r => r.slot === slot),
+  }))
+}
+type Snapshot = ReturnType<typeof snapshot>
+const history = new Map<string, { db: ReturnType<typeof getDB>; owner: string; before: Snapshot; after: Snapshot }>()
+type Change = { action: 'group' | 'single' | 'reset' | 'undo'; slot?: number; token?: string }
+
+export function changeLibraryCovers(root: string | null, input: Change) {
+  const db = getDB()
+  const owner = keyOf(root)
+  const { action, slot, token } = input
+  const version = dataVersion()
+  const before = snapshot(owner)
+  const missing = getMissingThumbIds(false)
+  const current = readLibrary(root, missing, false)
+  const shown = current.map(c => c.id)
+  const undo = token && history.get(token)
+  const drop = db.prepare('DELETE FROM library_covers WHERE library=? AND slot=?')
+  if (action === 'undo') {
+    if (!undo || undo.db !== db || undo.owner !== owner) throw new ApiError(409, '无法撤销这次更改')
+    db.transaction(() => {
+      const latest = snapshot(owner)
+      for (const [i, old] of undo.before.entries()) {
+        const expected = JSON.stringify(undo.after[i])
+        if (expected === JSON.stringify(old) || expected !== JSON.stringify(latest[i])) continue
+        if (old.pin && latest.some((s, j) => j !== i && s.pin === old.pin)) continue
+        if ([old.pin, ...old.rows.map(r => r.photoId)].some(id => id && !db.prepare('SELECT 1 FROM photos WHERE id=?').get(id))) continue
+        drop.run(owner, i)
+        if (old.pin) db.prepare('INSERT INTO library_covers VALUES (?, ?, ?)').run(owner, i, old.pin)
+        replaceSlot('library', owner, i, old.rows)
+      }
+    }).immediate()
+    history.delete(token!)
+    return { covers: libraryCovers([root], missing).get(root)! }
+  }
+  if (!['single', 'group', 'reset'].includes(action)) throw new ApiError(400, '未知的封面操作')
+  const targets = action === 'single' ? current.filter(c => c.slot === slot) :
+    current.filter(c => action === 'group' ? !c.hasPin : c.hasPin)
+  const release = action === 'reset' || (action === 'single' && targets[0]?.hasPin)
+  if (!targets.length && action !== 'reset') throw new ApiError(400, '没有可更换的封面')
+  const pool: string[] = []
+  if (!release) {
+    if (!getLastScanAt(root)) throw new ApiError(409, '请先完成图库扫描')
+    for (const tier of TIERS) {
+      const rows = db.prepare(`SELECT id FROM photos WHERE scanRoot IS @root AND ${tier.where} AND ${USABLE}
+        ORDER BY random() LIMIT @limit`).pluck().all({ root, missing: JSON.stringify([...missing, ...shown]), limit: targets.length - pool.length })
+      pool.push(...rows as string[])
+      if (pool.length === targets.length) break
+    }
+    if (!pool.length) throw new ApiError(409, '没有其他照片可换')
+    for (const c of targets) if (pool.length < targets.length && !missing.includes(c.id)) pool.push(c.id)
+  }
+  const covers = db.transaction(() => {
+    if (version !== dataVersion() || JSON.stringify(snapshot(owner)) !== JSON.stringify(before)) throw new ApiError(409, '封面已更改，请重试')
+    if (action === 'reset') clearLibraryCovers(root)
+    for (const [i, c] of targets.entries()) {
+      if (release) drop.run(owner, c.slot)
+      if (pool[i]) replaceSlot('library', owner, c.slot, [{ slot: c.slot, priority: 0, photoId: pool[i] }])
+    }
+    return libraryCovers([root], missing).get(root)!
+  }).immediate()
+  const undoToken = randomUUID()
+  if (history.size >= 32) history.delete(history.keys().next().value!)
+  history.set(undoToken, { db, owner, before, after: snapshot(owner) })
+  return { covers, undoToken }
 }

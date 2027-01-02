@@ -37,7 +37,7 @@ type Handler = (e: AppEvent) => void
 export type StorageEvent = { type: 'storage-changed' } | { type: 'reconnected' }
 
 /** 图库的设置变了（或重连后需要重新读取） */
-export type LibraryEvent = { type: 'libraries-changed' } | { type: 'reconnected' }
+export type LibraryEvent = { type: 'libraries-changed'; root?: string | null; covers?: import('../components/library/types').LibraryCover[] } | { type: 'reconnected' }
 
 /** 垃圾桶变了（或重连后需要重新读取） */
 export type TrashEvent = { type: 'trash-changed' } | { type: 'reconnected' }

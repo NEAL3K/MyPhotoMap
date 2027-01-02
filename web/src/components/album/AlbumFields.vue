@@ -5,7 +5,7 @@
       <!-- 封面、名称、说明、一句话条件 -->
       <div v-if="part === 'fields'" class="af-left">
         <slot name="intro" />
-        <AlbumCoverPick v-if="coverFor && !compact" :urls="coverUrls" :state="coverState" :hint="coverHint" :can-reset="!!coverId" @reset="coverId = null" />
+        <AlbumCoverPick v-if="coverFor && !compact" :urls="coverUrls" :state="coverState" :hint="coverHint" :can-reset="!!coverId" :repick="!!albumId" :disabled="(!coverId && !cover?.coverPhotoId && !coverError) || (coverPending && !coverError)" @reset="repickCover" />
         <div class="af-meta">
           <label class="af-field">
             <span class="af-label">{{ ui('相册名称') }}</span>
@@ -99,7 +99,7 @@
               :class="{ 'is-pick': coverFor, 'is-cover': p.id === cover?.coverPhotoId, 'is-auto': p.id === cover?.coverPhotoId && p.id !== coverId }"
               :aria-label="coverFor ? ui('设为封面{0}', p.localDay ? isEnglish ? ` (${p.localDay})` : `（${p.localDay}）` : '') : undefined"
               :aria-pressed="coverFor ? p.id === coverId : undefined"
-              @click="coverFor && (coverId = p.id)"
+              @click="coverFor && selectCover(p.id)"
             >
               <img :src="p.miniThumbnailUrl || p.thumbnailUrl || ''" alt="" loading="lazy" decoding="async" draggable="false" />
               <span v-if="coverFor" class="pv-badge" aria-hidden="true">{{ p.id === cover?.coverPhotoId ? ui('封面') : ui('设为封面') }}</span>
@@ -185,6 +185,8 @@ const description = defineModel<string>('description', { required: true })
 const filter = defineModel<PhotoFilter | null>('filter', { default: null })
 const changed = defineModel<boolean>('changed', { default: false })
 const valid = defineModel<boolean>('valid', { default: true })
+const autoCoverId = defineModel<string | null>('autoCoverId', { default: null })
+const coverPending = defineModel<boolean>('coverPending', { default: false })
 const coverId = defineModel<string | null>('coverId', { default: null })
 
 const hasPreview = computed(() => !!props.baseFilter || !!props.coverFor)
@@ -454,10 +456,26 @@ const coverError = ref('')
 let coverTimer: number | null = null
 let coverCtrl: AbortController | null = null
 
+let excludeCoverId: string | undefined
+function selectCover(id: string) {
+  excludeCoverId = undefined
+  autoCoverId.value = null
+  coverId.value = id
+  scheduleCover(0)
+}
+function repickCover() {
+  if (!albumId) { coverId.value = null; return }
+  excludeCoverId = coverId.value ?? cover.value?.coverPhotoId ?? excludeCoverId
+  coverId.value = null
+  scheduleCover(0)
+}
+
 function scheduleCover(delay = 150) {
   if (!props.coverFor) return
   if (coverTimer != null) clearTimeout(coverTimer)
   coverCtrl?.abort()
+  coverCtrl = null
+  coverPending.value = !!excludeCoverId
   coverError.value = ''
   if (!dateOk.value || isEmpty.value) {
     cover.value = null
@@ -467,8 +485,12 @@ function scheduleCover(delay = 150) {
     coverTimer = null
     const mine = (coverCtrl = new AbortController())
     try {
-      const r = await previewCover({ filter: cleanFilter(currentObj.value), albumId, coverPhotoId: coverId.value }, mine.signal)
-      if (mine === coverCtrl) cover.value = r
+      const r = await previewCover({ filter: cleanFilter(currentObj.value), albumId, coverPhotoId: coverId.value, excludeCoverId }, mine.signal)
+      if (mine === coverCtrl) {
+        cover.value = r
+        autoCoverId.value = excludeCoverId ? r.coverPhotoId : null
+        coverPending.value = false
+      }
     } catch (e: any) {
       if (mine !== coverCtrl || e?.name === 'AbortError') return
       cover.value = null

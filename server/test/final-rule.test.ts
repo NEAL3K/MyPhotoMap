@@ -93,8 +93,10 @@ describe('成片判断', () => {
     setPortfolioPick('plain', 'add')
     const after3 = getAlbum(a.id)
     assert.equal(after3.editedCount, 3)
-    // 成片够叠满时只从成片里取，手动排除的不出现
-    assert.deepEqual([...after3.previewPhotoIds].sort(), ['added', 'auto', 'plain'])
+    // 成片变化只影响新相册的选图，旧册相纸保持原样。
+    assert.deepEqual(after3.previewPhotoIds, a.previewPhotoIds)
+    const fresh = createAlbum({ name: '新相册', filter: { cities: ['东京'] } })
+    assert.deepEqual([...fresh.previewPhotoIds].sort(), ['added', 'auto', 'plain'])
   })
 
   it('结果和自动识别一致时清除手动标记，不一致时才记', () => {

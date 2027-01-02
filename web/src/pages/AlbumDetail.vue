@@ -80,7 +80,7 @@ async function load(initial = false) {
     if (mine !== seq || gone) return
     album.value = fetched
     title.value = fetched ? fetched.name : ui('散页')
-    coverId.value = fetched?.previewPhotoIds[0] ?? null
+    coverId.value = fetched?.coverPhotoId ?? null
     memberIds.value = ids
     state.value = 'ready'
   } catch (e: any) {
@@ -120,7 +120,7 @@ const photos = computed<Photo[]>(() => {
 // 看片台的封面微光：相册封面的缩略图；没有封面（散页）时用第一张成片，再没有就用第一张
 const ambientImage = computed(() => {
   const list = photos.value
-  const cover = (coverId.value && list.find((p) => p.id === coverId.value)) || list.find((p) => p.isFinal === 1) || list[0]
+  const cover = album.value ? list.find(p => p.id === coverId.value) : list.find(p => p.isFinal === 1) ?? list[0]
   return cover?.thumbnailUrl
 })
 

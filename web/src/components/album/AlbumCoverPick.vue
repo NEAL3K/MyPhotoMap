@@ -7,7 +7,8 @@
       <div class="cv-text" aria-live="polite">
         <span>{{ state }}</span>
         <span class="cv-hint">{{ hint }}</span>
-        <button type="button" class="cv-reset" :class="{ 'is-hidden': !canReset }" :tabindex="canReset ? 0 : -1" @click="reset">{{ coverResetLabel() }}</button>
+        <button v-if="repick" type="button" class="cv-reset" :disabled="disabled" @click="reset">{{ canReset ? ui('改回自动挑选') : ui('重新挑选封面') }}</button>
+        <button v-else type="button" class="cv-reset" :class="{ 'is-hidden': !canReset }" :tabindex="canReset ? 0 : -1" @click="reset">{{ coverResetLabel() }}</button>
       </div>
     </div>
   </section>
@@ -25,6 +26,8 @@ defineProps<{
   state: string
   hint: string
   canReset: boolean
+  repick?: boolean
+  disabled?: boolean
 }>()
 const emit = defineEmits<{ (e: 'reset'): void }>()
 
