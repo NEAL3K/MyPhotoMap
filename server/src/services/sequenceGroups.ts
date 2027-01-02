@@ -24,6 +24,7 @@ export type SequenceRow = {
   dateTaken?: string | null
   tzOffset?: string | null
   fileSize?: number | null
+  cameraInfo?: { Make?: string; Model?: string }
   exif?: string | null
   isEdited?: number | null
   subSecTimeOriginal?: string | null
@@ -137,7 +138,7 @@ function detectSonyLike(rows: SequenceRow[], out: Map<string, SequenceAssignment
     if (r.shutterCount == null || r.seqNumber == null || !r.bodySerial) continue
     const kind = sonyKind(r)
     if (!kind) continue
-    const ex = parseExif(r.exif)
+    const ex = r.cameraInfo ?? parseExif(r.exif)
     const body = `${ex.Make ?? ''}|${ex.Model ?? ''}|${r.bodySerial}`
     const key = `${body}|${kind}`
     const list = buckets.get(key)
@@ -233,7 +234,7 @@ function detectCanonBracket(rows: SequenceRow[], out: Map<string, SequenceAssign
   for (const r of rows) {
     if (!r.bodySerial || r.bracketShot == null || r.bracketShot <= 0) continue
     if (!r.bracketMode || !/^(aeb|exposure)/i.test(r.bracketMode)) continue
-    const ex = parseExif(r.exif)
+    const ex = r.cameraInfo ?? parseExif(r.exif)
     const key = `${ex.Make ?? ''}|${ex.Model ?? ''}|${r.bodySerial}`
     const l = buckets.get(key)
     if (l) l.push(r)

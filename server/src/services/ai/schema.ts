@@ -21,6 +21,9 @@ export function prepareAi(db: Database.Database) {
         task TEXT NOT NULL, model TEXT NOT NULL, photoId TEXT NOT NULL, fingerprint TEXT NOT NULL,
         payload BLOB, error TEXT, PRIMARY KEY (task, model, photoId)
       );
+      -- 重复与相似只核对有效搜图结果的行号、长度和版本，避免读向量正文。
+      CREATE INDEX IF NOT EXISTS ai_clip_valid ON ai_results(task,model,photoId,length(payload),fingerprint)
+        WHERE task='clip' AND payload IS NOT NULL;
       CREATE INDEX IF NOT EXISTS ai_photo ON ai_results(photoId);
       CREATE INDEX IF NOT EXISTS ai_missing ON ai_results(task,model,photoId,error) WHERE payload IS NULL;
       CREATE TRIGGER IF NOT EXISTS ai_drop_photo AFTER DELETE ON photos BEGIN
