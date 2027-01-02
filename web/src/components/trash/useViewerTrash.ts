@@ -122,8 +122,9 @@ export function useViewerTrash(o: {
   /** 快捷键：换成只删这一种，再按一次回到删 JPG + RAW。只换选项 */
   async function switchTo(key: 'jpg' | 'raw') {
     try {
-      const current = await trash.requireFiles()
-      if (!closed) await chooseFiles(switchFiles(current, key))
+      await trash.requireFiles(current => {
+        if (!closed) void chooseFiles(switchFiles(current, key))
+      })
     } catch (e) { o.notify(displayError((e as Error).message), true) }
   }
 

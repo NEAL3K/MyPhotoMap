@@ -367,12 +367,71 @@ describe('finishText 扫描完成提示', () => {
   })
 
   it('根目录中途断开时只追加断开提示，不再追加读不到文件夹提示', () => {
-    const res = finishText(baseTask({ added: 0, unreadableDirs: ['D:/a/one'], cleanupSkipped: true }))
+    const res = finishText(baseTask({ cleaned: 1, unreadableDirs: ['D:/a/one'], cleanupSkipped: true }))
     assert.deepEqual(res, {
-      text: '扫描完成：没有新照片。图库文件夹在扫描中途断开，这次没有清理已删除的照片',
+      text: '扫描完成：清理 1 张。图库文件夹在扫描中途断开，清理未完成',
       warn: true,
     })
   })
+})
+
+it('补读拍摄时间实际写入时留下匹配待办', async () => {
+  const { refreshCaptureTime } = await import('../src/services/captureTimeUpgrade')
+  const { matchingPending } = await import('../src/services/scanMatching')
+  const dir = path.join(home.dir, 'refresh-time')
+  const file = path.join(dir, 'a.jpg')
+  await makeJpeg(file)
+  await scanOnce(dir)
+  assert.equal(matchingPending(), false)
+  db.exec('UPDATE photos SET timePending=1, dateTaken=NULL')
+  assert.equal(await refreshCaptureTime(rowByKey(file).id, file), true)
+  assert.ok(matchingPending())
+})
+
+it('扫描期间别处删记录留下的待办也会触发地点重算', async () => {
+  const { removePhotoRecord } = await import('../src/services/scan')
+  const dir = path.join(home.dir, 'place-during-scan')
+  const other = path.join(home.dir, 'other-library', 'b.jpg')
+  await makeJpeg(path.join(dir, 'a.jpg'))
+  await makeJpeg(other)
+  await scanOnce(path.dirname(other))
+  await scanOnce(dir)
+  const row = rowByKey(other)
+  db.exec('INSERT INTO place_groups(id,lat,lng,anchorLat,anchorLng) VALUES (78,1,2,1,2)')
+  db.prepare('UPDATE photos SET placeGroupId=78,latitude=1,longitude=2 WHERE id=?').run(row.id)
+  await scanOnce(dir, p => {
+    if (p.stage === 'scanning') removePhotoRecord(row)
+  })
+  assert.equal(rowByKey(other), undefined)
+  assert.equal(db.prepare('SELECT 1 FROM place_groups WHERE id=78').get(), undefined)
+})
+
+it('核对途中改名的子目录保留照片和星级，只清理扫描前就删除的文件', async () => {
+  const dir = path.join(home.dir, 'rename-during-check')
+  const sub = path.join(dir, 'sub')
+  const gone = path.join(dir, 'gone.jpg')
+  const files = ['a', 'b'].map(name => path.join(sub, name + '.jpg'))
+  for (const file of [gone, ...files]) await makeJpeg(file)
+  await scanOnce(dir)
+  db.exec('UPDATE photos SET rating=4')
+  fs.unlinkSync(gone)
+  const stat = fs.statSync
+  let ready = false
+  let moved = false
+  mock.method(fs, 'statSync', (file: string, ...args: any[]) => {
+    if (ready && !moved && (file === gone || files.includes(file))) {
+      fs.renameSync(sub, sub + '-moved')
+      moved = true
+    }
+    return (stat as any)(file, ...args)
+  })
+  try {
+    const result = await scanOnce(dir, p => { ready = p.processed === p.total })
+    assert.ok(moved)
+    assert.equal(result.removed, 1)
+    assert.equal(rowByKey(gone), undefined)
+    assert.equal(db.prepare('SELECT COUNT(*) FROM photos WHERE rating=4').pluck().get(), 2)
+  } finally { mock.restoreAll() }
 })
 
 it('核对已删除文件途中图库掉线，保留整批记录和手动标记', async () => {

@@ -944,3 +944,44 @@ it('分批读取图库分组状态与同步结果一致，跨页排除错误尺�
   db.exec("UPDATE photos SET rating=3 WHERE id='0010'")
   assert.deepEqual(a, comparisonStatus())
 })
+
+it('分组只带实际成员，增加无关照片不增加查询次数', async () => {
+  add('a', 'same')
+  add('b', 'same')
+  await update()
+  const expected = run()
+  const db = getDB()
+  function measure(start: number) {
+    for (let i = start; i < start + 40; i++) add('other' + i, String(i))
+    const prepare = db.prepare
+    let calls = 0
+    db.prepare = new Proxy(prepare, { apply(target, self, args) {
+      const stmt = Reflect.apply(target, self, args)
+      for (const key of ['get', 'all', 'iterate']) {
+        stmt[key] = new Proxy(stmt[key], { apply(fn, ctx, values) {
+          calls++
+          return Reflect.apply(fn, ctx, values)
+        } })
+      }
+      return stmt
+    } })
+    try {
+      assert.deepEqual(run(), { ...expected, total: expected.total + start + 40 })
+      return calls
+    } finally { db.prepare = prepare }
+  }
+  assert.equal(measure(0), measure(40))
+})
+
+it('其他连接改动比较索引后，核对数按新索引统计', async () => {
+  const { default: Database } = await import('better-sqlite3')
+  add('a', 'same')
+  add('b', 'same')
+  await update()
+  assert.equal(run().checked, 2)
+  const other = new Database(getDB().name)
+  try {
+    other.exec("UPDATE compare_runs SET data=json_remove(data,'$.checked[0]') WHERE mode='library-index-v1'")
+    assert.equal(run().checked, 1)
+  } finally { other.close() }
+})

@@ -24,7 +24,7 @@ import { createLimiter, mapInOrder, type Limiter } from '../utils/concurrency'
 import { resolveWithinBase } from '../utils/folderPath'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import { markMatchingPending, matchingPending, settleMatching } from './scanMatching'
+import { markMatchingPending, matchingPending, matchingToken, settleMatching } from './scanMatching'
 import { assignPlaceGroups, resolvePhotos } from './places'
 import { mergeRawTags } from './tags'
 import { applyDeletedMarks, deletedPhotoOf, filesOf, finishRestores, isDeletedPhotoId, keepDeletedPhoto, moveTrashPaths, purgeDeletedPhotos, stampOf, type FileStamp } from './deletedPhotos'
@@ -813,7 +813,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
 }
 
 /** 把一张照片的处理结果写下来：缩略图等缓存文件和数据库里的一行 */
-async function writeProcessed(result: ProcessFileResult): Promise<void> {
+async function writeProcessed(result: ProcessFileResult, switchingToRaw = false): Promise<void> {
   // 写缩略图文件
   if (result.thumbPath && result.thumbnailBuffer) {
     await fsp.mkdir(path.dirname(result.thumbPath), { recursive: true })
@@ -859,7 +859,12 @@ async function writeProcessed(result: ProcessFileResult): Promise<void> {
         shutterCount=@shutterCount, bodySerial=@bodySerial, burstUuid=@burstUuid,
         bracketMode=@bracketMode, bracketShot=@bracketShot, focusPosition=@focusPosition
         WHERE id=@id`)
-      stmt.run(row)
+      if (switchingToRaw) {
+        db.transaction(() => {
+          markMatchingPending()
+          stmt.run(row)
+        })()
+      } else stmt.run(row)
     } else {
       const keys = Object.keys(row)
       const placeholders = keys.map((k) => `@${k}`).join(',')
@@ -881,14 +886,18 @@ export async function switchToRaw(id: string, deferRead = false): Promise<boolea
   const result = deferRead ? null : await processPhotoFile(path.normalize(row.rawKey), root, getPreviewMode(root), getDisabledFeatures(root), new Map(), new Set([row.rawKey]), scanGates(1), new Set(), new Map())
   if (result?.status !== 'updated' || result.photoData?.id !== id) {
     // JPG 已确认回收，不能继续显示或再次尝试删除它。留空文件属性使下次扫描重新读取 RAW。
-    getDB().prepare(`UPDATE photos SET storageKey = rawKey, rawKey = NULL, fileSize = NULL, lastModified = NULL,
+    const { rawKey } = row
+    const update = getDB().prepare(`UPDATE photos SET storageKey = rawKey, rawKey = NULL, fileSize = NULL, lastModified = NULL,
       isLivePhoto = 0, livePhotoVideoKey = NULL, liveCheck = NULL,
       mimeType = ?, originalUrl = ?, rawNoPreview = 1 WHERE id = ? AND rawKey = ?
       AND NOT EXISTS (SELECT 1 FROM photos WHERE storageKey = ?)`)
-      .run(RAW_MIME, '/local-image/' + encodeURIComponent(row.rawKey), id, row.rawKey, row.rawKey)
+    getDB().transaction(() => {
+      markMatchingPending()
+      update.run(RAW_MIME, '/local-image/' + encodeURIComponent(rawKey), id, rawKey, rawKey)
+    })()
     return false
   }
-  await writeProcessed(result)
+  await writeProcessed(result, true)
   return true
 }
 
@@ -927,10 +936,11 @@ export async function scanOnce(
   let added = 0, updated = 0, moved = 0, skippedFiles = 0, existingPhotos = 0, errors = 0, cleaned = 0, removed = 0
   // 上一轮在写入后中断，地点和匹配都要补齐。
   let placesChanged = matchingPending()
-  let marked = false
+  let ownToken: string | null = null
   const mark = () => {
-    if (!marked) markMatchingPending()
-    marked = true
+    if (ownToken) return
+    if (matchingPending()) placesChanged = true
+    ownToken = markMatchingPending()
   }
   const rawBase = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
   // 入口统一改写成硬盘真实大小写；库里已有同一图库时沿用库里的写法，保证 storageKey / scanRoot 精确命中且不重复入库
@@ -1194,8 +1204,15 @@ export async function scanOnce(
         // 核对文件时会让出执行，期间硬盘可能断开，文件也可能被恢复或移动。
         const sameRecord = db.prepare('SELECT 1 FROM photos WHERE id=? AND storageKey=?')
         if (!isScanRootAccessible(baseAbs)) cleanupSkipped = true
+        let started = performance.now()
         for (const r of deletedRows) {
           if (cleanupSkipped) break
+          if (performance.now() - started > 12) {
+            await nextTurn()
+            started = performance.now()
+          }
+          // 本轮列出后才消失的文件可能随子目录移动，留给下次扫描辨认。
+          if (listed.has(normalizeKey(r.storageKey))) continue
           const status = checkPhotoFileStatus(path.normalize(r.storageKey))
           if (!isScanRootAccessible(baseAbs)) {
             cleanupSkipped = true
@@ -1228,6 +1245,8 @@ export async function scanOnce(
   try {
     // 纯新增且没有坐标的照片不会改变已有地点。还原可能带回手动坐标或组名。
     await nextTurn()
+    const token = matchingToken()
+    if (token && token !== ownToken) placesChanged = true
     const restores = getDB().prepare('SELECT 1 FROM deleted_photos d JOIN photos p ON p.id=d.photoId LIMIT 1').get()
     if (placesChanged || removed || restores) {
       getDB().transaction(() => {
@@ -1238,8 +1257,9 @@ export async function scanOnce(
     }
 
     await nextTurn()
-    if (await settleMatching()) changedQuietly = true
+    if (await settleMatching(token)) changedQuietly = true
   } catch (error) {
+    changedQuietly = true
     console.error('[Scan] 地点或照片匹配失败，保留待办:', error)
     if (!matchingPending()) markMatchingPending()
   }

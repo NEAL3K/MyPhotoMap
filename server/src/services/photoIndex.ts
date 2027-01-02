@@ -1,10 +1,11 @@
 import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { gzip, gunzip } from 'node:zlib'
 import { promisify } from 'node:util'
-import Database from 'better-sqlite3'
+import { isResettingDatabase } from './reset'
 import { layoutFields as fields, readLayout, reserveLayout, saveLayout } from './layoutCache'
 import { hasActiveTask } from './tasks'
-import { currentDatabaseId, getDB, getOpenDB } from '../db'
+import { ApiError } from '../utils/apiError'
+import { currentDatabaseId, getDB, getOpenDB, openReader } from '../db'
 import { rawKindOf } from '../utils/rawFile'
 import { takenMs } from './days'
 import { getPreviewMode } from './librarySettings'
@@ -41,13 +42,13 @@ let nextBuild = 0
 function scheduleSave(db: ReturnType<typeof getDB>) {
   clearTimeout(timer)
   timer = setTimeout(() => {
-    if (db !== getOpenDB() || owner !== db) return
+    if (isResettingDatabase() || db !== getOpenDB() || owner !== db) return
     if (hasActiveTask()) return scheduleSave(db)
     const base = cached
     const at = revision
     nextBuild = Date.now() + 300_000
-    void build(db, () => getOpenDB() === db && cached === base && revision === at && !hasActiveTask())
-      .then(result => { if (!result && db === getOpenDB()) scheduleSave(db) })
+    void build(db, () => !isResettingDatabase() && getOpenDB() === db && cached === base && revision === at && !hasActiveTask())
+      .then(result => { if (!result && !isResettingDatabase() && db === getOpenDB()) scheduleSave(db) })
       .catch(error => console.warn('[Gallery] 后台更新排版缓存失败', error))
   }, Math.max(60_000, nextBuild - Date.now()))
   timer.unref()
@@ -74,7 +75,7 @@ async function build(db: ReturnType<typeof getDB>, current: () => boolean): Prom
   if (saved) return { databaseId, compressed: saved }
   const token = reserveLayout(db, databaseId)
   // 单独的只读快照，分块时不占用写连接。通知使旧构建失效，下次读取合并到新的构建。
-  const reader = new Database(db.name, { readonly: true, fileMustExist: true })
+  const { reader, close } = openReader(db)
   const rows: { time: number; json: string }[] = []
   const roots = new Map<string | null, number>()
   const previews = new Map<string | null, boolean>()
@@ -101,7 +102,7 @@ async function build(db: ReturnType<typeof getDB>, current: () => boolean): Prom
       if (batch.length < 512) break
       await yieldTurn()
     }
-  } finally { reader.close() }
+  } finally { close() }
   if (!current()) return null
   // 与 TAKEN_SQL DESC, rowid DESC 一致。稳定排序保留同一时刻的逆序。
   rows.reverse().sort((a,b) => b.time - a.time)
@@ -122,6 +123,9 @@ async function build(db: ReturnType<typeof getDB>, current: () => boolean): Prom
 
 export function photoIndex(): Promise<Index> {
   const db = getDB()
+  function checkConnection() {
+    if (getOpenDB() !== db) throw new ApiError(409, '图库已更改')
+  }
   if (owner !== db || previewRevision !== previewUrlRevision) {
     if (owner !== db) nextBuild = 0
     owner = db
@@ -130,8 +134,14 @@ export function photoIndex(): Promise<Index> {
   }
   if (!cached) {
     clearTimeout(timer)
-    const pending: Promise<Index> = Promise.resolve().then(() => build(db, () => cached === pending))
-      .then(result => result && cached === pending ? result : photoIndex())
+    const pending: Promise<Index> = Promise.resolve().then(() => build(db, () => {
+      checkConnection()
+      return cached === pending
+    }))
+      .then(result => {
+        checkConnection()
+        return result && cached === pending ? result : photoIndex()
+      })
       .catch(err => { if (cached === pending) invalidatePhotoIndex(); throw err })
     cached = pending
   }
@@ -140,11 +150,14 @@ export function photoIndex(): Promise<Index> {
     const base = cached
     const at = encodedRevision = revision
     encoded = base.then(async index => {
+      checkConnection()
       if (cached !== base || revision !== at) return photoIndex()
       const suffix = Buffer.from(',"marks":' + JSON.stringify([...marks.values()]) + '}')
       const original = await unpackIndex(index.compressed)
+      checkConnection()
       const body = Buffer.concat([original.subarray(0, -1), suffix])
       const compressed = await compress(body, { level: 1 })
+      checkConnection()
       if (cached !== base || revision !== at) return photoIndex()
       return { databaseId: index.databaseId, compressed }
     }).catch(err => {

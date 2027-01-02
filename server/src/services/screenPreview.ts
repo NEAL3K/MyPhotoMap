@@ -6,7 +6,7 @@ import { PATHS } from '../config'
 import { getDB } from '../db'
 import { screenPreviewFileName } from '../utils/cacheNames'
 import { imageSource, RAW_MIME } from './raw'
-import { getPreviewCacheLimitBytes, getPreviewMode, type PreviewMode } from './librarySettings'
+import { getPreviewCacheLimitBytes, getPreviewMode, previewModes, type PreviewMode } from './librarySettings'
 import { libraryScopeKey } from './libraryRoot'
 import { getLibraryStorage, invalidateLibraryStorage, scheduleLibraryStorageRefresh, type StorageSnapshot } from './libraryStorage'
 
@@ -56,11 +56,13 @@ export const onDemandPreviewUrl = (photoId: string) => `/api/photos/${encodeURIC
  * 已经生成的给文件地址（图库把高像素预览「关闭」后照样用，关闭只表示以后不再生成）；
  * 没生成的，关闭的图库给 null，其余需要预览的给现场生成地址，不需要的给 null
  */
-export function photoPreviewUrl(row: PreviewInfo & { id: string; previewUrl?: string | null; scanRoot?: string | null }): string | null {
+export function photoPreviewUrl(row: PreviewInfo & { id: string; previewUrl?: string | null; scanRoot?: string | null }, mode = getPreviewMode): string | null {
   if (row.previewUrl) return row.previewUrl
-  if (getPreviewMode(row.scanRoot ?? null) === 'off') return null
+  if (mode(row.scanRoot ?? null) === 'off') return null
   return planScreenPreview(row) ? onDemandPreviewUrl(row.id) : null
 }
+
+photoPreviewUrl.batch = previewModes
 
 /** 给 SELECT * 查出来的照片补上 previewUrl */
 export function withPreviewUrl<T extends { id: string; previewUrl?: string | null; scanRoot?: string | null }>(row: T & PreviewInfo): T {

@@ -102,6 +102,7 @@ test('临时提取、单张保存、图库关闭后照常搜索、离线订正�
   await t.test('保存的一张在画廊里能搜到，接口校验会话、图库和输入', async () => {
     const all = await gallery()
     assert.deepEqual(all.items.map((p: { photoId: string }) => p.photoId), ['a'])
+    assert.deepEqual(await gallery({ query: '浮 嵐' }), all)
     assert.equal(all.coverage.pending, 5)
     assert.equal(all.coverage.searchable, 1)
     await send('gallery', { databaseId: currentDatabaseId() }, 401, randomUUID())
