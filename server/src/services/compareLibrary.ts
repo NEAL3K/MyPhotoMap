@@ -3,6 +3,7 @@ import { isAncestorPath } from '../utils/scanRoot'
 import { getDisabledFeatures, pendingKey } from './librarySettings'
 import { libraryRoots, rootOf } from './ai/store'
 import { getDB } from '../db'
+import { readRevision } from './readRevision'
 import { modelKey } from './ai/client'
 import { DAY_SQL } from './photoFilter'
 import { findIdentical, digestOf, readState, type FileState, type Unchecked } from './fileContent'
@@ -222,7 +223,7 @@ async function rebuild(ctx: TaskContext, scan: boolean, scope?: Scope): Promise<
         if (scan && !scope && !dirty) db.prepare("DELETE FROM compare_runs WHERE mode='pending-files'").run()
       }
     })()
-    index = { db, data: project(next) }
+    index = { db, external: db.pragma('data_version', { simple: true }) as number, data: project(next) }
     broadcastEvent({ type: 'compare-changed' })
   }
   // 即使分组因模型切换消失，也保留仍然有效的手工忽略。
@@ -286,11 +287,12 @@ function project(cache?: State) {
   const skipped = new Map(cache?.unchecked?.map(r => [r.id, r.physical]))
   return { files, skipped, model: cache?.graph?.model }
 }
-let index: { db: ReturnType<typeof getDB>; data: ReturnType<typeof project> } | undefined
+let index: { db: ReturnType<typeof getDB>; external: number; data: ReturnType<typeof project> } | undefined
 function projection() {
   const db = getDB()
   if (!db.prepare("SELECT 1 FROM compare_runs WHERE mode='library-index-v1'").get()) index = undefined
-  if (index?.db !== db) index = { db, data: project(load<State>('library-index-v1')) }
+  const external = db.pragma('data_version', { simple: true }) as number
+  if (index?.db !== db || index.external !== external) index = { db, external, data: project(load<State>('library-index-v1')) }
   return index.data
 }
 
@@ -314,18 +316,7 @@ function countCurrent() {
 let counts: { db: ReturnType<typeof getDB>; changes: unknown; value: ReturnType<typeof countCurrent> } | undefined
 function coverage() {
   const db = getDB()
-  if (counts?.db !== db) {
-    db.exec('CREATE TEMP TABLE IF NOT EXISTS compare_revision (n INTEGER); INSERT INTO compare_revision SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM compare_revision)')
-    for (const [table, fields] of [['photos', 'id,storageKey,fileSize,lastModified'], ['trash', 'photoId'], ['compare_runs', 'mode,data']]) {
-      for (const event of ['INSERT', 'DELETE', 'UPDATE']) {
-        const of = event === 'UPDATE' ? ' OF ' + fields : ''
-        const when = table === 'compare_runs' ? `WHEN ${event === 'DELETE' ? 'OLD' : 'NEW'}.mode='library-index-v1'` : ''
-        db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS revision_${table}_${event} AFTER ${event}${of} ON ${table}
-          ${when} BEGIN UPDATE compare_revision SET n=n+1; END`)
-      }
-    }
-  }
-  const changes = JSON.stringify([db.prepare('SELECT n FROM compare_revision').pluck().get(), pictureSource()?.key])
+  const changes = JSON.stringify([readRevision('compare'), pictureSource()?.key])
   if (counts?.db !== db || counts.changes !== changes) counts = { db, changes, value: countCurrent() }
   return counts.value
 }

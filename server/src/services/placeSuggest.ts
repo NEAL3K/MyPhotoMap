@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { getDB } from '../db'
+import { readRevision } from './readRevision'
 import { takenMs } from './days'
 import { DAY_SQL } from './photoFilter'
 
@@ -232,20 +233,23 @@ export function listUnplaced(): UnplacedGroup[] {
 }
 
 // 固定同一轮分组的成员顺序，避免分页期间跨快照拼接。
-let segments: { db: ReturnType<typeof getDB>; version: string; groups: Map<string, UnplacedGroup>; revision: number } | undefined
-export function unplacedSummary(targets: string[]) {
+let segments: { db: ReturnType<typeof getDB>; version: string; groups: Map<string, UnplacedGroup>; revision: string } | undefined
+function currentSegments() {
   const db = getDB()
-  if (segments?.db !== db) {
-    db.exec('CREATE TEMP TABLE segment_revision(n INTEGER); INSERT INTO segment_revision VALUES(0)')
-    for (const event of ['INSERT', 'DELETE', 'UPDATE']) {
-      const fields = event === 'UPDATE' ? ' OF id,dateTaken,tzOffset,thumbnailUrl,bodySerial,exif,locationName,country,city,latitude,longitude,manualLat,manualLng,placeGroupId,timeFromFile' : ''
-      db.exec(`CREATE TEMP TRIGGER segment_${event} AFTER ${event}${fields} ON photos BEGIN UPDATE segment_revision SET n=n+1; END`)
-    }
-  }
-  const revision = Number(db.prepare('SELECT n FROM segment_revision').pluck().get())
+  const revision = readRevision('unplaced')
   if (segments?.db !== db || segments.revision !== revision) {
-    segments = { db, revision, version: randomUUID(), groups: new Map(listUnplaced().map(g => [g.id, g])) }
+    const list = listUnplaced()
+    // 其他窗口重读后，只要分组、成员顺序与建议相同，原列表仍可翻页。
+    const hash = createHash('sha256')
+    for (const group of list) hash.update(JSON.stringify(group))
+    const version = hash.digest('hex')
+    segments = { db, revision, version, groups: new Map(list.map(g => [g.id, g])) }
   }
+  return segments
+}
+
+export function unplacedSummary(targets: string[]) {
+  const segments = currentSegments()
   const groups = [...segments.groups.values()].map(g => ({
     ...g, photos: g.photos.filter((p, i) => !i || targets.includes(p.id)),
   }))
@@ -253,12 +257,14 @@ export function unplacedSummary(targets: string[]) {
 }
 
 export function unplacedPage(version: string, id: string, offset: number) {
-  if (segments?.db !== getDB() || segments.version !== version) return
+  const segments = currentSegments()
+  if (segments.version !== version) return
   return segments.groups.get(id)?.photos.slice(offset, offset + 60)
 }
 
 export function unplacedLayout(version: string, id: string) {
-  if (segments?.db !== getDB() || segments.version !== version) return
+  const segments = currentSegments()
+  if (segments.version !== version) return
   const group = segments.groups.get(id)
   if (!group) return
   const ids = group.photos.map(p => p.id)

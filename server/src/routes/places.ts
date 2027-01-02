@@ -103,13 +103,13 @@ placesRouter.get('/unplaced', route((req, res) => {
 }))
 placesRouter.get('/unplaced/layout', route((req, res) => {
   const data = unplacedLayout(String(req.query.version), String(req.query.id))
-  if (!data) throw new ApiError(409, '照片不存在')
+  if (!data) throw new ApiError(409, '未标地点列表已更新')
   res.json(data)
 }))
 placesRouter.get('/unplaced/page', route((req, res) => {
   const { version, id, offset } = req.query
   const photos = unplacedPage(String(version), String(id), Number(offset))
-  if (!photos) throw new ApiError(409, '照片不存在')
+  if (!photos) throw new ApiError(409, '未标地点列表已更新')
   res.json(photos)
 }))
 

@@ -168,6 +168,7 @@ export const translations = {
   '放弃修改': 'Discard changes',
   '全部': 'All',
   '未标地点': 'No location',
+  '未标地点列表已更新': 'The list of photos without a location has been updated.',
   '未命名': 'Unnamed',
   '读取中…': 'Loading…',
   '没有符合条件的照片': 'No matching photos',

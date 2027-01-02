@@ -13,7 +13,7 @@ export function locationData(since: string) {
       CREATE TEMP TRIGGER map_remove AFTER DELETE ON photos WHEN OLD.geoLat IS NOT NULL
         BEGIN INSERT INTO map_changes(id) VALUES(OLD.id); END;
       CREATE TEMP TRIGGER map_change AFTER UPDATE OF id,rowid,latitude,longitude,manualLat,manualLng,
-        isFinal,thumbnailUrl,dateTaken,tzOffset,country,city,locationName ON photos
+        isEdited,portfolioPick,thumbnailUrl,dateTaken,tzOffset,country,city,locationName ON photos
         WHEN (OLD.geoLat IS NOT NULL OR NEW.geoLat IS NOT NULL) AND
         (${['id','rowid','geoLat','geoLng','isFinal','thumbnailUrl','dateTaken','tzOffset','country','city','locationName']
           .map(k => 'OLD.' + k + ' IS NOT NEW.' + k).join(' OR ')})
@@ -24,10 +24,12 @@ export function locationData(since: string) {
     active = { db, key: randomUUID() }
   }
   const n = Number(db.prepare('SELECT max(n) FROM map_changes').pluck().get())
-  const version = active.key + '/' + n
+  // 其他连接的写入不经过本连接的临时触发器，无法知道变了哪些点。
+  const source = active.key + ':' + db.pragma('data_version', { simple: true })
+  const version = source + '/' + n
   const [key, value] = since.split('/')
   const start = Number(value)
-  const full = key !== active.key || !Number.isSafeInteger(start) || start > n || start < n - 10000
+  const full = key !== source || !Number.isSafeInteger(start) || start > n || start < n - 10000
   if (n > 10000) db.prepare('DELETE FROM map_changes WHERE n <= ?').run(n - 10000)
   const removed = new Set<string>(full || start === n ? [] :
     db.prepare('SELECT DISTINCT id FROM map_changes WHERE n > ?').pluck().all(start) as string[])

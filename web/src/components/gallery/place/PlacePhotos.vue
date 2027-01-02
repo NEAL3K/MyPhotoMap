@@ -113,7 +113,7 @@ const props = defineProps<{
   trackView?: boolean
 }>()
 const picked = defineModel<Set<string>>('picked', { required: true })
-const emit = defineEmits<{ (e: 'notice', text: string, error: boolean): void; (e: 'locate', id: string): void }>()
+const emit = defineEmits<{ (e: 'stale', id: string): void; (e: 'notice', text: string, error: boolean): void; (e: 'locate', id: string): void }>()
 
 const mid = ref<HTMLElement | null>(null)
 const { top, shut, glide, dragging, shown, toggle: toggleCurtain, onPointerDown, onKey } = useCurtain(mid)
@@ -182,6 +182,13 @@ watch([() => props.segmentVersion, () => props.setKey], ([version, key], _, clea
         for (const p of page) next.set(p.id, { ...props.photos[order.value.get(p.id)!], ...p, label: wallClock(p.dateTaken) })
         pages.value = next
       } catch (e) {
+        if (active && (e as { status?: number }).status === 409) {
+          const top = grid.value?.scrollTop ?? 0
+          const visible = blocksWithin(rows.layout.value.rows, [top, top + (grid.value?.clientHeight ?? 0)])
+          const anchor = viewing.value ? photoId.value : visible[0]?.cells[0]?.card.photo.id ?? props.photos[offset]?.id
+          if (anchor) emit('stale', anchor)
+          return
+        }
         loaded.delete(offset)
         if (active) emit('notice', placeFailure('读取照片失败', e), true)
       }

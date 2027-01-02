@@ -1085,4 +1085,43 @@ it('足迹保留位置顺序，改名和补点只传变化', async () => {
   const restored = locationData(removed.version)
   assert.equal(restored.rows.length, 1)
   assert.deepEqual(mergeLocations(mergeLocations(added, removed), restored), old())
+
+  let version = restored.version
+  let merged = mergeLocations(mergeLocations(added, removed), restored)
+  for (const change of ['portfolioPick=1', 'portfolioPick=-1', 'portfolioPick=NULL,isEdited=0', 'isEdited=1', 'isEdited=0']) {
+    getDB().exec(`UPDATE photos SET ${change} WHERE id='p2'`)
+    const next = locationData(version)
+    assert.equal(next.full, false)
+    assert.equal(next.rows.length, change.startsWith('portfolioPick=NULL') ? 0 : 1)
+    merged = mergeLocations(merged, next)
+    assert.deepEqual(merged, old())
+    version = next.version
+  }
+})
+
+it('另一个连接写入后重新读取未标地点和足迹，分组相同时旧窗口仍能翻页', async () => {
+  const { default: Database } = await import('better-sqlite3')
+  const { unplacedSummary, unplacedPage, unplacedLayout } = await import('../src/services/placeSuggest')
+  const { locationData } = await import('../src/services/locationData')
+  add('a')
+  add('b')
+  const first = unplacedSummary([])
+  const before = locationData('')
+  const other = new Database(getDB().name)
+  try {
+    other.exec("UPDATE photos SET title='new' WHERE id='b'")
+    assert.equal(unplacedSummary([]).version, first.version)
+    assert.equal(unplacedPage(first.version, 'a', 0)?.length, 2)
+    other.exec("UPDATE photos SET latitude=10,longitude=20 WHERE id='a'")
+    assert.equal(unplacedPage(first.version, 'a', 0), undefined)
+    const next = unplacedSummary([])
+    assert.notEqual(next.version, first.version)
+    assert.equal(next.groups[0].id, 'b')
+    assert.equal(unplacedLayout(first.version, 'a'), undefined)
+    const delta = locationData(before.version)
+    assert.equal(delta.full, true)
+    assert.notEqual(delta.version, before.version)
+    assert.deepEqual(delta.rows.map(r => r[1]), ['a'])
+    assert.equal(locationData(delta.version).full, false)
+  } finally { other.close() }
 })

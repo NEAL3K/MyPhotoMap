@@ -946,3 +946,16 @@ it('分组只带实际成员，增加无关照片不增加查询次数', async (
   }
   assert.equal(measure(0), measure(40))
 })
+
+it('其他连接改动比较索引后，核对数按新索引统计', async () => {
+  const { default: Database } = await import('better-sqlite3')
+  add('a', 'same')
+  add('b', 'same')
+  await update()
+  assert.equal(run().checked, 2)
+  const other = new Database(getDB().name)
+  try {
+    other.exec("UPDATE compare_runs SET data=json_remove(data,'$.checked[0]') WHERE mode='library-index-v1'")
+    assert.equal(run().checked, 1)
+  } finally { other.close() }
+})
