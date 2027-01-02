@@ -459,6 +459,24 @@ describe('整理人物', () => {
     assert.equal(face('b1').personId, id)
   })
 
+  it('清除过程中启动恢复直接返回，重复请求共用结果，完成后的新名字保留', async () => {
+    const { jia } = await two()
+    const db = getDB()
+    for (let i = 0; i < 260; i++) detect('same-' + i, [vec(0)])
+    db.prepare('UPDATE faces SET personId=? WHERE personId IS NULL').run(jia)
+    const first = people.clearPeople()
+    const resume = people.resumeClearPeople()
+    const duplicate = people.clearPeople()
+    assert.equal(duplicate, first)
+    await resume
+    assert.ok(db.prepare("SELECT 1 FROM settings WHERE key='clearingPeople'").get())
+    await first
+    const id = face('a1').personId!
+    await people.renamePerson(id, '新名字')
+    await duplicate
+    assert.equal(face('a1').name, '新名字')
+  })
+
   it('第二批清除报错后不再自动续做，之后起的名字保留', async () => {
     const { jia } = await two()
     const db = getDB()
