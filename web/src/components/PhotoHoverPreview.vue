@@ -29,6 +29,8 @@
       <button v-else-if="marker" type="button" class="single-preview" :aria-label="place || ui('照片查看')"
         @click="emit('open', marker.id, $event)">
         <div class="preview-image-container">
+          <!-- 单张气泡已加载迷你图，普通图就绪前继续显示它。 -->
+          <img v-if="backdrop" :src="backdrop" alt="" class="preview-image preview-backdrop" />
           <img :src="marker.thumbnailUrl" alt="" class="preview-image" />
         </div>
         <div v-if="place" v-tooltip.overflow="place" class="preview-place">{{ place }}</div>
@@ -60,6 +62,11 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), { photos: () => [] })
+const backdrop = computed(() => {
+  const mini = props.marker?.miniThumbnailUrl
+  const icon = props.anchor?.querySelector('img')
+  return mini && icon?.naturalWidth && icon.getAttribute('src') === mini ? mini : undefined
+})
 const spot = computed(() => props.card ?? props.group)
 
 const floatingRef = ref<HTMLElement>()
@@ -166,6 +173,9 @@ html[data-motion="low"] .hover-card-wrapper > .single-preview { animation: none;
   object-fit: cover;
   object-position: center;
 }
+
+.preview-backdrop { position: absolute; inset: 0; }
+.preview-backdrop + img { position: relative; }
 
 .preview-place {
   padding: 10px 14px;

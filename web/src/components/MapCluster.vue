@@ -15,6 +15,7 @@
     >
       <img
         v-if="previewImage"
+        :key="previewImage"
         :src="previewImage"
         :alt="title"
         class="preview-image" draggable="false"
@@ -67,19 +68,14 @@ const props = withDefaults(defineProps<Props>(), {
   zoom: 10
 })
 
-const imageError = ref(false)
-// 足迹页会复用气泡换上别的照片，换图后重新尝试加载
-watch(() => (props.isCluster ? props.clusteredPhotos?.[0]?.thumbnailUrl : props.marker?.thumbnailUrl), () => { imageError.value = false })
-
-// 预览图片 - 使用聚类中的第一张图片或单个marker的图片
+const cover = computed(() => props.isCluster ? props.clusteredPhotos?.[0] : props.marker)
+const failed = ref<string>()
+// 池内气泡会换照片，迷你图或普通图更新后重新尝试。
+watch([() => cover.value?.miniThumbnailUrl, () => cover.value?.thumbnailUrl], () => { failed.value = undefined })
 const previewImage = computed(() => {
-  if (imageError.value) return null
-
-  if (props.isCluster && props.clusteredPhotos?.length) {
-    return props.clusteredPhotos[0]?.thumbnailUrl
-  }
-
-  return props.marker?.thumbnailUrl
+  const { miniThumbnailUrl, thumbnailUrl } = cover.value ?? {}
+  if (failed.value && failed.value === thumbnailUrl) return null
+  return miniThumbnailUrl && failed.value !== miniThumbnailUrl ? miniThumbnailUrl : thumbnailUrl
 })
 
 // 显示的标题
@@ -99,7 +95,7 @@ const displayCount = computed(() => {
 })
 
 const handleImageError = () => {
-  imageError.value = true
+  failed.value = previewImage.value ?? undefined
 }
 
 // 基于缩放等级的动态样式
