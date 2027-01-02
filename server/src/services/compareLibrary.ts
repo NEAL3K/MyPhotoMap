@@ -41,19 +41,31 @@ function save(key: string, data: unknown) {
   getDB().prepare('INSERT OR REPLACE INTO compare_runs(mode,data) VALUES (?,?)').run(key, JSON.stringify(data))
 }
 
-export function librarySnapshot() {
+export function librarySnapshot(ignored: { photoA: string; photoB: string }[] = []) {
   const saved = load<Snapshot>('library-v1')
   if (!saved) return
   // 即使任务尚在排队，已移出、换内容或进垃圾桶的记录也不能用于操作。
   // 拍摄日只用于展示，读当前记录，不写入分组缓存。修改时间和待补读的旧时间均不作为拍摄日。
-  const valid = getDB().prepare(`SELECT ${versionSql},
-    CASE WHEN p.timeFromFile IS NOT 1 AND p.timePending IS NOT 1 THEN ${DAY_SQL()} END AS captureDay
-    ${rowsFrom} AND p.id=?`)
-  for (const [id, f] of Object.entries(saved.files)) {
-    const row = valid.get(id) as Pick<Member, 'version' | 'captureDay'> | undefined
-    if (row?.version !== f.version) delete saved.files[id]
-    else f.captureDay = row.captureDay
+  const ids = new Set([...saved.exact.flat(), ...saved.similar.flat()])
+  for (const { photoA, photoB } of ignored) {
+    ids.add(photoA)
+    ids.add(photoB)
   }
+  // 被忽略的旧路径可能是硬链接，需先映射回主路径再统计。
+  if (ignored.length) for (const [id, file] of Object.entries(saved.files)) {
+    if (file.aliases.some(alias => ids.has(alias))) ids.add(id)
+  }
+  for (const id of ids) for (const alias of saved.files[id]?.aliases ?? []) ids.add(alias)
+  // 旧快照可能还包含未入组的照片。按编号批量核对，只保留版本一致的成员。
+  const rows = getDB().prepare(`SELECT p.id, ${versionSql},
+    CASE WHEN p.timeFromFile IS NOT 1 AND p.timePending IS NOT 1 THEN ${DAY_SQL()} END AS captureDay
+    ${rowsFrom} AND p.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...ids])) as (Member & { id: string })[]
+  const files: Snapshot['files'] = Object.create(null)
+  for (const row of rows) {
+    const f = saved.files[row.id]
+    if (f?.version === row.version) files[row.id] = { ...f, captureDay: row.captureDay }
+  }
+  saved.files = files
   if (saved.model !== pictureSource()?.key) {
     saved.similar = []
     saved.analysed = 0
@@ -287,22 +299,33 @@ function countCurrent() {
   const source = pictureSource()
   const present = new Set<string>()
   const all = new Set<string>(), exact = new Set<string>(), similar = new Set<string>()
-  const rows = getDB().prepare(`SELECT p.id, ${versionSql} ${rowsFrom}`).iterate() as Iterable<Row>
-  for (const r of rows) {
-    present.add(r.id)
-    const f = files.get(r.id)
-    if (f?.version === r.version) {
+  const rows = getDB().prepare(`SELECT p.id, ${versionSql} ${rowsFrom}`).raw().all() as [string, string][]
+  for (const [id, version] of rows) {
+    present.add(id)
+    const f = files.get(id)
+    if (f?.version === version) {
       all.add(f.key)
       exact.add(f.key)
       if (source && model === source.key && f.vector) similar.add(f.key)
-    } else all.add(skipped.get(r.id) ?? r.id)
+    } else all.add(skipped.get(id) ?? id)
   }
   return { total: all.size, checked: exact.size, analysed: similar.size, present }
 }
 let counts: { db: ReturnType<typeof getDB>; changes: unknown; value: ReturnType<typeof countCurrent> } | undefined
 function coverage() {
   const db = getDB()
-  const changes = db.prepare('SELECT total_changes()').pluck().get()
+  if (counts?.db !== db) {
+    db.exec('CREATE TEMP TABLE IF NOT EXISTS compare_revision (n INTEGER); INSERT INTO compare_revision SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM compare_revision)')
+    for (const [table, fields] of [['photos', 'id,storageKey,fileSize,lastModified'], ['trash', 'photoId'], ['compare_runs', 'mode,data']]) {
+      for (const event of ['INSERT', 'DELETE', 'UPDATE']) {
+        const of = event === 'UPDATE' ? ' OF ' + fields : ''
+        const when = table === 'compare_runs' ? `WHEN ${event === 'DELETE' ? 'OLD' : 'NEW'}.mode='library-index-v1'` : ''
+        db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS revision_${table}_${event} AFTER ${event}${of} ON ${table}
+          ${when} BEGIN UPDATE compare_revision SET n=n+1; END`)
+      }
+    }
+  }
+  const changes = JSON.stringify([db.prepare('SELECT n FROM compare_revision').pluck().get(), pictureSource()?.key])
   if (counts?.db !== db || counts.changes !== changes) counts = { db, changes, value: countCurrent() }
   return counts.value
 }

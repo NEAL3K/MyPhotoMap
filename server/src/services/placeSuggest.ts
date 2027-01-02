@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { getDB } from '../db'
 import { takenMs } from './days'
 import { DAY_SQL } from './photoFilter'
@@ -228,4 +229,41 @@ export function listUnplaced(): UnplacedGroup[] {
   }
   close()
   return out
+}
+
+// 固定同一轮分组的成员顺序，避免分页期间跨快照拼接。
+let segments: { db: ReturnType<typeof getDB>; version: string; groups: Map<string, UnplacedGroup>; revision: number } | undefined
+export function unplacedSummary(targets: string[]) {
+  const db = getDB()
+  if (segments?.db !== db) {
+    db.exec('CREATE TEMP TABLE segment_revision(n INTEGER); INSERT INTO segment_revision VALUES(0)')
+    for (const event of ['INSERT', 'DELETE', 'UPDATE']) {
+      const fields = event === 'UPDATE' ? ' OF id,dateTaken,tzOffset,thumbnailUrl,bodySerial,exif,locationName,country,city,latitude,longitude,manualLat,manualLng,placeGroupId,timeFromFile' : ''
+      db.exec(`CREATE TEMP TRIGGER segment_${event} AFTER ${event}${fields} ON photos BEGIN UPDATE segment_revision SET n=n+1; END`)
+    }
+  }
+  const revision = Number(db.prepare('SELECT n FROM segment_revision').pluck().get())
+  if (segments?.db !== db || segments.revision !== revision) {
+    segments = { db, revision, version: randomUUID(), groups: new Map(listUnplaced().map(g => [g.id, g])) }
+  }
+  const groups = [...segments.groups.values()].map(g => ({
+    ...g, photos: g.photos.filter((p, i) => !i || targets.includes(p.id)),
+  }))
+  return { version: segments.version, groups }
+}
+
+export function unplacedPage(version: string, id: string, offset: number) {
+  if (segments?.db !== getDB() || segments.version !== version) return
+  return segments.groups.get(id)?.photos.slice(offset, offset + 60)
+}
+
+export function unplacedLayout(version: string, id: string) {
+  if (segments?.db !== getDB() || segments.version !== version) return
+  const group = segments.groups.get(id)
+  if (!group) return
+  const ids = group.photos.map(p => p.id)
+  const layout = getDB().prepare(`SELECT p.id, p.width, p.height, p.aspectRatio FROM json_each(?) j
+    JOIN photos p ON p.id=j.value ORDER BY j.key`).all(JSON.stringify(ids)) as { id: string; width: number | null; height: number | null; aspectRatio: number | null }[]
+  if (layout.length !== ids.length) return
+  return { layout, suggestions: group.suggestions }
 }

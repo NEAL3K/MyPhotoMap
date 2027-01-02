@@ -1040,3 +1040,49 @@ describe('地点窗口撤掉已保存的修改', () => {
     }
   })
 })
+
+it('摘要与逐批读取的未标地点照片能还原原分组', async () => {
+  const { unplacedSummary, unplacedPage, unplacedLayout } = await import('../src/services/placeSuggest')
+  add('ref', { gps: LAKE })
+  for (let i = 0; i < 125; i++) add('p' + i)
+  const old = listUnplaced()
+  const { groups, version } = unplacedSummary(['p99'])
+  assert.equal(groups[0].photos.some(p => p.id === 'p99'), true)
+  assert.deepEqual(groups.map(g => {
+    const { layout, suggestions } = unplacedLayout(version, g.id)!
+    const photos = []
+    for (let i = 0; i < g.photoCount; i += 60) photos.push(...unplacedPage(version, g.id, i)!)
+    assert.deepEqual(layout.map(p => p.id), photos.map(p => p.id))
+    return { ...g, photos, suggestions }
+  }), old)
+})
+
+it('足迹保留位置顺序，改名和补点只传变化', async () => {
+  const { locationData } = await import('../src/services/locationData')
+  const { mergeLocations } = await import('../../web/src/utils/locationData')
+  const { DAY_SQL } = await import('../src/services/photoFilter')
+  for (let i = 0; i < 60; i++) add('p' + i, { gps: LAKE })
+  const old = () => getDB().prepare(`SELECT rowid AS seq,id,isFinal,geoLat AS latitude,geoLng AS longitude,thumbnailUrl,dateTaken,tzOffset,country,city,locationName,${DAY_SQL('photos')} AS localDay FROM photos WHERE geoLat IS NOT NULL AND geoLng IS NOT NULL`).all()
+  const first = locationData('')
+  const list = mergeLocations([], first)
+  assert.deepEqual(list, old())
+  assert.equal(locationData(first.version).rows.length, 0)
+  getDB().exec("UPDATE photos SET locationName='湖' WHERE id='p3'")
+  const patch = locationData(first.version)
+  assert.equal(patch.rows.length, 1)
+  const renamed = mergeLocations(list, patch)
+  assert.deepEqual(renamed, old())
+  add('new', { gps: HILL })
+  const delta = locationData(patch.version)
+  assert.equal(delta.rows.length, 1)
+  const added = mergeLocations(renamed, delta)
+  assert.deepEqual(added, old())
+  getDB().exec("UPDATE photos SET latitude=NULL WHERE id='new'; DELETE FROM photos WHERE id='p1'")
+  const removed = locationData(delta.version)
+  assert.equal(removed.rows.length, 0)
+  assert.deepEqual(mergeLocations(added, removed), old())
+  getDB().exec("UPDATE photos SET manualLat=10,manualLng=20 WHERE id='new'")
+  const restored = locationData(removed.version)
+  assert.equal(restored.rows.length, 1)
+  assert.deepEqual(mergeLocations(mergeLocations(added, removed), restored), old())
+})

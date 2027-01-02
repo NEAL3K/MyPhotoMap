@@ -56,9 +56,9 @@ export function restorePair(body: { a?: unknown; b?: unknown }): void {
 const verifySlot = createLimiter(16)
 
 export function compareView() {
-  const data = librarySnapshot()
   const database = currentDatabaseId()
   const ignored = getDB().prepare('SELECT * FROM compare_ignored').all() as Ignored[]
+  const data = librarySnapshot(ignored)
   if (!data) return { database, ignoredCount: ignored.length, run: null }
   const { files } = data
   const canonical = new Map<string, string>()
@@ -92,6 +92,9 @@ export function compareView() {
   }
   const exact = data.exact.map(visible).filter(g => g.length)
   const similar = data.similar.map(visible).filter(g => new Set(g.map(id => files[id].digest)).size > 1)
+  const used = new Set([...exact.flat(), ...similar.flat()])
+  for (const id of used) for (const alias of files[id].aliases) used.add(alias)
+  for (const id of Object.keys(files)) if (!used.has(id)) delete files[id]
   return { database, ignoredCount: excluded.length, run: { ...data, exact, similar, excluded } }
 }
 

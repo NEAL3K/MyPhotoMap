@@ -1,5 +1,5 @@
 <template>
-  <PlacePhotos ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="entry.id" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)">
+  <PlacePhotos ref="stage" :segment-version="entry.version" v-model:picked="picked" :photos="stagePhotos" :set-key="entry.id" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)">
     <div ref="mapHost" class="pe-map"></div>
     <button v-if="moved && !poi" type="button" class="pe-near" :aria-label="ui('查此处附近地点')" :disabled="querying" @click="lookup">{{ querying ? ui('查找中…') : ui('查此处附近地点') }}</button>
   </PlacePhotos>
@@ -36,6 +36,7 @@ import { fillRestore, restoreButton, restoreFailure, restoreResult } from './res
 import { placeFailure, wallClock } from './placeText'
 
 export interface FillEntry {
+  version?: string
   id: string
   photos: UnplacedPhoto[]
   suggestions: PlaceSuggestion[]
@@ -82,7 +83,7 @@ const error = computed(() => failure.value?.() ?? '')
 let initial = ''
 
 const originals = computed(() => coveredNames([{ locationName: props.entry.current?.name ?? null, placeOriginalName: props.entry.originalName }]))
-const stagePhotos = computed<PlacePhoto[]>(() => props.entry.photos.map((p) => ({ id: p.id, thumbnailUrl: p.thumbnailUrl, name: props.entry.current ? props.entry.current.name : ui('未标地点'), label: wallClock(p.dateTaken) })))
+const stagePhotos = computed<PlacePhoto[]>(() => props.entry.photos.map((p) => ({ ...p, name: props.entry.current ? props.entry.current.name : ui('未标地点'), label: wallClock(p.dateTaken) })))
 const state = () => placeDraft(choice.value?.name, point.value, picker.value?.query)
 
 // 换了一段照片：默认选中最近的推荐（保存才算确认）
