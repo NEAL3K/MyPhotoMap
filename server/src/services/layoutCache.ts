@@ -13,8 +13,12 @@ const version = 1
 export function prepareLayoutCache(db: Database.Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS gallery_layout (
     slot INTEGER PRIMARY KEY CHECK(slot=1), token TEXT NOT NULL, databaseId TEXT NOT NULL,
-    version INTEGER NOT NULL, digest TEXT, body BLOB
+    version INTEGER NOT NULL, timeZone TEXT, digest TEXT, body BLOB
   )`)
+  // 旧记录缺少时区，不能推断当时无偏移量的照片按哪个时区排序。
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('gallery_layout') WHERE name='timeZone'").get()) {
+    db.exec('ALTER TABLE gallery_layout ADD COLUMN timeZone TEXT')
+  }
   // 永久触发器也覆盖其他写连接。跳过只记录预览访问时间等与排版无关的更新。
   const inputs = [...layoutFields, 'portfolioPick', 'isEdited', 'manualLng', 'storageKey', 'rawKey', 'fileSize', 'lastModified', 'userTags']
   // isFinal 和 geoLat、geoLng 是虚拟列，必须监听它们的输入列。
@@ -30,14 +34,16 @@ export function prepareLayoutCache(db: Database.Database) {
   }
 }
 
+const systemTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+
 function digest(body: Buffer) {
   return createHash('sha256').update(body).digest('hex')
 }
 
 export function readLayout(db: Database.Database, id: string) {
   try {
-    const row = db.prepare('SELECT body,digest FROM gallery_layout WHERE slot=1 AND databaseId=? AND version=?')
-      .get(id, version) as { body: Buffer | null; digest: string } | undefined
+    const row = db.prepare('SELECT body,digest FROM gallery_layout WHERE slot=1 AND databaseId=? AND version=? AND timeZone=?')
+      .get(id, version, systemTimeZone()) as { body: Buffer | null; digest: string } | undefined
     if (row && Buffer.isBuffer(row.body) && row.body.length && digest(row.body) === row.digest) return row.body
   } catch (error) { console.warn('[Gallery] 不能读取排版缓存', error) }
 }
@@ -46,8 +52,8 @@ export function readLayout(db: Database.Database, id: string) {
 export function reserveLayout(db: Database.Database, id: string) {
   try {
     const token = randomUUID()
-    db.prepare('INSERT OR REPLACE INTO gallery_layout(slot,token,databaseId,version) VALUES(1,?,?,?)')
-      .run(token, id, version)
+    db.prepare('INSERT OR REPLACE INTO gallery_layout(slot,token,databaseId,version,timeZone) VALUES(1,?,?,?,?)')
+      .run(token, id, version, systemTimeZone())
     return token
   } catch (error) { console.warn('[Gallery] 不能准备排版缓存', error) }
 }
