@@ -25,6 +25,31 @@ const model: AiModel = {
 const vector = (...values: number[]) => Float32Array.from(values)
 const put = (id: string, v: Float32Array, m = model) => writeResult(m, photo(id)!, Buffer.from(v.buffer), null)
 
+test('取消搜索立即停止等待，保留在途推理的连接并跳过已取消的排队请求', async () => {
+  const { searchInference } = await import('../src/services/ai/inference')
+  const page = new AbortController()
+  const queued = new AbortController()
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const events: string[] = []
+  const first = searchInference(page.signal, async task => {
+    events.push('start')
+    await pending
+    assert.equal(task.aborted, false)
+    events.push('done')
+  })
+  await Promise.resolve()
+  const skipped = searchInference(queued.signal, async () => { events.push('skipped') })
+  const next = searchInference(undefined, async () => { events.push('next') })
+  page.abort()
+  queued.abort()
+  await Promise.all([assert.rejects(first, { name: 'AbortError' }), assert.rejects(skipped, { name: 'AbortError' })])
+  assert.deepEqual(events, ['start'])
+  release()
+  await next
+  assert.deepEqual(events, ['start', 'done', 'next'])
+})
+
 test('画廊只保留最相关的照片，同分按编号排序，拒绝异常向量', () => {
   function* rows() {
     for (let n = 0; n < 5000; n++) yield { photoId: String(n), vector: vector(1, 5000 - n) }
@@ -149,11 +174,17 @@ test('按描述和参考图查找共用真实画廊筛选与版本，图库关�
     db.prepare("UPDATE photos SET storageKey=?, fileSize=?, lastModified=? WHERE id='d'").run(file, size, mtime.toISOString())
     let calls = 0
     let received
+    let hold: ((res: import('node:http').ServerResponse) => void) | undefined
     const mock = createServer(async (req, res) => {
       if (req.url === '/ping') return res.end('pong')
       if (req.url === '/v1/capabilities') return res.end(JSON.stringify({
         protocolVersion: 1, serviceVersion: '1', features: ['clip'], models: [model],
       }))
+      if (hold) {
+        req.resume()
+        hold(res)
+        return
+      }
       calls++
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
@@ -174,6 +205,24 @@ test('按描述和参考图查找共用真实画廊筛选与版本，图库关�
     const onceOnly = { kind: 'photo', photoId: 'd' }
     assert.equal((await query({ ...onceOnly, photoId: file })).code, 'image')
     assert.equal(calls, 0)
+    const { encode, searchInference } = await import('../src/services/ai/inference')
+    const { createFinder } = await import('../src/services/ai/findPhotos')
+    const find = createFinder(aiLibrary)
+    for (const start of [
+      (signal: AbortSignal) => encode('山谷', signal),
+      (signal: AbortSignal) => find(database, {}, onceOnly, signal),
+    ]) {
+      const page = new AbortController()
+      const arrived = new Promise<import('node:http').ServerResponse>(resolve => { hold = resolve })
+      const pending = start(page.signal)
+      const response = await arrived
+      page.abort()
+      await assert.rejects(pending, { name: 'AbortError' })
+      response.end(JSON.stringify({ imageWidth: 36, imageHeight: 24, clip: '[0,1]' }))
+      await searchInference(undefined, async () => {})
+      assert.equal(response.writableFinished, true)
+      hold = undefined
+    }
     const result = await query(onceOnly)
     assert.deepEqual(result.ids, en.ids)
     assert.deepEqual(received, ['image.jpg', 'jpeg', false, false])
@@ -187,6 +236,52 @@ test('按描述和参考图查找共用真实画廊筛选与版本，图库关�
     db.prepare("UPDATE photos SET fileSize=fileSize+1 WHERE id='d'").run()
     assert.equal((await query(reuse)).code, 'expired')
     assert.equal(calls, 1)
+  })
+  await t.test('直接排序与快照一致，取消和中途写入都不能留下旧结果', async () => {
+    const { createFinder } = await import('../src/services/ai/findPhotos')
+    const find = createFinder(aiLibrary)
+    const request = { kind: 'photo' as const, photoId: 'a' }
+    const read = (signal?: AbortSignal) => find(database, {}, request, signal)
+    const compare = async () => {
+      const expected = rankPhotos(aiLibrary.vectors(), aiLibrary.vector('a')!, 2, 'a')
+      const actual = await read()
+      assert.deepEqual(actual.ids, expected.ids)
+      assert.equal(actual.capped, expected.capped)
+    }
+    const controller = new AbortController()
+    const cancelled = read(controller.signal)
+    controller.abort()
+    await assert.rejects(cancelled, { name: 'AbortError' })
+    await compare()
+    const write = db.transaction((both: boolean) => {
+      put('b', both ? vector(0, 1) : vector(1, 0))
+      db.prepare("UPDATE photos SET city=? WHERE id='c'").run(both ? '山城' : '海城')
+    })
+    const filtered = () => find(database, { cities: ['山城'] }, request)
+    write(false)
+    const pending = filtered()
+    // 两种完整版本分别只有 b 或按 c、b 排序。跨版本拼接会得到 b、c 或错误的覆盖数。
+    for (let i = 0; i < 12; i++) {
+      write(i % 2 === 0)
+      await new Promise<void>(resolve => setImmediate(resolve))
+    }
+    const during = await pending
+    assert.deepEqual(during.ids, during.total === 1 ? ['b'] : ['c', 'b'])
+    assert.equal(during.analysed, during.ids.length)
+    assert.equal(during.total, during.ids.length)
+    // 即使快照恰好与最后一次写入相同，也不能复用在途版本的排名。
+    assert.notStrictEqual((await filtered()).ids, during.ids)
+    write(during.total === 1)
+    assert.deepEqual((await filtered()).ids, during.total === 1 ? ['c', 'b'] : ['b'])
+    write(false)
+    put('b', vector(0, 1))
+    await compare()
+    db.exec("UPDATE photos SET rating=3 WHERE id='b'")
+    const switching = read()
+    saveFeature({ ...feature, active: { ...model, revision: 'new' } })
+    await assert.rejects(switching, { code: 'model' })
+    saveFeature(feature)
+    await compare()
   })
   const next = { ...model, revision: 'two' }
   // 换到一半仍用原来的结果，换好以后旧的查询不能再用

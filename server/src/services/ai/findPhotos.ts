@@ -1,12 +1,13 @@
 import { readRevision } from '../readRevision'
-import { randomUUID } from 'node:crypto'
-import { currentDatabaseId, getDB } from '../../db'
+import { readAlbum } from '../albumRead'
+import { createHash, randomUUID } from 'node:crypto'
+import { currentDatabaseId, getDB, getOpenDB } from '../../db'
 import { FROM_PHOTOS } from '../photoQuery'
 import { filterToSql, type PhotoFilter } from '../photoFilter'
 import { eligible, FAILED, loadFeature, photo, selection } from './store'
-import { inferPhoto, serial, signalFor } from './inference'
+import { inferPhoto, searchInference } from './inference'
 import { AiError, modelKey } from './client'
-import { assertAiAvailable } from './index'
+import { aiLibrary, assertAiAvailable } from './index'
 import type { AiLibrary } from './contracts'
 
 type Library = Pick<AiLibrary, 'vector' | 'vectors' | 'encodeImage' | 'encodeText'>
@@ -38,8 +39,8 @@ export function rankPhotos(rows: ReturnType<Library['vectors']>, target: Float32
   let candidates = 0
   for (const { photoId, vector } of rows) {
     if (photoId === exclude) continue
-    const length = magnitude(vector, dimension)
     candidates++
+    const length = magnitude(vector, dimension)
     let dot = 0
     for (let i = 0; i < dimension; i++) dot += target[i] * vector[i]
     const score = dot / (norm * length)
@@ -89,10 +90,10 @@ function scope(database: string, filter: PhotoFilter) {
     return { ...counts, identity, ids, page, pages }
   }
   function* candidates() {
-    const rows = db.prepare(`SELECT r.photoId,r.payload ${sql} AND r.payload IS NOT NULL`).iterate(...params)
-    for (const { photoId, payload } of rows as Iterable<{ photoId: string; payload: Buffer }>) {
+    const rows = db.prepare(`SELECT r.photoId,r.payload ${sql} AND r.payload IS NOT NULL`).raw().iterate(...params)
+    for (const [photoId, payload] of rows as Iterable<[string, Buffer]>) {
       if (payload.length !== model!.dimension! * Float32Array.BYTES_PER_ELEMENT) throw new AiError('storage')
-      yield { photoId, vector: new Float32Array(Uint8Array.from(payload).buffer) }
+      yield { photoId, vector: new Float32Array(payload.buffer, payload.byteOffset, model!.dimension!) }
     }
   }
   return { model, identity, coverage, candidates, missingPage }
@@ -115,6 +116,19 @@ export function previewFind(database: string, filter: PhotoFilter) {
   return { ...counts, identity: s.identity }
 }
 
+export type Ranking = {
+  kind: 'rank'; database: string; identity: string; filter: PhotoFilter; target: Float32Array; exclude?: string; stored?: boolean
+}
+
+export function rankSnapshot({ database, identity, filter, target, exclude, stored }: Ranking) {
+  const current = scope(database, filter)
+  if (current.identity !== identity || !current.model?.dimension) throw new AiError('model')
+  // 参考照片在排队时可能刚好完成识别，优先读取与候选同一快照中的特征。
+  const reference = stored && exclude ? aiLibrary.vector(exclude) ?? target : target
+  const result = rankPhotos(current.candidates(), reference, current.model.dimension, exclude)
+  return { ...current.coverage(), identity, ...result }
+}
+
 export function createFinder(library: Library) {
   // 改筛选时只重排。临时向量既不写库也不发给前端，不留描述、原图或文件名。
   const references = new Map<string, Reference>()
@@ -125,19 +139,23 @@ export function createFinder(library: Library) {
     return key
   }
 
-  return async function find(database: string, filter: PhotoFilter, query: Query) {
+  const last = new WeakMap<ReturnType<typeof getDB>, { key: string; result: ReturnType<typeof rankSnapshot> }>()
+  return async function find(database: string, filter: PhotoFilter, query: Query, signal = new AbortController().signal) {
+    signal.throwIfAborted()
     const { model, identity } = scope(database, filter)
     if (!model || !identity || !model.dimension) throw new FindError('unavailable')
+    const db = getDB()
+    const revision = readRevision('clip')
     const version = database + identity
     let target: Float32Array
     let key: string | null = null
     let source: Reference['source']
     switch (query.kind) {
       case 'text':
-        target = await library.encodeText(query.text)
+        target = await library.encodeText(query.text, signal)
         break
       case 'image':
-        target = await library.encodeImage(query.bytes)
+        target = await library.encodeImage(query.bytes, signal)
         break
       case 'photo': {
         const vector = library.vector(query.photoId)
@@ -148,10 +166,9 @@ export function createFinder(library: Library) {
         // 这张还没有识别过：当场识别一次，只用于这次查找，不写成功或失败记录
         const p = photo(query.photoId)
         if (!p) throw new AiError('image')
-        const signal = signalFor('use:clip')
-        target = await serial(signal, () => {
+        target = await searchInference(signal, inference => {
           if (scope(database, {}).identity !== identity) throw new AiError('model')
-          return inferPhoto('clip', model, p, signal, { persist: false })
+          return inferPhoto('clip', model, p, inference, { persist: false })
         })
         source = { id: p.id, fingerprint: p.fingerprint }
         break
@@ -166,15 +183,32 @@ export function createFinder(library: Library) {
         break
       }
     }
-    const current = scope(database, filter)
-    if (current.identity !== identity) throw new AiError('model')
+    const check = () => {
+      signal.throwIfAborted()
+      if (db !== getOpenDB()) throw new FindError('library')
+      if (scope(database, filter).identity !== identity) throw new AiError('model')
+    }
+    check()
     if (query.kind === 'image') {
       magnitude(target, model.dimension)
       return { key: remember(version, target) }
     }
     const exclude = query.kind === 'photo' ? query.photoId : source?.id
-    const result = rankPhotos(current.candidates(), target, model.dimension, exclude)
+    const cacheKey = JSON.stringify([revision, identity, filter, exclude, createHash('sha256').update(target).digest('hex')])
+    const hit = readRevision('clip') === revision ? last.get(db) : undefined
+    let result = hit?.key === cacheKey ? hit.result : undefined
+    if (!result) {
+      try {
+        const stored = query.kind === 'photo' && !source
+        result = await readAlbum({ kind: 'rank', database, identity, filter, target, exclude, stored }, signal) as ReturnType<typeof rankSnapshot>
+      } finally {
+        // 即使线程先发现模型切换，也在这里核对主连接和请求。
+        check()
+      }
+      // 扫描和识别持续写入时，当前事务的结果仍完整，只是不再适合下次复用。
+      if (readRevision('clip') === revision) last.set(db, { key: cacheKey, result })
+    }
     if (query.kind === 'text' || query.kind === 'photo' && source) key = remember(version, target, source)
-    return { ...current.coverage(), identity, ...result, key }
+    return { ...result, key }
   }
 }

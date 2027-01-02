@@ -17,8 +17,11 @@ export function useTempHome(): { dir: string; cleanup: () => Promise<void> } {
       // 后台统计还在跑就关库，它会重新打开一个空库
       const { flushLibraryStorage } = await import('../src/services/libraryStorage')
       await flushLibraryStorage()
+      const { pauseAlbumReads, resumeAlbumReads } = await import('../src/services/albumWorkers')
+      await pauseAlbumReads()
       closeDB()
       closeUsageDB()
+      resumeAlbumReads()
       process.chdir(os.tmpdir())
       fs.rmSync(dir, { recursive: true, force: true })
     },

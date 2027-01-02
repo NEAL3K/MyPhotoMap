@@ -1,15 +1,23 @@
 import { getDB } from '../db'
+import { KEY_PREVIEW_MODES } from './librarySettingKeys'
 
 // 同连接写入按依赖表失效，外部连接提交由 SQLite 的 data_version 兜底。
 // 临时触发器随连接销毁，事务回滚同时撤回版本变化。
 // 未列 columns 时表内任意更新都计入。插入和删除只按行条件筛选。
 type Input = { table: string; columns?: string; filter?: string }
+const previewModes = { table: 'settings', filter: `key='${KEY_PREVIEW_MODES}'` }
 const inputs = {
   albums: [{ table: 'photos' }, { table: 'albums' }, { table: 'album_photos' }],
+  preview: [
+    { table: 'albums' }, { table: 'album_photos' },
+    previewModes,
+  ],
+  places: [{ table: 'photos' }, { table: 'place_groups' }, { table: 'favorite_places' }],
+  years: [{ table: 'photos' }, { table: 'trash' }, previewModes],
   people: [{ table: 'trash' }, { table: 'photos', columns: 'id' }],
   clip: [
     { table: 'photos' }, { table: 'place_groups' }, { table: 'trash' },
-    { table: 'ai_results', filter: "task='clip'" },
+    { table: 'ai_results', filter: "task='clip'" }, { table: 'ai_features', filter: "task='clip'" },
   ],
   ocr: [
     { table: 'photos', columns: 'id,storageKey,rawNoPreview,fileSize,lastModified,mimeType,width,height,exif,thumbnailUrl' },

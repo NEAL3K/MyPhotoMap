@@ -20,7 +20,12 @@ before(() => {
     add.run('p' + i, i ? `2026-03-0${day}T10:00:00.000` : null, i ? '山城' : null, 1 + i % 2, i % 3 ? 1 : 0, '山谷', '+11:00')
   }
 })
-after(() => home.cleanup())
+after(async () => {
+  // 重置完成后会重新安排后台比较。先取消定时任务并等在途比较退出，再删除临时库。
+  const { pauseComparison } = await import('../src/services/compareLibrary')
+  await pauseComparison()
+  await home.cleanup()
+})
 
 it('逐字段对照原建议，包括同刻顺序、手动覆盖、两个地点和缺失日期', () => {
   const results = [{}, { presetId: 'event', overrides: { editedOnly: true, minPhotos: 5, denseMinPhotos: 5, awayOnly: true } }].map(querySuggestions)
@@ -293,20 +298,24 @@ it('前一个预设请求报错、排队中的读取取消后，后续读取仍�
 
 it('重置从准备阶段就拒绝新请求和队列，收到消息仍须等线程退出', async () => {
   const { Worker } = await import('node:worker_threads')
-  const { once } = await import('node:events')
-  const { runAlbumWorker } = await import('../src/services/albumWorkers')
+  const { runAlbumWorker, pauseAlbumReads, resumeAlbumReads } = await import('../src/services/albumWorkers')
   const { readAlbum } = await import('../src/services/albumRead')
   const { resetDatabase } = await import('../src/services/reset')
   const { PATHS } = await import('../src/config')
   assert.match(PATHS.DB_PATH, /photomap-test-/)
   const { signal } = new AbortController()
-  // 模拟已发回结果但仍在清理的线程，用消息作同步点，不靠延时猜进度。
-  const worker = new Worker("require('node:worker_threads').parentPort.postMessage('done'); setInterval(() => {}, 1000)", { eval: true })
+  await pauseAlbumReads()
+  resumeAlbumReads()
+  // 第一条消息模拟正常回复，第二条保持运行，验证重置会等线程退出。
+  const worker = new Worker(`
+    const { parentPort } = require('node:worker_threads')
+    parentPort.on('message', value => { if (value === 'ready') parentPort.postMessage(value) })
+  `, { eval: true })
   let exited = false
   worker.once('exit', () => { exited = true })
   const rejected = (p: Promise<unknown>) => assert.rejects(p, { status: 409 })
-  const closing = rejected(runAlbumWorker(() => worker, signal))
-  await once(worker, 'message')
+  assert.equal(await runAlbumWorker(() => worker, signal, 'ready'), 'ready')
+  const closing = rejected(runAlbumWorker(() => worker, signal, 'hold'))
   const suggestion = rejected(readAlbum({ kind: 'suggestions', body: {} }, signal))
   const queued = rejected(readAlbum({ kind: 'counts' }, signal))
   const reset = resetDatabase()

@@ -304,7 +304,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         ${HAS_RAW_SQL()} AS hasRaw${clauses.map((c, i) => `,\n        (${c.where}) IS TRUE AS m${i}`).join('')}
       FROM photos p`,
     )
-    .all(...clauses.flatMap((c) => c.params)) as RawPhotoRow[]
+    .iterate(...clauses.flatMap((c) => c.params)) as Iterable<RawPhotoRow>
 
   // 累加器
   let total = 0
@@ -374,8 +374,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   // 文件夹树（排除文件夹条件自身）
   const folderAcc = new FolderCountAccumulator()
 
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i]
+  for (const r of rows) {
     const day = dayKey(r.dateTaken)
     const hour = hourOf(r.dateTaken)
     const slot = hour == null ? null : lightSlotKeyOfHour(hour)

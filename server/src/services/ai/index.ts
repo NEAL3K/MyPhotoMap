@@ -769,15 +769,15 @@ export const aiLibrary: AiLibrary = {
   activeModel(task) { assertAiAvailable(); return loadFeature(taskOf(task)).active },
   *vectors() { assertAiAvailable(); yield* vectors() },
   vector: readVector,
-  encodeText(text) {
+  encodeText(text, signal) {
     assertAiAvailable()
     if (typeof text !== 'string' || !text.trim() || text.length > 8192) throw new ApiError(400, '搜索文字无效')
-    return encode(text)
+    return encode(text, signal)
   },
-  encodeImage(bytes) {
+  encodeImage(bytes, signal) {
     assertAiAvailable()
     if (!Buffer.isBuffer(bytes) || !bytes.length) throw new AiError('image')
-    return encode(bytes)
+    return encode(bytes, signal)
   },
   ocr: readText,
   async extractText(id) {

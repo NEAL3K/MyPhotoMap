@@ -2,13 +2,12 @@ import { Router } from 'express'
 import { currentDatabaseId } from '../db'
 import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
-import { backdropSample, wallThumbnails, addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, membershipOf, previewCover, previewFilter, previewFilterPage, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
-import { computeAlbumFacets } from '../services/albumFacets'
+import { backdropSample, wallThumbnails, addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, membershipOf, previewCover, previewFilterPage, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
 import { listMoveBatches, splitPhotos, undoSplit } from '../services/albumMoves'
 import { validatePage } from '../services/photoQuery'
 import { broadcastEvent } from '../services/websocket'
 import { listRemovedPhotos, restoreEarlyRemoval } from '../services/albums'
-import { readAlbum } from '../services/albumRead'
+import { readAlbum, sendPage } from '../services/albumRead'
 
 export const albumsRouter = Router()
 
@@ -44,7 +43,7 @@ albumsRouter.use((req, res, next) => {
 albumsRouter.get('/', route((_req, res) => res.json(listAlbums())))
 
 // 新建相册前预览：这组筛选条件会收进多少张、哪些照片（只读）。必须注册在 /:id 之前
-albumsRouter.post('/preview', route((req, res) => res.json(previewFilter(req.body))))
+albumsRouter.post('/preview', route((req, res) => sendPage(res, { kind: 'filterPreview', body: req.body })))
 // 预览里的照片网格：同样的条件，按拍摄时间分批取（只读）
 albumsRouter.post('/preview/page', route((req, res) => res.json(previewFilterPage(req.body))))
 
@@ -52,7 +51,7 @@ albumsRouter.post('/preview/page', route((req, res) => res.json(previewFilterPag
 albumsRouter.post('/cover/preview', route((req, res) => res.json(previewCover(req.body))))
 
 // 分面计数：{ filter? }，返回每个维度排除自身条件后的候选项与张数（只读）。必须注册在 /:id 之前
-albumsRouter.post('/facets', route((req, res) => res.json(computeAlbumFacets((req.body ?? {}).filter))))
+albumsRouter.post('/facets', route((req, res) => sendPage(res, { kind: 'facets', filter: req.body?.filter })))
 
 // 一批照片各自在哪些相册里 { ids }（只读，POST 只是为了装下大量 id）。必须注册在 /:id 之前
 albumsRouter.post('/membership', route((req, res) => res.json(membershipOf(req.body))))
