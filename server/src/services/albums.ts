@@ -104,13 +104,16 @@ export function getRow(id: number): AlbumRow {
 
 /** 从有序列表里均匀取 k 张（取 1/(k+1)、2/(k+1)… 位置，去重）；不足 k 张就有几张取几张 */
 function spread<T>(list: T[], k: number): T[] {
-  const out: T[] = []
+  return spreadPositions(list.length, k).map(i => list[i])
+}
+function spreadPositions(length: number, k: number): number[] {
+  const out: number[] = []
   const seen = new Set<number>()
   for (let i = 1; i <= k; i++) {
-    const idx = Math.min(list.length - 1, Math.floor((i * list.length) / (k + 1)))
+    const idx = Math.min(length - 1, Math.floor((i * length) / (k + 1)))
     if (idx >= 0 && !seen.has(idx)) {
       seen.add(idx)
-      out.push(list[idx])
+      out.push(idx)
     }
   }
   return out
@@ -197,22 +200,69 @@ function pickPreviewIds(where: string, params: unknown[], cover: string | null):
   return [cover, ...spread(pool, 2)]
 }
 
+type AlbumStats = {
+  n: number; edited: number; dFrom: string | null; dTo: string | null
+  cities: { city: string; count: number }[]
+}
+
+// 只缓存派生统计，封面仍由 albumCovers 按有效性读取。事务内不发布未提交的结果。
+type WallStats = { version: unknown; albums: Map<number, AlbumStats>; loose?: LooseSummary }
+const wallStats = new WeakMap<ReturnType<typeof getDB>, WallStats>()
+function currentStats() {
+  const db = getDB()
+  if (db.inTransaction) return
+  let cache = wallStats.get(db)
+  if (!cache) {
+    // 本连接的 data_version 不跟随自己的写操作。只记录相关表有无改变，回滚时标记一同回滚。
+    db.exec('CREATE TEMP TABLE IF NOT EXISTS album_stats_dirty (id INTEGER PRIMARY KEY)')
+    for (const table of ['photos', 'albums', 'album_photos']) {
+      for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
+        db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS album_stats_${table}_${op} AFTER ${op} ON main.${table}
+          BEGIN INSERT INTO album_stats_dirty VALUES(1) ON CONFLICT DO NOTHING; END`)
+      }
+    }
+    cache = { version: dataVersion(), albums: new Map() }
+    wallStats.set(db, cache)
+  }
+  const version = dataVersion()
+  if (cache.version !== version || db.prepare('SELECT 1 FROM album_stats_dirty').get()) {
+    db.exec('DELETE FROM album_stats_dirty')
+    cache.albums.clear()
+    cache.loose = undefined
+    cache.version = version
+  }
+  return cache
+}
+
+function albumStats(id: number, scope: Scope, manual: boolean): AlbumStats {
+  const cache = currentStats()
+  const hit = cache?.albums.get(id)
+  if (hit) return hit
+  // 先按城市汇总一次，无城市的组也计入总数、成片数和日期范围。
+  const rows = getDB().prepare(`
+    WITH cities AS (
+      SELECT p.city, COUNT(*) AS n, SUM(p.isFinal) AS edited, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo
+      FROM photos p ${manual ? 'INDEXED BY idx_photos_album' : ''} WHERE ${scope.where} GROUP BY p.city
+    )
+    SELECT city, n AS count, SUM(n) OVER () AS n, SUM(edited) OVER () AS edited,
+      MIN(dFrom) OVER () AS dFrom, MAX(dTo) OVER () AS dTo FROM cities
+    ORDER BY NULLIF(city, '') IS NULL, count DESC, city LIMIT 3
+  `).all(...scope.params) as (Omit<AlbumStats, 'cities'> & {city: string | null; count: number})[]
+  const { n, edited, dFrom, dTo } = rows[0] ?? { n: 0, edited: 0, dFrom: null, dTo: null }
+  const cities = rows.flatMap(({ city, count }) => city ? [{ city, count }] : [])
+  const result = { n, edited, dFrom, dTo, cities }
+  cache?.albums.set(id, result)
+  return result
+}
+
 function summarize(row: AlbumRow, save = true): AlbumSummary {
   const db = getDB()
   const filter = parseStoredFilter(row.filter)
   const m = membershipSql(row.id, filter)
-  const stat = db
-    .prepare(
-      `SELECT COUNT(*) AS n, COALESCE(SUM(p.isFinal), 0) AS edited, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo
-       FROM photos p WHERE ${m.where}`,
-    )
-    .get(...m.params) as { n: number; edited: number; dFrom: string | null; dTo: string | null }
-  const topCities = db
-    .prepare(
-      `SELECT p.city AS city, COUNT(*) AS count FROM photos p WHERE ${m.where} AND NULLIF(p.city, '') IS NOT NULL
-       GROUP BY p.city ORDER BY count DESC, p.city LIMIT 3`,
-    )
-    .all(...m.params) as { city: string; count: number }[]
+  const stat = albumStats(row.id, isEmptyFilter(filter) ? {
+    where: 'p.id IN (SELECT photoId FROM album_photos WHERE albumId = ? AND mode = 1)', params: [row.id],
+  } : m, isEmptyFilter(filter))
+  const topCities = stat.cities.map(c => ({ ...c }))
 
   const { cover, chosen: coverChosen, photos } = albumCovers(row.id, m, row.coverPhotoId, stat.n, save)
   const manual = db
@@ -472,13 +522,16 @@ export function listAlbumPhotos(albumId: number, opts: PageOptions & { editedOnl
 // ---------- 散页：不属于任何相册的成片 ----------
 
 /** 散页 = 成片（isFinal = 1）中，不是任何一本相册成员的；成员按各相册的成员规则算，所以与相册内页永远一致 */
-function looseSql(): { where: string; params: unknown[] } {
+export function looseSql(): { where: string; params: unknown[] } {
   const rows = getDB().prepare('SELECT id, filter FROM albums').all() as { id: number; filter: string | null }[]
   if (!rows.length) return { where: 'p.isFinal = 1', params: [] }
-  const parts: string[] = []
+  // 任一本的手动加入都排除这张，只需一次按照片编号的索引探测。
+  const parts = ['EXISTS (SELECT 1 FROM album_photos ap WHERE ap.photoId=p.id AND ap.mode=1)']
   const params: unknown[] = []
   for (const r of rows) {
-    const m = membershipSql(r.id, parseStoredFilter(r.filter))
+    const filter = parseStoredFilter(r.filter)
+    if (isEmptyFilter(filter)) continue
+    const m = membershipSql(r.id, filter)
     parts.push(m.where)
     params.push(...m.params)
   }
@@ -498,8 +551,9 @@ export function backdropSample(targets: { id: number | 'loose'; count: number }[
   const seen = new Set<string>()
   function sample({ where, params }: ReturnType<typeof membershipSql>, count: number) {
     const source = `FROM photos p WHERE (${where}) AND p.thumbnailUrl IS NOT NULL AND p.thumbnailUrl != ''`
-    const { n, edited } = db.prepare(`SELECT COUNT(*) n, COUNT(*) FILTER (WHERE p.isFinal = 1) edited ${source}`)
-      .get(...params) as { n: number; edited: number }
+    const finals = `FROM photos p INDEXED BY idx_photos_wall WHERE (${where}) AND p.isFinal=1 AND p.thumbnailUrl IS NOT NULL AND p.thumbnailUrl != ''`
+    const edited = db.prepare(`SELECT COUNT(*) ${finals}`).pluck().get(...params) as number
+    const n = edited >= count ? edited : db.prepare(`SELECT COUNT(*) ${source}`).pluck().get(...params) as number
     const positions: number[] = []
     function spreadRows(size: number, take: number, offset: number) {
       for (let i = 0; i < take; i++) positions.push(offset + 1 + Math.floor((i + 0.5) * size / take))
@@ -508,7 +562,7 @@ export function backdropSample(targets: { id: number | 'loose'; count: number }[
     if (edited < count) spreadRows(n - edited, Math.min(n, count) - edited, edited)
     if (!positions.length) return
     // 成片已经足够时，所有采样位都在成片区间内，其他照片无需计算时刻或参与窗口排序。
-    const candidates = edited >= count && edited < n ? source + ' AND p.isFinal = 1' : source
+    const candidates = edited >= count ? finals : source
     const rows = db.prepare(`SELECT id FROM (
       SELECT p.id, ROW_NUMBER() OVER (ORDER BY p.isFinal DESC, ${TAKEN_SQL()}, p.id) AS rn ${candidates}
     ) WHERE rn IN (SELECT value FROM json_each(?)) ORDER BY rn`).all(...params, JSON.stringify(positions)) as { id: string }[]
@@ -530,19 +584,22 @@ export function wallThumbnails(ids: string[]) {
 
 
 export function getLoose(): LooseSummary {
+  const cache = currentStats()
+  if (cache?.loose) return { ...cache.loose, previewPhotoIds: [...cache.loose.previewPhotoIds] }
   const db = getDB()
   const { where, params } = looseSql()
   const stat = db
     .prepare(`SELECT COUNT(*) AS n, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo FROM photos p WHERE ${where}`)
     .get(...params) as { n: number; dFrom: string | null; dTo: string | null }
-  let cover: string | null = null
-  if (stat.n > 0) {
-    const first = db
-      .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} ASC, p.id ASC LIMIT 1`)
-      .get(...params) as { id: string } | undefined
-    cover = first?.id ?? null
-  }
-  return { photoCount: stat.n, dateFrom: stat.dFrom, dateTo: stat.dTo, previewPhotoIds: pickPreviewIds(where, params, cover) }
+  // 散页都是成片。首张作封面，剩余照片的两个位置与 pickPreviewIds 相同。
+  const positions = stat.n ? [1, ...spreadPositions(stat.n - 1, 2).map(i => i + 2)] : []
+  const previewPhotoIds = positions.length ? db.prepare(`
+    SELECT id FROM (SELECT p.id, ROW_NUMBER() OVER (ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()}, p.id) AS rn
+      FROM photos p WHERE ${where}) WHERE rn IN (SELECT value FROM json_each(?)) ORDER BY rn
+  `).pluck().all(...params, JSON.stringify(positions)) as string[] : []
+  const result = { photoCount: stat.n, dateFrom: stat.dFrom, dateTo: stat.dTo, previewPhotoIds }
+  if (cache) cache.loose = { ...result, previewPhotoIds: [...previewPhotoIds] }
+  return result
 }
 
 /** 散页里的照片，按拍摄时间排序 */

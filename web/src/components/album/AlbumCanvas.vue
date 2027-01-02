@@ -314,7 +314,7 @@ const mountedGroups = ref(0)
 let groupFrame = 0
 function mountGroups() {
   cancelAnimationFrame(groupFrame)
-  mountedGroups.value = Math.min(layout.value.shown.length, mountedGroups.value + 120)
+  mountedGroups.value = Math.min(layout.value.shown.length, mountedGroups.value + 64)
   nextTick(() => {
     if (!worldEl.value) return
     collectLabels()

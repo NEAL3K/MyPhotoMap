@@ -39,10 +39,31 @@ it('纯编号与旧接口逐张一致，成员翻倍不增加查询次数', asyn
     assert.deepEqual(albumMemberIds(id), expected)
     return spy.mock.callCount()
   }
+  const { listLoosePhotos } = await import('../src/services/albums')
+  assert.deepEqual(albumMemberIds('loose'), listLoosePhotos().photos.map(p => p.id))
   compare(1)
   const calls = compare(2)
   db.exec("INSERT INTO album_photos VALUES (2,'p12',1,''),(2,'p13',1,'')")
   assert.equal(compare(2), calls)
+})
+
+it('照片数和日期分段翻倍时，建议查询次数不随之增加', t => {
+  const db = getDB()
+  const spy = t.mock.method(db, 'prepare')
+  const count = () => {
+    spy.mock.resetCalls()
+    querySuggestions({})
+    return spy.mock.callCount()
+  }
+  const before = count()
+  db.exec('SAVEPOINT more_days')
+  try {
+    db.exec(`INSERT INTO photos(id,dateTaken,city,placeGroupId,isEdited,locationName,tzOffset)
+      SELECT 'b'||id, replace(dateTaken,'2026-03','2026-05'),city,placeGroupId,isEdited,locationName,tzOffset FROM photos`)
+    assert.equal(count(), before)
+  } finally {
+    db.exec('ROLLBACK TO more_days; RELEASE more_days')
+  }
 })
 
 it('视口只取附近的照片，全景超过节点上限时仍保留每张的位置和顺序', async () => {
@@ -62,4 +83,26 @@ it('后台快照与同一库直接查询逐字段一致，可以取消', async (
   const pending = readAlbum({ kind: 'ids', id: 1 }, controller.signal)
   controller.abort()
   assert.equal(await pending, undefined)
+})
+
+it('墙面、散页、相纸顺序逐项对照，替换同数量成员也要更新', async () => {
+  const { listAlbums, getLoose, backdropSample, getAlbum } = await import('../src/services/albums')
+  const db = getDB()
+  db.exec(`INSERT OR IGNORE INTO album_photos VALUES (2,'p12',1,''),(2,'p13',1,'');
+    UPDATE photos SET thumbnailUrl='/thumb/'||id;
+    INSERT INTO albums (id,name,createdAt,updatedAt,filter) VALUES (3,'空册','','',NULL);
+    UPDATE photos SET city='外城' WHERE id IN ('p10','p11','p12','p13','p14','p15','p16')`)
+  const snapshot = () => {
+    const list = listAlbums()
+    for (const item of list) assert.deepEqual(getAlbum(item.id), item)
+    return [list, getLoose(), backdropSample([{ id: 1, count: 5 }, { id: 2, count: 4 }, { id: 'loose', count: 3 }], 15)]
+  }
+  const before = snapshot()
+  assert.deepEqual(snapshot(), before)
+  db.exec("UPDATE album_photos SET photoId='p15' WHERE photoId='p10' AND albumId=2")
+  const after = snapshot()
+  assert.notDeepEqual(after, before)
+  db.exec('UPDATE photos SET portfolioPick=-1')
+  const short = snapshot()
+  assert.equal(createHash('sha256').update(JSON.stringify([before, after, short])).digest('hex'), '8f6655732122fad271f9e08f9fc8d2dccdb94ba933f2606f1883bbcb9bf3d106')
 })

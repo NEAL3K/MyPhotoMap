@@ -6,7 +6,7 @@ import { ApiError } from '../utils/apiError'
 import { albumMemberIds } from './albumMembers'
 import { querySuggestions } from './suggestions'
 
-type Read = { kind: 'suggestions'; body: unknown } | { kind: 'ids'; id: number }
+type Read = { kind: 'suggestions'; body: unknown } | { kind: 'ids'; id: number | 'loose' }
 type Reply = { value: unknown } | { status: number; message: string }
 
 // 打包后入口和服务在同一个模块。工作线程只打开只读快照，不监听端口，也不跑升级。

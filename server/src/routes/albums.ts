@@ -97,7 +97,7 @@ albumsRouter.post('/', requireToken, route((req, res) => {
 albumsRouter.get('/:id/member-ids', route(async (req, res) => {
   const controller = new AbortController()
   res.once('close', () => controller.abort())
-  const result = await readAlbum({ kind: 'ids', id: albumId(req.params.id) }, controller.signal)
+  const result = await readAlbum({ kind: 'ids', id: req.params.id === 'loose' ? 'loose' : albumId(req.params.id) }, controller.signal)
   if (!res.destroyed) res.json(result)
 }))
 

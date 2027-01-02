@@ -103,17 +103,9 @@ export async function fetchAllRemovedPhotos(id: number): Promise<RemovedPhotosPa
   }
 }
 
-/** 取一本相册（或散页）里全部照片的 id，按拍摄时间正序；分页拉完 */
+/** 取一本相册（或散页）里全部照片的 id，按拍摄时间正序，不带照片字段 */
 export async function fetchMemberIds(id: number | 'loose', signal?: AbortSignal): Promise<string[]> {
-  if (id !== 'loose') return getJson<string[]>(`/api/albums/${id}/member-ids`, signal)
-  const base = '/api/albums/loose/photos'
-  const PAGE = 5000
-  const ids: string[] = []
-  for (;;) {
-    const r = await getJson<{ total: number; photos: { id: string }[] }>(`${base}?limit=${PAGE}&offset=${ids.length}`, signal)
-    for (const p of r.photos) ids.push(p.id)
-    if (!r.photos.length || ids.length >= r.total) return ids
-  }
+  return getJson<string[]>(`/api/albums/${id}/member-ids`, signal)
 }
 
 /** 一批照片在每本相册里的成员情况：memberIds 只含传入的 id 中属于该相册的那些 */

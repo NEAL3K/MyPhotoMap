@@ -29,7 +29,7 @@
         </button>
         <AlbumLayoutMenu v-model="layoutMode" />
         <span v-if="filterFieldsFailed" role="alert">{{ ui('读取照片失败') }}</span>
-        <AlbumFilterPopover v-else-if="!fillingFilters" v-model="filter" :photos="photos" :facets="facets" :active-n="activeN" :matched="matchedCount"
+        <AlbumFilterPopover v-else-if="!fillingFilters" v-model="filter" :photos="photos" :read-facets="readFacets" :active-n="activeN" :matched="matchedCount"
           :total="photos.length" @clear="clearFilter" />
         <!-- 相册菜单（相册设置、删除相册）：只有真正的相册才有，预览页和散页没有 -->
         <button v-if="album" ref="moreBtn" type="button" class="more-btn" aria-haspopup="menu" :aria-label="ui('更多操作')" @click="openMenu">
@@ -323,8 +323,10 @@ const facets = computed(() => computeFacets(fillingFilters.value ? [] : props.ph
 const activeN = computed(() => activeCount(filter.value))
 
 // 相册内容变了（照片被移出、地点被改）后，去掉已经不存在的已选项
-watch([facets, fillingFilters], ([f, loading]) => {
-  if (!loading && !filterFieldsFailed.value && activeN.value) filter.value = pruneFilter(filter.value, f)
+// 没有筛选且面板关闭时，返回相册不必再统计一遍所有选项。
+const readFacets = () => facets.value
+watch([() => activeN.value ? facets.value : null, fillingFilters], ([f, loading]) => {
+  if (f && !loading && !filterFieldsFailed.value) filter.value = pruneFilter(filter.value, f)
 })
 
 function clearFilter() {

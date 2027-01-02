@@ -56,7 +56,7 @@ class Context {
     const db = getDB()
     const rows = db
       .prepare(`SELECT p.id, ${TAKEN_SQL()} AS ts, ${DAY_SQL()} AS day, p.city, p.locationName, p.placeGroupId, p.isFinal FROM photos p`)
-      .all() as { id: string; ts: number | null; day: string | null; city: string | null; locationName: string | null; placeGroupId: number | null; isFinal: number }[]
+      .iterate() as Iterable<{ id: string; ts: number | null; day: string | null; city: string | null; locationName: string | null; placeGroupId: number | null; isFinal: number }>
     this.photos = []
     for (const r of rows) {
       if (!r.day) continue // 没有拍摄日期的照片不参与识别
@@ -124,6 +124,8 @@ class Context {
     return this._dismissed
   }
 
+  // 每次请求单独保存。张数门槛、密集窗口和命名只影响分段后的判断。
+  readonly segments = new Map<string, Segment[]>()
   private _matched = new Map<string, Photo[]>()
 
   /** 符合筛选条件的照片（参与识别的那些，顺序同 photos）。符不符合由 photoFilter 的 SQL 判断；同样的条件一次请求只查一次 */
@@ -241,7 +243,12 @@ function detect(preset: PresetLike, params: PresetParams, ctx: Context): DetectR
     return { notice: '还没有常驻地（图库里没有可推断的照片，也没有手动设置），无法判断是否在外地；先在 设置 → 图库 → 常驻地 里设置', drafts: [] }
   }
   const inPool = (p: Photo) => !params.editedOnly || p.edited
-  const segments = params.maxSpreadMeters == null ? daySegments(params, ctx, inPool) : spatialSegments(params, ctx, inPool)
+  const key = JSON.stringify([params.editedOnly, params.awayOnly, params.maxGapDays, params.maxSpreadMeters])
+  let segments = ctx.segments.get(key)
+  if (!segments) {
+    segments = params.maxSpreadMeters == null ? daySegments(params, ctx, inPool) : spatialSegments(params, ctx, inPool)
+    ctx.segments.set(key, segments)
+  }
   const drafts: Draft[] = []
   for (const seg of segments) {
     const d = finalize(preset, params, seg, ctx, inPool)

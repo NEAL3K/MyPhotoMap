@@ -20,7 +20,7 @@ export function createOverview() {
   // 用同一套 SVG 绘制缩小后的实况、垃圾桶标识。
   function icon(svg: SVGElement) {
     const image = new Image()
-    const xml = new XMLSerializer().serializeToString(svg).replaceAll('currentColor', 'white')
+    const xml = new XMLSerializer().serializeToString(svg).replace(/currentColor/g, 'white')
     image.src = 'data:image/svg+xml,' + encodeURIComponent(xml)
     return image
   }
@@ -44,7 +44,6 @@ export function createOverview() {
   ) {
     cancel()
     const mine = generation
-    delete canvas.dataset.ready
     canvas.hidden = !near.length
     if (!near.length) return
     const ctx = canvas.getContext('2d')
@@ -59,7 +58,6 @@ export function createOverview() {
       const removed = trashed(c.id)
       ctx.globalAlpha = selected?.size && !selected.has(c.id) && !removed ? 0.55 : 1
       if (img) {
-        if (!canvas.dataset.ready) canvas.dataset.ready = '1'
         const side = Math.min(img.naturalWidth, img.naturalHeight)
         ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, c.x, c.y, size, size)
       } else {

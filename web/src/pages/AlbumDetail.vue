@@ -29,7 +29,7 @@ import { ui } from '../composables/uiText'
  * 成员 id 从相册接口读，照片本身（缩略图、EXIF 等）取自照片库，再交给 AlbumInterior 渲染。
  * 相册在别处被改动、删除时自动刷新；在抬头的「⋯」菜单里删除后回到相册墙。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumInterior from '../components/album/AlbumInterior.vue'
@@ -58,7 +58,7 @@ const state = ref<'loading' | 'ready' | 'missing' | 'error'>('loading')
 const error = ref('')
 const title = ref('')
 const album = ref<AlbumSummary | null>(null) // 散页为 null
-const memberIds = ref<string[]>([])
+const memberIds = shallowRef<string[]>([])
 const coverId = ref<string | null>(null)
 
 const noteEl = ref<HTMLElement | null>(null)
@@ -92,6 +92,12 @@ async function load(initial = false) {
     title.value = fetched ? fetched.name : ui('散页')
     coverId.value = fetched?.coverPhotoId ?? null
     memberIds.value = ids
+    if (initial && ids.length > 1000) {
+      // 先匹配编号，下一帧再分组、排版。页面已离开时不挂载画布。
+      void photos.value
+      await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
+      if (mine !== seq || gone) return
+    }
     state.value = 'ready'
   } catch (e: any) {
     if (mine !== seq) return
@@ -118,11 +124,14 @@ function onDeleted(deleted: AlbumSummary) {
 
 // 成员 id → 照片库里的照片；照片库里没有的（比如刚被移出图库）忽略
 const photos = computed<Photo[]>(() => {
-  const byId = new Map(store.items.map((p) => [p.id, p]))
+  // 列表换代时重建。编号不可变，只给当前成员保留响应式照片。
+  const items = store.items
+  const byId = new Map<string, number>()
+  toRaw(items).forEach((p, i) => byId.set(p.id, i))
   const out: Photo[] = []
   for (const id of memberIds.value) {
-    const p = byId.get(id)
-    if (p) out.push(p)
+    const index = byId.get(id)
+    if (index !== undefined) out.push(items[index])
   }
   return out
 })
