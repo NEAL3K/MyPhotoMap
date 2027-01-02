@@ -2,10 +2,10 @@ import { changingLibrary } from './picks'
 import { Router } from 'express'
 import { settleLibraryStorage } from '../services/libraryStorage'
 import { requireToken } from '../middleware/auth'
-import { route } from '../utils/apiError'
+import { ApiError, route } from '../utils/apiError'
 import { deleteLibraryMiniThumbs, getMiniThumbStatus, type MiniThumbBackfillMode } from '../services/miniThumbBackfill'
 import { startMiniThumbTask } from '../services/miniThumbTask'
-import { hasActiveTask } from '../services/tasks'
+import { hasLibraryTask } from '../services/tasks'
 import { broadcastEvent } from '../services/websocket'
 
 export const miniThumbsRouter = Router()
@@ -44,7 +44,7 @@ miniThumbsRouter.post(
       return res.status(400).json({ error: "mode 必须是 'fill' 或 'rebuild'" })
     }
     const mode: MiniThumbBackfillMode = rawMode === 'rebuild' ? 'rebuild' : 'fill'
-    const r = await changingLibrary(() => startMiniThumbTask(p.root, mode))
+    const r = await changingLibrary(() => startMiniThumbTask(p.root, mode), 'check')
     if (!r.started && !r.task) return res.json({ started: false, ...(r.status ?? await getMiniThumbStatus(p.root)) })
     if (r.duplicate) {
       return res.status(409).json({
@@ -63,10 +63,12 @@ miniThumbsRouter.delete(
   route(async (req, res) => {
     const p = parseBodyRoot(req.body)
     if ('error' in p) return res.status(400).json({ error: p.error })
-    if (hasActiveTask(['scan', 'mini-thumb', 'thumb'], p.root)) {
-      return res.status(409).json({ error: '有相关任务在进行，结束后再删除' })
-    }
-    const result = await changingLibrary(() => deleteLibraryMiniThumbs(p.root), true)
+    const result = await changingLibrary(async () => {
+      if (hasLibraryTask(['scan', 'mini-thumb', 'thumb'], p.root)) {
+        throw new ApiError(409, '有相关任务在进行，结束后再删除')
+      }
+      return deleteLibraryMiniThumbs(p.root)
+    }, 'exclusive')
     res.json({ ...result, finishedAt: settleLibraryStorage() })
     broadcastEvent({ type: 'photos-changed' }) // 已读进来的照片带着清掉的缓存地址
   }),

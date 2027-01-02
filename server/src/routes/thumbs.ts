@@ -41,7 +41,7 @@ thumbsRouter.post(
       return res.status(400).json({ error: "mode 必须是 'fill' 或 'rebuild'" })
     }
     const mode: ThumbBackfillMode = rawMode === 'rebuild' ? 'rebuild' : 'fill'
-    const r = await changingLibrary(() => startThumbTask(p.root, mode))
+    const r = await changingLibrary(() => startThumbTask(p.root, mode), 'check')
     if (!r.started && !r.task) return res.json({ started: false, ...(r.status ?? await getThumbStatus(p.root)) })
     if (r.duplicate) {
       return res.status(409).json({

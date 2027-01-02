@@ -2,10 +2,10 @@ import { changingLibrary } from './picks'
 import { Router } from 'express'
 import { settleLibraryStorage } from '../services/libraryStorage'
 import { requireToken } from '../middleware/auth'
-import { route } from '../utils/apiError'
+import { ApiError, route } from '../utils/apiError'
 import { deleteLibraryPreviews, getPreviewStatus, type PreviewBackfillMode } from '../services/previewBackfill'
 import { startPreviewTask } from '../services/previewTask'
-import { hasActiveTask } from '../services/tasks'
+import { hasLibraryTask } from '../services/tasks'
 import { broadcastEvent } from '../services/websocket'
 
 export const previewsRouter = Router()
@@ -44,7 +44,7 @@ previewsRouter.post(
       return res.status(400).json({ error: "mode 必须是 'fill' 或 'rebuild'" })
     }
     const mode: PreviewBackfillMode = rawMode === 'rebuild' ? 'rebuild' : 'fill'
-    const r = await changingLibrary(() => startPreviewTask(p.root, mode))
+    const r = await changingLibrary(() => startPreviewTask(p.root, mode), 'check')
     if (!r.started && !r.task) return res.json({ started: false, ...await getPreviewStatus(p.root) })
     if (r.duplicate) {
       return res.status(409).json({
@@ -63,10 +63,12 @@ previewsRouter.delete(
   route(async (req, res) => {
     const p = parseBodyRoot(req.body)
     if ('error' in p) return res.status(400).json({ error: p.error })
-    if (hasActiveTask(['scan', 'preview'], p.root)) {
-      return res.status(409).json({ error: '有扫描或预览任务在进行，结束后再删除' })
-    }
-    const result = await changingLibrary(() => deleteLibraryPreviews(p.root), true)
+    const result = await changingLibrary(async () => {
+      if (hasLibraryTask(['scan', 'preview'], p.root)) {
+        throw new ApiError(409, '有扫描或预览任务在进行，结束后再删除')
+      }
+      return deleteLibraryPreviews(p.root)
+    }, 'exclusive')
     res.json({ ...result, finishedAt: settleLibraryStorage() })
     broadcastEvent({ type: 'photos-changed' }) // 已读进来的照片带着清掉的缓存地址
   }),

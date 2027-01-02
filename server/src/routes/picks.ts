@@ -8,30 +8,47 @@ import { ApiError, route } from '../utils/apiError'
 export const picksRouter = Router()
 let writing = false
 let changing = 0
-let exclusive: Promise<void> | null = null
+let exclusive = false
+let cacheTail: Promise<void> | undefined
+const readOnly = new Set([
+  '/api/scan/validate', '/api/libraries/open', '/api/libraries/scan-errors/reveal',
+  '/api/libraries/relocate/check', '/api/libraries/preview-mode/eviction-estimate',
+  '/api/libraries/geocode/estimate', '/api/libraries/cover/available', '/api/libraries/storage/refresh',
+])
 let changingFolder = false
 
 // 重扫、换库、垃圾桶和重置不能在校验后、建立链接前改变照片归属。
 export const guardPickWrite: RequestHandler = (req, res, next) => {
   if (['GET','HEAD','OPTIONS'].includes(req.method)) return next()
-  // 残留缓存清理和其他缓存请求一样排队；扫描、移除和垃圾桶写入立即拒绝。
-  const orphanCleanup = req.method === 'DELETE' && req.path === '/orphan-cache'
-  if ((exclusive && !orphanCleanup) || changingFolder) return res.status(409).json({ error: '图库正在更新，请稍后重试' })
+  if (req.method === 'POST' && readOnly.has(req.baseUrl + req.path)) return next()
+  const queued = req.method === 'DELETE' && req.baseUrl === '/api/libraries' && ['/', '/orphan-cache'].includes(req.path)
+  if ((exclusive && !queued) || changingFolder) return res.status(409).json({ error: '图库正在更新，请稍后重试' })
   if (writing) return res.status(409).json({ error: '正在加入选片夹，请稍后重试' })
   next()
 }
 
 // 必须等异步写入本身结束才释放，不能以浏览器断开时间为准。
-export async function changingLibrary<T>(change: () => Promise<T>, alone = false) {
-  while (exclusive) await exclusive
-  if (alone && changing) throw new ApiError(409, '图库正在更新，请稍后重试')
+export async function changingLibrary<T>(change: () => Promise<T>, mode?: 'check' | 'exclusive') {
+  // 补齐核对和清理共用队列。扫描、换位置和重置不排队，也不被核对挡住。
+  const previous = cacheTail
   let release!: () => void
-  if (alone) exclusive = new Promise<void>(resolve => { release = resolve })
-  changing++
-  try { return await change() }
-  finally {
-    changing--
-    if (alone) { exclusive = null; release() }
+  const slot = mode && new Promise<void>(resolve => { release = resolve })
+  if (slot) {
+    cacheTail = slot
+    if (previous) await previous
+  }
+  try {
+    if (mode === 'exclusive' && (changing || writing || changingFolder)) throw new ApiError(409, '图库正在更新，请稍后重试')
+    if (mode === 'exclusive') exclusive = true
+    changing++
+    try { return await change() }
+    finally {
+      changing--
+      if (mode === 'exclusive') exclusive = false
+    }
+  } finally {
+    if (cacheTail === slot) cacheTail = undefined
+    if (slot) release()
   }
 }
 picksRouter.use(requireToken)

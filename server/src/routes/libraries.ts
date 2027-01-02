@@ -1,7 +1,7 @@
 import { ApiError, route } from '../utils/apiError'
 import { Router } from 'express'
 import { clearLibraryAutoPlaceNames, currentLibraryCovers, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
-import { hasActiveTask, listTasks, type TaskKind } from '../services/tasks'
+import { hasActiveTask, hasLibraryTask, listTasks } from '../services/tasks'
 import { cleanOrphanCache, settleLibraryStorage, missingThumbVersion, getLibraryStorage, invalidateLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
 import { FEATURE_KEYS, getLibrarySettingsState, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { libraryScopeKey } from '../services/libraryRoot'
@@ -74,7 +74,7 @@ librariesRouter.post('/storage/refresh', requireToken, (_req, res) => {
 // 清理四个缓存目录第一层里没有对应照片的残留缓存文件；不改数据库；有任何后台任务排队或运行中时拒绝（409）
 librariesRouter.delete('/orphan-cache', requireToken, async (_req, res) => {
   try {
-    res.json(await changingLibrary(cleanOrphanCache, true))
+    res.json(await changingLibrary(cleanOrphanCache, 'exclusive'))
   } catch (e: any) {
     if (e instanceof OrphanCleanupBusyError || e instanceof ApiError) {
       return res.status(409).json({ error: e.message })
@@ -271,19 +271,16 @@ librariesRouter.delete('/', async (req, res) => {
   const p = parseRoot(req.body)
   if ('error' in p) return res.status(400).json({ error: p.error })
   const { root } = p
-  if (hasActiveTask('delete')) return res.status(409).json({ error: '正在删除照片，请等结束后再移除图库' })
-  if (hasActiveTask('scan')) {
-    return res.status(409).json({ error: '正在扫描，请等扫描结束后再移除' })
-  }
-  if (hasActiveTask('geocode')) {
-    return res.status(409).json({ error: '正在更新地名，请等结束后再移除' })
-  }
   try {
-    const cacheTasks: TaskKind[] = ['thumb', 'mini-thumb', 'preview', 'thumbhash', 'heic']
-    if (hasActiveTask(cacheTasks, root) || hasActiveTask(cacheTasks, null)) {
-      return res.status(409).json({ error: '正在生成缓存，请等结束后再移除图库' })
-    }
-    const result = await changingLibrary(() => removeLibrary(root), true)
+    const result = await changingLibrary(async () => {
+      if (hasActiveTask('delete')) throw new ApiError(409, '正在删除照片，请等结束后再移除图库')
+      if (hasActiveTask('scan')) throw new ApiError(409, '正在扫描，请等扫描结束后再移除')
+      if (hasActiveTask('geocode')) throw new ApiError(409, '正在更新地名，请等结束后再移除')
+      if (hasLibraryTask(['thumb', 'mini-thumb', 'preview', 'thumbhash', 'heic'], root)) {
+        throw new ApiError(409, '正在生成缓存，请等结束后再移除图库')
+      }
+      return removeLibrary(root)
+    }, 'exclusive')
     if (!result) return res.status(404).json({ error: '图库不存在' })
     res.json(result)
     broadcastLibraryChanged()
