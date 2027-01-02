@@ -54,6 +54,21 @@ after(async () => {
   await home.cleanup()
 })
 
+it('清理途中同名预览重新生成时保留新文件和记录', async () => {
+  const rows = Array.from({ length: 129 }, (_, i) => ({ id: String(i), previewKey: i + '.webp' }))
+  const last = rows.at(-1)!
+  seed({ id: last.id, file: '/photos/test.jpg', width: 4200, height: 3000 })
+  const save = db.prepare('UPDATE photos SET previewKey=?, previewUrl=? WHERE id=?')
+  save.run(last.previewKey, '/old', last.id)
+  await sp.writeScreenPreview(last.previewKey, Buffer.from('old'))
+  const clearing = sp.clearPreviews(rows)
+  const writing = sp.writeScreenPreview(last.previewKey, Buffer.from('new'))
+  save.run(last.previewKey, '/new', last.id)
+  await Promise.all([writing, clearing])
+  assert.equal(rowOf(last.id).previewUrl, '/new')
+  assert.equal(fs.readFileSync(sp.screenPreviewPath(last.previewKey), 'utf8'), 'new')
+})
+
 describe('生成判定', () => {
   const plan = (width: number | null, height: number | null, mimeType: string | null = 'image/jpeg') => sp.planScreenPreview({ width, height, mimeType })
 
@@ -257,7 +272,7 @@ describe('补生成与断点续跑', () => {
   it('中断后再开始，只做没做的，已做的不重做', async () => {
     await seedMany(6)
     assert.deepEqual(
-      (({ eligible, done, pending }) => ({ eligible, done, pending }))(getPreviewStatus()),
+      (({ eligible, done, pending }) => ({ eligible, done, pending }))((await getPreviewStatus())),
       { eligible: 6, done: 0, pending: 6 },
     )
 
@@ -270,7 +285,7 @@ describe('补生成与断点续跑', () => {
     })
     assert.equal(first.stopped, true)
     assert.equal(first.generated, 2)
-    let st = getPreviewStatus()
+    let st = (await getPreviewStatus())
     assert.equal(st.done, 2)
     assert.equal(st.pending, 4)
     assert.equal(st.running, false)
@@ -283,7 +298,7 @@ describe('补生成与断点续跑', () => {
     assert.equal(second.stopped, false)
     assert.equal(second.total, 4)
     assert.equal(second.generated, 4)
-    st = getPreviewStatus()
+    st = (await getPreviewStatus())
     assert.deepEqual({ eligible: st.eligible, done: st.done, pending: st.pending }, { eligible: 6, done: 6, pending: 0 })
     assert.equal(previewFiles().length, 6)
     for (const [n, m] of done) assert.equal(fs.statSync(path.join(PATHS.SCREEN_PREVIEWS_BASE_PATH, n)).mtimeMs, m)
@@ -296,9 +311,9 @@ describe('补生成与断点续跑', () => {
   it('maxItems 只做一部分；预览文件被删的照片会被重新列入待处理；遗留的临时文件被清掉', async () => {
     await seedMany(3)
     await runPreviewBackfill({ maxItems: 2 })
-    assert.equal(getPreviewStatus().done, 2)
+    assert.equal((await getPreviewStatus()).done, 2)
     await runPreviewBackfill()
-    assert.equal(getPreviewStatus().pending, 0)
+    assert.equal((await getPreviewStatus()).pending, 0)
 
     const key = (db.prepare('SELECT previewKey FROM photos WHERE id = ?').get('bf0') as { previewKey: string }).previewKey
     fs.rmSync(sp.screenPreviewPath(key))
@@ -315,7 +330,7 @@ describe('补生成与断点续跑', () => {
     const r = await runPreviewBackfill()
     assert.equal(r.failed, 1)
     assert.equal(r.generated, 1)
-    assert.equal(getPreviewStatus().pending, 1)
+    assert.equal((await getPreviewStatus()).pending, 1)
   })
 })
 
@@ -387,13 +402,13 @@ describe('扫描', () => {
 })
 
 describe('占用口径统一与重算合并', () => {
-  it('getPreviewStatus 与 listLibraryMaintSummary 都忽略 previewKey 为空的残留 previewSize', () => {
+  it('getPreviewStatus 与 listLibraryMaintSummary 都忽略 previewKey 为空的残留 previewSize', async () => {
     seed({ id: 'keep', file: '/x/keep.jpg', width: 4200, height: 3000, scanRoot: '/lib/s' })
     seed({ id: 'ghost', file: '/x/ghost.jpg', width: 4200, height: 3000, scanRoot: '/lib/s' })
     db.prepare('UPDATE photos SET previewKey = ?, previewUrl = ?, previewSize = ? WHERE id = ?').run('keep.jpg', '/screen/keep.jpg?v=1', 5000, 'keep')
     db.prepare('UPDATE photos SET previewKey = NULL, previewUrl = NULL, previewSize = ? WHERE id = ?').run(9999, 'ghost')
 
-    const status = getPreviewStatus('/lib/s')
+    const status = await getPreviewStatus('/lib/s')
     const sum = listLibraryMaintSummary().find((x) => x.root === '/lib/s')!
     assert.equal(status.bytes, 5000)
     assert.equal(sum.previewBytes, 5000)
@@ -423,7 +438,7 @@ describe('占用口径统一与重算合并', () => {
 
     // 快照为 null：回退查库，仍只算按需图库
     storage.resetLibraryStorageCache()
-    const dbBytes = sp.getOnDemandPreviewBytes()
+    const dbBytes = await sp.getOnDemandPreviewBytes()
     assert.equal(dbBytes, (ro as { bytes: number }).bytes)
     assert.equal(sp.sumOnDemandPreviewBytes({
       computedAt: new Date().toISOString(),
@@ -438,7 +453,7 @@ describe('占用口径统一与重算合并', () => {
 
     // 快照算完后：展示口径直接读快照
     await storage.refreshLibraryStorage()
-    assert.equal(sp.getOnDemandPreviewDisplayBytes(), (ro as { bytes: number }).bytes)
+    assert.equal(await sp.getOnDemandPreviewDisplayBytes(), (ro as { bytes: number }).bytes)
   })
 
   it('doEnsure 连续生成多张预览时会合并快照重算（最多每 5 秒触发一次）', async () => {
@@ -462,4 +477,49 @@ describe('占用口径统一与重算合并', () => {
       storage.resetLibraryStorageCache()
     }
   })
+})
+
+it('文件丢失时按照片编号重新生成预览，关闭、无需生成或引用不符时直接返回 404', async t => {
+  const express = (await import('express')).default
+  const { imagesRouter } = await import('../src/routes/images')
+  const { photosRouter } = await import('../src/routes/photos')
+  const app = express()
+  app.use('/api/photos', photosRouter)
+  app.use(imagesRouter)
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise(resolve => server.once('listening', resolve))
+  t.after(() => server.close())
+  const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port
+  const file = path.join(photosDir, 'recover.jpg')
+  await bigJpeg(file)
+  seed({ id: 'recover', file, width: 4200, height: 3000, scanRoot: '/recover' })
+  db.exec("UPDATE photos SET previewKey='recover.jpg', previewUrl='/screen/recover.jpg?v=old' WHERE id='recover'")
+  const url = base + '/screen/recover.jpg?v=old'
+  const response = await fetch(url)
+  assert.equal(response.status, 200)
+  assert.ok(response.redirected)
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), fs.readFileSync(sp.screenPreviewPath('recover.jpg')))
+  fs.unlinkSync(sp.screenPreviewPath('recover.jpg'))
+  const status = async () => (await fetch(url, { redirect: 'manual' })).status
+  setPreviewMode('/recover', 'off')
+  assert.equal(await status(), 404)
+  setPreviewMode('/recover', 'on-demand')
+  db.exec("UPDATE photos SET width=1 WHERE id='recover'")
+  assert.equal(await status(), 404)
+  db.exec("UPDATE photos SET width=4200, previewKey='other.jpg' WHERE id='recover'")
+  assert.equal(await status(), 404)
+})
+
+it('越界预览只清记录，后面的有效文件仍删除', async () => {
+  const rows = [{ id: 'bad', previewKey: '../bad.jpg' }, { id: 'good', previewKey: 'good.jpg' }]
+  for (const r of rows) {
+    seed({ id: r.id, file: r.id + '.jpg', width: 4200, height: 3000 })
+    db.prepare('UPDATE photos SET previewKey=? WHERE id=?').run(r.previewKey, r.id)
+  }
+  await sp.writeScreenPreview('good.jpg', Buffer.from('test'))
+  const result = await sp.clearPreviews(rows)
+  assert.equal(result.cleared, 2)
+  assert.equal(result.deletedFiles, 1)
+  assert.equal(rowOf('bad').previewKey, null)
+  assert.ok(!fs.existsSync(sp.screenPreviewPath('good.jpg')))
 })

@@ -57,7 +57,7 @@ aiRouter.put('/model', change(({ task, modelName, revision }) => aiLibrary.choos
 aiRouter.post('/retry', change(({ task, roots }) => aiLibrary.retry(task, roots)))
 aiRouter.post('/clear', change(({ task, roots, confirm }) => {
   if (confirm !== true) throw new ApiError(400, '请确认清除范围')
-  aiLibrary.clear(task, roots)
+  return aiLibrary.clear(task, roots)
 }))
 aiRouter.put('/provider', change(({ provider, confirm }) => {
   if (confirm !== true) throw new ApiError(400, '请确认更换识别服务')

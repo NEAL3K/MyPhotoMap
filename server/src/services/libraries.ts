@@ -5,11 +5,11 @@ import { getDB } from '../db'
 import { PATHS } from '../config'
 import { safeJoin, settleAfterRemoval } from './scan'
 import { heicPreviewFileName, miniThumbFileName } from '../utils/cacheNames'
-import { removeScreenPreview } from './screenPreview'
+import { unlinkCache } from './cacheFiles'
 import { changeAiRoot } from './ai/schema'
 import { dropPhotoFaces } from './people'
 import { markMatchingPending } from './scanMatching'
-import { resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, PENDING_SQL, type GeocodeQueue } from './places'
+import { checkUnchangedPlaces, resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, PENDING_SQL, type GeocodeQueue } from './places'
 import type { GeoError } from './geoErrors'
 import { getApiUsage } from './apiUsage'
 import { getMissingThumbIds, getLibraryStorage, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
@@ -86,15 +86,12 @@ export type RemoveLibraryResult = {
   placeGroupsRemoved: number
 }
 
-// 删除文件，不存在或失败都忽略；返回是否实际删掉
-function tryUnlink(file: string): boolean {
-  try {
-    if (!fs.existsSync(file)) return false
-    fs.unlinkSync(file)
-    return true
-  } catch {
-    return false
-  }
+type RemovedPhoto = { id: string; thumbnailKey: string | null; miniThumbnailKey: string | null; previewKey: string | null }
+
+async function removeCacheFile(dir: string, key: string | null) {
+  if (!key) return 0
+  try { return await unlinkCache(safeJoin(dir, key), 0) === null ? 0 : 1 }
+  catch { return 0 }
 }
 
 // 移除图库：只删数据库记录和自己生成的缩略图/预览图，不碰原图
@@ -105,49 +102,71 @@ export async function removeLibrary(rootIn: string | null): Promise<RemoveLibrar
   const where = "COALESCE(scanRoot,'') = ? AND scanRoot IS ?"
   const args = [root ?? '', root]
 
-  const rows = db.prepare(`SELECT id, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE ${where}`).all(...args) as any[]
-  if (rows.length === 0) return null
+  const select = db.prepare(`SELECT id, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE ${where} LIMIT 16`)
+  const trash = db.prepare('DELETE FROM trash WHERE photoId IN (SELECT value FROM json_each(?))')
+  const byId = 'id IN (SELECT value FROM json_each(?))'
+  const remove = db.prepare(`DELETE FROM photos WHERE ${byId}`)
+  let removedPhotos = 0, thumbnailsDeleted = 0, previewsDeleted = 0
+  let finished = false
+  const take = db.transaction(() => {
+    const rows: RemovedPhoto[] = []
+    const until = performance.now() + 40
+    do {
+      const part = select.all(...args) as RemovedPhoto[]
+      if (!part.length) break
+      if (!rows.length) markMatchingPending()
+      const ids = JSON.stringify(part.map(r => r.id))
+      trash.run(ids)
+      dropPhotoFaces(byId, ids)
+      remove.run(ids)
+      rows.push(...part)
+    } while (performance.now() < until && rows.length < 256)
+    // 最后一批连同图库设置一起提交。中断时，余下的照片仍使用原来的设置。
+    if (!select.get(...args)) {
+      finished = true
+      if (rows.length) {
+        db.prepare("DELETE FROM auto_covers WHERE kind='library' AND owner=?").run(libraryKeyOf(root))
+        db.prepare('DELETE FROM library_covers WHERE library=?').run(libraryKeyOf(root))
+        changeAiRoot(db, root)
+        deleteLibrarySettings(root)
+        deleteScanErrors(root)
+      }
+    }
+    return rows
+  })
 
-  const removedPhotos = db.transaction(() => {
-    db.prepare("DELETE FROM auto_covers WHERE kind='library' AND owner=?").run(libraryKeyOf(root))
-    db.prepare('DELETE FROM library_covers WHERE library=?').run(libraryKeyOf(root))
-    markMatchingPending()
-    changeAiRoot(db, root)
-    db.prepare(`DELETE FROM trash WHERE photoId IN (SELECT id FROM photos WHERE ${where})`).run(...args)
-    dropPhotoFaces(where, ...args)
-    return db.prepare(`DELETE FROM photos WHERE ${where}`).run(...args).changes
-  })()
-
-  let thumbnailsDeleted = 0
-  let previewsDeleted = 0
-  for (const r of rows) {
-    try {
-      if (r.thumbnailKey && tryUnlink(safeJoin(PATHS.THUMBS_BASE_PATH, r.thumbnailKey))) thumbnailsDeleted++
-    } catch {
-      // 路径异常则跳过
-    }
-    try {
-      const miniKey = r.miniThumbnailKey || miniThumbFileName(r.id)
-      if (miniKey && tryUnlink(safeJoin(PATHS.MINI_THUMBS_BASE_PATH, miniKey))) thumbnailsDeleted++
-    } catch {
-      // 路径异常则跳过
-    }
-    if (removeScreenPreview(r.previewKey)) previewsDeleted++ // 屏幕尺寸预览
-    try {
-      const name = heicPreviewFileName(r.id)
-      if (tryUnlink(safeJoin(PATHS.PREVIEWS_BASE_PATH, name))) previewsDeleted++
-    } catch {
-      // 路径异常则跳过
-    }
+  async function clean(r: RemovedPhoto) {
+    const [thumb, mini, screen, heic] = await Promise.all([
+      removeCacheFile(PATHS.THUMBS_BASE_PATH, r.thumbnailKey),
+      removeCacheFile(PATHS.MINI_THUMBS_BASE_PATH, r.miniThumbnailKey || miniThumbFileName(r.id)),
+      removeCacheFile(PATHS.SCREEN_PREVIEWS_BASE_PATH, r.previewKey),
+      removeCacheFile(PATHS.PREVIEWS_BASE_PATH, heicPreviewFileName(r.id)),
+    ])
+    thumbnailsDeleted += thumb + mini
+    previewsDeleted += screen + heic
   }
 
-  // 文件删了，占用空间的统计要重算；同时清掉该图库的设置记录
-  deleteLibrarySettings(root)
-  deleteScanErrors(root)
-
-  await nextTurn()
+  // 最多两批文件在途。即使后面的事务失败，释放互斥前也要等已提交的文件删完。
+  const pending: Promise<void[]>[] = []
+  try {
+    while (!finished) {
+      const rows = take()
+      if (!rows.length) return null
+      removedPhotos += rows.length
+      pending.push(Promise.all(rows.map(clean)))
+      if (pending.length === 2) await pending.shift()
+      await nextTurn()
+      // HTTP 回调中的第一次 setImmediate 可能仍在同一轮，给待处理的请求一次轮询机会。
+      if (removedPhotos === rows.length) await nextTurn()
+    }
+  } finally {
+    await Promise.all(pending)
+    if (removedPhotos) invalidateLibraryStorage()
+  }
+  // 派生数据的预检失败时仍走完整整理，不能把已完成的移除报告成失败。
+  try { await checkUnchangedPlaces() }
+  catch (e) { console.error('[Library] 核对地点待办失败:', e) }
   const placeGroupsRemoved = await settleAfterRemoval()
-  invalidateLibraryStorage()
   return { removedPhotos, thumbnailsDeleted, previewsDeleted, placeGroupsRemoved }
 }
 

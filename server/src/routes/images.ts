@@ -3,7 +3,7 @@ import path from 'node:path'
 import fs from 'node:fs'
 import mime from 'mime'
 import { PATHS } from '../config'
-import { recordPreviewViewedByKey } from '../services/screenPreview'
+import { missingPreviewUrl, recordPreviewViewedByKey } from '../services/screenPreview'
 
 import { resolveWithinBase } from '../utils/folderPath'
 
@@ -42,7 +42,7 @@ imagesRouter.get('/preview/*', (req, res) => {
 })
 
 // 屏幕尺寸预览（services/screenPreview.ts）。URL 带 ?v=内容版本，内容变化 URL 即变化，因此和缩略图一样可以长期 immutable 缓存
-imagesRouter.get('/screen/*', (req, res) => {
+imagesRouter.get('/screen/*', (req, res, next) => {
   try {
     const key = normalizeKey((req.params as any)[0] || '')
     const file = safeJoin(PATHS.SCREEN_PREVIEWS_BASE_PATH, key)
@@ -52,7 +52,15 @@ imagesRouter.get('/screen/*', (req, res) => {
         return
       }
       if (res.headersSent) return
-      res.status((err as any).code === 'ENOENT' ? 404 : 500).end()
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        try {
+          const url = missingPreviewUrl(key)
+          if (!url) return res.status(404).end()
+          res.setHeader('Cache-Control', 'no-store')
+          return res.redirect(302, url)
+        } catch (error) { return next(error) }
+      }
+      res.status(500).end()
     })
   } catch {
     res.status(400).end()

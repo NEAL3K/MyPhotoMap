@@ -1,4 +1,4 @@
-import fs from 'node:fs'
+import { listDir, foldFile, deleteCached, unlinkCache, checkSources, type SourceCheck } from './cacheFiles'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { PATHS } from '../config'
@@ -56,10 +56,10 @@ function previewAbsOf(id: string): string {
   return path.join(PATHS.PREVIEWS_BASE_PATH, heicPreviewFileName(id))
 }
 
-function scanAll(
+async function scanAll(
   root?: string | null,
   mode: HeicBackfillMode = 'fill',
-): { list: Pending[]; done: number; missingSource: number; eligible: number; bytes: number } {
+): Promise<{ list: Pending[]; done: number; missingSource: number; eligible: number; bytes: number }> {
   const db = getDB()
   const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
   const rows = db
@@ -77,66 +77,57 @@ function scanAll(
   let missingSource = 0
   let bytes = 0
 
+  const previews = await listDir(PATHS.PREVIEWS_BASE_PATH, true, rows.map(r => heicPreviewFileName(r.id)))
+  const checks: SourceCheck[] = []
+  const unavailable = new Set<string>()
   for (const r of rows) {
     if (!r.storageKey) {
       missingSource++
       continue
     }
     const destAbs = previewAbsOf(r.id)
-    const exists = fs.existsSync(destAbs)
+    const exists = previews.has(foldFile(path.basename(destAbs)))
     if (exists) {
       done++
-      try { bytes += fs.statSync(destAbs).size } catch {}
+      bytes += previews.get(foldFile(path.basename(destAbs)))!.size
       if (mode === 'fill') continue
     }
     // 已停用 HEIC 转换的图库：补齐和重新转换都跳过
     if (!allowed(r.scanRoot ?? null)) continue
     const srcAbs = path.normalize(normalizeKey(r.storageKey))
-    if (fs.existsSync(srcAbs)) {
-      list.push({ id: r.id, srcAbs, destAbs })
-    } else if (!exists) {
-      missingSource++
-    }
+    checks.push({ file: srcAbs, root: r.scanRoot, blocked: () => {
+      unavailable.add(r.id)
+      if (!exists) missingSource++
+    } })
+    list.push({ id: r.id, srcAbs, destAbs })
   }
 
-  return { list, done, missingSource, eligible: rows.length, bytes }
+  await checkSources(checks)
+  return { list: list.filter(item => !unavailable.has(item.id)), done, missingSource, eligible: rows.length, bytes }
 }
 
-export const countPendingHeic = (root?: string | null, mode: HeicBackfillMode = 'fill') => scanAll(root, mode).list.length
+export const countPendingHeic = async (root?: string | null, mode: HeicBackfillMode = 'fill') => (await scanAll(root, mode)).list.length
 
-export function deleteLibraryHeicPreviews(root?: string | null): { deletedFiles: number; freedBytes: number } {
+export async function deleteLibraryHeicPreviews(root?: string | null): Promise<{ deletedFiles: number; freedBytes: number }> {
   const db = getDB()
   const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
   const rows = db
     .prepare(`SELECT p.id FROM photos p WHERE p.mimeType = ? AND p.storageKey IS NOT NULL AND ${rootSql}`)
     .all(IMG_HEIC, ...args) as { id: string }[]
 
-  let deletedFiles = 0
-  let freedBytes = 0
-  for (const r of rows) {
-    const abs = previewAbsOf(r.id)
-    if (fs.existsSync(abs)) {
-      try {
-        const size = fs.statSync(abs).size
-        fs.unlinkSync(abs)
-        deletedFiles++
-        freedBytes += size
-      } catch {
-        // 忽略单个文件删除失败
-      }
-    }
-  }
-  if (deletedFiles > 0) invalidateLibraryStorage()
-  return { deletedFiles, freedBytes }
+  const result = await deleteCached(rows, r => unlinkCache(previewAbsOf(r.id)))
+  if (result.deletedFiles) invalidateLibraryStorage()
+  return result
 }
 
 let current: { root: string | null | undefined; run: HeicBackfillRun; done: Promise<HeicBackfillRun> } | null = null
+const activeRun = () => current?.done
 let lastAnyRun: HeicBackfillRun | null = null
 const lastRunByScope = new Map<string, HeicBackfillRun>()
 
-export function getHeicStatus(root?: string | null): HeicStatus {
+export async function getHeicStatus(root?: string | null): Promise<HeicStatus> {
   const normRoot = normalizeRoot(root)
-  const s = scanAll(normRoot, 'fill')
+  const s = await scanAll(normRoot, 'fill')
 
   const isCurr =
     current !== null &&
@@ -168,11 +159,13 @@ export type HeicBackfillOptions = {
   signal?: AbortSignal
 }
 
-export function runHeicBackfill(opts: HeicBackfillOptions = {}): Promise<HeicBackfillRun> {
+export async function runHeicBackfill(opts: HeicBackfillOptions = {}): Promise<HeicBackfillRun> {
   if (current) return current.done
   const normRoot = normalizeRoot(opts.root)
   const mode: HeicBackfillMode = opts.mode === 'rebuild' ? 'rebuild' : 'fill'
-  const queue = scanAll(normRoot, mode).list.slice(0, opts.maxItems ?? Infinity)
+  const queue = (await scanAll(normRoot, mode)).list.slice(0, opts.maxItems ?? Infinity)
+  const active = activeRun()
+  if (active) return active
   const run: HeicBackfillRun = {
     startedAt: new Date().toISOString(),
     finishedAt: null,

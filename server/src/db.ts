@@ -774,6 +774,8 @@ export function prepareDB() {
   for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...MINI_THUMB_COLUMNS, ...PORTFOLIO_COLUMNS, ...RATING_COLUMNS, ...TAG_COLUMNS, ...PLACE_COLUMNS, ...TIME_COLUMNS, ...RAW_COLUMNS, ...LIVE_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
+  d.exec(`CREATE INDEX IF NOT EXISTS idx_photos_preview
+    ON photos(scanRoot, previewLastViewedAt, previewSize, id, previewKey) WHERE previewKey IS NOT NULL`)
   // 计算列依赖上面补的列；table_info 不列出计算列，要用 table_xinfo 判断是否已经有
   const allCols = new Set((d.prepare('PRAGMA table_xinfo(photos)').all() as { name: string }[]).map((c) => c.name))
   if (!allCols.has('isFinal')) d.exec(`ALTER TABLE photos ADD COLUMN isFinal INTEGER GENERATED ALWAYS AS (${FINAL_EXPR}) VIRTUAL`)

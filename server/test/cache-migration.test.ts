@@ -208,13 +208,13 @@ describe('缓存命名一次性迁移', () => {
     assert.equal(heicRow.originalUrl, `/preview/${encodeURIComponent(heicPreviewFileName(idHeic))}`)
 
     // 补齐状态里显示为缺失 / 待补齐
-    const thumbStatus = getThumbStatus(dir.replace(/\\/g, '/'))
+    const thumbStatus = await getThumbStatus(dir.replace(/\\/g, '/'))
     assert.equal(thumbStatus.done, 0)
     assert.equal(thumbStatus.pending, 2)
-    const miniStatus = getMiniThumbStatus(dir.replace(/\\/g, '/'))
+    const miniStatus = await getMiniThumbStatus(dir.replace(/\\/g, '/'))
     assert.equal(miniStatus.done, 0)
     assert.equal(miniStatus.missing, 2)
-    const heicStatus = getHeicStatus(dir.replace(/\\/g, '/'))
+    const heicStatus = await getHeicStatus(dir.replace(/\\/g, '/'))
     assert.equal(heicStatus.done, 1)
   })
 

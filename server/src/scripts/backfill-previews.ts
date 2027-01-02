@@ -18,7 +18,7 @@ async function main() {
     ac.abort()
   })
   await runPreviewBackfill({ maxItems, signal: ac.signal })
-  const s = getPreviewStatus()
+  const s = await getPreviewStatus()
   console.log(`[预览] 现在共 ${s.done}/${s.eligible} 张有预览，还差 ${s.pending} 张，占用 ${(s.bytes / 1024 / 1024).toFixed(1)}MB`)
 }
 

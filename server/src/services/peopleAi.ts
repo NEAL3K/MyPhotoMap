@@ -79,7 +79,21 @@ export const peopleModule: AiModule<typeof faceTask> = {
     })()
   },
   // 只清识别结果。名字、合并、拆分这些记在 people 和 face_marks 里，不动
-  clear: ids => clearAnalysis(ids, peopleProvider() === 'ai'),
+  prepareClear(ids) {
+    const db = getDB()
+    const local = peopleProvider() === 'ai'
+    const model = getFaceModel()
+    const face = db.prepare('SELECT COALESCE(MAX(id),0) FROM faces').pluck().get() as number
+    const scans = new Map<string, number[]>()
+    const rows = db.prepare(`SELECT rowid, photoId FROM face_scans WHERE photoId IN (SELECT value FROM json_each(?))
+      AND (model=? OR (model LIKE 'ai:%' OR model LIKE 'pending:ai:%')=?)`)
+    for (const { photoId, rowid } of rows.iterate(JSON.stringify(ids), model, Number(local)) as Iterable<{ photoId: string; rowid: number }>) {
+      const list = scans.get(photoId) ?? []
+      list.push(rowid)
+      scans.set(photoId, list)
+    }
+    return part => clearAnalysis(part, { local, model, face, scans })
+  },
 }
 
 // 只有主动进入人物页才取一次截止位置。识别同时写入的新结果留到下次。

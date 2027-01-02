@@ -51,6 +51,6 @@ export function libraryScopeKey(root: string | null | undefined): string {
 export function libraryRootClause(root: string | null | undefined, alias = 'p'): { sql: string; args: unknown[] } {
   if (root === undefined) return { sql: '1=1', args: [] }
   const col = alias ? `${alias}.scanRoot` : 'scanRoot'
-  if (root === null) return { sql: `${col} IS NULL`, args: [] }
-  return { sql: `${col} = ?`, args: [root] }
+  // 命中 ai_root_list，同时区分未归属与空字符串。
+  return { sql: `COALESCE(${col},'') = ? AND ${col} IS ?`, args: [root ?? '', root] }
 }

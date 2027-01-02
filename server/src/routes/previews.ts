@@ -1,10 +1,11 @@
+import { changingLibrary } from './picks'
 import { Router } from 'express'
 import { settleLibraryStorage } from '../services/libraryStorage'
 import { requireToken } from '../middleware/auth'
-import { route } from '../utils/apiError'
+import { ApiError, route } from '../utils/apiError'
 import { deleteLibraryPreviews, getPreviewStatus, type PreviewBackfillMode } from '../services/previewBackfill'
 import { startPreviewTask } from '../services/previewTask'
-import { hasActiveTask } from '../services/tasks'
+import { hasLibraryTask } from '../services/tasks'
 import { broadcastEvent } from '../services/websocket'
 
 export const previewsRouter = Router()
@@ -22,20 +23,20 @@ function parseBodyRoot(body: any): { root: string | null | undefined } | { error
 // 屏幕尺寸预览的补生成 / 重新生成 / 删除
 previewsRouter.get(
   '/status',
-  route((req, res) => {
+  route(async (req, res) => {
     let root: string | null | undefined
     if ('root' in req.query && req.query.root !== undefined) {
       if (typeof req.query.root !== 'string') return res.status(400).json({ error: 'root 参数无效' })
       root = req.query.root === '' ? null : req.query.root
     }
-    res.json(getPreviewStatus(root))
+    res.json(await getPreviewStatus(root))
   }),
 )
 
 previewsRouter.post(
   '/backfill',
   requireToken,
-  route((req, res) => {
+  route(async (req, res) => {
     const p = parseBodyRoot(req.body)
     if ('error' in p) return res.status(400).json({ error: p.error })
     const rawMode = req.body?.mode
@@ -43,8 +44,8 @@ previewsRouter.post(
       return res.status(400).json({ error: "mode 必须是 'fill' 或 'rebuild'" })
     }
     const mode: PreviewBackfillMode = rawMode === 'rebuild' ? 'rebuild' : 'fill'
-    const r = startPreviewTask(p.root, mode)
-    if (!r.started && !r.task) return res.json({ started: false, ...getPreviewStatus(p.root) })
+    const r = await changingLibrary(() => startPreviewTask(p.root, mode), 'check')
+    if (!r.started && !r.task) return res.json({ started: false, ...await getPreviewStatus(p.root) })
     if (r.duplicate) {
       return res.status(409).json({
         error: '正在生成预览',
@@ -52,20 +53,22 @@ previewsRouter.post(
         task: r.task,
       })
     }
-    res.status(202).json({ started: true, task: r.task, ...getPreviewStatus(p.root) })
+    res.status(202).json({ started: true, task: r.task, ...await getPreviewStatus(p.root) })
   }),
 )
 
 previewsRouter.delete(
   '/',
   requireToken,
-  route((req, res) => {
+  route(async (req, res) => {
     const p = parseBodyRoot(req.body)
     if ('error' in p) return res.status(400).json({ error: p.error })
-    if (hasActiveTask(['scan', 'preview'], p.root)) {
-      return res.status(409).json({ error: '有扫描或预览任务在进行，结束后再删除' })
-    }
-    const result = deleteLibraryPreviews(p.root)
+    const result = await changingLibrary(async () => {
+      if (hasLibraryTask(['scan', 'preview'], p.root)) {
+        throw new ApiError(409, '有扫描或预览任务在进行，结束后再删除')
+      }
+      return deleteLibraryPreviews(p.root)
+    }, 'exclusive')
     res.json({ ...result, finishedAt: settleLibraryStorage() })
     broadcastEvent({ type: 'photos-changed' }) // 已读进来的照片带着清掉的缓存地址
   }),

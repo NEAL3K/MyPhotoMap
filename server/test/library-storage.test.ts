@@ -384,3 +384,232 @@ it('移除未归属图库只删除空值，保留空字符串根目录', async (
   assert.equal((await removeLibrary(''))?.removedPhotos, 1)
   assert.deepEqual(db.prepare('SELECT id,scanRoot FROM photos').all(), [{ id: 'unassigned', scanRoot: null }])
 })
+
+it('随机图库分批移除与一次删除的成员、识别进度、相册和文件一致', async () => {
+  const { createAlbum, addPhotos, getAlbum } = await import('../src/services/albums')
+  const { listLibraries } = await import('../src/services/libraries')
+  const { countByRoot, photo, writeResult } = await import('../src/services/ai/store')
+  const model = { task: 'clip', modelName: 'test', dimension: 2, revision: '1', preprocessing: 'rgb', normalization: 'l2', device: 'cpu', ready: true } as const
+  let state = 8321
+  const random = () => (state = state * 16807 % 2147483647) % 3
+  const rows = Array.from({ length: 420 }, (_, i) => ({
+    id: 'sample-' + i, root: random() ? '/photos/A' : '/photos/B', thumb: random(), mini: random(), screen: random(), heic: random(),
+  }))
+  db.transaction(() => {
+    for (const r of rows) {
+      seed(r)
+      if (random()) writeResult(model, photo(r.id)!, Buffer.alloc(8), null)
+    }
+  })()
+  const album = createAlbum({ name: '风景' })
+  addPhotos(album.id, { ids: rows.map(r => r.id) })
+  const snapshot = () => ({
+    photos: db.prepare('SELECT id, storageKey, scanRoot, thumbnailKey, miniThumbnailKey, previewKey FROM photos ORDER BY id').all(),
+    results: db.prepare('SELECT * FROM ai_results ORDER BY photoId').all(),
+    counts: countByRoot('clip', model),
+    album: getAlbum(album.id, false).photoCount,
+  })
+  snapshot()
+  db.exec("SAVEPOINT original; DELETE FROM photos WHERE scanRoot='/photos/A'")
+  const expected = snapshot()
+  db.exec('ROLLBACK TO original; RELEASE original')
+  const result = await removeLibrary('/photos/A')
+  assert.deepEqual(snapshot(), expected)
+  const kept = rows.filter(r => r.root === '/photos/B')
+  assert.equal(result?.removedPhotos, rows.length - kept.length)
+  assert.deepEqual((await listLibraries(false)).map(l => [l.root, l.photoCount]), [['/photos/B', kept.length]])
+  for (const [dir, key, name] of [
+    [PATHS.THUMBS_BASE_PATH, 'thumb', thumbFileName], [PATHS.MINI_THUMBS_BASE_PATH, 'mini', miniThumbFileName],
+    [PATHS.SCREEN_PREVIEWS_BASE_PATH, 'screen', screenPreviewFileName], [PATHS.PREVIEWS_BASE_PATH, 'heic', heicPreviewFileName],
+  ] as const) assert.deepEqual(fs.readdirSync(dir).sort(), kept.filter(r => r[key]).map(r => name(r.id)).sort())
+})
+
+it('移除中拒绝其他图库写入，失败后可继续，再扫描能重新加入', async () => {
+  const { changingLibrary, guardPickWrite } = await import('../src/routes/picks')
+  const { scanOnce } = await import('../src/services/scan')
+  const sharp = (await import('sharp')).default
+  const root = path.join(home.dir, 'again').replace(/\\/g, '/')
+  fs.mkdirSync(root)
+  const original = path.join(root, 'original.jpg')
+  await sharp({ create: { width: 20, height: 20, channels: 3, background: 'white' } }).jpeg().toFile(original)
+  db.transaction(() => { for (let i = 0; i < 520; i++) seed({ id: 'sample-' + i, root }) })()
+  const left = () => db.prepare('SELECT count(*) FROM photos').pluck().get() as number
+  const running = changingLibrary(() => removeLibrary(root), 'exclusive')
+  const partial = left()
+  assert.ok(partial > 0 && partial < 520)
+  db.exec("CREATE TEMP TRIGGER simulate_failure BEFORE DELETE ON photos BEGIN SELECT RAISE(ABORT,'interrupted'); END")
+  let status = 0
+  guardPickWrite({ method: 'POST', path: '/' } as express.Request,
+    { status(code: number) { status = code; return this }, json() {} } as express.Response,
+    () => assert.fail('移除中不能开始扫描'))
+  for (const path of ['/open', '/scan-errors/reveal', '/relocate/check', '/preview-mode/eviction-estimate',
+    '/geocode/estimate', '/cover/available', '/storage/refresh', '/validate']) {
+    let allowed = false
+    guardPickWrite({ method: 'POST', path, baseUrl: path === '/validate' ? '/api/scan' : '/api/libraries' } as express.Request,
+      {} as express.Response, () => { allowed = true })
+    assert.ok(allowed, path)
+  }
+  assert.equal(status, 409)
+  await assert.rejects(running, /interrupted/)
+  db.exec('DROP TRIGGER simulate_failure')
+  assert.equal(left(), partial)
+  assert.equal((await removeLibrary(root))?.removedPhotos, partial)
+  assert.ok(fs.existsSync(original))
+  await scanOnce(root)
+  assert.equal(left(), 1)
+  await (await import('exiftool-vendored')).exiftool.end()
+})
+
+it('移除只拒绝本图库和全库缓存任务，其他图库补齐时仍能移除', async () => {
+  const app = express()
+  app.use(express.json())
+  app.use('/api/libraries', librariesRouter)
+  const server = http.createServer(app)
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/libraries`
+  const root = '/photos/A'
+  seed({ id: 'a', root })
+  const remove = () => fetch(url, {
+    method: 'DELETE', headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': getToken() },
+    body: JSON.stringify({ root }),
+  })
+  try {
+    for (const target of [root, null, '/photos/B']) {
+      let release!: () => void
+      const gate = new Promise<void>(resolve => { release = resolve })
+      enqueueTask({ kind: 'thumb', target, run: () => gate })
+      try { assert.equal((await remove()).status, target === '/photos/B' ? 200 : 409) }
+      finally {
+        release()
+        await new Promise(resolve => setImmediate(resolve))
+      }
+    }
+  } finally { server.close() }
+})
+
+it('按图库统计大小只核对选中范围的文件', async t => {
+  const { listDir } = await import('../src/services/cacheFiles')
+  const dir = PATHS.THUMBS_BASE_PATH
+  put(dir, 'selected.webp', 5)
+  put(dir, 'other.webp', 2)
+  const stat = t.mock.method(fs.promises, 'stat')
+  for (const keys of [['selected.webp'], ['selected.webp', ...Array.from({ length: 520 }, (_, i) => i + '.webp')]]) {
+    stat.mock.resetCalls()
+    const files = await listDir(dir, true, keys)
+    assert.equal(files.get('selected.webp')?.size, 5)
+    assert.deepEqual(stat.mock.calls.map(call => path.basename(String(call.arguments[0]))), ['selected.webp'])
+  }
+})
+
+it('同时清理迷你缩略图和占位图，按先后执行且两项都成功', async t => {
+  const { miniThumbsRouter } = await import('../src/routes/miniThumbs')
+  const { thumbhashRouter } = await import('../src/routes/thumbhash')
+  const app = express()
+  app.use(express.json())
+  app.use('/mini', miniThumbsRouter)
+  app.use('/hash', thumbhashRouter)
+  const server = http.createServer(app)
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port
+  const clean = async (path: string) => {
+    const res = await fetch(base + path, { method: 'DELETE', headers: { 'X-PhotoMap-Token': getToken() } })
+    assert.equal(res.status, 200)
+    const { finishedAt, ...counts } = await res.json()
+    return counts
+  }
+  const setup = () => {
+    db.exec('DELETE FROM photos')
+    seed({ root: '/photos/A', id: 'both', mini: 12 })
+    db.exec("UPDATE photos SET thumbhash='abc'")
+  }
+  const read = () => db.prepare('SELECT miniThumbnailKey,thumbhash FROM photos').all()
+  let release!: () => void
+  try {
+    setup()
+    const expected = [await clean('/mini'), await clean('/hash'), read()]
+    setup()
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let entered!: () => void
+    const waiting = new Promise<void>(resolve => { entered = resolve })
+    const unlink = fs.promises.unlink
+    t.mock.method(fs.promises, 'unlink', async file => { entered(); await gate; return unlink(file) })
+    const first = clean('/mini')
+    await waiting
+    const second = clean('/hash')
+    const both = Promise.all([first, second])
+    setTimeout(release, 30)
+    assert.deepEqual([...(await both), read()], expected)
+  } finally { release?.(); server.close() }
+})
+
+it('真实路由按顺序执行补齐核对和清理，轮到清理时再查全库任务', async t => {
+  const { miniThumbsRouter } = await import('../src/routes/miniThumbs')
+  const { thumbsRouter } = await import('../src/routes/thumbs')
+  const { thumbhashRouter } = await import('../src/routes/thumbhash')
+  const app = express()
+  app.use(express.json())
+  const root = '/photos/A'
+  seed({ root, id: 'queued', thumb: 12 })
+  const { AsyncLocalStorage } = await import('node:async_hooks')
+  const request = new AsyncLocalStorage<string>()
+  const arrived = new Map<string, () => void>()
+  app.use((req, _res, next) => {
+    const step = String(req.query.step)
+    arrived.get(step)?.()
+    request.run(step, next)
+  })
+  app.use('/mini', miniThumbsRouter)
+  app.use('/thumbs', thumbsRouter)
+  app.use('/hash', thumbhashRouter)
+  const server = http.createServer(app)
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port
+  const send = (step: string, fill = false) => fetch(base + (fill ? '/thumbs/backfill' : step === 'first' ? '/mini' : '/hash') + '?step=' + step, {
+    method: fill ? 'POST' : 'DELETE', body: JSON.stringify({ root }),
+    headers: { 'X-PhotoMap-Token': getToken(), 'Content-Type': 'application/json' },
+  }).then(r => r.status)
+  const stat = fs.promises.stat
+  for (const sequence of ['fill-clean', 'clean-fill-clean', 'busy']) {
+    const busy = sequence === 'busy'
+    db.exec("UPDATE photos SET thumbhash='kept'")
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const queued = Promise.withResolvers<void>()
+    arrived.set('last', queued.resolve)
+    const mock = t.mock.method(fs.promises, 'stat', async file => {
+      // 后台占用统计也会读取同一文件，只暂停本次补齐的核对。
+      if (request.getStore() === sequence && String(file).endsWith('queued.webp')) { entered.resolve(); await release.promise }
+      return stat(file)
+    })
+    const deleting = Promise.withResolvers<void>()
+    const proceed = Promise.withResolvers<void>()
+    const unlink = fs.promises.unlink
+    const pause = t.mock.method(fs.promises, 'unlink', async file => {
+      deleting.resolve()
+      await proceed.promise
+      return unlink(file)
+    })
+    if (sequence === 'clean-fill-clean') seed({ root, id: 'before', thumb: 12, mini: 5 })
+    const first = sequence === 'clean-fill-clean' ? send('first') : undefined
+    if (first) await deleting.promise
+    const checking = Promise.withResolvers<void>()
+    arrived.set(sequence, checking.resolve)
+    const fill = send(sequence, true)
+    await (first ? checking.promise : entered.promise)
+    const last = send('last')
+    await queued.promise
+    proceed.resolve()
+    await entered.promise
+    pause.mock.restore()
+    const done = Promise.withResolvers<void>()
+    try {
+      if (busy) enqueueTask({ kind: 'thumb', target: null, run: () => done.promise })
+      else assert.equal(db.prepare("SELECT thumbhash FROM photos WHERE id='queued'").pluck().get(), 'kept')
+      release.resolve()
+      if (first) assert.equal(await first, 200)
+      assert.equal(await fill, 200)
+      assert.equal(await last, busy ? 409 : 200)
+    } finally { release.resolve(); done.resolve(); mock.mock.restore() }
+  }
+})

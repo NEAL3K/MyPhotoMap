@@ -1,4 +1,4 @@
-import fs from 'node:fs'
+import { listDir, foldFile, batches } from './cacheFiles'
 import path from 'node:path'
 import { PATHS } from '../config'
 import { getDB } from '../db'
@@ -56,10 +56,10 @@ function resolveThumbPath(thumbnailKey: string | null): string | null {
   const base = path.resolve(PATHS.THUMBS_BASE_PATH)
   const resolved = path.resolve(base, thumbnailKey)
   if (resolved !== base && !resolved.startsWith(base + path.sep)) return null
-  return fs.existsSync(resolved) ? resolved : null
+  return resolved
 }
 
-function scanPending(root?: string | null, mode: ThumbhashBackfillMode = 'fill'): { list: Pending[]; missing: number } {
+async function scanPending(root?: string | null, mode: ThumbhashBackfillMode = 'fill'): Promise<{ list: Pending[]; missing: number }> {
   const db = getDB()
   const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
   const cond = mode === 'rebuild' ? '1=1' : `(p.thumbhash IS NULL OR p.thumbhash = '')`
@@ -75,39 +75,42 @@ function scanPending(root?: string | null, mode: ThumbhashBackfillMode = 'fill')
   const allowed = makeCacheAllowed('thumbhash')
   const list: Pending[] = []
   let missing = 0
+  const thumbs = await listDir(PATHS.THUMBS_BASE_PATH, false, rows.map(r => r.thumbnailKey))
   for (const r of rows) {
     // 已停用占位图的图库：补齐和重新生成都跳过
     if (!allowed(r.scanRoot ?? null)) continue
     const thumbAbs = resolveThumbPath(r.thumbnailKey)
-    if (thumbAbs) list.push({ id: r.id, thumbAbs })
+    if (thumbAbs && thumbs.has(foldFile(path.basename(thumbAbs)))) list.push({ id: r.id, thumbAbs })
     else if (!r.thumbhash) missing++
   }
   return { list, missing }
 }
 
 /** 还没算且缩略图文件存在的照片数；rebuild 时为全部有缩略图的照片数 */
-export const countPendingThumbhashes = (root?: string | null, mode: ThumbhashBackfillMode = 'fill') => scanPending(root, mode).list.length
+export const countPendingThumbhashes = async (root?: string | null, mode: ThumbhashBackfillMode = 'fill') => (await scanPending(root, mode)).list.length
 
 /** 清空指定图库（或不传 root 时全库）的占位图编码（thumbhash） */
-export function deleteLibraryThumbhashes(root?: string | null): { clearedPhotos: number; freedBytes: number } {
+export async function deleteLibraryThumbhashes(root?: string | null): Promise<{ clearedPhotos: number; freedBytes: number }> {
   const db = getDB()
   const normRoot = normalizeRoot(root)
   const { sql: rootSql, args } = rootClause(normRoot, 'p')
   const stat = db
     .prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(p.thumbhash)), 0) AS bytes FROM photos p WHERE p.thumbhash IS NOT NULL AND p.thumbhash != '' AND ${rootSql}`)
     .get(...args) as { n: number; bytes: number }
-  const res = db
-    .prepare(`UPDATE photos SET thumbhash = NULL WHERE thumbhash IS NOT NULL AND ${rootClause(normRoot, '').sql}`)
-    .run(...args)
+  const ids = db.prepare(`SELECT id FROM photos p WHERE thumbhash IS NOT NULL AND ${rootSql}`).pluck().all(...args) as string[]
+  const clear = db.prepare('UPDATE photos SET thumbhash = NULL WHERE id IN (SELECT value FROM json_each(?))')
+  let clearedPhotos = 0
+  await batches(ids, part => { clearedPhotos += clear.run(JSON.stringify(part)).changes })
   invalidateLibraryStorage()
-  return { clearedPhotos: res.changes, freedBytes: stat.bytes }
+  return { clearedPhotos, freedBytes: stat.bytes }
 }
 
 let current: { root: string | null | undefined; run: ThumbhashBackfillRun; done: Promise<ThumbhashBackfillRun> } | null = null
+const activeRun = () => current?.done
 let lastAnyRun: ThumbhashBackfillRun | null = null
 const lastRunByScope = new Map<string, ThumbhashBackfillRun>()
 
-export function getThumbhashStatus(root?: string | null): ThumbhashStatus {
+export async function getThumbhashStatus(root?: string | null): Promise<ThumbhashStatus> {
   const normRoot = normalizeRoot(root)
   const { sql: rootSql, args } = rootClause(normRoot, 'p')
   const row = getDB()
@@ -118,7 +121,7 @@ export function getThumbhashStatus(root?: string | null): ThumbhashStatus {
        FROM photos p WHERE ${rootSql}`,
     )
     .get(...args) as { total: number; done: number; bytes: number }
-  const { list, missing } = scanPending(normRoot, 'fill')
+  const { list, missing } = (await scanPending(normRoot, 'fill'))
 
   const isCurr =
     current !== null &&
@@ -154,11 +157,13 @@ export type ThumbhashBackfillOptions = {
  * 开始从 460px 缩略图补算 thumbhash，返回的 Promise 在做完或被中断后 resolve。
  * 已经在跑时不会重复开始，返回正在跑的那一次。
  */
-export function runThumbhashBackfill(opts: ThumbhashBackfillOptions = {}): Promise<ThumbhashBackfillRun> {
+export async function runThumbhashBackfill(opts: ThumbhashBackfillOptions = {}): Promise<ThumbhashBackfillRun> {
   if (current) return current.done
   const normRoot = normalizeRoot(opts.root)
   const mode: ThumbhashBackfillMode = opts.mode === 'rebuild' ? 'rebuild' : 'fill'
-  const queue = scanPending(normRoot, mode).list.slice(0, opts.maxItems ?? Infinity)
+  const queue = (await scanPending(normRoot, mode)).list.slice(0, opts.maxItems ?? Infinity)
+  const active = activeRun()
+  if (active) return active
   const run: ThumbhashBackfillRun = {
     startedAt: new Date().toISOString(),
     finishedAt: null,

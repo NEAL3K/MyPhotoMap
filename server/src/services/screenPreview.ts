@@ -1,9 +1,11 @@
+import { batches, unlinkCache, listDir, foldFile } from './cacheFiles'
 import fs, { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import sharp from 'sharp'
 import { PATHS } from '../config'
 import { getDB } from '../db'
+import { resolveWithinBase } from '../utils/folderPath'
 import { screenPreviewFileName } from '../utils/cacheNames'
 import { imageSource, RAW_MIME } from './raw'
 import { getPreviewCacheLimitBytes, getPreviewMode, previewModes, type PreviewMode } from './librarySettings'
@@ -69,7 +71,7 @@ export function withPreviewUrl<T extends { id: string; previewUrl?: string | nul
   return { ...row, previewUrl: photoPreviewUrl(row) }
 }
 
-export const screenPreviewPath = (key: string) => path.join(PATHS.SCREEN_PREVIEWS_BASE_PATH, key)
+export const screenPreviewPath = (key: string) => resolveWithinBase(PATHS.SCREEN_PREVIEWS_BASE_PATH, key)
 
 // URL 带 ?v=内容版本：内容变化 URL 即变化，可以长期 immutable 缓存（做法同缩略图）
 export const screenPreviewUrl = (key: string, version: string) => `/screen/${encodeURIComponent(key)}?v=${version}`
@@ -92,6 +94,8 @@ export async function generateScreenPreview(src: string | Buffer, edge: number) 
 
 // 先写临时文件再改名：中途中断（重启、断电）不会留下写了一半的预览
 export async function writeScreenPreview(key: string, buffer: Buffer) {
+  for (const changed of clearing) changed.add(key)
+  if (deleting.has(key)) await deleting.get(key)
   const file = screenPreviewPath(key)
   await fsp.mkdir(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
@@ -247,20 +251,23 @@ export function recordPreviewViewedByPhotoId(photoId: string): void {
   }
 }
 
-/** 按预览文件名更新最近查看时间（用于 /screen/* 静态预览访问） */
+// 文件名由照片编号生成。按主键定位，再核对这张照片仍引用同一个文件。
+function previewOwner(key: string) {
+  if (!key.endsWith('.jpg')) return
+  return getDB().prepare(`SELECT id, scanRoot, width, height, mimeType, storageKey FROM photos
+    WHERE id=? AND previewKey=?`).get(key.slice(0, -4), key) as (PreviewInfo & { id: string; scanRoot: string | null; storageKey: string | null }) | undefined
+}
+
+export function missingPreviewUrl(key: string) {
+  const row = previewOwner(key)
+  // 不取旧 previewUrl，避免把请求重定向回丢失的文件。
+  return row?.storageKey ? photoPreviewUrl(row) : null
+}
+
 export function recordPreviewViewedByKey(key: string): void {
   try {
-    const db = getDB()
-    const row = db
-      .prepare('SELECT id, previewLastViewedAt FROM photos WHERE previewKey = ?')
-      .get(key) as { id: string; previewLastViewedAt: string | null } | undefined
-    if (!row) return
-    const now = Date.now()
-    if (row.previewLastViewedAt) {
-      const prev = Date.parse(row.previewLastViewedAt)
-      if (!Number.isNaN(prev) && now - prev < VIEW_UPDATE_THROTTLE_MS) return
-    }
-    db.prepare('UPDATE photos SET previewLastViewedAt = ? WHERE id = ?').run(new Date(now).toISOString(), row.id)
+    const row = previewOwner(key)
+    if (row) recordPreviewViewedByPhotoId(row.id)
   } catch {
     // 非关键路径，忽略
   }
@@ -269,49 +276,25 @@ export function recordPreviewViewedByKey(key: string): void {
 /** 预估用：假设这些图库（键为 libraryScopeKey）已经改成对应的方式 */
 export type PreviewModeOverrides = ReadonlyMap<string, PreviewMode>
 
-function listOnDemandPreviewCandidates(overrides?: PreviewModeOverrides): {
-  totalBytes: number
-  candidates: { id: string; previewKey: string; size: number; lastViewed: string }[]
-} {
+async function listOnDemandPreviewCandidates(overrides?: PreviewModeOverrides) {
   const db = getDB()
-  const rows = db
-    .prepare(
-      `SELECT id, scanRoot, previewKey, previewSize, previewLastViewedAt
-       FROM photos
-       WHERE previewKey IS NOT NULL`,
-    )
-    .all() as {
-      id: string
-      scanRoot: string | null
-      previewKey: string
-      previewSize: number | null
-      previewLastViewedAt: string | null
+  const roots = db.prepare('SELECT DISTINCT scanRoot FROM photos WHERE previewKey IS NOT NULL')
+    .pluck().all() as (string | null)[]
+  const mode = previewModes()
+  const byRoot = db.prepare(`SELECT id, previewKey, previewSize, previewLastViewedAt
+    FROM photos WHERE scanRoot IS ? AND previewKey IS NOT NULL`)
+  const rows = roots.filter(root => (overrides?.get(libraryScopeKey(root)) ?? mode(root)) === 'on-demand')
+    .flatMap(root => byRoot.all(root)) as {
+      id: string; previewKey: string; previewSize: number | null; previewLastViewedAt: string | null
     }[]
-
-  // 按图库缓存 mode 判定，减少重复读 settings
-  const modeCache = new Map<string, boolean>()
-  const isOnDemand = (root: string | null) => {
-    const k = libraryScopeKey(root)
-    let hit = modeCache.get(k)
-    if (hit === undefined) {
-      hit = (overrides?.get(k) ?? getPreviewMode(root)) === 'on-demand'
-      modeCache.set(k, hit)
-    }
-    return hit
-  }
 
   const candidates: { id: string; previewKey: string; size: number; lastViewed: string }[] = []
   let totalBytes = 0
+  // 只有旧记录缺少大小时才读目录，正常查看预览不访问整份文件清单。
+  const missing = rows.filter(r => !r.previewSize).map(r => r.previewKey)
+  const sizes = missing.length ? await listDir(PATHS.SCREEN_PREVIEWS_BASE_PATH, true, missing) : undefined
   for (const r of rows) {
-    if (!isOnDemand(r.scanRoot ?? null)) continue
-    let size = Number(r.previewSize ?? 0)
-    if (size <= 0) {
-      try {
-        size = fs.statSync(screenPreviewPath(r.previewKey)).size
-      } catch {
-        size = 0
-      }
-    }
+    const size = r.previewSize || sizes?.get(foldFile(r.previewKey))?.size || 0
     totalBytes += size
     candidates.push({
       id: r.id,
@@ -324,8 +307,8 @@ function listOnDemandPreviewCandidates(overrides?: PreviewModeOverrides): {
 }
 
 /** 当前所有「查看时生成」图库已占用的屏幕预览总字节数（查库，供淘汰逻辑和快照未就绪时兜底） */
-export function getOnDemandPreviewBytes(): number {
-  return listOnDemandPreviewCandidates().totalBytes
+export async function getOnDemandPreviewBytes() {
+  return (await listOnDemandPreviewCandidates()).totalBytes
 }
 
 /** 按硬盘快照汇总所有「按需」图库的高像素预览字节数（展示口径） */
@@ -340,7 +323,7 @@ export function sumOnDemandPreviewBytes(snapshot: StorageSnapshot): number {
 }
 
 /** 「按需」高像素预览展示用字节数：优先取硬盘快照，快照未就绪（null）时回退查库 */
-export function getOnDemandPreviewDisplayBytes(): number {
+export async function getOnDemandPreviewDisplayBytes() {
   const snap = getLibraryStorage().snapshot
   return snap ? sumOnDemandPreviewBytes(snap) : getOnDemandPreviewBytes()
 }
@@ -351,9 +334,9 @@ export function getOnDemandPreviewDisplayBytes(): number {
  * - 按 previewLastViewedAt 从早到晚（NULL 视为最久没看过）淘汰，直到总字节数 ≤ 上限
  */
 /** 算出超出缓存上限时要清掉哪些预览（只读）。预估和实际清理共用这一处 */
-function planOnDemandEviction(overrides?: PreviewModeOverrides) {
+async function planOnDemandEviction(overrides?: PreviewModeOverrides) {
   const limitBytes = getPreviewCacheLimitBytes()
-  const { totalBytes, candidates } = listOnDemandPreviewCandidates(overrides)
+  const { totalBytes, candidates } = await listOnDemandPreviewCandidates(overrides)
   const victims: typeof candidates = []
   let freedBytes = 0
   if (totalBytes <= limitBytes) return { limitBytes, victims, freedBytes }
@@ -372,8 +355,8 @@ function planOnDemandEviction(overrides?: PreviewModeOverrides) {
 }
 
 /** 改成给定方式后会清掉多少预览；不改任何设置和文件 */
-export function estimateOnDemandEviction(overrides: PreviewModeOverrides): { evicted: number; freedBytes: number; limitBytes: number } {
-  const { limitBytes, victims, freedBytes } = planOnDemandEviction(overrides)
+export async function estimateOnDemandEviction(overrides: PreviewModeOverrides) {
+  const { limitBytes, victims, freedBytes } = await planOnDemandEviction(overrides)
   return { evicted: victims.length, freedBytes, limitBytes }
 }
 
@@ -386,17 +369,47 @@ export function notePreviewChange() {
   previewChanged?.()
 }
 
-export function evictOnDemandPreviews(): { evicted: number; freedBytes: number } {
-  const { victims, freedBytes } = planOnDemandEviction()
+// 清理只管开始时的文件。写入方标记新版本，并等同名文件的删除完成。
+const clearing = new Set<Set<string>>()
+const deleting = new Map<string, Promise<number | null>>()
+type PreviewFile = { id: string; previewKey: string; previewSize?: number | null }
+
+export async function clearPreviews(rows: PreviewFile[]) {
+  const changed = new Set<string>()
+  clearing.add(changed)
+  const db = getDB()
+  const clear = db.prepare('UPDATE photos SET previewKey = NULL, previewUrl = NULL, previewSize = NULL, previewLastViewedAt = NULL WHERE id = ? AND previewKey = ?')
+  let deletedFiles = 0, freedBytes = 0, cleared = 0, clearedBytes = 0
+  try {
+    await batches(rows, async part => {
+      const old = db.transaction(() => part.filter(r => !changed.has(r.previewKey) &&
+        !jobs.has(r.id) && clear.run(r.id, r.previewKey).changes))()
+      if (old.length) notePreviewChange()
+      await Promise.all(old.map(async r => {
+        cleared++
+        clearedBytes += r.previewSize ?? 0
+        const key = r.previewKey
+        let removal: Promise<number | null>
+        try { removal = unlinkCache(screenPreviewPath(key), r.previewSize || undefined) } catch { return }
+        deleting.set(key, removal)
+        try {
+          const size = await removal
+          if (size !== null) { deletedFiles++; freedBytes += size }
+        } finally { deleting.delete(key) }
+      }))
+    })
+  } finally { clearing.delete(changed) }
+  return { deletedFiles, freedBytes, cleared, clearedBytes }
+}
+
+export async function evictOnDemandPreviews(): Promise<{ evicted: number; freedBytes: number }> {
+  const revision = previewUrlRevision
+  const { victims } = await planOnDemandEviction()
+  if (revision !== previewUrlRevision) return evictOnDemandPreviews()
   if (!victims.length) return { evicted: 0, freedBytes: 0 }
-  const clear = getDB().prepare('UPDATE photos SET previewKey = NULL, previewUrl = NULL, previewSize = NULL, previewLastViewedAt = NULL WHERE id = ?')
-  for (const c of victims) {
-    removeScreenPreview(c.previewKey)
-    clear.run(c.id)
-    notePreviewChange()
-  }
+  const result = await clearPreviews(victims.map(c => ({ ...c, previewSize: c.size })))
   invalidateLibraryStorage()
-  return { evicted: victims.length, freedBytes }
+  return { evicted: result.cleared, freedBytes: result.clearedBytes }
 }
 
 async function doEnsure(photoId: string, force = false, markViewed = false, batch = false): Promise<EnsureResult> {
@@ -453,7 +466,7 @@ async function doEnsure(photoId: string, force = false, markViewed = false, batc
     if (row.previewUrl !== url) notePreviewChange()
     // 「查看时生成」模式下生成了新预览：检查是否超出全局缓存上限
     if (getPreviewMode(row.scanRoot ?? null) === 'on-demand') {
-      evictOnDemandPreviews()
+      await evictOnDemandPreviews()
     }
     // 通知硬盘快照重算（内部合并，最多每 5 秒触发一次）
     scheduleLibraryStorageRefresh()

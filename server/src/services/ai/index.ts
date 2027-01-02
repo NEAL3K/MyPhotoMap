@@ -1,3 +1,4 @@
+import { batches } from '../cacheFiles'
 import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { stat } from 'node:fs/promises'
 import { getDB, getSetting, setSetting } from '../../db'
@@ -15,7 +16,7 @@ import { canRun, external, moduleOf } from './modules'
 import { preparePage } from './prepare'
 import { RecognitionTiming } from './timing'
 import { count, countsForPlan, rootProgress, countByRoot, dropUnselected, enabledRoots, hasResult, hasResults, invalidate, isPaused, libraryRoots, loadFeature, losesPrevious,
-  markCleared, ocrOf, pending, photo, photosIn, plannedPhoto, removeResults, rootOf, rootsOf, samePhoto, saveFeature, savePaused, saveSwitches, selection, switches, switching,
+  markCleared, ocrOf, pending, photo, photosIn, plannedPhoto, resultRows, removeResultRows, rootOf, rootsOf, samePhoto, saveFeature, savePaused, saveSwitches, selection, switches, switching,
   taskOf, vectors, writeResult, type Feature, type Photo } from './store'
 
 export * from './contracts'
@@ -746,15 +747,37 @@ export const aiLibrary: AiLibrary = {
     const task = taskOf(input)
     const keys = rootsOf(roots)
     switches(task)
-    if (external(task)) moduleOf(task)?.externalAction?.('pause')
-    apply(task, () => {
-      saveSwitches(task, keys, false)
-      const ids = photosIn(keys)
-      // 正在用别的服务时，这里的结果留着，换回来还能用
-      if (!external(task)) removeResults(task, ids)
-      moduleOf(task)?.clear?.(ids)
+    assertAiAvailable()
+    const remote = external(task)
+    const plugin = moduleOf(task)
+    if (remote) plugin?.externalAction?.('pause')
+    const db = getDB()
+    db.transaction(() => saveSwitches(task, keys, false))()
+    halt(task)
+    const ids = photosIn(keys)
+    const rows = remote ? [] : resultRows(task, ids)
+    const clearModule = plugin?.prepareClear?.(ids) ?? plugin?.clear
+    const checkDatabase = () => {
+      if (db !== getDB()) throw new AiError('cancelled')
+    }
+    async function erase() {
+      await batches(rows, part => {
+        checkDatabase()
+        removeResultRows(task, part)
+      }, 96)
+      if (clearModule) await batches(ids, part => {
+        checkDatabase()
+        clearModule(part)
+      }, 96)
+    }
+    return erase().finally(() => {
+      if (db !== getDB()) return
+      if (task === 'facial-recognition') broadcastEvent({ type: 'people-changed' })
+      if (remote) plugin?.externalAction?.('switch')
+      schedule(task)
+      if (task === 'clip') broadcastEvent({ type: 'ai-changed' })
+      else aiChanged()
     })
-    if (external(task)) moduleOf(task)?.externalAction?.('switch')
   },
   rebuildFaces() {
     const task = 'facial-recognition'
