@@ -1272,14 +1272,14 @@ test('识别增量计数在照片、开关、模型和结果变化后与重新�
     check(() => scan.run('pending:demo', p.fingerprint, null), true)
     check(() => db.exec("DELETE FROM face_scans WHERE model='demo'; UPDATE face_scans SET model='demo' WHERE model='pending:demo'"), true)
     check(() => db.exec("BEGIN; DELETE FROM ai_results; DELETE FROM face_scans; ROLLBACK"), true)
-    check(() => db.exec("INSERT INTO trash(photoId,addedAt) VALUES ('a','2025')"))
-    check(() => db.exec("DELETE FROM trash WHERE photoId='a'"))
+    check(() => db.exec("INSERT INTO trash(photoId,addedAt) VALUES ('a','2025')"), true)
+    check(() => db.exec("DELETE FROM trash WHERE photoId='a'"), true)
     check(() => db.prepare("UPDATE photos SET scanRoot=? WHERE id='a'").run(other))
     check(() => db.exec("UPDATE photos SET exif='{}' WHERE id='a'"), true)
     check(() => db.exec("UPDATE photos SET fileSize=fileSize+1 WHERE id='a'"), true)
     check(() => writeResult(next, photo('b')!, null, 'image'), true)
     check(() => ai.clear('clip', [other]))
-    check(() => db.exec("DELETE FROM photos WHERE id='added'"))
+    check(() => db.exec("DELETE FROM photos WHERE id='added'"), true)
     check(() => removeLibrary(other))
   } finally {
     setFaceModel(original)
@@ -1333,4 +1333,48 @@ test('首次分段统计期间写入、补缩略图和更新画面信息只修�
   } finally {
     setFaceModel(original)
   }
+})
+
+test('连续删除期间识别状态仍会完成，分批统计和完整统计一致', { timeout: 5000 }, async () => {
+  const { prepareRecognitionStatus } = await import('../src/services/peopleAi')
+  const { faceProgress } = await import('../src/services/faceTask')
+  const { rootProgress } = await import('../src/services/ai/store')
+  const db = getDB()
+  ai.setPaused(true)
+  db.prepare(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<3000)
+    INSERT INTO photos(id,storageKey,scanRoot) SELECT printf('del%04d',x),'test.jpg',? FROM n`).run(root)
+  const faces = faceProgress(), clipCounts = rootProgress('clip', null)
+  const clear = () => db.exec('DELETE FROM progress_ai_results; DELETE FROM progress_face_scans')
+  clear()
+  let deleted = 0
+  const remove = db.prepare('DELETE FROM photos WHERE id=?')
+  let timer: NodeJS.Immediate
+  function next() {
+    remove.run('del' + String(++deleted).padStart(4, '0'))
+    timer = setImmediate(next)
+  }
+  timer = setImmediate(next)
+  try {
+    await prepareRecognitionStatus()
+    assert.ok(deleted > 1 && deleted < 1000, String(deleted))
+  } finally { clearImmediate(timer) }
+  const status = ai.state().features
+  const actual = [faces.read(), clipCounts.read()]
+  clear()
+  assert.deepEqual(actual, [faces.read(), clipCounts.read()])
+  assert.deepEqual(ai.state().features, status)
+  clear()
+  const pending = faces.prepare()
+  for (let i = 0; i < 4 && !faces.ready(); i++) {
+    db.exec('DELETE FROM progress_face_scans')
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  await pending
+  assert.deepEqual(faces.read(), actual[0])
+  clear()
+  const partial = faces.prepare()
+  assert.equal(faces.ready(), false)
+  faces.finish()
+  await partial
+  assert.deepEqual(faces.read(), actual[0])
 })

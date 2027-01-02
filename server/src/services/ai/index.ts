@@ -668,7 +668,9 @@ export const aiLibrary: AiLibrary = {
     // 三项共用本次读取的图库列表，下次读取仍能看到新增或移除的图库。
     const roots = libraryRoots()
     const features = order.map(task => featureState(task, roots))
-    return { ...connectionStatus(), connected, connecting, failure: code && failure(code), paused: isPaused(),
+    const connection = connectionStatus()
+    const waiting = deferred && connection.configured && !connected && !code
+    return { ...connection, connected, connecting: connecting || waiting, failure: code && failure(code), paused: isPaused(),
       people: peopleProgress(features.find(f => f.task === 'facial-recognition')!),
       batch: batchState(features), preparation: getAiPreparation(), running: runningNow(features), features }
   },

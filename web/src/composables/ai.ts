@@ -83,8 +83,8 @@ export function useAi() {
       generation++
       seq++
       pending = undefined
-      aiState.value = undefined
-      if (allowed) void refreshAi()
+      // 保留已打开的设置和编辑中的连接信息，只有新响应成功才替换。
+      if (allowed || aiState.value) void refreshAi()
     })
     stop = () => { off(); changes() }
     if (allowed) void refreshAi()

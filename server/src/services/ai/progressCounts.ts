@@ -15,7 +15,7 @@ export function rootListSql(root: string) {
 
 /**
  * 每种统计只存每个模型、图库的一行。临时表和触发器随连接销毁，写入失败或回滚时
- * 计数也一起回滚。照片范围改变后按需重建，普通识别只重算本张的贡献。
+ * 计数也一起回滚。增删照片、进出垃圾桶和普通识别只修正本张的贡献。
  */
 export function progressCounts<T extends { root: string }>(
   table: 'ai_results' | 'face_scans', task: string, model: string | null, retry: string | null,
@@ -41,6 +41,22 @@ export function progressCounts<T extends { root: string }>(
             DELETE FROM ${cache} WHERE NOT EXISTS (SELECT 1 FROM ${cache} WHERE root=COALESCE(NEW.scanRoot,''));
             UPDATE ${cache} SET (${names})=(SELECT ${add} ${from} AND p.id=NEW.id)
               WHERE root=COALESCE(NEW.scanRoot,'') AND (cursor IS NULL OR NEW.id < cursor);
+          END`)
+          continue
+        }
+        if ((source === 'photos' && event === 'DELETE') || source === 'trash') {
+          if (event === 'UPDATE') {
+            db.exec(`CREATE TEMP TRIGGER ${trigger} AFTER UPDATE OF photoId ON trash
+              WHEN OLD.photoId IS NOT NEW.photoId BEGIN DELETE FROM ${cache}; END`)
+            continue
+          }
+          // 删除照片或放进垃圾桶前仍能按原条件扣除；恢复后才重新符合条件。
+          const restore = source === 'trash' && event === 'DELETE'
+          const id = source === 'photos' ? 'OLD.id' : restore ? 'OLD.photoId' : 'NEW.photoId'
+          const delta = Object.entries(fields).map(([name, sql]) => `${cache}.${name} ${restore ? '+' : '-'} (${sql})`)
+          db.exec(`CREATE TEMP TRIGGER ${trigger} ${restore ? 'AFTER' : 'BEFORE'} ${event} ON ${source} BEGIN
+            UPDATE ${cache} SET (${names})=(SELECT ${delta} ${from} AND p.id=${id})
+            WHERE (cursor IS NULL OR ${id}<cursor) AND root=(SELECT ${root} FROM photos p WHERE p.id=${id});
           END`)
           continue
         }
@@ -99,9 +115,14 @@ export function progressCounts<T extends { root: string }>(
       WHERE kind=@task AND version IS @model AND root=@root`)
     const part = page('AND p.id<@end'), last = page('')
     // 首批保守取数。慢盘缩短下一批，预留前台请求时间。
+    let starts = 0
     let size = 16
     while (db.open) {
-      if (!exists.get(task, model) && !init.run(task, model, retry).changes) return
+      if (!exists.get(task, model)) {
+        // 连续迁移图库等操作会反复清空游标。限制同一项重启次数。
+        if (++starts > 3) { finish(); return }
+        if (!init.run(task, model, retry).changes) return
+      }
       const row = pending.get(task, model) as { root: string; cursor: string } | undefined
       if (!row) return
       const start = performance.now()
@@ -119,8 +140,13 @@ export function progressCounts<T extends { root: string }>(
     const rows = db.prepare(`SELECT cursor FROM ${cache} WHERE kind=? AND version IS ?`).all(task, model) as { cursor: string | null }[]
     return rows.length ? rows.every(row => row.cursor === null) : !db.prepare('SELECT 1 FROM photos LIMIT 1').get()
   }
-  return {
-    ready,
+  function finish() {
+    // 同步兜底必须整项重算，不能把部分完成的图库当作完整结果。
+    db.prepare(`DELETE FROM ${cache} WHERE kind=? AND version IS ?`).run(task, model)
+    api.read()
+  }
+  const api = {
+    ready, finish,
     prepare() {
       const jobs = preparing.get(db) ?? new Map<string, Promise<void>>()
       preparing.set(db, jobs)
@@ -145,4 +171,5 @@ export function progressCounts<T extends { root: string }>(
       return new Map(rows.map(r => [r.root, r]))
     },
   }
+  return api
 }

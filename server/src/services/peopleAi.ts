@@ -140,7 +140,7 @@ export function photoRecognition(id: string) {
 export async function prepareRecognitionStatus(peopleOnly = false) {
   const db = getDB()
   function counts() {
-    const list: { ready(): boolean; prepare(): Promise<void> }[] = [faceProgress()]
+    const list: { ready(): boolean; prepare(): Promise<void>; finish(): void }[] = [faceProgress()]
     for (const task of aiTasks) {
       if (task === faceTask ? peopleProvider() === 'mt' : peopleOnly) continue
       const f = loadFeature(task)
@@ -150,10 +150,16 @@ export async function prepareRecognitionStatus(peopleOnly = false) {
     return list
   }
   // 后面的项目统计期间可能换模型，或扫描使前面的统计失效。
+  let attempts = 0
   for (;;) {
     assertAiAvailable()
     if (!db.open || db !== getDB()) throw new AiError('cancelled')
-    const missing = counts().find(item => !item.ready())
+    const list = counts()
+    if (++attempts > list.length * 2 + 2) {
+      for (const item of list) if (!item.ready()) item.finish()
+      return
+    }
+    const missing = list.find(item => !item.ready())
     if (!missing) return
     await missing.prepare()
   }
