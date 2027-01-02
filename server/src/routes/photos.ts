@@ -1,4 +1,4 @@
-import { editedPhotos, photoIndex, unpackIndex } from '../services/photoIndex'
+import { photoIndex, unpackIndex } from '../services/photoIndex'
 import { randomUUID } from 'node:crypto'
 import { Router, type Request, type Response } from 'express'
 import { requireToken } from '../middleware/auth'
@@ -24,8 +24,6 @@ export const photosRouter = Router()
 
 // 反向关系：哪些成片的 originalPhotoId 指向这张原片。一次查询得到 原片 id -> 成片 id 列表
 function editedIdsByOriginal(ids?: string[]): Map<string, string[]> {
-  const indexed = ids && editedPhotos(ids)
-  if (indexed) return indexed
   const rows = getDB()
     .prepare(`SELECT id, originalPhotoId FROM photos WHERE originalPhotoId IS NOT NULL ${ids ? 'AND originalPhotoId IN (SELECT value FROM json_each(?))' : ''} ORDER BY ${TAKEN_SQL('photos')} ASC, id ASC`)
     .all(...(ids ? [JSON.stringify(ids)] : [])) as { id: string; originalPhotoId: string }[]

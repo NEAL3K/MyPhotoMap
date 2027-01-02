@@ -8,7 +8,7 @@ import { currentDatabaseId, getDB, getOpenDB } from '../db'
 import { rawKindOf } from '../utils/rawFile'
 import { takenMs } from './days'
 import { getPreviewMode } from './librarySettings'
-import { onDemandPreviewUrl, planScreenPreview, previewUrlRevision } from './screenPreview'
+import { onDemandPreviewUrl, onPreviewChange, planScreenPreview, previewUrlRevision } from './screenPreview'
 import { pickVersion } from './picks'
 import { parseTags } from './tags'
 import { onAppEvent, type PhotoMark } from './websocket'
@@ -24,27 +24,15 @@ export const unpackIndex = promisify(gunzip)
 type Index = { databaseId: string; compressed: Buffer }
 let cached: Promise<Index> | undefined
 let owner: ReturnType<typeof getDB> | undefined
-let edits: Map<string, string[]> | undefined
 const marks = new Map<string, Partial<PhotoMark>>()
 let previewRevision = 0
 let revision = 0
 let encodedRevision = 0
 let encoded: Promise<Index> | undefined
 export function invalidatePhotoIndex() {
-  cached = encoded = edits = undefined
+  cached = encoded = undefined
   marks.clear()
   revision = encodedRevision = 0
-}
-
-// 详情只查当前照片。索引尚未准备好时，调用方仍可直接从数据库读取。
-export function editedPhotos(ids: string[]) {
-  if (!edits || owner !== getDB()) return
-  const result = new Map<string, string[]>()
-  for (const id of ids) {
-    const children = edits.get(id)
-    if (children) result.set(id, children)
-  }
-  return result
 }
 
 // 前台读取优先。后台只更新磁盘，不替换已应用局部标记的内存结果。
@@ -58,12 +46,14 @@ function scheduleSave(db: ReturnType<typeof getDB>) {
     const base = cached
     const at = revision
     nextBuild = Date.now() + 300_000
-    void build(db, () => getOpenDB() === db && cached === base && revision === at && !hasActiveTask(), true)
+    void build(db, () => getOpenDB() === db && cached === base && revision === at && !hasActiveTask())
       .then(result => { if (!result && db === getOpenDB()) scheduleSave(db) })
       .catch(error => console.warn('[Gallery] 后台更新排版缓存失败', error))
   }, Math.max(60_000, nextBuild - Date.now()))
   timer.unref()
 }
+
+onPreviewChange(() => { if (owner) scheduleSave(owner) })
 
 onAppEvent(e => {
   if (owner && (e.type === 'photos-changed' || e.type === 'picks-changed' ||
@@ -77,7 +67,7 @@ onAppEvent(e => {
       (e.type === 'task' && ['scan', 'thumb', 'preview', 'heic'].includes(e.task.kind) && !['running','queued'].includes(e.task.status))) invalidatePhotoIndex()
 })
 
-async function build(db: ReturnType<typeof getDB>, current: () => boolean, background = false): Promise<Index | null> {
+async function build(db: ReturnType<typeof getDB>, current: () => boolean): Promise<Index | null> {
   if (!current()) return null
   const databaseId = currentDatabaseId()!
   const saved = readLayout(db, databaseId)
@@ -86,7 +76,6 @@ async function build(db: ReturnType<typeof getDB>, current: () => boolean, backg
   // 单独的只读快照，分块时不占用写连接。通知使旧构建失效，下次读取合并到新的构建。
   const reader = new Database(db.name, { readonly: true, fileMustExist: true })
   const rows: { time: number; json: string }[] = []
-  const related = new Map<string, { id: string; time: number }[]>()
   const roots = new Map<string | null, number>()
   const previews = new Map<string | null, boolean>()
   try {
@@ -102,11 +91,6 @@ async function build(db: ReturnType<typeof getDB>, current: () => boolean, backg
           if (previews.get(p.scanRoot)) p.previewUrl = 1
         }
         const time = takenMs(p.dateTaken, p.tzOffset) ?? -Infinity
-        if (p.originalPhotoId) {
-          const group = related.get(p.originalPhotoId) ?? []
-          group.push({ id: p.id, time })
-          related.set(p.originalPhotoId, group)
-        }
         if (!roots.has(p.scanRoot)) roots.set(p.scanRoot, roots.size)
         if (p.originalUrl && p.originalUrl === p.thumbnailUrl) p.originalUrl = 1
         rows.push({ time, json: JSON.stringify([
@@ -121,12 +105,6 @@ async function build(db: ReturnType<typeof getDB>, current: () => boolean, backg
   if (!current()) return null
   // 与 TAKEN_SQL DESC, rowid DESC 一致。稳定排序保留同一时刻的逆序。
   rows.reverse().sort((a,b) => b.time - a.time)
-  const reverse = new Map<string, string[]>()
-  for (const [id, group] of related) {
-    // 与成片反查的拍摄时间升序、编号升序一致。
-    group.sort((a, b) => a.time - b.time || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    reverse.set(id, group.map(p => p.id))
-  }
   const header = { columns, roots: [...roots.keys()], screen: onDemandPreviewUrl('{id}').split(encodeURIComponent('{id}')) }
   const parts = [Buffer.from(JSON.stringify(header).slice(0, -1) + ',"rows":[')]
   for (let i = 0; i < rows.length; i += 1024) {
@@ -139,7 +117,6 @@ async function build(db: ReturnType<typeof getDB>, current: () => boolean, backg
   const compressed = await compress(body, { level: 1 })
   if (!current()) return null
   if (token) saveLayout(db, token, compressed)
-  if (!background) edits = reverse
   return { databaseId, compressed }
 }
 

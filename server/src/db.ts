@@ -259,6 +259,7 @@ export const TAG_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
 
 // 「是不是成片」的唯一定义：手动标过的以手动为准，没标过的按自动识别。
 // 用虚拟计算列：不占存储、不用回填，手动标记或重算成片后立即一致，SELECT * 和接口自动带上
+// 改成片公式时同步提高 layoutCache.ts 的 version。
 export const FINAL_EXPR = 'CASE portfolioPick WHEN 1 THEN 1 WHEN -1 THEN 0 ELSE COALESCE(isEdited = 1, 0) END'
 
 // 手动填的地点和单张的组名例外：照片删除后也随 deleted_photos 保留 30 天。
@@ -287,6 +288,7 @@ export const PLACE_COLUMNS: Record<string, 'TEXT' | 'INTEGER' | 'REAL'> = {
  * 只有「推荐地点」要参考照片自带的 GPS，直接读 latitude / longitude。虚拟计算列，SELECT * 和接口自动带上
  */
 const geoExpr = (own: string, manual: string) => `CASE WHEN manualLat IS NOT NULL AND manualLng IS NOT NULL THEN ${manual} WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN ${own} END`
+// 改坐标公式时同步提高 layoutCache.ts 的 version。
 export const GEO_COLUMNS = { geoLat: geoExpr('latitude', 'manualLat'), geoLng: geoExpr('longitude', 'manualLng') }
 
 // 拍摄时间：dateTaken 是照片里记录的钟点（不带时区），时区单独存
@@ -753,6 +755,8 @@ export function prepareDB() {
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
   // 扫描按 rawKey 找回只剩 RAW 的照片
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_rawKey ON photos(rawKey)')
+  // 大图详情按原片编号反查成片，只索引有配对的照片。
+  d.exec('CREATE INDEX IF NOT EXISTS idx_photos_originalPhotoId ON photos(originalPhotoId) WHERE originalPhotoId IS NOT NULL')
   // 只按文件名搜索时，两个文件名都能从索引里取到，不用读整行
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_fileNames ON photos(storageKey, rawKey)')
   // 早期预览版的垃圾桶没有记录文件特征。保留原有条目，删除时核对可用的扫描信息。

@@ -19,6 +19,7 @@ import { getLibraryStorage, invalidateLibraryStorage, scheduleLibraryStorageRefr
  * HEIC 不走这里：它本来就要转一份 JPEG（services/heic.ts），那一份已经是屏幕尺寸。
  */
 
+// 改像素门槛或格式清单时同步提高 layoutCache.ts 的 version。
 // 原图像素超过这个数才生成预览（约预览档的 2 倍；12MP 的手机照 4032×3024 = 12.2MP 不生成）
 export const PREVIEW_MIN_PIXELS = 12_500_000
 // 普通照片的预览长边；宽幅（宽高比大于 PREVIEW_WIDE_RATIO）用更大的一档，否则画框里的宽度不够
@@ -376,7 +377,12 @@ export function estimateOnDemandEviction(overrides: PreviewModeOverrides): { evi
 
 // 单图生成和缓存淘汰不发全库通知。下次读取排版索引时校验地址版本。
 export let previewUrlRevision = 0
-export function notePreviewChange() { previewUrlRevision++ }
+let previewChanged: (() => void) | undefined
+export function onPreviewChange(listener: () => void) { previewChanged = listener }
+export function notePreviewChange() {
+  previewUrlRevision++
+  previewChanged?.()
+}
 
 export function evictOnDemandPreviews(): { evicted: number; freedBytes: number } {
   const { victims, freedBytes } = planOnDemandEviction()

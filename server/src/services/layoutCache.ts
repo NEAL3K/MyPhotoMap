@@ -8,7 +8,7 @@ export const layoutFields = [
   'thumbnailUrl','originalUrl','previewUrl','latitude','longitude','manualLat','geoLat','geoLng','placeGroupId','locationName','city','country','placeOriginalName','scanRoot','placeOverride','manualName',
 ] as const
 
-// 字段、排序、选片校验或预览地址规则改变时升级。只存发送给网页的压缩内容。
+// 字段、排序、选片校验、成片和坐标公式、RAW 后缀、预览像素门槛、格式或地址规则改变时升级。只存发送给网页的压缩内容。
 const version = 1
 export function prepareLayoutCache(db: Database.Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS gallery_layout (
@@ -18,6 +18,10 @@ export function prepareLayoutCache(db: Database.Database) {
   // 旧记录缺少时区，不能推断当时无偏移量的照片按哪个时区排序。
   if (!db.prepare("SELECT 1 FROM pragma_table_info('gallery_layout') WHERE name='timeZone'").get()) {
     db.exec('ALTER TABLE gallery_layout ADD COLUMN timeZone TEXT')
+  }
+  const triggers = db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'layout_v[0-9]*'").pluck().all() as string[]
+  for (const name of triggers) {
+    if (/^layout_v\d+_\w+$/.test(name) && !name.startsWith(`layout_v${version}_`)) db.exec(`DROP TRIGGER "${name}"`)
   }
   // 永久触发器也覆盖其他写连接。跳过只记录预览访问时间等与排版无关的更新。
   const inputs = [...layoutFields, 'portfolioPick', 'isEdited', 'manualLng', 'storageKey', 'rawKey', 'fileSize', 'lastModified', 'userTags']

@@ -13,10 +13,12 @@ test('跨启动排版只接受完整的当前版本，修改和中断不能让�
   const { broadcastEvent } = await import('../src/services/websocket')
   prepareDB()
   getDB().exec("INSERT INTO photos(id,storageKey,scanRoot) VALUES('a','A/a.jpg','A')")
+  getDB().exec('CREATE TRIGGER layout_v0_photos_INSERT AFTER INSERT ON photos BEGIN SELECT 1; END')
   const first = await photoIndex()
   closeDB()
   prepareDB()
   const db = getDB()
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name='layout_v0_photos_INSERT'").get(), undefined)
   const id = currentDatabaseId()!
   const token = () => db.prepare('SELECT token FROM gallery_layout').pluck().get()
   const old = token()

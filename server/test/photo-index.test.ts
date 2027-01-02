@@ -16,7 +16,7 @@ test('排版索引按拍摄时间和入库顺序排列，不预读详情，打�
   const home = useTempHome()
   t.after(home.cleanup)
   const { prepareDB, getDB } = await import('../src/db')
-  const { photoIndex } = await import('../src/services/photoIndex')
+  const { photoIndex, invalidatePhotoIndex } = await import('../src/services/photoIndex')
   const { photosRouter } = await import('../src/routes/photos')
   const { broadcastEvent } = await import('../src/services/websocket')
   prepareDB()
@@ -101,7 +101,23 @@ test('排版索引按拍摄时间和入库顺序排列，不预读详情，打�
       if (scope === 'link') assert.equal(result[0].software, 'Editor')
       if (scope === 'filter') assert.equal(result[0].cameraName, 'fixture')
     }
+    // 清掉内存后复用磁盘索引，检查实际详情请求的查询计划。
+    invalidatePhotoIndex()
+    await photoIndex()
+    const token = () => db.prepare('SELECT token FROM gallery_layout WHERE body IS NOT NULL').pluck().get()
+    const saved = token()
+    assert.ok(saved)
+    invalidatePhotoIndex()
+    await photoIndex()
+    assert.equal(token(), saved)
+    const statements = t.mock.method(db, 'prepare')
     const details = await (await fetch(base + '?ids=a')).json() as { id: string; exif: string; editedPhotoIds: string[] }[]
+    const sql = statements.mock.calls.map(call => String(call.arguments[0])).find(q => q.startsWith('SELECT id, originalPhotoId FROM photos'))
+    statements.mock.restore()
+    assert.ok(sql)
+    const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all('["a"]') as { detail: string }[]
+    assert.ok(plan.some(row => /SEARCH photos USING INDEX idx_photos_originalPhotoId/.test(row.detail)))
+    assert.ok(!plan.some(row => /SCAN photos/.test(row.detail)))
     assert.deepEqual(details.map(p => p.id), ['a'])
     assert.equal(JSON.parse(details[0].exif).Model, 'fixture')
     assert.deepEqual(details[0].editedPhotoIds, ['b', 'c'])

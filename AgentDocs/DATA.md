@@ -236,7 +236,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 
 | 数据 | 存在哪 | 由什么算出 | 重算入口 |
 |---|---|---|---|
-| 画廊精简排版索引 | `gallery_layout` | 照片增删、排版输入列更新（包括星级、标签、成片和坐标的来源列）、`pick_sources` 或 `settings.libraryPreviewModes` 改动时，触发器在同一事务删除缓存 | `services/photoIndex.ts` 按需重建。已用过索引后，照片、选片或照片标记通知停止一分钟且没有活跃任务时可后台重建，五分钟内最多一次，退出不等待 |
+| 画廊精简排版索引 | `gallery_layout` | 照片增删、排版输入列更新（包括星级、标签、成片和坐标的来源列）、`pick_sources` 或 `settings.libraryPreviewModes` 改动时，触发器在同一事务删除缓存 | `services/photoIndex.ts` 按需重建。已用过索引后，照片、选片、照片标记或预览地址停止变化一分钟且没有活跃任务时可后台重建，五分钟内最多一次，退出不等待 |
 | 场景分类 | `scene_prompts`、`scene_rules`、`scene_scores` | 文字缓存按模型、实际设备、查询前缀和原文分开。`ai_results.device` 记录图像的实际执行器，`scene_rules.device` 记录文字的实际执行器，混用时按描述顺序用逗号分隔。得分按规则版本隔离。规则变化后旧分不参与筛选 | `services/scenes/index.ts` 的 `classifyScenes` 只补指定照片缺失或已失效的类别 |
 | 分图库识别进度 | 当前连接的临时表 `progress_ai_results`、`progress_face_scans` | 按识别项、模型和图库汇总。结果变化时在同一事务内修正单张计数 | `services/ai/progressCounts.ts` 按需重建。已有图库增删照片、放进或移出垃圾桶时只修正该照片。新增图库、照片换库或编号变化时失效，关闭连接后丢弃，不影响识别结果 |
 | 本机识别结果 | `ai_results` | 按照片 id、用途、模型身份与画面版本。大小、修改时间、类型、尺寸、方向或缩略图版本变化时由 `ai_version` 失效。向量、文字和人物的 `device` 记录该次推理的设备，缺失为 NULL，不参与模型身份 | `services/ai` 按图库开关自动识别；大图「识别并保存」单独写入一张文字。主人清除的文字记 `error='cleared'`，不自动重做 |
@@ -273,7 +273,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 
 **旧库升级拍摄时间**（`services/captureTimeUpgrade.ts`）：库里还有带 `Z` 的 `dateTaken` 时，`prepareDB()` 先用 `VACUUM INTO` 备份到数据库旁的 `backups/`，再在一个事务里改成钟点（只有旧值等于 EXIF `DateTimeOriginal` 且记了时区的照片直接算准；其余先保持原来显示的钟点、标 `timePending`，启动后从原图补读，没有拍摄日期但记了时区的也在此列）；磁盘不够或备份失败就不升级，后端只回答说明（`middleware/upgradeBlocked.ts`）。备份里有全部用户数据，程序不会自动删除。
 
-**画廊索引版本**。改动排版字段、排序、选片校验或预览地址生成规则时，必须同步提高 `services/layoutCache.ts` 的 `version`，并核对触发器覆盖所有输入列。重建前写入带唯一编号的空记录，压缩后只更新编号仍匹配的空记录。没有时区偏移量的照片按电脑时区排序。数据库身份、电脑时区名、版本或校验值不符以及未写完的记录均不复用。单独清理索引只删 `gallery_layout` 的记录，不能连带删除照片、选片登记或手选封面。重置数据库时该表随主库删除，建库后留空。
+**画廊索引版本**。改动排版字段、排序、选片校验、成片或坐标公式（`db.ts` 的 `FINAL_EXPR`、`GEO_COLUMNS`）、RAW 后缀（`utils/rawFile.ts`）、预览像素门槛、格式清单或地址规则（`screenPreview.ts`）时，必须同步提高 `services/layoutCache.ts` 的 `version`，并核对触发器覆盖所有输入列。重建前写入带唯一编号的空记录，压缩后只更新编号仍匹配的空记录。没有时区偏移量的照片按电脑时区排序。数据库身份、电脑时区名、版本或校验值不符以及未写完的记录均不复用。
 
 ### 4.2 用户数据：绝不能丢
 
