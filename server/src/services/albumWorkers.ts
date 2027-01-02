@@ -23,8 +23,15 @@ function park(worker: Worker) {
   worker.once('error', remove)
   idle.set(worker, remove)
 }
+// 仅由 HTTP 入口登记。脚本和测试不必为未使用的查询创建常驻线程。
+let preload: (() => Worker) | undefined
 export function warmReader(start: () => Worker) {
-  if (!paused && !idle.size && !active.size) park(start())
+  preload = start
+  ensureReader()
+}
+
+function ensureReader() {
+  if (preload && !paused && !idle.size && !active.size && !waiting.size) park(preload())
 }
 
 const active = new Set<Worker>()
@@ -34,15 +41,16 @@ let paused = false
 export function pauseAlbumReads() {
   paused = true
   for (const wake of waiting) wake()
-  // terminate 的 Promise 在 exit 后完成。收到结果时，线程可能还在关闭 SQLite。
+  // 重置文件前须等正在计算和空闲的线程都退出。
   return Promise.all([...active, ...idle.keys()].map(worker => worker.terminate()))
 }
 
 export function resumeAlbumReads() {
   paused = false
+  ensureReader()
 }
 
-export async function runAlbumWorker<T>(start: () => Worker, signal: AbortSignal, request?: unknown): Promise<T | undefined> {
+export async function runAlbumWorker<T>(start: () => Worker, signal: AbortSignal, request: unknown): Promise<T | undefined> {
   while (!paused && active.size >= 2 && !signal.aborted) {
     await new Promise<void>(resolve => {
       const wake = () => {
@@ -54,10 +62,13 @@ export async function runAlbumWorker<T>(start: () => Worker, signal: AbortSignal
       signal.addEventListener('abort', wake, { once: true })
     })
   }
-  if (signal.aborted) return
+  if (signal.aborted) {
+    ensureReader()
+    return
+  }
   if (paused) throw new ApiError(409, '正在重置数据库')
   try {
-    const spare = request === undefined ? undefined : idle.keys().next().value
+    const spare = idle.keys().next().value
     const worker = spare ?? start()
     if (spare) {
       idle.get(spare)!()
@@ -67,32 +78,31 @@ export async function runAlbumWorker<T>(start: () => Worker, signal: AbortSignal
     const abort = () => { void worker.terminate() }
     signal.addEventListener('abort', abort, { once: true })
     return await new Promise<T | undefined>((resolve, reject) => {
-      let reply: T | undefined
       let failure: Error | undefined
       const failed = (error: Error) => { failure = error }
       worker.once('error', failed)
       worker.once('message', value => {
-        reply = value
-        if (request === undefined || paused || signal.aborted) return
+        if (paused || signal.aborted) return
         worker.off('exit', exited)
         worker.off('error', failed)
         signal.removeEventListener('abort', abort)
         active.delete(worker)
         park(worker)
-        resolve(reply)
+        resolve(value)
       })
       function exited(code: number) {
         active.delete(worker)
         signal.removeEventListener('abort', abort)
         if (signal.aborted) resolve(undefined)
         else if (paused) reject(new ApiError(409, '正在重置数据库'))
-        else if (failure || code !== 0 || reply === undefined) reject(failure ?? new Error(`album worker exited: ${code}`))
-        else resolve(reply)
+        else reject(failure ?? new Error(`album worker exited: ${code}`))
       }
       worker.once('exit', exited)
-      if (request !== undefined) worker.postMessage(request)
+      worker.postMessage(request)
     })
   } finally {
-    waiting.values().next().value?.()
+    const wake = waiting.values().next().value
+    if (wake) wake()
+    else if (signal.aborted) ensureReader()
   }
 }

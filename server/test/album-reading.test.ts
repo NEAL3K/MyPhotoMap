@@ -298,20 +298,24 @@ it('前一个预设请求报错、排队中的读取取消后，后续读取仍�
 
 it('重置从准备阶段就拒绝新请求和队列，收到消息仍须等线程退出', async () => {
   const { Worker } = await import('node:worker_threads')
-  const { once } = await import('node:events')
-  const { runAlbumWorker } = await import('../src/services/albumWorkers')
+  const { runAlbumWorker, pauseAlbumReads, resumeAlbumReads } = await import('../src/services/albumWorkers')
   const { readAlbum } = await import('../src/services/albumRead')
   const { resetDatabase } = await import('../src/services/reset')
   const { PATHS } = await import('../src/config')
   assert.match(PATHS.DB_PATH, /photomap-test-/)
   const { signal } = new AbortController()
-  // 模拟已发回结果但仍在清理的线程，用消息作同步点，不靠延时猜进度。
-  const worker = new Worker("require('node:worker_threads').parentPort.postMessage('done'); setInterval(() => {}, 1000)", { eval: true })
+  await pauseAlbumReads()
+  resumeAlbumReads()
+  // 第一条消息模拟正常回复，第二条保持运行，验证重置会等线程退出。
+  const worker = new Worker(`
+    const { parentPort } = require('node:worker_threads')
+    parentPort.on('message', value => { if (value === 'ready') parentPort.postMessage(value) })
+  `, { eval: true })
   let exited = false
   worker.once('exit', () => { exited = true })
   const rejected = (p: Promise<unknown>) => assert.rejects(p, { status: 409 })
-  const closing = rejected(runAlbumWorker(() => worker, signal))
-  await once(worker, 'message')
+  assert.equal(await runAlbumWorker(() => worker, signal, 'ready'), 'ready')
+  const closing = rejected(runAlbumWorker(() => worker, signal, 'hold'))
   const suggestion = rejected(readAlbum({ kind: 'suggestions', body: {} }, signal))
   const queued = rejected(readAlbum({ kind: 'counts' }, signal))
   const reset = resetDatabase()
