@@ -42,7 +42,7 @@ test('排版索引按拍摄时间和入库顺序排列，不预读详情，打�
   }
   const before = writes()
   const index = await photoIndex()
-  assert.equal(writes(), before)
+  assert.equal(writes(), before + 2)
   assert.equal(await photoIndex(), index)
   assert.ok(!('body' in index))
   const { columns, rows } = JSON.parse(gunzipSync(index.compressed).toString())
@@ -131,7 +131,7 @@ test('排版索引按拍摄时间和入库顺序排列，不预读详情，打�
   const after = writes()
   const rebuilt = await building
   assert.equal(await photoIndex(), rebuilt)
-  assert.equal(writes(), after)
+  assert.equal(writes(), after + 2)
   const updated = JSON.parse(gunzipSync(rebuilt.compressed).toString())
   assert.equal(updated.rows.length, 515)
   const ids = new Set(updated.rows.map((row: string[]) => row[updated.columns.indexOf('id')]))

@@ -1,3 +1,4 @@
+import { prepareLayoutCache } from './services/layoutCache'
 import { upgradeMoveItems } from './services/albumMoves'
 import { prepareMoveHistory, watchRuleMatches } from './services/albumMoveSchema'
 import { fingerprint, prepareAi } from './services/ai/schema'
@@ -801,6 +802,7 @@ export function prepareDB() {
   migrateLibrarySettingKeys(d)
   // 迁移：高像素预览默认值改为按需后，原有图库保持常驻（须在键规整之后）
   pinExistingLibrariesToEager(d)
+  prepareLayoutCache(d)
 }
 
 /** 早期的选片登记只有原片路径，去向固定是同一文件夹下的 picked。补上去向，已加入的照片和扫描去重不受影响 */

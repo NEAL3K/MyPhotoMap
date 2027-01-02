@@ -2,7 +2,9 @@ import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { gzip, gunzip } from 'node:zlib'
 import { promisify } from 'node:util'
 import Database from 'better-sqlite3'
-import { currentDatabaseId, getDB } from '../db'
+import { layoutFields as fields, readLayout, reserveLayout, saveLayout } from './layoutCache'
+import { hasActiveTask } from './tasks'
+import { currentDatabaseId, getDB, getOpenDB } from '../db'
 import { rawKindOf } from '../utils/rawFile'
 import { takenMs } from './days'
 import { getPreviewMode } from './librarySettings'
@@ -11,12 +13,6 @@ import { pickVersion } from './picks'
 import { parseTags } from './tags'
 import { onAppEvent, type PhotoMark } from './websocket'
 
-// 所有页面共用同一顺序和照片身份。只传一次列名，文件身份只传选片校验值。
-const fields = [
-  'id','dateTaken','tzOffset','width','height','aspectRatio','seqGroupId','seqKind','seqIndex',
-  'rating','isFinal','isLivePhoto','mimeType','originalPhotoId',
-  'thumbnailUrl','originalUrl','previewUrl','latitude','longitude','manualLat','geoLat','geoLng','placeGroupId','locationName','city','country','placeOriginalName','scanRoot','placeOverride','manualName',
-] as const
 const columns = [...fields, 'userTags','fileKind','pickVersion']
 const query = `SELECT p.rowid AS pos, ${fields.map(k => 'p.' + k).join(',')},
   p.storageKey,p.rawKey,p.fileSize,p.lastModified,p.userTags,s.mainStamp,s.rawStamp
@@ -51,7 +47,27 @@ export function editedPhotos(ids: string[]) {
   return result
 }
 
+// 前台读取优先。后台只更新磁盘，不替换已应用局部标记的内存结果。
+let timer: NodeJS.Timeout | undefined
+let nextBuild = 0
+function scheduleSave(db: ReturnType<typeof getDB>) {
+  clearTimeout(timer)
+  timer = setTimeout(() => {
+    if (db !== getOpenDB() || owner !== db) return
+    if (hasActiveTask()) return scheduleSave(db)
+    const base = cached
+    const at = revision
+    nextBuild = Date.now() + 300_000
+    void build(db, () => getOpenDB() === db && cached === base && revision === at && !hasActiveTask(), true)
+      .then(result => { if (!result && db === getOpenDB()) scheduleSave(db) })
+      .catch(error => console.warn('[Gallery] 后台更新排版缓存失败', error))
+  }, Math.max(60_000, nextBuild - Date.now()))
+  timer.unref()
+}
+
 onAppEvent(e => {
+  if (owner && (e.type === 'photos-changed' || e.type === 'picks-changed' ||
+      (e.type === 'albums-changed' && e.photos))) scheduleSave(owner)
   // 打星、成片标记、标签不影响排序。只保留每张照片最新的改动，下一次索引请求才合并。
   if (e.type === 'albums-changed' && e.photos && cached) {
     for (const patch of e.photos) marks.set(patch.id, { ...marks.get(patch.id), ...patch })
@@ -61,8 +77,12 @@ onAppEvent(e => {
       (e.type === 'task' && ['scan', 'thumb', 'preview', 'heic'].includes(e.task.kind) && !['running','queued'].includes(e.task.status))) invalidatePhotoIndex()
 })
 
-async function build(db: ReturnType<typeof getDB>, current: () => boolean): Promise<Index | null> {
+async function build(db: ReturnType<typeof getDB>, current: () => boolean, background = false): Promise<Index | null> {
+  if (!current()) return null
   const databaseId = currentDatabaseId()!
+  const saved = readLayout(db, databaseId)
+  if (saved) return { databaseId, compressed: saved }
+  const token = reserveLayout(db, databaseId)
   // 单独的只读快照，分块时不占用写连接。通知使旧构建失效，下次读取合并到新的构建。
   const reader = new Database(db.name, { readonly: true, fileMustExist: true })
   const rows: { time: number; json: string }[] = []
@@ -118,18 +138,21 @@ async function build(db: ReturnType<typeof getDB>, current: () => boolean): Prom
   const body = Buffer.concat(parts)
   const compressed = await compress(body, { level: 1 })
   if (!current()) return null
-  edits = reverse
+  if (token) saveLayout(db, token, compressed)
+  if (!background) edits = reverse
   return { databaseId, compressed }
 }
 
 export function photoIndex(): Promise<Index> {
   const db = getDB()
   if (owner !== db || previewRevision !== previewUrlRevision) {
+    if (owner !== db) nextBuild = 0
     owner = db
     previewRevision = previewUrlRevision
     invalidatePhotoIndex()
   }
   if (!cached) {
+    clearTimeout(timer)
     const pending: Promise<Index> = Promise.resolve().then(() => build(db, () => cached === pending))
       .then(result => result && cached === pending ? result : photoIndex())
       .catch(err => { if (cached === pending) invalidatePhotoIndex(); throw err })
