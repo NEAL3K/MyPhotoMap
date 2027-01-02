@@ -162,11 +162,11 @@ function assign(createdBy?: Map<number, string>, finish?: () => void): { created
 }
 
 // 还原整组地名可能影响同组其他照片，在读写回名单之前完成。清待办与写回一起提交。
-export function settlePlaces(afterAssign?: () => void) {
+export function settlePlaces(afterAssign?: () => void, createdBy?: Map<number, string>) {
   const db = getDB()
   return db.transaction(() => {
     if (!afterAssign && !db.prepare('SELECT 1 FROM place_pending UNION ALL SELECT 1 FROM place_pending_groups LIMIT 1').get()) return 0
-    return assign(undefined, () => {
+    return assign(createdBy, () => {
       afterAssign?.()
       const ids = db.prepare('SELECT id FROM place_pending').pluck().all() as string[]
       if (ids.length) resolvePhotos({ ids })

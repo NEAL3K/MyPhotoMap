@@ -6,7 +6,7 @@ import { distanceMeters } from '../utils/gcj02'
 import { takenMs } from './days'
 import { assertCoords } from './favoritePlaces'
 import { UNPLACED_SQL } from './placeSuggest'
-import { assignPlaceGroups, geocodeOf, MAX_NAME_LENGTH, placePatches, resolvePhotos, setGeocode } from './places'
+import { settlePlaces, geocodeOf, MAX_NAME_LENGTH, placePatches, resolvePhotos, setGeocode } from './places'
 import { moveGroupFilters, restoreGroupFilters } from './placeGroupFilters'
 import { rememberFill, takeFill } from './placeFillUndo'
 import type { PhotoPlacePatch } from './websocket'
@@ -196,7 +196,7 @@ export function fillPlaces(items: FillItem[], expected?: FillExpect[]): FillResu
     })
     const fresh = lastGroupId()
     write(next)
-    regroup(ids, cloneFrom)
+    regroup(cloneFrom)
     // 即使离开原组后组已删除，也能还原自动名。只补新建组，避免覆盖目的地现有资料。
     const auto = db.prepare("UPDATE photos SET placeNameMode = 'auto' WHERE id = ? AND placeGroupId IN (SELECT id FROM place_groups WHERE overrideName IS NOT NULL)")
     for (const { photoIds, place } of items) {
@@ -254,7 +254,7 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[]; albums
     const fresh = lastGroupId()
     write(states)
     const createdBy = new Map<number, string>()
-    regroup(ids, new Map(), createdBy)
+    regroup(new Map(), createdBy)
     const mode = getDB().prepare('UPDATE photos SET placeNameMode = ? WHERE id = ?')
     for (const s of states) {
       restoreArea(s.id, s.area, s.groupName, fresh)
@@ -285,7 +285,7 @@ function restoreArea(id: string, area: string | null | undefined, groupName: str
 }
 
 // 坐标变了：重新分组。新建的组如果来自已有的地点，沿用那边查过的地名和候选
-function regroup(ids: string[], cloneFrom: Map<string, number>, createdBy?: Map<number, string>) {
+function regroup(cloneFrom: Map<string, number>, createdBy?: Map<number, string>) {
   const db = getDB()
   // 原来的组可能在分组时变空删掉，先把要沿用的内容取出来
   const sources = new Map<number, Record<string, unknown>>()
@@ -293,12 +293,12 @@ function regroup(ids: string[], cloneFrom: Map<string, number>, createdBy?: Map<
     const row = geocodeOf(gid)
     if (row) sources.set(gid, row)
   }
-  assignPlaceGroups(createdBy)
-  const groupOf = db.prepare('SELECT placeGroupId FROM photos WHERE id = ?').pluck()
-  for (const [id, gid] of cloneFrom) {
-    const row = sources.get(gid)
-    const target = groupOf.get(id) as number | null
-    if (row && target != null && target !== gid) setGeocode(target, row)
-  }
-  resolvePhotos({ ids })
+  settlePlaces(() => {
+    const groupOf = db.prepare('SELECT placeGroupId FROM photos WHERE id = ?').pluck()
+    for (const [id, gid] of cloneFrom) {
+      const row = sources.get(gid)
+      const target = groupOf.get(id) as number | null
+      if (row && target != null && target !== gid) setGeocode(target, row)
+    }
+  }, createdBy)
 }

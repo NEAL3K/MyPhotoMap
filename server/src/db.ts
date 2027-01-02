@@ -810,7 +810,11 @@ export function prepareDB() {
     })()
   }
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
-  d.exec('CREATE INDEX IF NOT EXISTS idx_photos_scanRoot ON photos(scanRoot)')
+  // 普通根目录索引会让封面按编号查找退化成逐库扫描。移除图库复用 ai_root_list。
+  d.exec('DROP INDEX IF EXISTS idx_photos_scanRoot')
+  // 改常用地点时按原归属和新圆纬度筛选；自带 GPS 复用 idx_photos_geopt。
+  d.exec('CREATE INDEX IF NOT EXISTS idx_photos_favorite ON photos(favoritePlaceId) WHERE favoritePlaceId IS NOT NULL')
+  d.exec('CREATE INDEX IF NOT EXISTS idx_photos_manualLat ON photos(manualLat) WHERE manualLat IS NOT NULL')
   preparePlacePending(d, !!getSetting('scanMatchingPending'))
   // 扫描按 rawKey 找回只剩 RAW 的照片
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_rawKey ON photos(rawKey)')

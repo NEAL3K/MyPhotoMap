@@ -927,6 +927,22 @@ export function removePhotoRecord(r: { id: string; thumbnailKey: string | null; 
   return { removed, thumb }
 }
 
+// 删除已经生效，派生数据故障不能改变删除结果。失败步骤的待办由下次扫描重试。
+export async function settleAfterRemoval() {
+  let removed = 0
+  try {
+    removed = settlePlaces()
+  } catch (error) {
+    console.error('[Scan] 删除后整理地点失败，保留待办:', error)
+  }
+  try {
+    await settleMatching()
+  } catch (error) {
+    console.error('[Scan] 删除后匹配成片和连拍失败，保留待办:', error)
+  }
+  return removed
+}
+
 // shouldCancel：每处理完一张照片检查一次，返回 true 就在当前这张写完后停下
 export async function scanOnce(
   folderPath?: string,
