@@ -406,9 +406,8 @@ export async function clearPreviews(rows: PreviewFile[]) {
         cleared++
         clearedBytes += r.previewSize ?? 0
         const key = r.previewKey
-        let file: string
-        try { file = screenPreviewPath(key) } catch { return }
-        const removal = unlinkCache(file, r.previewSize || undefined)
+        let removal: Promise<number | null>
+        try { removal = unlinkCache(screenPreviewPath(key), r.previewSize || undefined) } catch { return }
         deleting.set(key, removal)
         try {
           const size = await removal

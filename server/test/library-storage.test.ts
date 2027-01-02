@@ -550,8 +550,14 @@ it('真实路由按顺序执行补齐核对和清理，轮到清理时再查全�
   app.use(express.json())
   const root = '/photos/A'
   seed({ root, id: 'queued', thumb: 12 })
+  const { AsyncLocalStorage } = await import('node:async_hooks')
+  const request = new AsyncLocalStorage<string>()
   const arrived = new Map<string, () => void>()
-  app.use((req, _res, next) => { arrived.get(String(req.query.step))?.(); next() })
+  app.use((req, _res, next) => {
+    const step = String(req.query.step)
+    arrived.get(step)?.()
+    request.run(step, next)
+  })
   app.use('/mini', miniThumbsRouter)
   app.use('/thumbs', thumbsRouter)
   app.use('/hash', thumbhashRouter)
@@ -572,7 +578,8 @@ it('真实路由按顺序执行补齐核对和清理，轮到清理时再查全�
     const queued = Promise.withResolvers<void>()
     arrived.set('last', queued.resolve)
     const mock = t.mock.method(fs.promises, 'stat', async file => {
-      if (String(file).endsWith('queued.webp')) { entered.resolve(); await release.promise }
+      // 后台占用统计也会读取同一文件，只暂停本次补齐的核对。
+      if (request.getStore() === sequence && String(file).endsWith('queued.webp')) { entered.resolve(); await release.promise }
       return stat(file)
     })
     const deleting = Promise.withResolvers<void>()
@@ -587,8 +594,8 @@ it('真实路由按顺序执行补齐核对和清理，轮到清理时再查全�
     const first = sequence === 'clean-fill-clean' ? send('first') : undefined
     if (first) await deleting.promise
     const checking = Promise.withResolvers<void>()
-    arrived.set('fill', checking.resolve)
-    const fill = send('fill', true)
+    arrived.set(sequence, checking.resolve)
+    const fill = send(sequence, true)
     await (first ? checking.promise : entered.promise)
     const last = send('last')
     await queued.promise
