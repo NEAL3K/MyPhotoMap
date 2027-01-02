@@ -655,7 +655,6 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
 
     if (existing && sameMeta && hasThumb && hasPreview) {
       // 升级时硬盘没连上、还没从原图补读拍摄时间的，这次补上
-      if (existing.timePending) markMatchingPending()
       const timeRefreshed = !!existing.timePending && !!(await refreshCaptureTime(existing.id, file))
       const now = await liveOf()
       return { file, fileName, id, stamps, status: 'existing', timeRefreshed, liveChange: sameLiveState(now, existing) ? undefined : now, rawKeyChange: rawKey !== (existing.rawKey ?? null) ? rawKey : undefined }
@@ -896,6 +895,7 @@ export async function switchToRaw(id: string, deferRead = false): Promise<boolea
 /** 删掉一张照片的记录和它的缓存文件，不碰原图，也不动相册记录。照片记录和缩略图分别统计 */
 export function removePhotoRecord(r: { id: string; thumbnailKey: string | null; miniThumbnailKey: string | null; previewKey: string | null }) {
   const removed = getDB().transaction(() => {
+    markMatchingPending()
     getDB().prepare('DELETE FROM trash WHERE photoId = ?').run(r.id)
     dropPhotoFaces('id = ?', r.id)
     return getDB().prepare('DELETE FROM photos WHERE id = ?').run(r.id).changes > 0
@@ -1191,13 +1191,22 @@ export async function scanOnce(
           if (db.prepare('UPDATE trash SET error = NULL WHERE photoId = ? AND error = ?').run(id, row.error).changes) trashChanged = true
         }
         const deletedRows = await findDeletedPhotos(baseAbs, unreadableDirs, failedRaws)
+        // 核对文件时会让出执行，期间硬盘可能断开，文件也可能被恢复或移动。
+        const sameRecord = db.prepare('SELECT 1 FROM photos WHERE id=? AND storageKey=?')
+        if (!isScanRootAccessible(baseAbs)) cleanupSkipped = true
         for (const r of deletedRows) {
+          if (cleanupSkipped) break
+          const status = checkPhotoFileStatus(path.normalize(r.storageKey))
+          if (!isScanRootAccessible(baseAbs)) {
+            cleanupSkipped = true
+            break
+          }
+          if (status !== 'deleted' || !sameRecord.get(r.id, r.storageKey)) continue
           // 删到一半软件被关掉的：文件已进回收站、记录还没来得及删，照样保留手动数据
           if (db.prepare('SELECT 1 FROM trash WHERE photoId = ?').get(r.id)) {
             keepDeletedPhoto(r.id)
             trashChanged = true
           }
-          mark()
           const result = removePhotoRecord(r)
           if (result.removed) removed++
           if (result.thumb) {
@@ -1216,19 +1225,24 @@ export async function scanOnce(
   // 清理计数只算删掉的缩略图，不能用它判断垃圾桶是否变了。
   if (trashChanged || moved || updated) broadcastEvent({ type: 'trash-changed' })
 
-  // 纯新增且没有坐标的照片不会改变已有地点。还原可能带回手动坐标或组名。
-  await nextTurn()
-  const restores = getDB().prepare('SELECT 1 FROM deleted_photos d JOIN photos p ON p.id=d.photoId LIMIT 1').get()
-  if (placesChanged || removed || restores) {
-    getDB().transaction(() => {
-      assignPlaceGroups()
-      if (restores) finishRestores()
-      resolvePhotos()
-    })()
-  }
+  try {
+    // 纯新增且没有坐标的照片不会改变已有地点。还原可能带回手动坐标或组名。
+    await nextTurn()
+    const restores = getDB().prepare('SELECT 1 FROM deleted_photos d JOIN photos p ON p.id=d.photoId LIMIT 1').get()
+    if (placesChanged || removed || restores) {
+      getDB().transaction(() => {
+        assignPlaceGroups()
+        if (restores) finishRestores()
+        resolvePhotos()
+      })()
+    }
 
-  await nextTurn()
-  if (await settleMatching()) changedQuietly = true
+    await nextTurn()
+    if (await settleMatching()) changedQuietly = true
+  } catch (error) {
+    console.error('[Scan] 地点或照片匹配失败，保留待办:', error)
+    if (!matchingPending()) markMatchingPending()
+  }
 
   // 删除记录时立即作废各窗口的旧照片。普通增改由任务完成通知刷新，避免同一次扫描重复读取。
   if (removed) broadcastEvent({ type: 'photos-changed', invalidated: true })
