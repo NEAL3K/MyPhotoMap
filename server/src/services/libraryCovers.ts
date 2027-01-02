@@ -113,7 +113,7 @@ function autoCovers(roots: (string | null)[], missing: string): Map<string | nul
     const rows = needed.length === 1
       ? getDB().prepare(`
           SELECT ${COLUMNS} FROM photos
-          WHERE scanRoot IS @root AND ${tier.where} AND ${USABLE}
+          WHERE COALESCE(scanRoot,'')=COALESCE(@root,'') AND scanRoot IS @root AND ${tier.where} AND ${USABLE}
           ORDER BY ${EXTREME}, ${tier.order} LIMIT ${POOL}
         `).all({ root: needed[0], missing })
       : getDB().prepare(`

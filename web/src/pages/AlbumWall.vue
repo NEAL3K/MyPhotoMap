@@ -97,6 +97,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../composables/firstPage'
 import { ui } from '../composables/uiText'
 /**
  * 相册墙：导航里「相册」的入口。相册按最后一张照片所在的年份分段（新的年份在前，段内新的相册在前），
@@ -711,6 +712,8 @@ const summary = computed(() => {
   if (loose.value && loose.value.photoCount > 0) parts.push(ui('散页 {0} 张', loose.value.photoCount))
   return parts.join(' · ')
 })
+
+useFirstPage(() => loaded.value || !!error.value)
 </script>
 
 <style scoped>

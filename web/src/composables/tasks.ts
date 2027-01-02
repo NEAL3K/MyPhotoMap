@@ -134,7 +134,7 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     const unreadableDirs: string[] = Array.isArray(r.unreadableDirs) ? r.unreadableDirs : []
     const cleanupSkipped = !!r.cleanupSkipped
     if (cleanupSkipped) {
-      text += ui('。图库文件夹在扫描中途断开，这次没有清理已删除的照片')
+      text += ui('。图库文件夹在扫描中途断开，清理未完成')
     } else if (unreadableDirs.length === 1) {
       text += ui('，文件夹「{0}」读不到，里面的照片这次没有清理', libraryName(unreadableDirs[0]))
     } else if (unreadableDirs.length > 1) {

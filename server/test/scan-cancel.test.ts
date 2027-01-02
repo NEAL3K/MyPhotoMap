@@ -94,3 +94,57 @@ describe('扫描取消', () => {
     assert.equal((t.result as any).fileDetails, undefined)
   })
 })
+it('入库后中断保留缩略图和匹配待办，再扫无变化也补齐，之后不重复更新', async () => {
+  const folder = path.join(home.dir, 'interrupted')
+  fs.mkdirSync(folder)
+  fs.copyFileSync(path.join(lib, 'p00.jpg'), path.join(folder, 'interrupted.jpg'))
+  const { getSetting } = await import('../src/db')
+  const { listLibraries } = await import('../src/services/libraries')
+  await listLibraries()
+  await assert.rejects(scanOnce(folder, p => {
+    if (p.processed === 1) throw new Error('interrupted')
+  }, 1), /interrupted/)
+  const row = db.prepare("SELECT id, thumbnailKey FROM photos WHERE title='interrupted'").get() as { id: string; thumbnailKey: string }
+  assert.ok(fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, row.thumbnailKey)))
+  assert.ok(getSetting('scanMatchingPending'))
+  const resume = await scanOnce(folder)
+  assert.equal(resume.existingPhotos, 1)
+  assert.equal(resume.added, 0)
+  assert.equal(getSetting('scanMatchingPending'), null)
+  assert.equal(db.prepare('SELECT isEdited FROM photos WHERE id=?').pluck().get(row.id), 0)
+  const count = async () => (await listLibraries()).find(r => r.root?.endsWith('/interrupted'))?.photoCount
+  assert.equal(await count(), 1)
+  assert.equal(await count(), 1)
+  db.exec("CREATE TEMP TRIGGER forbid_match BEFORE UPDATE OF isEdited ON photos BEGIN SELECT RAISE(ABORT,'unexpected match'); END")
+  try {
+    assert.equal((await scanOnce(folder)).existingPhotos, 1)
+  } finally {
+    db.exec('DROP TRIGGER forbid_match')
+  }
+})
+
+it('地点写回失败后仍发出完成通知、记录扫描时间并保留待办', async () => {
+  const { markMatchingPending, matchingPending } = await import('../src/services/scanMatching')
+  const { getLastScanAt } = await import('../src/services/librarySettings')
+  const { onTaskChange } = await import('../src/services/tasks')
+  const folder = path.join(home.dir, 'place-error')
+  fs.mkdirSync(folder)
+  fs.copyFileSync(path.join(lib, 'p00.jpg'), path.join(folder, 'sample.jpg'))
+  markMatchingPending()
+  db.exec("CREATE TEMP TRIGGER reject_place BEFORE UPDATE OF favoritePlaceId ON photos BEGIN SELECT RAISE(ABORT,'place failure'); END")
+  const events: string[] = []
+  const off = onTaskChange(t => { if (t.kind === 'scan' && t.finishedAt) events.push(t.status) })
+  try {
+    const { task } = startScanTask(folder, 1)
+    for (let i = 0; i < 200 && !getTask(task.id)?.finishedAt; i++) await wait(25)
+    assert.deepEqual(events, ['done'])
+    assert.ok(getLastScanAt(task.target))
+    assert.ok(matchingPending())
+    assert.equal((getTask(task.id)?.result as any).added, 1)
+  } finally {
+    off()
+    db.exec('DROP TRIGGER reject_place')
+  }
+  await scanOnce(folder)
+  assert.equal(matchingPending(), false)
+})

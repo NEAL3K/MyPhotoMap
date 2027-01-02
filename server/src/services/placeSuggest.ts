@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto'
 import { getDB } from '../db'
+import { readRevision } from './readRevision'
 import { takenMs } from './days'
 import { DAY_SQL } from './photoFilter'
 
@@ -228,4 +230,39 @@ export function listUnplaced(): UnplacedGroup[] {
   }
   close()
   return out
+}
+
+// 固定同一轮分组的成员顺序，避免分页期间跨快照拼接。
+let segments: { db: ReturnType<typeof getDB>; version: string; groups: Map<string, UnplacedGroup>; revision: string } | undefined
+export function unplacedSummary(targets: string[]) {
+  const db = getDB()
+  const revision = readRevision('unplaced')
+  if (segments?.db !== db || segments.revision !== revision) {
+    const list = listUnplaced()
+    // 其他窗口重读后，只要分组、成员顺序与建议相同，原列表仍可翻页。
+    const hash = createHash('sha256')
+    for (const group of list) hash.update(JSON.stringify(group))
+    const version = hash.digest('hex')
+    segments = { db, revision, version, groups: new Map(list.map(g => [g.id, g])) }
+  }
+  const groups = [...segments.groups.values()].map(g => ({
+    ...g, photos: g.photos.filter((p, i) => !i || targets.includes(p.id)),
+  }))
+  return { version: segments.version, groups }
+}
+
+export function unplacedPage(version: string, id: string, offset: number) {
+  if (segments?.db !== getDB() || segments.version !== version) return
+  return segments.groups.get(id)?.photos.slice(offset, offset + 60)
+}
+
+export function unplacedLayout(version: string, id: string) {
+  if (segments?.db !== getDB() || segments.version !== version) return
+  const group = segments.groups.get(id)
+  if (!group) return
+  const ids = group.photos.map(p => p.id)
+  const layout = getDB().prepare(`SELECT p.id, p.width, p.height, p.aspectRatio FROM json_each(?) j
+    JOIN photos p ON p.id=j.value ORDER BY j.key`).all(JSON.stringify(ids)) as { id: string; width: number | null; height: number | null; aspectRatio: number | null }[]
+  if (layout.length !== ids.length) return
+  return { layout, suggestions: group.suggestions }
 }

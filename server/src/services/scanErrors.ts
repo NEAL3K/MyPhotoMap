@@ -59,7 +59,7 @@ const writeAll = (map: Record<string, Stored>) => setSetting(KEY, JSON.stringify
 
 /** 扫描的文件夹归哪个图库：库里已有包含它（或就是它）的图库根时归那个，否则它自己就是图库根 */
 function ownerRootOf(scanRoot: string): string {
-  const rows = getDB().prepare('SELECT DISTINCT scanRoot AS root FROM photos WHERE scanRoot IS NOT NULL').all() as { root: string }[]
+  const rows = getDB().prepare("SELECT DISTINCT COALESCE(scanRoot,'') AS root FROM photos WHERE COALESCE(scanRoot,'') <> ''").all() as { root: string }[]
   const outer = rows.map((r) => r.root).filter((r) => isAncestorPath(r, scanRoot)).sort((a, b) => a.length - b.length)
   return outer[0] ?? scanRoot
 }

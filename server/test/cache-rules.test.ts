@@ -118,7 +118,7 @@ describe('批量补齐 / 重新生成的规则：只处理「预先生成」的�
     assert.equal(countWithPreview(rootA), 0)
   })
 
-  it('后端兜底：即使直接要求批量生成（含 force），「查看时生成」的图库照片也不生成；打开照片时才生成', async () => {
+  it('后端兜底：即使直接要求批量生成（含 force），「查看时生成」的图库照片也不生成；打开照片时才生成并安排保存排版索引', async t => {
     setup()
     setPreviewMode(rootA, 'on-demand')
     const batch = await ensureScreenPreview('a0', { force: true, batch: true })
@@ -129,9 +129,21 @@ describe('批量补齐 / 重新生成的规则：只处理「预先生成」的�
     const ok = await ensureScreenPreview('b0', { force: true, batch: true })
     assert.equal(ok.status, 'generated')
 
+    const { photoIndex, invalidatePhotoIndex } = await import('../src/services/photoIndex')
+    invalidatePhotoIndex()
+    await photoIndex()
+    const saved = () => db.prepare('SELECT 1 FROM gallery_layout WHERE body IS NOT NULL').pluck().get()
+    assert.equal(saved(), 1)
+    t.mock.timers.enable({ apis: ['setTimeout'] })
     // 打开照片（非批量）时现场生成
     const view = await ensureScreenPreview('a0', { priority: 'high' })
     assert.equal(view.status, 'generated')
+    t.mock.timers.tick(59_999)
+    assert.equal(saved(), undefined)
+    t.mock.timers.tick(1)
+    const { setTimeout: wait } = await import('node:timers/promises')
+    for (let i = 0; i < 100 && !saved(); i++) await wait(5)
+    assert.equal(saved(), 1)
     assert.equal(countWithPreview(rootA), 1)
   })
 

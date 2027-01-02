@@ -6,6 +6,7 @@ import { promises as fsp } from 'node:fs'
  * 不收 .raw（只有早期相机用，里面没有能直接显示的图，同后缀的无关文件又多），
  * 也不收 .mos、.dcr（自带的小图用的是厂商专门的压缩，取不出来）
  */
+// 改 RAW 后缀清单时同步提高 services/layoutCache.ts 的 version。
 const RAW_EXTS = [
   '3fr', 'arq', 'arw', 'cr2', 'cr3', 'crw', 'dng', 'erf', 'fff', 'gpr', 'iiq', 'kdc', 'mef', 'mrw',
   'nef', 'nrw', 'orf', 'ori', 'pef', 'raf', 'rw2', 'rwl', 'sr2', 'srf', 'srw', 'x3f',

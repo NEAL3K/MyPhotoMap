@@ -8,8 +8,8 @@ export type TextPhoto = {
   /** 有没有能用来识别的模型 */
   ready: boolean; switching: boolean
 }
-export const ocr = <T>(path: string, body: unknown, check?: () => void) =>
-  mutate<T>(path === 'line' ? 'PUT' : 'POST', '/api/ocr/' + path, body, check)
+export const ocr = <T>(path: string, body: unknown, check?: () => void, signal?: AbortSignal) =>
+  mutate<T>(path === 'line' ? 'PUT' : 'POST', '/api/ocr/' + path, body, check, signal)
 
 export function changed() {
   window.dispatchEvent(new Event('mpm-ai-changed'))

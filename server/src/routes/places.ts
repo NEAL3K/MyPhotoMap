@@ -8,7 +8,7 @@ import { assertCoords, createFavorite, deleteFavorite, favoritePhotos, listFavor
 import { fillPlaces, restoreFills, validateExpect, validateFill } from '../services/placeFill'
 import { searchOptions, searchPlaces } from '../services/placeSearch'
 import { handNames, readHandNameScope } from '../services/handNames'
-import { listUnplaced, suggestPlaces } from '../services/placeSuggest'
+import { unplacedSummary, unplacedPage, unplacedLayout, suggestPlaces } from '../services/placeSuggest'
 import { broadcastEvent, type PhotoPlacePatch } from '../services/websocket'
 import { ApiError, route } from '../utils/apiError'
 
@@ -27,7 +27,7 @@ placesRouter.get('/groups/:id', (req, res) => {
 })
 
 // 重新获取候选：立即请求并返回新的组信息
-placesRouter.post('/groups/:id/regeocode', async (req, res) => {
+placesRouter.post('/groups/:id/regeocode', route(async (req, res) => {
   const id = Number(req.params.id)
   if (!getPlaceGroup(id)) return res.status(404).json({ error: 'Not found' })
   const r = await geocodeGroup(id)
@@ -36,16 +36,16 @@ placesRouter.post('/groups/:id/regeocode', async (req, res) => {
   const group = getPlaceGroup(id)
   if (!r.ok) return res.status(502).json({ error: group?.geocodeError || '获取失败', group })
   res.json(group)
-})
+}))
 
 // 按需获取远处知名景点（3 km）；已获取过直接返回组详情
-placesRouter.post('/groups/:id/far', async (req, res) => {
+placesRouter.post('/groups/:id/far', route(async (req, res) => {
   const id = Number(req.params.id)
   if (!getPlaceGroup(id)) return res.status(404).json({ error: 'Not found' })
   const r = await fetchFarCandidates(id)
   if (!r.ok) return res.status(r.quota ? 429 : 502).json({ error: r.error || '获取失败', group: getPlaceGroup(id) })
   res.json(getPlaceGroup(id))
-})
+}))
 
 // 图钉是未保存的草稿，按 WGS-84 查询，不覆盖原地点组的候选。
 placesRouter.post('/nearby', route(async (req, res) => {
@@ -79,7 +79,39 @@ function announce(updated: PhotoPlacePatch[], moved: boolean, albumsChanged = fa
 }
 
 // 没有地点的照片：分段，每段带推荐（推荐只在这里算出来给界面看，不写进照片）
-placesRouter.get('/unplaced', route((_req, res) => void res.json(listUnplaced())))
+placesRouter.get('/unplaced', route((req, res) => {
+  const { version, groups } = unplacedSummary([req.query.keep, req.query.target].filter((id): id is string => typeof id === 'string'))
+  // 列表只显示首条建议的名字。相机时间按原样往返，非标准格式不做换算。
+  const strings = new Map<string | null, number>()
+  function index(s: string | null) {
+    if (!strings.has(s)) strings.set(s, strings.size)
+    return strings.get(s)!
+  }
+  function time(s: string | null) {
+    if (!s || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000$/.test(s)) return s
+    const ms = Date.parse(s + 'Z')
+    return Number.isFinite(ms) && new Date(ms).toISOString() === s + 'Z' ? ms / 1000 : s
+  }
+  const rows = groups.map(g => {
+    const start = time(g.startTime)
+    const end = time(g.endTime)
+    const duration = typeof start === 'number' && typeof end === 'number' ? end - start : end
+    return [g.id, index(g.day), start, duration, g.photoCount, index(g.photos[0].thumbnailUrl),
+      g.suggestions.length ? index(g.suggestions[0].name) : -1, ...g.photos.slice(1).map(p => p.id)]
+  })
+  res.json({ version, strings: [...strings.keys()], rows })
+}))
+placesRouter.get('/unplaced/layout', route((req, res) => {
+  const data = unplacedLayout(String(req.query.version), String(req.query.id))
+  if (!data) throw new ApiError(409, '未标地点列表已更新')
+  res.json(data)
+}))
+placesRouter.get('/unplaced/page', route((req, res) => {
+  const { version, id, offset } = req.query
+  const photos = unplacedPage(String(version), String(id), Number(offset))
+  if (!photos) throw new ApiError(409, '未标地点列表已更新')
+  res.json(photos)
+}))
 
 // 一张照片的推荐：?photoId=
 placesRouter.get('/suggest', route((req, res) => void res.json(suggestPlaces(String(req.query.photoId ?? '')))))

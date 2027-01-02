@@ -69,6 +69,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../composables/firstPage'
 /** 选片夹：左边是存放的文件夹，右边的照片和画廊一样排成等高的行，每个文件夹一段 */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -208,6 +209,8 @@ onMounted(() => {
   document.addEventListener('keydown', onKeydown)
 })
 onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+
+useFirstPage(() => ready.value || !!pickError.value || !!store.error)
 </script>
 
 <style scoped src="../components/gallery/pickShell.css"></style>

@@ -1,3 +1,6 @@
+import { prepareLayoutCache } from './services/layoutCache'
+import { setTimeout as delay } from 'node:timers/promises'
+import { ApiError } from './utils/apiError'
 import { upgradeMoveItems } from './services/albumMoves'
 import { prepareMoveHistory, watchRuleMatches } from './services/albumMoveSchema'
 import { fingerprint, prepareAi } from './services/ai/schema'
@@ -23,7 +26,42 @@ export function getOpenDB() {
   return db?.open ? db : null
 }
 
+const readers = new Set<Database.Database>()
+let resetting = false
+
+// 跨批次持有的快照必须在 finally 中关闭。主连接关闭后，下一批会因连接不再匹配而退出。
+export function openReader(main: Database.Database) {
+  if (main !== getOpenDB()) throw new ApiError(409, '图库已更改')
+  const reader = new Database(main.name, { readonly: true, fileMustExist: true })
+  readers.add(reader)
+  return {
+    reader,
+    close() {
+      reader.close()
+      readers.delete(reader)
+    },
+  }
+}
+
+export async function resetDBFiles(removeFiles: () => Promise<void>) {
+  resetting = true
+  try {
+    closeDB()
+    const deadline = performance.now() + 2000
+    while (readers.size) {
+      if (performance.now() >= deadline) throw new Error('等待只读连接关闭超时')
+      await delay(5)
+    }
+    await removeFiles()
+  } finally {
+    resetting = false
+  }
+  // 解除限制后同步建好新库，不让其他请求先打开空文件。
+  prepareDB()
+}
+
 export function getDB() {
+  if (resetting) throw new ApiError(409, '正在重置数据库')
   if (!db) {
     const dbDir = path.dirname(PATHS.DB_PATH)
     fs.mkdirSync(dbDir, { recursive: true })
@@ -151,7 +189,7 @@ export function closeUsageDB() {
 function migrateUsageFromMainDB(u: Database.Database) {
   try {
     if ((u.prepare('SELECT COUNT(*) AS n FROM api_usage').get() as { n: number }).n > 0) return
-    if (!fs.existsSync(PATHS.DB_PATH)) return
+    if (resetting || !fs.existsSync(PATHS.DB_PATH)) return
     const old = new Database(PATHS.DB_PATH, { readonly: true, fileMustExist: true })
     try {
       const has = old.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_usage'").get()
@@ -258,6 +296,7 @@ export const TAG_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
 
 // 「是不是成片」的唯一定义：手动标过的以手动为准，没标过的按自动识别。
 // 用虚拟计算列：不占存储、不用回填，手动标记或重算成片后立即一致，SELECT * 和接口自动带上
+// 改成片公式时同步提高 layoutCache.ts 的 version。
 export const FINAL_EXPR = 'CASE portfolioPick WHEN 1 THEN 1 WHEN -1 THEN 0 ELSE COALESCE(isEdited = 1, 0) END'
 
 // 手动填的地点和单张的组名例外：照片删除后也随 deleted_photos 保留 30 天。
@@ -286,6 +325,7 @@ export const PLACE_COLUMNS: Record<string, 'TEXT' | 'INTEGER' | 'REAL'> = {
  * 只有「推荐地点」要参考照片自带的 GPS，直接读 latitude / longitude。虚拟计算列，SELECT * 和接口自动带上
  */
 const geoExpr = (own: string, manual: string) => `CASE WHEN manualLat IS NOT NULL AND manualLng IS NOT NULL THEN ${manual} WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN ${own} END`
+// 改坐标公式时同步提高 layoutCache.ts 的 version。
 export const GEO_COLUMNS = { geoLat: geoExpr('latitude', 'manualLat'), geoLng: geoExpr('longitude', 'manualLng') }
 
 // 拍摄时间：dateTaken 是照片里记录的钟点（不带时区），时区单独存
@@ -763,6 +803,8 @@ export function prepareDB() {
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
   // 扫描按 rawKey 找回只剩 RAW 的照片
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_rawKey ON photos(rawKey)')
+  // 大图详情按原片编号反查成片，只索引有配对的照片。
+  d.exec('CREATE INDEX IF NOT EXISTS idx_photos_originalPhotoId ON photos(originalPhotoId) WHERE originalPhotoId IS NOT NULL')
   // 只按文件名搜索时，两个文件名都能从索引里取到，不用读整行
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_fileNames ON photos(storageKey, rawKey)')
   // 早期预览版的垃圾桶没有记录文件特征。保留原有条目，删除时核对可用的扫描信息。
@@ -786,6 +828,8 @@ export function prepareDB() {
   upgradeFaceGroups(d)
   splitPeopleOps(d)
   d.exec('CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(personId)')
+  // 按模型和标记读取汇总字段，跳过向量和头像。
+  d.exec('CREATE INDEX IF NOT EXISTS idx_faces_summary ON faces(model,markId,id,personId,photoId,w,h,crop IS NOT NULL)')
 
   prepareMoveHistory(d, upgradeMoveItems)
   prepareAi(d)
@@ -813,6 +857,7 @@ export function prepareDB() {
   migrateLibrarySettingKeys(d)
   // 迁移：高像素预览默认值改为按需后，原有图库保持常驻（须在键规整之后）
   pinExistingLibrariesToEager(d)
+  prepareLayoutCache(d)
 }
 
 /** 早期的选片登记只有原片路径，去向固定是同一文件夹下的 picked。补上去向，已加入的照片和扫描去重不受影响 */

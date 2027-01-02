@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { requireToken } from '../middleware/auth'
-import { comparisonStatus, updateComparison } from '../services/compareLibrary'
+import { libraryComparisonStatus, updateComparison } from '../services/compareLibrary'
 import { rootOf, rootsOf } from '../services/ai/store'
 import { compareView, ignoredPairs, ignorePair, restorePair } from '../services/compare'
 import { broadcastEvent } from '../services/websocket'
@@ -32,8 +32,9 @@ compareRouter.delete('/ignored', requireToken, route((req, res) => {
   res.json({ ok: true })
 }))
 
-compareRouter.get('/libraries', route((_req, res) => {
-  res.json({ database: currentDatabaseId(), libraries: comparisonStatus() })
+compareRouter.get('/libraries', route(async (_req, res) => {
+  const libraries = await libraryComparisonStatus()
+  res.json({ database: currentDatabaseId(), libraries })
 }))
 compareRouter.post('/libraries', requireToken, route((req, res) => {
   checkDatabase(req.body?.database)

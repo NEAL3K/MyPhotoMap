@@ -14,6 +14,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../composables/firstPage'
 import { ui } from '../composables/uiText'
 /**
  * 相册内页的临时预览（不在导航里）：相册接口完成前，按地址里的起止日期从现有照片里取一段当作一本相册。
@@ -27,6 +28,7 @@ import { usePhotosStore } from '../stores/photos'
 import { photoDayKey } from '../utils/localDay'
 
 const store = usePhotosStore()
+useFirstPage(() => !store.loading)
 const route = useRoute()
 
 // 接受 2025-08-20 或 2025.08.20，统一成 photoDayKey 的 'YYYY-MM-DD'

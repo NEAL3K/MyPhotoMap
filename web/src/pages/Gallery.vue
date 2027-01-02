@@ -249,6 +249,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../composables/firstPage'
 import { isEnglish, photoCountText, ui, uiLabel, trashLabel } from '../composables/uiText'
 import { onMounted, onUnmounted, computed, ref, shallowRef, watch, nextTick } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -988,12 +989,22 @@ function putCount(files: TrashFiles) {
   return { n: ids.length, skipped }
 }
 
-function moveSelection() {
+let galleryClosed = false
+onUnmounted(() => { galleryClosed = true })
+async function moveSelection() {
   if (readOnly.value || moving.value || pendingPut.value || !selectedPhotoIds.value.length) return
   modePicker.value?.close()
   picker.value = null
+  const selection = picked.value
   if (restoring.value) return void restorePhotos(selectedPhotoIds.value)
-  const plan = putPlan(trash.defaultFiles)
+  let files: TrashFiles
+  try { files = trash.filesReady ? trash.defaultFiles : await trash.requireFiles() }
+  catch (e) {
+    if (!galleryClosed) notify(ui('放进垃圾桶失败：{0}', displayError((e as Error).message)), true)
+    return
+  }
+  if (galleryClosed || selection !== picked.value || restoring.value || readOnly.value || moving.value || pendingPut.value) return
+  const plan = putPlan(files)
   if (!plan.ids.length) return notify(ui('选中的 {0} 张只有一种文件，没有放进垃圾桶', plan.skipped))
   // 有看不到的照片时总要确认，不受「以后不再显示」影响
   if (!isSkipped('trash.put') || plan.ids.some((id) => outside.value.has(id))) pendingPut.value = plan
@@ -1613,6 +1624,8 @@ onMounted(() => {
     if (hasActiveFilter.value) ensureFacets(0)
   }
 })
+
+useFirstPage(() => !store.loading)
 </script>
 
 <style scoped src="../components/gallery/galleryPills.css"></style>

@@ -445,6 +445,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../composables/firstPage'
 import { ui, isEnglish } from '../composables/uiText'
 import { displayError } from '../locales/errors'
 import { openSettings } from '../composables/settingsControl'
@@ -2843,9 +2844,9 @@ watch(() => route.query, ({ root, add, recognition }) => {
 onMounted(() => {
   document.addEventListener('keydown', onKeydown)
   void loadScanThreads()
+  void recheckAi()
   void load().then(() => {
     if (!alive.value) return
-    void recheckAi()
     // 先让列表和封面发出图片请求，再启动占用统计和重复核对进度查询。
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (!alive.value) return
@@ -2866,6 +2867,8 @@ onBeforeUnmount(() => {
   if (openErrTimer) clearTimeout(openErrTimer)
   if (wireToastTimer) clearTimeout(wireToastTimer)
 })
+
+useFirstPage(() => !loading.value)
 </script>
 
 <style scoped>
