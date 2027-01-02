@@ -5,6 +5,7 @@ export const trashText = {
   '删除已停止，已放入回收站 {0} 个文件。': 'Deletion stopped. Moved {0} {0:file|files} to the Recycle Bin. ',
   '无法确认「{0}」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。': 'Could not confirm whether “{0}” reached the Windows Recycle Bin. Check the Recycle Bin before scanning again.',
   '重置失败': 'Reset failed',
+  '无法删除数据库文件，数据未改变。': 'The database file could not be deleted. Your data is unchanged.',
   '无法连接到服务器': 'Could not connect to the server',
   '重置数据库': 'Reset database',
   '确认重置': 'Confirm reset',

@@ -19,6 +19,8 @@
 
 主库 `server/data/app.sqlite3`（路径见 `server/src/config.ts` 的 `PATHS.DB_PATH`，相对启动工作目录），建表和迁移都在 `server/src/db.ts` 的 `prepareDB()`：`CREATE TABLE IF NOT EXISTS` 建表，后加的列靠 `ALTER TABLE ADD COLUMN` 补，旧库不用重置。
 
+跨批次另开的只读连接用 `openReader` 登记，在 `finally` 里关闭，批次间只用 `getOpenDB()` 核对主连接。重置时关闭主连接并禁止重开，最多等 2 秒让只读连接退出。主库文件删除成功或已不存在后，才清理辅助文件和缓存。等待超时或主库删除失败时重新打开原库，保留辅助文件和缓存。
+
 | 表 | 存什么 | 本页哪一节 |
 |---|---|---|
 | `scene_prompts` / `scene_rules` / `scene_scores` / `scene_exclusions` | 场景描述向量、规则版本、各候选得分和人工排除。由 `services/scenes/schema.ts` 的 `prepareScenes` 随主库建立 | 2、4 |

@@ -58,7 +58,7 @@
 </template>
 
 <script setup lang="ts">
-import { ui } from '../composables/uiText'
+import { ui, uiLabel } from '../composables/uiText'
 import ConfirmDialog from './album/ConfirmDialog.vue'
 import { ref, watch } from 'vue'
 import { useOverlayDismiss } from '../composables/overlayDismiss'
@@ -137,7 +137,7 @@ const handleReset = async () => {
       }, 1000)
     } else {
       resetSuccess.value = false
-      errorMessage.value = data.message || data.error || ui('重置失败')
+      errorMessage.value = data.error ? uiLabel(data.error) : data.message || ui('重置失败')
       step.value = 'result'
     }
   } catch (error: any) {

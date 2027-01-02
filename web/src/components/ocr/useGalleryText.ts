@@ -31,6 +31,7 @@ export function useGalleryText() {
     if (on && missing.value && !unsearched.value.size) void load(true)
   })
   async function load(onlyMissing = false) {
+    const reuse = onlyMissing && !busy.value && found.value
     controller?.abort()
     controller = new AbortController()
     const mine = ++seq
@@ -41,7 +42,7 @@ export function useGalleryText() {
     error.value = ''
     try {
       const { databaseId } = store
-      const result = onlyMissing && found.value ? found.value : await ocr<Found>('gallery', { databaseId, query: query.value }, check, controller.signal)
+      const result = reuse || await ocr<Found>('gallery', { databaseId, query: query.value }, check, controller.signal)
       const { searchable, total, unavailable } = result.coverage
       const rest = mine === seq && showUnsearched.value && searchable < total - unavailable
         ? await ocr<{ items: { photoId: string; reason: string }[] }>('gallery', { databaseId, view: 'unsearched' }, check, controller.signal) : undefined

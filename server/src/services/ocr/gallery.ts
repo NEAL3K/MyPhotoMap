@@ -1,11 +1,11 @@
-import Database from 'better-sqlite3'
+import type Database from 'better-sqlite3'
 import { setImmediate } from 'node:timers/promises'
 import { readRevision } from '../readRevision'
 import { takenMs } from '../days'
 import { AiError } from '../ai/client'
 import { eligible } from '../ai/store'
 import { searchKey } from './lines'
-import { getDB } from '../../db'
+import { getDB, getOpenDB, openReader } from '../../db'
 import { ApiError } from '../../utils/apiError'
 import type { OcrResult } from '../ai/contracts'
 import { fingerprint } from '../ai/schema'
@@ -142,16 +142,16 @@ async function searchAll(key: string, matchesOnly: boolean, page: Parameters<typ
   const params = selection('ocr', model).params
   const revision = readRevision('ocr')
   const version = JSON.stringify([revision, params])
-  const db = new Database(main.name, { readonly: true })
-  db.function('taken_ms', (date, zone) => takenMs(date as string, zone as string))
-  db.exec('BEGIN')
+  const { reader: db, close } = openReader(main)
   const hits: string[] = []
   let i = 0
   async function pause() {
     await setImmediate()
-    if (cancelled() || getDB() !== main) throw new AiError('cancelled')
+    if (cancelled() || getOpenDB() !== main) throw new AiError('cancelled')
   }
   try {
+    db.function('taken_ms', (date, zone) => takenMs(date as string, zone as string))
+    db.exec('BEGIN')
     // 先固定读快照，避免批次间删掉的 rowid 被新结果复用。
     db.prepare('SELECT 1 FROM ai_results LIMIT 1').get()
     const missing = new Map<string, Reason>()
@@ -218,6 +218,6 @@ async function searchAll(key: string, matchesOnly: boolean, page: Parameters<typ
     }
     return { total: key ? hits.length : missing.size, items, coverage, switching: switching(feature), active: model?.modelName }
   } finally {
-    db.close()
+    close()
   }
 }

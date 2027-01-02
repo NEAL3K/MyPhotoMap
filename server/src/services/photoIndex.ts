@@ -1,8 +1,8 @@
 import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { gzip, gunzip } from 'node:zlib'
 import { promisify } from 'node:util'
-import Database from 'better-sqlite3'
-import { currentDatabaseId, getDB } from '../db'
+import { ApiError } from '../utils/apiError'
+import { currentDatabaseId, getDB, getOpenDB, openReader } from '../db'
 import { rawKindOf } from '../utils/rawFile'
 import { takenMs } from './days'
 import { getPreviewMode } from './librarySettings'
@@ -42,7 +42,7 @@ export function invalidatePhotoIndex() {
 
 // 详情只查当前照片。索引尚未准备好时，调用方仍可直接从数据库读取。
 export function editedPhotos(ids: string[]) {
-  if (!edits || owner !== getDB()) return
+  if (!edits || owner !== getOpenDB()) return
   const result = new Map<string, string[]>()
   for (const id of ids) {
     const children = edits.get(id)
@@ -64,7 +64,7 @@ onAppEvent(e => {
 async function build(db: ReturnType<typeof getDB>, current: () => boolean): Promise<Index | null> {
   const databaseId = currentDatabaseId()!
   // 单独的只读快照，分块时不占用写连接。通知使旧构建失效，下次读取合并到新的构建。
-  const reader = new Database(db.name, { readonly: true, fileMustExist: true })
+  const { reader, close } = openReader(db)
   const rows: { time: number; json: string }[] = []
   const related = new Map<string, { id: string; time: number }[]>()
   const roots = new Map<string | null, number>()
@@ -97,7 +97,7 @@ async function build(db: ReturnType<typeof getDB>, current: () => boolean): Prom
       if (batch.length < 512) break
       await yieldTurn()
     }
-  } finally { reader.close() }
+  } finally { close() }
   if (!current()) return null
   // 与 TAKEN_SQL DESC, rowid DESC 一致。稳定排序保留同一时刻的逆序。
   rows.reverse().sort((a,b) => b.time - a.time)
@@ -124,14 +124,23 @@ async function build(db: ReturnType<typeof getDB>, current: () => boolean): Prom
 
 export function photoIndex(): Promise<Index> {
   const db = getDB()
+  function checkConnection() {
+    if (getOpenDB() !== db) throw new ApiError(409, '图库已更改')
+  }
   if (owner !== db || previewRevision !== previewUrlRevision) {
     owner = db
     previewRevision = previewUrlRevision
     invalidatePhotoIndex()
   }
   if (!cached) {
-    const pending: Promise<Index> = Promise.resolve().then(() => build(db, () => cached === pending))
-      .then(result => result && cached === pending ? result : photoIndex())
+    const pending: Promise<Index> = Promise.resolve().then(() => build(db, () => {
+      checkConnection()
+      return cached === pending
+    }))
+      .then(result => {
+        checkConnection()
+        return result && cached === pending ? result : photoIndex()
+      })
       .catch(err => { if (cached === pending) invalidatePhotoIndex(); throw err })
     cached = pending
   }
@@ -140,11 +149,14 @@ export function photoIndex(): Promise<Index> {
     const base = cached
     const at = encodedRevision = revision
     encoded = base.then(async index => {
+      checkConnection()
       if (cached !== base || revision !== at) return photoIndex()
       const suffix = Buffer.from(',"marks":' + JSON.stringify([...marks.values()]) + '}')
       const original = await unpackIndex(index.compressed)
+      checkConnection()
       const body = Buffer.concat([original.subarray(0, -1), suffix])
       const compressed = await compress(body, { level: 1 })
+      checkConnection()
       if (cached !== base || revision !== at) return photoIndex()
       return { databaseId: index.databaseId, compressed }
     }).catch(err => {
