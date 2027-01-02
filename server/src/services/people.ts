@@ -1,3 +1,4 @@
+import { readRevision } from './readRevision'
 /**
  * 人物：自动聚好的每一组脸就是一个人物，可以一直不起名。谁有哪些脸、几张照片只在这里算。
  *
@@ -1251,12 +1252,67 @@ export type PersonSummary = { id: number; name: string | null; photoCount: numbe
 
 /** 起过名字的在前，照片多的在前。没起名、照片又都不在图库里的不列 */
 export function listPeople(): PersonSummary[] {
-  // SQLite：只有一个 MAX 时，同一行的其他列取自最大的那一行
+  const db = getDB()
+  if (db.inTransaction) return summaries()
+  const key = JSON.stringify([getFaceModel(), readRevision('people')])
+  const previous = peopleCache.get(db)
+  if (!previous) watchPeople()
+  const changed = db.prepare('SELECT id FROM changed_people').pluck().all() as number[]
+  if (previous?.key === key && !changed.length) return previous.items.map(item => ({ ...item }))
+  let items: PersonSummary[]
+  if (previous?.key === key && changed.length < previous.items.length / 2) {
+    const dirty = new Set(changed)
+    items = previous.items.filter(item => !dirty.has(item.id)).concat(summaries(changed))
+    items.sort((a, b) => Number(a.name === null) - Number(b.name === null) || b.photoCount - a.photoCount || a.id - b.id)
+  } else {
+    items = summaries()
+  }
+  db.exec('DELETE FROM changed_people')
+  peopleCache.set(db, { key, items })
+  return items.map(item => ({ ...item }))
+}
+
+const peopleCache = new WeakMap<ReturnType<typeof getDB>, { key: string; items: PersonSummary[] }>()
+
+// 同一次连接内只记受影响的根人物。归属改变时，旧归属和新归属都要重算。
+function watchPeople() {
+  const db = getDB()
+  db.transaction(() => {
+    db.exec('CREATE TEMP TABLE changed_people(id INTEGER PRIMARY KEY)')
+    for (const table of ['people', 'faces', 'face_marks']) {
+      for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
+        const rows = event === 'UPDATE' ? ['OLD', 'NEW'] : [event === 'DELETE' ? 'OLD' : 'NEW']
+        const changes = rows.map(row => {
+          const owners = table === 'people' ? `SELECT ${row}.rootId AS id`
+            : `SELECT rootId AS id FROM people WHERE id=${row}.personId OR id IN (${table === 'faces'
+              ? `SELECT personId FROM face_marks WHERE id=${row}.markId`
+              : `SELECT personId FROM faces WHERE markId=${row}.id`})`
+          return `INSERT INTO changed_people SELECT id FROM (${owners}) WHERE id IS NOT NULL ON CONFLICT DO NOTHING;`
+        })
+        db.exec(`CREATE TEMP TRIGGER changed_${table}_${event} AFTER ${event} ON ${table} BEGIN ${changes.join(' ')} END`)
+      }
+    }
+  })()
+}
+
+function summaries(roots?: number[]): PersonSummary[] {
+  const members = roots ? rootMembers : MEMBERS
+  // 先按根人物汇总，再补上只有名字的人物。面积相同沿用成员编号、识别脸、标记的先后顺序。
   const rows = getDB().prepare(
-    `SELECT r.id, r.name, r.hidden, COUNT(DISTINCT CASE WHEN v.ok THEN v.photoId END) AS photoCount, MAX(CASE WHEN v.hasCrop THEN v.area + v.ok * 10 END) AS best, v.faceId, v.markId
-     FROM people r JOIN people p ON p.rootId = r.id LEFT JOIN (SELECT m.*, ${visible('m')} AS ok FROM ${MEMBERS} m WHERE m.personId IS NOT NULL) v ON v.personId = p.id
-     WHERE r.id = r.rootId GROUP BY r.id ORDER BY r.name IS NULL, photoCount DESC, r.id`,
-  ).all({ model: getFaceModel() }) as { id: number; name: string | null; hidden: number; photoCount: number; best: number | null; faceId: number | null; markId: number | null }[]
+    `WITH ordered AS (
+       SELECT p.rootId, m.photoId, m.hasCrop, m.area, m.faceId, m.markId, ${visible('m')} AS ok
+       FROM ${members} m JOIN people p ON p.id=m.personId
+       ORDER BY p.rootId, p.id, m.faceId IS NULL, m.faceId, m.markId
+     ), totals AS (
+       SELECT rootId, COUNT(DISTINCT CASE WHEN ok THEN photoId END) photoCount,
+         MAX(CASE WHEN hasCrop THEN area + ok*10 END) best, faceId, markId
+       FROM ordered GROUP BY rootId
+     )
+     SELECT r.id, r.name, r.hidden, COALESCE(t.photoCount,0) photoCount, t.best, t.faceId, t.markId
+     FROM people r LEFT JOIN totals t ON t.rootId=r.id
+     WHERE r.id=r.rootId ${roots ? 'AND r.id IN (SELECT value FROM json_each(@roots))' : ''}
+     ORDER BY r.name IS NULL, photoCount DESC, r.id`,
+  ).all({ model: getFaceModel(), roots: JSON.stringify(roots) }) as { id: number; name: string | null; hidden: number; photoCount: number; best: number | null; faceId: number | null; markId: number | null }[]
   return rows
     .filter((r) => r.name || r.photoCount)
     .map((r) => ({ id: r.id, name: r.name, photoCount: r.photoCount, cover: r.best === null ? null : r.markId ? `m${r.markId}` : `f${r.faceId}`, hidden: !!r.hidden }))
@@ -1267,27 +1323,40 @@ export type Merged = { id: number; name: string | null; photoCount: number; cove
 /** photoIds 新的在前；faces 按像不像排，混进来的另一个人会排在一起 */
 export type PersonDetail = PersonSummary & { merged: Merged[]; photoIds: string[]; faces: FaceItem[] }
 
+// 自动归属和人工标记分开走 personId 索引。没有匹配识别结果的标记仍要保留。
+const rootMembers = `(
+  WITH owners AS (SELECT id FROM people WHERE rootId IN (SELECT value FROM json_each(@roots)))
+  SELECT f.id faceId, f.markId, f.photoId, f.personId, f.w*f.h area, 1 located, f.crop IS NOT NULL hasCrop, f.embedding
+    FROM faces f INDEXED BY idx_faces_person LEFT JOIN face_marks k ON k.id=f.markId
+    WHERE f.personId IN owners AND f.model=@model AND k.personId IS NULL
+  UNION ALL
+  SELECT f.id, k.id, COALESCE(f.photoId,k.photoId), k.personId,
+    CASE WHEN f.id IS NULL THEN k.w*k.h ELSE f.w*f.h END, f.id IS NOT NULL OR k.x IS NOT NULL,
+    CASE WHEN f.id IS NULL THEN k.crop IS NOT NULL ELSE f.crop IS NOT NULL END,
+    CASE WHEN f.id IS NOT NULL THEN f.embedding WHEN k.model=@model THEN k.embedding END
+    FROM face_marks k LEFT JOIN faces f ON f.markId=k.id AND f.model=@model
+    WHERE k.personId IN owners
+)`
+
 export function personDetail(id: unknown): PersonDetail {
-  const person = personOf(id)
-  const summary = listPeople().find((p) => p.id === person.id)
-  if (!summary) throw new ApiError(404, '人物不存在')
   const db = getDB()
+  const root = db.prepare('SELECT rootId FROM people WHERE id=?').pluck().get(Number(id)) as number | undefined
+  if (root == null) throw new ApiError(404, '人物不存在')
+  const summary = summaries([root])[0]
+  if (!summary) throw new ApiError(404, '人物不存在')
   const model = getFaceModel()
   const rows = db.prepare(
-    `SELECT m.faceId, m.markId, m.photoId, m.located, m.personId, m.area, m.hasCrop FROM ${MEMBERS} m JOIN people p ON p.id = m.personId JOIN photos ph ON ph.id = m.photoId
-     WHERE p.rootId = ? AND ${visible('m')} ORDER BY ph.dateTaken DESC, m.markId, m.faceId`,
-  ).all({ model }, person.id) as { faceId: number | null; markId: number | null; photoId: string; located: number; personId: number; area: number; hasCrop: number }[]
-  const vectorOf = {
-    face: db.prepare('SELECT embedding FROM faces WHERE id = ?').pluck(),
-    mark: db.prepare('SELECT embedding FROM face_marks WHERE id = ? AND model = ?').pluck(),
-  }
-  const located = rows.filter((r) => r.located).map((r) => ({ r, blob: (r.faceId ? vectorOf.face.get(r.faceId) : vectorOf.mark.get(r.markId, model)) as Buffer | null | undefined }))
+    `SELECT m.* FROM ${rootMembers} m JOIN photos ph ON ph.id=m.photoId
+     WHERE NOT EXISTS (SELECT 1 FROM trash t WHERE t.photoId=m.photoId) ORDER BY ph.dateTaken DESC, m.markId, m.faceId`,
+  ).all({ model, roots: JSON.stringify([root]) }) as { faceId: number | null; markId: number | null; photoId: string; located: number; personId: number; area: number; hasCrop: number; embedding: Buffer | null }[]
+  const located = rows.filter(r => r.located).map(r => ({ r, blob: r.embedding }))
   const known = located.filter((l): l is typeof l & { blob: Buffer } => !!l.blob)
   const order = alikeOrder(known.map((l) => toVector(l.blob)))
 
-  const people = loadPeople()
+  const group = db.prepare(`SELECT ${PERSON_COLUMNS} FROM people WHERE rootId=?`).all(root) as Person[]
+  const people = new Map(group.map(p => [p.id, p]))
   // 直接合进来的各算各的（包括再往下合进它的）
-  const merged = [...people.values()].filter((p) => p.mergedInto === person.id).map((p) => {
+  const merged = [...people.values()].filter((p) => p.mergedInto === root).map((p) => {
     const own = new Set(treeOf(people, p.id))
     const mine = rows.filter((r) => own.has(r.personId))
     const cover = mine.filter((r) => r.hasCrop).sort((a, b) => b.area - a.area)[0]
@@ -1304,32 +1373,23 @@ export function personDetail(id: unknown): PersonDetail {
 /** lost：原图变了，对不上位置的是谁（没起名的为空串）；null = 没有归属的脸 */
 export type LooseFace = FaceItem & { lost: string | null }
 
-const LOOSE = `m.personId IS NULL AND ${visible('m')}`
 const LOST = `m.lost = 1 AND m.personId IS NOT NULL AND ${visible('m')}`
 
 /** 没归到任何人的零散脸：位置对不上的在前，其余按清晰程度 */
 export function listLoose(limit: number): { total: number; items: LooseFace[] } {
   const db = getDB()
   const model = getFaceModel()
-  const people = loadPeople()
-  const lost = db.prepare(`SELECT m.id, m.photoId, m.personId FROM face_marks m WHERE ${LOST} ORDER BY m.id`).all() as { id: number; photoId: string; personId: number }[]
-  const faces = db.prepare(`SELECT m.faceId, m.markId, m.photoId FROM ${MEMBERS} m JOIN faces f ON f.id = m.faceId WHERE ${LOOSE} ORDER BY f.score DESC, f.id LIMIT ?`)
-    .all({ model }, limit) as { faceId: number; markId: number | null; photoId: string }[]
-  return {
-    total: countLoose(),
-    items: [
-      ...lost.map((m) => ({ ref: `m${m.id}`, photoId: m.photoId, lost: people.get(people.get(m.personId)?.rootId ?? -1)?.name ?? '' })),
-      ...faces.map((f) => ({ ...itemOf(f), lost: null })),
-    ].slice(0, limit),
-  }
-}
-
-function countLoose(): number {
-  const db = getDB()
-  return (
-    (db.prepare(`SELECT COUNT(*) FROM face_marks m WHERE ${LOST}`).pluck().get() as number) +
-    (db.prepare(`SELECT COUNT(*) FROM ${MEMBERS} m WHERE ${LOOSE}`).pluck().get({ model: getFaceModel() }) as number)
-  )
+  const rows = db.prepare(`WITH loose AS (
+    SELECT NULL faceId, m.id markId, m.photoId, COALESCE(r.name,'') lost, 0 section, NULL score
+    FROM face_marks m LEFT JOIN people p ON p.id=m.personId LEFT JOIN people r ON r.id=p.rootId WHERE ${LOST}
+    UNION ALL
+    SELECT f.id, f.markId, f.photoId, NULL, 1, f.score
+    FROM faces f LEFT JOIN face_marks k ON k.id=f.markId
+    WHERE f.model=? AND f.personId IS NULL AND k.personId IS NULL AND ${visible('f')}
+  ) SELECT *, COUNT(*) OVER () total FROM loose
+    ORDER BY section, CASE WHEN section=0 THEN markId END, score DESC, faceId LIMIT ?`)
+    .all(model, Math.max(1, limit)) as { faceId: number | null; markId: number | null; photoId: string; lost: string | null; total: number }[]
+  return { total: rows[0]?.total ?? 0, items: rows.slice(0, limit).map(row => ({ ...itemOf(row), lost: row.lost })) }
 }
 
 // 菜单只关心是否存在。人工指定的归属优先；没有对应识别结果的标记也保留。

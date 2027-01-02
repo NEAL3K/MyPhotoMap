@@ -1,4 +1,4 @@
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { awaitingReconnect } from '../../composables/appEvents'
 import { ui } from '../../composables/uiText'
 import { usePhotosStore } from '../../stores/photos'
@@ -19,9 +19,21 @@ export function useGalleryText() {
   const unsearched = shallowRef<ReadonlySet<string>>(new Set())
   const showUnsearched = ref(false)
   const ids = computed(() => showUnsearched.value ? unsearched.value : new Set(found.value?.items.map(item => item.photoId)))
+  const missing = computed(() => {
+    const c = found.value?.coverage
+    return c ? c.total - c.unavailable - c.searchable : 0
+  })
   let seq = 0
+  let controller: AbortController | undefined
+  onUnmounted(clear)
 
-  async function load() {
+  watch(showUnsearched, on => {
+    if (on && missing.value && !unsearched.value.size) void load(true)
+  })
+  async function load(onlyMissing = false) {
+    const reuse = onlyMissing && !busy.value && found.value
+    controller?.abort()
+    controller = new AbortController()
     const mine = ++seq
     const check = () => {
       if (mine !== seq || store.writesInvalid) throw new Error(ui('无法确认照片仍在当前图库'))
@@ -30,10 +42,10 @@ export function useGalleryText() {
     error.value = ''
     try {
       const { databaseId } = store
-      const result = await ocr<Found>('gallery', { databaseId, query: query.value }, check)
+      const result = reuse || await ocr<Found>('gallery', { databaseId, query: query.value }, check, controller.signal)
       const { searchable, total, unavailable } = result.coverage
-      const rest = mine === seq && searchable < total - unavailable
-        ? await ocr<{ items: { photoId: string; reason: string }[] }>('gallery', { databaseId, view: 'unsearched' }, check) : undefined
+      const rest = mine === seq && showUnsearched.value && searchable < total - unavailable
+        ? await ocr<{ items: { photoId: string; reason: string }[] }>('gallery', { databaseId, view: 'unsearched' }, check, controller.signal) : undefined
       if (mine !== seq) return
       found.value = result
       unsearched.value = new Set(rest?.items.filter(item => item.reason !== 'unavailable').map(item => item.photoId))
@@ -46,6 +58,7 @@ export function useGalleryText() {
   }
   function clear() {
     seq++
+    controller?.abort()
     query.value = error.value = ''
     busy.value = false
     found.value = undefined
@@ -59,6 +72,6 @@ export function useGalleryText() {
   }
   watch(() => [store.databaseId, store.libraryRevision, store.mustVerify, awaitingReconnect.value], clear, { flush: 'sync' })
   useTextEvents(() => { if (active.value) void load() })
-  return { query, found, ids, unsearched, showUnsearched, busy, error, active, search, clear, retry: load }
+  return { query, found, ids, missing, showUnsearched, busy, error, active, search, clear, retry: () => load() }
 }
 export type GalleryTextSearch = ReturnType<typeof useGalleryText>

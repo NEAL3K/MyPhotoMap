@@ -6,10 +6,13 @@ import { detectSequences, type SequenceRow } from './sequenceGroups'
 
 const pending = 'scanMatchingPending'
 
-export const matchingPending = () => !!getSetting(pending)
+export const matchingToken = () => getSetting(pending)
+export const matchingPending = () => !!matchingToken()
 
 export function markMatchingPending() {
-  setSetting(pending, randomUUID())
+  const token = randomUUID()
+  setSetting(pending, token)
+  return token
 }
 
 type Row = DetectionRow & SequenceRow & {
@@ -79,8 +82,7 @@ function* calculate() {
   return [...changed]
 }
 
-export async function settleMatching() {
-  const initial = getSetting(pending)
+export async function settleMatching(initial = matchingToken()) {
   if (!initial) return false
   const db = getDB()
   // 同一连接只跟踪匹配输入，其他连接提交的变化由 SQLite 标识。

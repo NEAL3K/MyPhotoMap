@@ -1,7 +1,9 @@
+import { readRevision } from '../readRevision'
 import { randomUUID } from 'node:crypto'
 import { currentDatabaseId, getDB } from '../../db'
+import { FROM_PHOTOS } from '../photoQuery'
 import { filterToSql, type PhotoFilter } from '../photoFilter'
-import { FAILED, loadFeature, photo, selection } from './store'
+import { eligible, FAILED, loadFeature, photo, selection } from './store'
 import { inferPhoto, serial, signalFor } from './inference'
 import { AiError, modelKey } from './client'
 import { assertAiAvailable } from './index'
@@ -69,8 +71,13 @@ function scope(database: string, filter: PhotoFilter) {
   const params = [...q.params, ...f.params]
   const db = getDB()
   function coverage() {
-    const { total, analysed, failed } = db.prepare(`SELECT COUNT(*) total, COUNT(r.payload) analysed,
-      COUNT(*) FILTER (WHERE ${FAILED}) failed ${sql}`).get(...params) as Record<string, number>
+    // 主键覆盖所有已处理的照片。失败和清除记录没有向量，单独从小索引扣除。
+    const source = f.where === '1=1' ? 'photos p' : FROM_PHOTOS
+    const { total, analysed, failed } = db.prepare(`SELECT COUNT(*) total, COUNT(a.photoId)-COUNT(r.photoId) analysed,
+      COUNT(*) FILTER (WHERE ${FAILED}) failed FROM ${source}
+      LEFT JOIN ai_results a ON a.task=? AND a.model=? AND a.photoId=p.id
+      LEFT JOIN ai_results r INDEXED BY ai_missing ON r.task=a.task AND r.model=a.model AND r.photoId=a.photoId AND r.payload IS NULL
+      WHERE ${eligible} AND (${f.where})`).get(...params) as Record<string, number>
     return { total, analysed, failed, unanalysed: total - analysed - failed }
   }
   function missingPage(group: MissingGroup, requested: number) {
@@ -95,9 +102,17 @@ export function listMissing(database: string, filter: PhotoFilter, group: Missin
   return scope(database, filter).missingPage(group, page)
 }
 
+const previews = new WeakMap<ReturnType<typeof getDB>, { key: string; counts: ReturnType<ReturnType<typeof scope>['coverage']> }>()
+
 export function previewFind(database: string, filter: PhotoFilter) {
   const s = scope(database, filter)
-  return { ...s.coverage(), identity: s.identity }
+  const db = getDB()
+  const key = JSON.stringify([s.identity, filter, readRevision('clip')])
+  const cached = previews.get(db)
+  if (!db.inTransaction && cached?.key === key) return { ...cached.counts, identity: s.identity }
+  const counts = s.coverage()
+  if (!db.inTransaction) previews.set(db, { key, counts })
+  return { ...counts, identity: s.identity }
 }
 
 export function createFinder(library: Library) {

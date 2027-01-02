@@ -85,6 +85,26 @@ beforeEach(() => {
 })
 
 describe('自动归入', () => {
+  it('单人详情与列表逐项相同，成员翻倍不逐张读取特征', async t => {
+    const db = getDB()
+    const reads = t.mock.method(db, 'prepare')
+    const counts: number[] = []
+    for (const n of [16, 32]) {
+      for (let i = n === 16 ? 0 : 16; i < n; i++) await shot('test' + i, [vec(0), vec(1)])
+      const [summary] = people.listPeople()
+      reads.mock.resetCalls()
+      const { faces, merged, photoIds, ...detail } = people.personDetail(summary.id)
+      counts.push(reads.mock.callCount())
+      assert.deepEqual(detail, summary)
+      assert.equal(faces.length, n)
+      assert.equal(photoIds.length, faces.length)
+      assert.deepEqual(merged, [])
+      assert.ok(!reads.mock.calls.some(c => String(c.arguments[0]).includes('SELECT embedding FROM faces WHERE id = ?')))
+      assert.deepEqual(people.listLoose(10), { total: 0, items: [] })
+    }
+    assert.equal(counts[0], counts[1])
+  })
+
   it('够三张相近的就是一个人物，不用确认；后来的直接归进去，附近没归属的旧脸一起补上', async () => {
     await shot('a1', [vec(0)])
     await shot('a2', [vec(0)])
@@ -243,6 +263,26 @@ describe('把误混的两个人拆开', () => {
 })
 
 describe('整理人物', () => {
+  it('合并、撤销、移入垃圾桶和换模型后，缓存列表与重新连接的全量汇总相同', async () => {
+    const { jia, yi } = await two()
+    const check = () => {
+      const cached = people.listPeople()
+      closeDB()
+      prepareDB()
+      assert.deepEqual(cached, people.listPeople())
+    }
+    people.listPeople()
+    const merged = await people.mergePeople([jia, yi], jia)
+    check()
+    await people.undoOp(merged.opId)
+    check()
+    getDB().exec("INSERT INTO trash(photoId,addedAt) VALUES ('a1','2026')")
+    check()
+    people.setFaceModel('ai:test')
+    check()
+  })
+
+
   it('人物状态随识别、整理、照片可见性和模型变化更新，与完整清单一致', async () => {
     const db = getDB()
     const check = () => {

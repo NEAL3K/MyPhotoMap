@@ -61,7 +61,8 @@ import { useMotion } from '../composables/motion'
 import { useMapboxToken } from '../composables/mapboxToken'
 import { useMapWithToken } from '../composables/useMapWithToken'
 import { subscribeTaskEvents, useAppEvents } from '../composables/appEvents'
-import { createMapRefresh, readLocationChanges, viewerLocationPatch } from '../utils/mapRefresh'
+import { requestLocations } from '../utils/locationData'
+import { createMapRefresh, viewerLocationPatch } from '../utils/mapRefresh'
 import { isFullChange, patchPhotos } from '../utils/photoSync'
 import {
   DEFAULT_INTRO_PARAMS, DEFAULT_TARGET, loadIntroParams, pickIntroTarget, saveIntroParams,
@@ -858,16 +859,16 @@ let locationRefresh: Promise<boolean> | undefined
 const fetchLocations = async (initial = false): Promise<boolean> => {
   const { signal } = lifetime
   const started = revision
-  const response = await fetch('/api/photos/locations', { signal })
-  if (!response.ok) throw new Error(ui('照片位置加载失败'))
-  const sig = await response.text()
+  const response = await requestLocations(signal)
+  if (!response) throw new Error(ui('照片位置加载失败'))
+  const sig = response.version
   if (signal.aborted) return false
   if (!initial && map?.isMoving()) {
     refreshQueue.defer()
     return false
   }
   // 查看器中的照片可能只是失去 GPS，按编号确认还在不在图库。
-  const changes = readLocationChanges(sig, locationsSig)
+  const changes = sig === locationsSig ? null : response.points
   const list = changes ?? markersData
   const opened = viewerId.value ? viewerPhotos.value : null
   if (opened) {
@@ -886,7 +887,7 @@ const fetchLocations = async (initial = false): Promise<boolean> => {
       if (kept !== opened) viewerPhotos.value = kept
       if (changes) {
         const ids = new Set(kept.map(p => p.id))
-        patchPhotos(kept, changes.filter(p => ids.has(p.id)).map(viewerLocationPatch))
+        patchPhotos(kept, changes.filter(p => ids.has(p.id)).map(({ seq, ...p }) => viewerLocationPatch(p)))
       }
     }
   }
