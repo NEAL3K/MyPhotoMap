@@ -261,7 +261,8 @@ export function unplacedLayout(version: string, id: string) {
   const group = segments.groups.get(id)
   if (!group) return
   const ids = group.photos.map(p => p.id)
-  const layout = getDB().prepare(`SELECT j.value AS id, p.width, p.height, p.aspectRatio FROM json_each(?) j
-    LEFT JOIN photos p ON p.id=j.value ORDER BY j.key`).all(JSON.stringify(ids)) as { id: string; width: number | null; height: number | null; aspectRatio: number | null }[]
+  const layout = getDB().prepare(`SELECT p.id, p.width, p.height, p.aspectRatio FROM json_each(?) j
+    JOIN photos p ON p.id=j.value ORDER BY j.key`).all(JSON.stringify(ids)) as { id: string; width: number | null; height: number | null; aspectRatio: number | null }[]
+  if (layout.length !== ids.length) return
   return { layout, suggestions: group.suggestions }
 }
