@@ -160,6 +160,7 @@
 
 - `web/src/pages/Home.vue` 和 `web/src/components/home/`（隐藏主页）；
 - `web/src/utils/clustering.ts`、`screenCluster.ts`（足迹页按屏幕距离把照片聚合成气泡的算法）。例外：`clustering.ts` 里为夜景加的字段与 `bubbleMarker` 归 3.1 的 `docs/globe-layers.md`；
+- 大图库测量脚本 `server/scripts/perf/` 的运行说明在 `server/scripts/HowToUse.md`；
 - `server/scripts/`、`server/src/scripts/`里的一次性脚本（`dump-photos.ts`、`reset-db.ts`、`scan-once.ts`、`update-aspect-ratio.ts`、`backfill-focus-point.ts`）；
 - `server/test/`（后端的自动测试，`pnpm test` 运行，各测试对应的功能见各自的文档）；
 - 构建与依赖配置：`package.json`、`pnpm-lock.yaml`、`tsconfig.json`、`vite.config.ts`（其中首屏日夜脚本见 3.1 的 `docs/settings.md`）等。
