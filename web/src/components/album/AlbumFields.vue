@@ -5,7 +5,7 @@
       <!-- 封面、名称、说明、一句话条件 -->
       <div v-if="part === 'fields'" class="af-left">
         <slot name="intro" />
-        <AlbumCoverPick v-if="coverFor && !compact" :urls="coverUrls" :state="coverState" :hint="coverHint" :can-reset="!!coverId" @reset="coverId = null" />
+        <AlbumCoverPick v-if="coverFor && !compact" :urls="coverUrls" :state="coverState" :hint="coverHint" :can-reset="!!coverId" :repick="!!albumId" :disabled="(!coverId && !cover?.coverPhotoId && !coverError) || (coverPending && !coverError)" @reset="repickCover" />
         <div class="af-meta">
           <label class="af-field">
             <span class="af-label">{{ ui('相册名称') }}</span>
@@ -99,7 +99,7 @@
               :class="{ 'is-pick': coverFor, 'is-cover': p.id === cover?.coverPhotoId, 'is-auto': p.id === cover?.coverPhotoId && p.id !== coverId }"
               :aria-label="coverFor ? ui('设为封面{0}', p.localDay ? isEnglish ? ` (${p.localDay})` : `（${p.localDay}）` : '') : undefined"
               :aria-pressed="coverFor ? p.id === coverId : undefined"
-              @click="coverFor && (coverId = p.id)"
+              @click="coverFor && selectCover(p.id)"
             >
               <img :src="p.miniThumbnailUrl || p.thumbnailUrl || ''" alt="" loading="lazy" decoding="async" draggable="false" />
               <span v-if="coverFor" class="pv-badge" aria-hidden="true">{{ p.id === cover?.coverPhotoId ? ui('封面') : ui('设为封面') }}</span>
@@ -185,6 +185,9 @@ const description = defineModel<string>('description', { required: true })
 const filter = defineModel<PhotoFilter | null>('filter', { default: null })
 const changed = defineModel<boolean>('changed', { default: false })
 const valid = defineModel<boolean>('valid', { default: true })
+const autoCoverId = defineModel<string | null>('autoCoverId', { default: null })
+const coverFailed = defineModel<boolean>('coverFailed', { default: false })
+const coverPending = defineModel<boolean>('coverPending', { default: false })
 const coverId = defineModel<string | null>('coverId', { default: null })
 
 const hasPreview = computed(() => !!props.baseFilter || !!props.coverFor)
@@ -454,10 +457,36 @@ const coverError = ref('')
 let coverTimer: number | null = null
 let coverCtrl: AbortController | null = null
 
+// 记录只随本次设置窗口存在，上限由预览接口给出。
+let seenCovers: string[] = []
+let repicking = false
+let restoreAuto = false
+function selectCover(id: string) {
+  repicking = false
+  restoreAuto = false
+  autoCoverId.value = null
+  coverId.value = id
+  scheduleCover(0)
+}
+function repickCover() {
+  if (!albumId) { coverId.value = null; return }
+  restoreAuto = !!coverId.value
+  repicking = !restoreAuto
+  const current = cover.value?.coverPhotoId
+  if (current && repicking) {
+    if (seenCovers.length >= (cover.value?.historyLimit ?? 1)) seenCovers = []
+    seenCovers = [...seenCovers.filter(id => id !== current), current]
+  }
+  coverId.value = null
+  scheduleCover(0)
+}
+
 function scheduleCover(delay = 150) {
   if (!props.coverFor) return
   if (coverTimer != null) clearTimeout(coverTimer)
   coverCtrl?.abort()
+  coverCtrl = null
+  coverPending.value = repicking || restoreAuto
   coverError.value = ''
   if (!dateOk.value || isEmpty.value) {
     cover.value = null
@@ -467,11 +496,21 @@ function scheduleCover(delay = 150) {
     coverTimer = null
     const mine = (coverCtrl = new AbortController())
     try {
-      const r = await previewCover({ filter: cleanFilter(currentObj.value), albumId, coverPhotoId: coverId.value }, mine.signal)
-      if (mine === coverCtrl) cover.value = r
+      const r = await previewCover({ filter: cleanFilter(currentObj.value), albumId, coverPhotoId: coverId.value,
+        excludeCoverIds: repicking ? seenCovers : undefined }, mine.signal)
+      if (mine === coverCtrl) {
+        cover.value = r
+        coverFailed.value = false
+        if (r.restarted) seenCovers = []
+        autoCoverId.value = repicking ? r.coverPhotoId : null
+        coverPending.value = false
+      }
     } catch (e: any) {
       if (mine !== coverCtrl || e?.name === 'AbortError') return
       cover.value = null
+      coverPending.value = false
+      autoCoverId.value = null
+      coverFailed.value = true
       coverError.value = e?.message || ui('读取封面失败')
     }
   }, delay)
@@ -487,6 +526,7 @@ const coverHint = computed(() => {
   if (coverError.value) return coverError.value
   const c = cover.value
   if (!c) return ''
+  if (c.reason === 'trash') return ui('所选封面在垃圾桶里，暂用自动封面')
   if (c.reason === 'removed') return ui('所选封面已移出相册，暂用自动封面')
   if (c.reason === 'outside') return ui('所选封面不在当前范围内，暂用自动封面')
   return c.coverPhotoId ? '' : ui('相册里还没有照片')

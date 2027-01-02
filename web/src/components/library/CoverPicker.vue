@@ -2,12 +2,14 @@
   <section class="picker" :aria-label="ui('换封面')">
     <header>
       <div class="layouts" role="radiogroup" :aria-label="ui('封面排法')">
-        <button v-for="l in LAYOUTS" :key="l.value" type="button" role="radio" :aria-checked="layout === l.value" @click="emit('layout', l.value)">
+        <button v-for="l in LAYOUTS" :key="l.value" type="button" role="radio" :disabled="busy" :aria-checked="layout === l.value" @click="emit('layout', l.value)">
           <svg viewBox="0 0 40 20" aria-hidden="true"><path :d="l.icon" /></svg>{{ l.label }}
         </button>
       </div>
-      <span class="hint">{{ ui('点一张照片，换到框住的那一格') }}</span>
-      <button v-if="covers.some((c) => c.pinned)" type="button" class="act-btn quiet" @click="emit('reset')">{{ ui('改回自动挑选') }}</button>
+      <span class="tip-host" v-tooltip="groupTip">
+        <button type="button" class="act-btn quiet" :disabled="busy || !!groupTip" @click="emit('group')">{{ ui('重新挑选封面') }}</button>
+      </span>
+      <button v-if="library.covers[0]?.pinCount" :disabled="busy" type="button" class="act-btn quiet" @click="emit('reset')">{{ ui('全部改回自动挑选') }}</button>
       <SegmentedControl v-model="scope" class="scope" :options="scopes" :aria-label="ui('照片范围')" />
       <button type="button" class="act-btn primary" @click="emit('done')">{{ ui('完成') }}</button>
     </header>
@@ -16,7 +18,7 @@
       <PhotoRows :rows="rows">
         <template #part="{ row }"><h3>{{ monthText(row.part.key) }}</h3></template>
         <template #cell="{ cell }">
-          <RowPhoto class="photo" :class="{ used: used.has(cell.card.photo.id), here: here === cell.card.photo.id }" :cell="cell"
+          <RowPhoto :disabled="busy" class="photo" :class="{ used: used.has(cell.card.photo.id), here: here === cell.card.photo.id }" :cell="cell"
             :aria-label="ui('用「{0}」做封面', cell.card.photo.title ?? '')" :aria-pressed="here === cell.card.photo.id"
             @click="emit('pick', cell.card.photo.id)" />
         </template>
@@ -27,7 +29,7 @@
 
 <script setup lang="ts">
 /** 换封面：在封面下面挑这个图库的照片。点一张就换到框住的那一格，不用保存 */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ui } from '../../composables/uiText'
 import { usePhotosStore, type Photo } from '../../stores/photos'
 import { useTrashStore } from '../../stores/trash'
@@ -42,12 +44,13 @@ import { keyOf, type LibraryCover, type LibraryInfo } from './types'
 
 const props = defineProps<{
   library: LibraryInfo
+  busy: boolean
   layout: CoverLayout
   /** 上面正露出来的那几张 */
   covers: LibraryCover[]
   slotOn: number
 }>()
-const emit = defineEmits<{ pick: [photoId: string]; layout: [layout: CoverLayout]; reset: []; done: [] }>()
+const emit = defineEmits<{ group: []; available: [reason: string]; pick: [photoId: string]; layout: [layout: CoverLayout]; reset: []; done: [] }>()
 
 const box = (x: number, y: number, w: number, h: number) => `M${x} ${y}h${w}v${h}h${-w}z`
 const LAYOUTS: { value: CoverLayout; label: string; icon: string }[] = [
@@ -70,6 +73,30 @@ const all = computed(() => {
     return same.get(root) && p.thumbnailUrl && !trash.has(p.id)
   })
 })
+const reason = ref('')
+const groupTip = computed(() => props.busy ? ui('正在更换封面') : !props.library.covers.some(c => !c.hasPin)
+  ? ui('全部封面均为手动选择') : reason.value)
+function updateReason(value: string) {
+  reason.value = value
+  emit('available', value)
+}
+watch(() => props.library.covers, async (_, __, onCleanup) => {
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  updateReason(ui('正在读取封面'))
+  try {
+    const res = await fetch('/api/libraries/cover/available', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ root: props.library.root }), signal: controller.signal,
+    })
+    const result = await res.json()
+    if (!res.ok) throw new Error()
+    if (!controller.signal.aborted) updateReason(result.available ? '' :
+      result.scanning ? ui('首次扫描尚未完成') : ui('没有其他照片可换'))
+  } catch {
+    if (!controller.signal.aborted) updateReason(ui('读取封面失败'))
+  }
+}, { immediate: true })
 const finals = computed(() => all.value.filter((p) => p.isFinal === 1))
 const scope = ref<'all' | 'final'>('all')
 const scopes = computed(() => [

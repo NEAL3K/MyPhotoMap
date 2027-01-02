@@ -1,3 +1,4 @@
+import { route } from '../utils/apiError'
 import { Router } from 'express'
 import { clearLibraryAutoPlaceNames, currentLibraryCovers, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
 import { hasActiveTask, listTasks } from '../services/tasks'
@@ -5,7 +6,7 @@ import { cleanOrphanCache, settleLibraryStorage, missingThumbVersion, getLibrary
 import { FEATURE_KEYS, getLibrarySettingsState, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { libraryScopeKey } from '../services/libraryRoot'
 import { estimateOnDemandEviction, evictOnDemandPreviews } from '../services/screenPreview'
-import { clearLibraryCovers, COVER_LAYOUTS, COVER_SLOTS, getCoverLayout, pinLibraryCover, setCoverLayout, type CoverLayout } from '../services/libraryCovers'
+import { waitingForFirstScan, canChangeLibraryCover, changeLibraryCovers, COVER_LAYOUTS, getCoverLayout, setCoverLayout, type CoverLayout } from '../services/libraryCovers'
 import { requireToken } from '../middleware/auth'
 import { broadcastEvent, broadcastLibraryChanged } from '../services/websocket'
 import { listScanErrors, revealScanError } from '../services/scanErrors'
@@ -94,35 +95,29 @@ librariesRouter.get('/maint-summary', (req, res) => {
   }
 })
 
+librariesRouter.post('/cover/available', route((req, res) => {
+  const p = parseRoot(req.body)
+  if ('error' in p) return res.status(400).json({ error: p.error })
+  res.json({ available: canChangeLibraryCover(p.root), scanning: waitingForFirstScan(p.root) })
+}))
+
+librariesRouter.post('/cover/change', requireToken, route((req, res) => {
+  const p = parseRoot(req.body)
+  if ('error' in p) return res.status(400).json({ error: p.error })
+  const result = changeLibraryCovers(p.root, req.body)
+  broadcastEvent({ type: 'libraries-changed', root: p.root, covers: result.covers })
+  res.json(result)
+}))
+
 // 封面选一张照片，放进某一格（slot 从 0 开始，0 是大的那张）
-librariesRouter.put('/cover', requireToken, (req, res) => {
+librariesRouter.put('/cover', requireToken, route((req, res) => {
   const p = parseRoot(req.body)
   if ('error' in p) return res.status(400).json({ error: p.error })
   const { slot, photoId } = req.body
-  if (!Number.isInteger(slot) || slot < 0 || slot >= COVER_SLOTS || typeof photoId !== 'string' || !photoId) {
-    return res.status(400).json({ error: '缺少 slot 或 photoId' })
-  }
-  try {
-    if (!pinLibraryCover(p.root, slot, photoId)) return res.status(404).json({ error: '这张照片不在这个图库里' })
-    res.json({ ok: true })
-    broadcastEvent({ type: 'libraries-changed' })
-  } catch (e: any) {
-    res.status(500).json({ error: e?.message || String(e) })
-  }
-})
-
-// 封面改回自动挑选：去掉这个图库选过的全部照片
-librariesRouter.delete('/cover', requireToken, (req, res) => {
-  const p = parseRoot(req.body)
-  if ('error' in p) return res.status(400).json({ error: p.error })
-  try {
-    clearLibraryCovers(p.root)
-    res.json({ ok: true })
-    broadcastEvent({ type: 'libraries-changed' })
-  } catch (e: any) {
-    res.status(500).json({ error: e?.message || String(e) })
-  }
-})
+  const result = changeLibraryCovers(p.root, { action: 'pin', slot, photoId })
+  broadcastEvent({ type: 'libraries-changed', root: p.root, covers: result.covers })
+  res.json({ ok: true, ...result })
+}))
 
 // 封面的排法，所有图库共用
 librariesRouter.put('/cover-layout', requireToken, (req, res) => {

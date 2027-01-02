@@ -15,7 +15,8 @@ import { getApiUsage } from './apiUsage'
 import { getMissingThumbIds, getLibraryStorage, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
 import { keyOf as libraryKeyOf, deleteLibrarySettings, getLastScanAt, getPreviewMode, getLibrarySettingsState, type LibrarySettingsState } from './librarySettings'
 import { resolveExistingLibraryRoot } from './libraryRoot'
-import { libraryCovers, type LibraryCover } from './libraryCovers'
+import { hasPending } from './autoCovers'
+import { waitingForFirstScan, libraryCovers, type LibraryCover } from './libraryCovers'
 import { deleteScanErrors, getScanErrorCount } from './scanErrors'
 import { enqueueTask, listTasks, type TaskInfo } from './tasks'
 import { previewEligibleSql } from './screenPreview'
@@ -107,6 +108,8 @@ export function removeLibrary(rootIn: string | null): RemoveLibraryResult | null
   if (rows.length === 0) return null
 
   const removedPhotos = db.transaction(() => {
+    db.prepare("DELETE FROM auto_covers WHERE kind='library' AND owner=?").run(libraryKeyOf(root))
+    db.prepare('DELETE FROM library_covers WHERE library=?').run(libraryKeyOf(root))
     changeAiRoot(db, root)
     db.prepare(`DELETE FROM trash WHERE photoId IN (SELECT id FROM photos WHERE ${where})`).run(...args)
     dropPhotoFaces(where, ...args)
@@ -221,7 +224,7 @@ function createListCache(db: ReturnType<typeof getDB>) {
     CREATE UNIQUE INDEX library_dirty_key ON library_dirty(kind, root IS NULL, IFNULL(root, ''));
   `)
   const fields = ['id', 'scanRoot', 'fileSize', 'dateTaken', 'tzOffset', 'latitude', 'longitude',
-    'locationName', 'isFinal', 'placeGroupId', 'rating', 'aspectRatio', 'thumbnailUrl', 'previewUrl',
+    'locationName', 'isFinal', 'placeGroupId', 'aspectRatio', 'thumbnailUrl', 'previewUrl',
     'mimeType', 'width', 'height', 'storageKey', 'thumbhash', 'previewKey', 'previewSize']
   for (const event of ['INSERT', 'DELETE', 'UPDATE']) {
     const refs = event === 'UPDATE' ? ['OLD', 'NEW'] : [event === 'INSERT' ? 'NEW' : 'OLD']
@@ -240,9 +243,12 @@ function createListCache(db: ReturnType<typeof getDB>) {
     for (const table of ['trash', 'library_covers']) {
       watch(table, refs.map(r => `(SELECT scanRoot FROM photos WHERE id = ${r}.photoId)`))
     }
+    watch('auto_covers', refs.map(r => `(SELECT scanRoot FROM photos WHERE id = ${r}.photoId)`),
+      `WHEN ${refs[0]}.kind='library'`)
     watch('place_groups', ['NULL'])
   }
   return { db, version: -1, stats: new Map<Root, Summary>(), covers: new Map<Root, LibraryCover[]>(),
+    waitingForScan: new Set<Root>(),
     buckets: null as ReturnType<typeof placeBucketsByRoot> | null, modes: new Map<Root, string>(),
     missing: [] as string[] }
 }
@@ -260,6 +266,7 @@ function libraryStats() {
   if (full) {
     state.stats.clear()
     state.covers.clear()
+    state.waitingForScan.clear()
     state.modes.clear()
     state.buckets = null
   }
@@ -307,7 +314,11 @@ export function currentLibraryCovers(refreshStorage = false, state = libraryStat
   }
   const changed = stats.filter(({ root }) => {
     const mode = getPreviewMode(root)
-    if (state.covers.has(root) && state.modes.get(root) === mode) return false
+    const waitingForScan = waitingForFirstScan(root)
+    const sameStatus = waitingForScan === state.waitingForScan.has(root)
+    if (waitingForScan) state.waitingForScan.add(root)
+    else state.waitingForScan.delete(root)
+    if (sameStatus && !hasPending('library', libraryKeyOf(root)) && state.covers.has(root) && state.modes.get(root) === mode) return false
     state.modes.set(root, mode)
     state.covers.delete(root)
     return true

@@ -499,11 +499,6 @@ export function filterLabel(n: number) {
   return isEnglish.value ? `Filter, ${n} active` : `筛选，已设 ${n} 项条件`
 }
 
-/** 中文和地名的「恢复自动」同字，英文要说明恢复的是封面 */
-export function coverResetLabel() {
-  return isEnglish.value ? ui('恢复自动封面') : ui('恢复自动')
-}
-
 // 同一句中文，人物选择是待执行的动作，相册记录是已经完成的移动。
 export function albumMoveTitle(target: string) {
   return isEnglish.value ? ui('已移到「{0}」', target) : ui('移到「{0}」', target)

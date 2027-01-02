@@ -548,6 +548,17 @@ export function prepareDB() {
   );
   CREATE INDEX IF NOT EXISTS idx_dismissed_suggestions_presetId ON dismissed_suggestions(presetId);
 
+  CREATE TABLE IF NOT EXISTS auto_covers (
+    kind TEXT NOT NULL, owner TEXT NOT NULL, slot INTEGER NOT NULL,
+    priority INTEGER NOT NULL CHECK(priority IN (0,1)),
+    photoId TEXT NOT NULL REFERENCES photos(id) ON UPDATE CASCADE ON DELETE CASCADE,
+    PRIMARY KEY (kind, owner, slot, priority)
+  );
+  CREATE INDEX IF NOT EXISTS idx_auto_covers_photo ON auto_covers(photoId);
+  CREATE TRIGGER IF NOT EXISTS album_cover_delete AFTER DELETE ON albums BEGIN
+    DELETE FROM auto_covers WHERE kind='album' AND owner=CAST(OLD.id AS TEXT);
+  END;
+
   -- 主人给图库封面选的照片（services/libraryCovers.ts）。library 是图库级设置的键，slot 从 0 开始；没有行的格子自动挑
   CREATE TABLE IF NOT EXISTS library_covers (
     library TEXT NOT NULL,
@@ -811,6 +822,7 @@ export function prepareDB() {
   if (!favoriteCols.some(c => c.name === 'excludedNames')) d.exec("ALTER TABLE favorite_places ADD COLUMN excludedNames TEXT NOT NULL DEFAULT '[]'")
   // 旧库的 albums 补列：来源预设，老相册留空（保持原来「盖住任何预设的建议」的规则）
   const albumCols = new Set((d.prepare('PRAGMA table_info(albums)').all() as { name: string }[]).map((c) => c.name))
+  if (!getSetting('autoCoversSince')) setSetting('autoCoversSince', new Date().toISOString())
   if (!albumCols.has('sourcePresetIds')) d.exec('ALTER TABLE albums ADD COLUMN sourcePresetIds TEXT')
   if (!(d.prepare('PRAGMA table_info(people_ops)').all() as { name: string }[]).some((c) => c.name === 'detail')) d.exec('ALTER TABLE people_ops ADD COLUMN detail TEXT')
   upgradeFaceGroups(d)

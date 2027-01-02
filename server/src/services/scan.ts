@@ -205,6 +205,7 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
     db.prepare('UPDATE album_moves SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)
     db.prepare('UPDATE albums SET coverPhotoId = ? WHERE coverPhotoId = ?').run(jpegId, rawId)
     // 图库封面：一张照片只占一格，JPEG 自己选过时用它的，RAW 那格随外键清掉
+    db.prepare('UPDATE auto_covers SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)
     db.prepare('UPDATE library_covers SET photoId = ? WHERE photoId = ? AND NOT EXISTS (SELECT 1 FROM library_covers WHERE photoId = ?)').run(jpegId, rawId, jpegId)
     // 垃圾桶里的选择不并过来：放进去的是 RAW 那一条，不能让 JPG 跟着被删
     db.prepare('DELETE FROM trash WHERE photoId = ?').run(rawId)

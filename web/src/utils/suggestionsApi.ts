@@ -470,13 +470,15 @@ export const previewFilterPage = (filter: PhotoFilter, offset: number, limit = 6
   postRead<{ photos: PreviewTile[] }>('/api/albums/preview/page', { filter, offset, limit, albumId }, signal)
 
 export type CoverPreview = {
+  restarted?: boolean
+  historyLimit?: number
   coverPhotoId: string | null // 保存后实际用哪张
-  reason: 'removed' | 'outside' | null // 所选封面暂时用不上的原因
+  reason: 'trash' | 'removed' | 'outside' | null // 所选封面暂时用不上的原因
   photos: { id: string; thumbnailUrl: string | null }[] // 相册墙上叠放的几张，第一张是封面
 }
 
 /** 保存前的封面预览；albumId 省略表示还没建的相册 */
-export const previewCover = (body: { filter: PhotoFilter; albumId?: number; coverPhotoId: string | null }, signal?: AbortSignal) =>
+export const previewCover = (body: { filter: PhotoFilter; albumId?: number; coverPhotoId: string | null; excludeCoverIds?: string[] }, signal?: AbortSignal) =>
   postRead<CoverPreview>('/api/albums/cover/preview', body, signal)
 
 /** 按当前条件计算全部维度的分面计数（每个维度排除自身条件） */

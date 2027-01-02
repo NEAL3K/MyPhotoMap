@@ -93,7 +93,7 @@ albumsRouter.post('/', requireToken, route((req, res) => {
   res.status(201).json(createAlbum(req.body))
 }))
 
-albumsRouter.get('/:id', route((req, res) => res.json(getAlbum(albumId(req.params.id)))))
+albumsRouter.get('/:id', route((req, res) => res.json(getAlbum(albumId(req.params.id), req.query.preview !== '1'))))
 
 albumsRouter.patch('/:id', requireToken, route((req, res) => res.json(updateAlbum(albumId(req.params.id), req.body))))
 

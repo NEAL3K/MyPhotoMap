@@ -14,6 +14,9 @@ export type LibrarySettingsState = {
 
 /** 封面的一格。照片不够 9 张时有几张给几张，第一格是大的那张 */
 export type LibraryCover = {
+  slot: number
+  hasPin: boolean
+  pinCount: number
   id: string
   thumbnailUrl: string
   previewUrl: string | null
