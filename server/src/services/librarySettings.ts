@@ -16,7 +16,7 @@ export type DisabledFeaturesMap = Record<FeatureKey, boolean>
 
 export const FEATURE_KEYS: readonly FeatureKey[] = ['mini-thumb', 'thumbhash', 'heic', 'geocode', 'compare']
 
-const KEY_PREVIEW_MODES = 'libraryPreviewModes'
+export const KEY_PREVIEW_MODES = 'libraryPreviewModes'
 const KEY_DISABLED_FEATURES = 'libraryDisabledFeatures'
 const KEY_LAST_SCAN_AT = 'libraryLastScanAt'
 const KEY_PREVIEW_CACHE_LIMIT = 'previewCacheLimitBytes'
@@ -31,6 +31,12 @@ export function isPictureMemoryLimit(value: unknown): value is PictureMemoryLimi
 export function pictureMemoryLimit(): PictureMemoryLimit {
   const value = Number(getSetting(KEY_PICTURE_MEMORY))
   return isPictureMemoryLimit(value) ? value : 0
+}
+
+export function pictureMemoryBudget() {
+  const limit = pictureMemoryLimit()
+  const MiB = 1024 * 1024
+  return limit ? limit * MiB : Math.floor(Math.min(os.freemem() * 0.05, 1024 * MiB))
 }
 
 export function setPictureMemoryLimit(value: PictureMemoryLimit) {

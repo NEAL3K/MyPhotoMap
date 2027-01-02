@@ -16,7 +16,8 @@ import { timeMayBeFromName } from '../services/captureTime'
 import { acquireTileSource, releaseTileSource, renderTile, TileError, tileKey } from '../services/tiles'
 import { searchPhotos } from '../services/gallerySearch'
 import { matchFileName, photoStats, queryPhotoIds, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
-import { yearBook, yearBookCovers } from '../services/yearBook'
+import { sendPage } from '../services/albumRead'
+import { yearBook } from '../services/yearBook'
 import { parseTags, restoreTags, setTag } from '../services/tags'
 import { ApiError, route } from '../utils/apiError'
 import { broadcastEvent, type PhotoMark } from '../services/websocket'
@@ -117,7 +118,7 @@ photosRouter.get('/locations', (req, res) => {
 })
 
 // 年度画册：某一年的统计和每页放哪几张
-photosRouter.get('/year-covers', route((req, res) => res.json(yearBookCovers(req.query.years))))
+photosRouter.get('/year-covers', route((req, res) => sendPage(res, { kind: 'years', years: req.query.years })))
 photosRouter.get('/year/:year', route((req, res) => res.json(yearBook(req.params.year))))
 
 // 按筛选条件查询照片：{ filter?, limit?, offset?, order?, idsOnly? }，返回 { total, photos }（idsOnly=true 时仅返回 { total, ids }）。必须注册在 /:id 之前

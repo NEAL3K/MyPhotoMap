@@ -188,6 +188,37 @@ test('按描述和参考图查找共用真实画廊筛选与版本，图库关�
     assert.equal((await query(reuse)).code, 'expired')
     assert.equal(calls, 1)
   })
+  await t.test('直接排序与快照一致，取消和中途写入都不能留下旧结果', async () => {
+    const { createFinder } = await import('../src/services/ai/findPhotos')
+    const find = createFinder(aiLibrary)
+    const request = { kind: 'photo' as const, photoId: 'a' }
+    const read = (signal?: AbortSignal) => find(database, {}, request, signal)
+    const compare = async () => {
+      const expected = rankPhotos(aiLibrary.vectors(), aiLibrary.vector('a')!, 2, 'a')
+      const actual = await read()
+      assert.deepEqual(actual.ids, expected.ids)
+      assert.equal(actual.capped, expected.capped)
+    }
+    const controller = new AbortController()
+    const cancelled = read(controller.signal)
+    controller.abort()
+    await assert.rejects(cancelled, { name: 'AbortError' })
+    const pending = read()
+    put('b', vector(1, 0))
+    await assert.rejects(pending, { code: 'expired' })
+    await compare()
+    put('b', vector(0, 1))
+    await compare()
+    db.exec("UPDATE photos SET rating=3 WHERE id='b'")
+    const changed = read()
+    db.exec("UPDATE photos SET rating=0 WHERE id='b'")
+    await assert.rejects(changed, { code: 'expired' })
+    const switching = read()
+    saveFeature({ ...feature, active: { ...model, revision: 'new' } })
+    await assert.rejects(switching, { code: 'expired' })
+    saveFeature(feature)
+    await compare()
+  })
   const next = { ...model, revision: 'two' }
   // 换到一半仍用原来的结果，换好以后旧的查询不能再用
   saveFeature({ ...feature, model: next })

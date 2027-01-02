@@ -2,8 +2,7 @@
  * 只读当前生效的 CLIP 索引。分析计划、补齐和模型切换由 AI 服务统一处理。
  * 每份内容只保留少量近邻，新内容与旧内容双向更新；删除时补齐受影响的满额列表。
  */
-import { pictureMemoryLimit } from './librarySettings'
-import os from 'node:os'
+import { pictureMemoryBudget } from './librarySettings'
 import { getDB } from '../db'
 import { modelKey } from './ai/client'
 import { loadFeature, eligible } from './ai/store'
@@ -78,8 +77,7 @@ export async function updatePictures(
   // 校验时留下第一块向量，重建时按块复用这份预算。
   // 自动档只在任务开始时读取一次可用内存，手动档使用固定上限。每条额外估留视图和索引开销。
   const bytes = source.dimension * 4
-  const limit = pictureMemoryLimit()
-  const budget = limit ? limit * MiB : Math.min(os.freemem() * 0.05, 1024 * MiB)
+  const budget = pictureMemoryBudget()
   let capacity = Math.min(candidates.length, Math.floor(budget / (bytes + 256)))
   const cache = new Map<string, Float32Array>()
   // 块结束后复用同一批视图。块内失效只能清映射，不能覆盖仍参与比较的向量。

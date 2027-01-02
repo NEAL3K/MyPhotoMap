@@ -139,8 +139,9 @@ async function finishPhoto<T extends AiTask>(task: T, model: AiModel, p: Photo, 
 }
 
 /** 搜索用。图库关闭、识别暂停时照常能用，只需要识别服务能运行正在提供结果的模型 */
-export function encode(input: Buffer | string) {
-  const signal = signalFor('use:clip')
+export function encode(input: Buffer | string, request?: AbortSignal) {
+  const task = signalFor('use:clip')
+  const signal = request ? AbortSignal.any([task, request]) : task
   const { active: model } = loadFeature('clip')
   if (!model) throw new AiError('model')
   return serial(signal, () => inferChecked('clip', model, signal, async () =>

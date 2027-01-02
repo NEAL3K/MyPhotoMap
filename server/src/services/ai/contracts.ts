@@ -131,8 +131,8 @@ export interface AiLibrary {
   /** 所有有效向量。只迭代当下版本，不跨 await 持有数据库游标。 */
   vectors(): Iterable<{ photoId: string; vector: Float32Array }>
   vector(photoId: string): Float32Array | null
-  encodeText(text: string): Promise<Float32Array>
-  encodeImage(bytes: Buffer): Promise<Float32Array>
+  encodeText(text: string, signal?: AbortSignal): Promise<Float32Array>
+  encodeImage(bytes: Buffer, signal?: AbortSignal): Promise<Float32Array>
   ocr(photoId: string): OcrResult | null
   /** 在大图里单独识别一张并保存，和开关、暂停无关 */
   ensureOcr(photoId: string): Promise<OcrResult>

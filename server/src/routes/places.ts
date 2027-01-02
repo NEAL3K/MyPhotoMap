@@ -3,7 +3,8 @@ import { geocodePlace } from '../services/geo'
 import { GeoError } from '../services/geoErrors'
 import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
-import { getPlaceGroup, listPlaceGroups, nameOnlyGroups, farAt, geocodeGroup, fetchFarCandidates, restorePlaceName } from '../services/places'
+import { sendPage } from '../services/albumRead'
+import { getPlaceGroup, farAt, geocodeGroup, fetchFarCandidates, restorePlaceName } from '../services/places'
 import { assertCoords, createFavorite, deleteFavorite, favoritePhotos, listFavorites, updateFavorite, type FavoriteChange } from '../services/favoritePlaces'
 import { fillPlaces, restoreFills, validateExpect, validateFill } from '../services/placeFill'
 import { searchOptions, searchPlaces } from '../services/placeSearch'
@@ -15,10 +16,7 @@ import { ApiError, route } from '../utils/apiError'
 export const placesRouter = Router()
 
 // 全部地点组（轻量字段，不含候选和照片）
-placesRouter.get('/groups', (req, res) => {
-  const groups = listPlaceGroups()
-  res.json(req.query.names === '1' ? [...groups, ...nameOnlyGroups()] : groups)
-})
+placesRouter.get('/groups', route((req, res) => sendPage(res, { kind: 'places', names: req.query.names === '1' })))
 
 placesRouter.get('/groups/:id', (req, res) => {
   const g = getPlaceGroup(Number(req.params.id))
