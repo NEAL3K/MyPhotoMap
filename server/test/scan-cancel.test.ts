@@ -94,3 +94,31 @@ describe('扫描取消', () => {
     assert.equal((t.result as any).fileDetails, undefined)
   })
 })
+it('入库后中断保留缩略图和匹配待办，再扫无变化也补齐，之后不重复更新', async () => {
+  const folder = path.join(home.dir, 'interrupted')
+  fs.mkdirSync(folder)
+  fs.copyFileSync(path.join(lib, 'p00.jpg'), path.join(folder, 'interrupted.jpg'))
+  const { getSetting } = await import('../src/db')
+  const { listLibraries } = await import('../src/services/libraries')
+  await listLibraries()
+  await assert.rejects(scanOnce(folder, p => {
+    if (p.processed === 1) throw new Error('interrupted')
+  }, 1), /interrupted/)
+  const row = db.prepare("SELECT id, thumbnailKey FROM photos WHERE title='interrupted'").get() as { id: string; thumbnailKey: string }
+  assert.ok(fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, row.thumbnailKey)))
+  assert.equal(getSetting('scanMatchingPending'), '1')
+  const resume = await scanOnce(folder)
+  assert.equal(resume.existingPhotos, 1)
+  assert.equal(resume.added, 0)
+  assert.equal(getSetting('scanMatchingPending'), null)
+  assert.equal(db.prepare('SELECT isEdited FROM photos WHERE id=?').pluck().get(row.id), 0)
+  const count = async () => (await listLibraries()).find(r => r.root?.endsWith('/interrupted'))?.photoCount
+  assert.equal(await count(), 1)
+  assert.equal(await count(), 1)
+  db.exec("CREATE TEMP TRIGGER forbid_match BEFORE UPDATE OF isEdited ON photos BEGIN SELECT RAISE(ABORT,'unexpected match'); END")
+  try {
+    assert.equal((await scanOnce(folder)).existingPhotos, 1)
+  } finally {
+    db.exec('DROP TRIGGER forbid_match')
+  }
+})

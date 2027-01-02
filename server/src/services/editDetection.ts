@@ -41,6 +41,7 @@ export type DetectionRow = {
   tzOffset?: string | null
   storageKey?: string | null
   scanRoot?: string | null
+  cameraInfo?: { Model?: string; ImageWidth?: number; ImageHeight?: number }
   exif?: string | null
   software?: string | null
   creatorTool?: string | null
@@ -146,7 +147,7 @@ type Parsed = {
 }
 
 function parseRow(row: DetectionRow, folders: Set<string>): Parsed {
-  const exif = safeJSON(row.exif) || {}
+  const exif = row.cameraInfo ?? safeJSON(row.exif) ?? {}
   const model = exif.Model ? String(exif.Model).trim() : null
   const w = Number(exif.ImageWidth)
   const h = Number(exif.ImageHeight)
@@ -176,12 +177,26 @@ function parseRow(row: DetectionRow, folders: Set<string>): Parsed {
 
 /** 纯函数：给定全部行与成片文件夹，返回每张照片的判定结果 */
 export function detectEdits(rows: DetectionRow[], folderList: string[]): Map<string, DetectionResult> {
+  const work = editBatches(rows, folderList)
+  let step = work.next()
+  while (!step.done) step = work.next()
+  return step.value
+}
+
+/** 扫描和手动重算共用同一套顺序和配对规则。 */
+export function* editBatches(rows: DetectionRow[], folderList: string[]) {
+  let count = 0
   const folders = new Set(folderList.map((f) => f.toLowerCase()))
-  const parsed = rows.map((r) => parseRow(r, folders))
+  const parsed: Parsed[] = []
+  for (const row of rows) {
+    if (++count % 512 === 0) yield
+    parsed.push(parseRow(row, folders))
+  }
 
   // 每个机型的“原生尺寸”：出现最多的 (max,min) 尺寸，且该机型 >= 5 张
   const modelDims = new Map<string, Map<string, number>>()
   for (const p of parsed) {
+    if (++count % 512 === 0) yield
     if (!p.model || !p.dims) continue
     const m = modelDims.get(p.model) ?? new Map<string, number>()
     m.set(p.dims, (m.get(p.dims) ?? 0) + 1)
@@ -195,7 +210,6 @@ export function detectEdits(rows: DetectionRow[], folderList: string[]): Map<str
   }
 
   // 原片候选：没有强信号的照片
-  const candidates = parsed.filter((p) => p.strong.length === 0)
   const byTime = new Map<string, Parsed[]>()
   const byDocId = new Map<string, Parsed[]>()
   const push = (m: Map<string, Parsed[]>, k: string | null | undefined, p: Parsed) => {
@@ -204,7 +218,9 @@ export function detectEdits(rows: DetectionRow[], folderList: string[]): Map<str
     a.push(p)
     m.set(k, a)
   }
-  for (const c of candidates) {
+  for (const c of parsed) {
+    if (++count % 512 === 0) yield
+    if (c.strong.length) continue
     if (c.row.dateTaken && c.row.subSecTimeOriginal && c.model) {
       push(byTime, `${takenMs(c.row.dateTaken, c.row.tzOffset)}|${c.row.subSecTimeOriginal}|${c.model}`, c)
     }
@@ -238,6 +254,7 @@ export function detectEdits(rows: DetectionRow[], folderList: string[]): Map<str
 
   const result = new Map<string, DetectionResult>()
   for (const p of parsed) {
+    if (++count % 512 === 0) yield
     const reasons = [...p.strong]
     let originalPhotoId: string | null = null
 

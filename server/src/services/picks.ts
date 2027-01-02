@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import path from 'node:path'
 import { statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -236,14 +237,23 @@ export function pickFolderInfo() {
 }
 
 // 这些路径里哪些已经是库里的照片（含垃圾桶里的）
-function indexedAmong(keys: Set<string>) {
+async function indexedAmong(keys: Set<string>) {
   const found = new Set<string>()
   if (!keys.size) return found
-  for (const p of getDB().prepare('SELECT storageKey,rawKey FROM photos').iterate() as Iterable<Row>)
-    for (const file of [p.storageKey, p.rawKey]) {
-      const key = pathCompareKey(file)
-      if (keys.has(key)) found.add(key)
+  const read = getDB().prepare('SELECT rowid AS pos,storageKey,rawKey FROM photos WHERE rowid>? ORDER BY rowid LIMIT 512')
+  let pos = -Infinity
+  while (found.size < keys.size) {
+    const rows = read.all(pos) as (Row & { pos: number })[]
+    for (const p of rows) {
+      for (const file of [p.storageKey, p.rawKey]) {
+        const key = pathCompareKey(file)
+        if (keys.has(key)) found.add(key)
+      }
+      pos = p.pos
     }
+    if (rows.length < 512) break
+    await nextTurn()
+  }
   return found
 }
 
@@ -255,9 +265,11 @@ export async function pickScanFilter(paths: string[]) {
   const managed = getDB().prepare('SELECT * FROM pick_links WHERE managed=1').all() as Registered[]
   if (!managed.length) return { skip, noMove }
   const targets = new Set(managed.map(r => pathCompareKey(r.target)))
+  // 指定的选片夹可能在扫描目录外，没有目标时无需逐一核对入库路径。
+  if (!paths.some(file => targets.has(pathCompareKey(file)))) return { skip, noMove }
   const wanted = new Set(managed.map(r => pathCompareKey(r.source)))
   // 原片在库里，或这次一起扫描到（移除图库后重新添加），才能不收录它的链接
-  const known = indexedAmong(new Set([...wanted, ...targets]))
+  const known = await indexedAmong(new Set([...wanted, ...targets]))
   const sources = new Set(known)
   // 用户可能已有 Picked / PICKED。遇到启用了大小写敏感的同名目录时不猜。
   const present = new Map<string, string | null>()
@@ -295,7 +307,7 @@ export async function planPickMoves(files: string[], root?: string, chosen?: str
   const db = getDB()
   const selected = chosen ?? pickFolder()
   const rows = db.prepare(`SELECT l.*, p.id, p.storageKey, p.rawKey, s.mainStamp, s.rawStamp, s.pendingMain, s.pendingRaw
-    FROM photos p JOIN pick_sources s ON s.photoId=p.id
+    FROM pick_sources s CROSS JOIN photos p ON s.photoId=p.id
     JOIN pick_links l ON l.source IN (p.storageKey,p.rawKey,s.pendingMain,s.pendingRaw)
     WHERE l.managed=1`).all() as (Registered & Row & { pendingMain: string | null; pendingRaw: string | null })[]
   if (!rows.length) return plan
@@ -405,7 +417,7 @@ export async function planPickMoves(files: string[], root?: string, chosen?: str
     }
     checks.push({ ...move, target, folder, identity: old.identity, managed: 1 })
   }
-  const indexed = indexedAmong(new Set(checks.map(r => pathCompareKey(r.target))))
+  const indexed = await indexedAmong(new Set(checks.map(r => pathCompareKey(r.target))))
   try { plan.links = await verified(checks.filter(r => !indexed.has(pathCompareKey(r.target)))) }
   catch { console.warn('[Scan] 未能核实选片位置，保留原登记') }
   return plan
@@ -477,7 +489,7 @@ export async function putPicks(body: unknown, signal?: AbortSignal) {
   let added = 0, existing = 0
   try {
     // 已入库（包括垃圾桶）的同名目标即使暂时不可见，也不能借选片重新创建。
-    const indexed = indexedAmong(new Set(files.map(f => pathCompareKey(f.target))))
+    const indexed = await indexedAmong(new Set(files.map(f => pathCompareKey(f.target))))
     const checks = files.map(f => ({ ...f, existingOnly: f.existingOnly || indexed.has(pathCompareKey(f.target)) }))
     await windowsLinks(checks, true, (i, state) => {
       const { id, source, target, stamp } = files[i]

@@ -226,8 +226,13 @@ function createListCache(db: ReturnType<typeof getDB>) {
   for (const event of ['INSERT', 'DELETE', 'UPDATE']) {
     const refs = event === 'UPDATE' ? ['OLD', 'NEW'] : [event === 'INSERT' ? 'NEW' : 'OLD']
     function watch(table: string, roots: string[], when = '') {
+      // 增删无地点的照片、修改星级等，不影响跨库地点组的归属。
+      const membership = event === 'UPDATE'
+        ? '(OLD.placeGroupId IS NOT NEW.placeGroupId OR (NEW.placeGroupId IS NOT NULL AND OLD.scanRoot IS NOT NEW.scanRoot))'
+        : refs[0] + '.placeGroupId IS NOT NULL'
       db.exec(`CREATE TEMP TRIGGER lib_${table}_${event} AFTER ${event} ON main.${table} ${when} BEGIN
         ${roots.map(root => `INSERT INTO library_dirty VALUES (${root}, '${table}') ON CONFLICT DO NOTHING;`).join(' ')}
+        ${table === 'photos' ? `INSERT INTO library_dirty SELECT NULL, 'place_groups' WHERE ${membership} ON CONFLICT DO NOTHING;` : ''}
       END`)
     }
     watch('photos', refs.map(r => r + '.scanRoot'), event === 'UPDATE'
@@ -260,7 +265,7 @@ function libraryStats() {
   }
   for (const { root, kind } of dirty) {
     if (kind !== 'place_groups') state.covers.delete(root)
-    if (kind === 'photos' || kind === 'place_groups') state.buckets = null
+    if (kind === 'place_groups') state.buckets = null
     if (kind === 'photos') {
       roots.add(root)
       state.stats.delete(root)
@@ -268,8 +273,9 @@ function libraryStats() {
     }
   }
   if (full || roots.size) {
-    const where = full ? '' : "WHERE scanRoot IN (SELECT root FROM library_dirty WHERE kind = 'photos')" +
-      (roots.has(null) ? ' OR scanRoot IS NULL' : '')
+    const where = full ? '' : `WHERE COALESCE(scanRoot,'') IN (
+      SELECT COALESCE(root,'') FROM library_dirty WHERE kind='photos'
+    ) AND (scanRoot IN (SELECT root FROM library_dirty WHERE kind='photos')${roots.has(null) ? ' OR scanRoot IS NULL' : ''})`
     const rows = db.prepare(`
       SELECT scanRoot AS root,
         COUNT(*) AS photoCount,
@@ -414,7 +420,7 @@ type TargetGroup = { id: number; lat: number; lng: number; pending: number; shar
 // 该图库涉及的地点组（至少有一张该图库照片），shared 表示是否也含其他图库的照片
 function libraryGroups(rootIn: string | null): TargetGroup[] {
   const root = rootIn === null ? null : resolveExistingLibraryRoot(rootIn)
-  const where = root === null ? 'scanRoot IS NULL' : 'scanRoot = ?'
+  const where = root === null ? 'scanRoot IS NULL' : "COALESCE(scanRoot,'') = ? AND scanRoot IS NOT NULL"
   const other = root === null ? 'scanRoot IS NOT NULL' : '(scanRoot IS NULL OR scanRoot <> ?)'
   const args = root === null ? [] : [root]
   return getDB().prepare(`

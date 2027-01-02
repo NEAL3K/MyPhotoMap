@@ -23,8 +23,8 @@ import { getDB } from '../db'
 import { createLimiter, mapInOrder, type Limiter } from '../utils/concurrency'
 import { resolveWithinBase } from '../utils/folderPath'
 import { pickOuterRoot } from '../utils/scanRoot'
-import { recomputeEditDetection } from './editDetection'
-import { recomputeSequenceGroups } from './sequenceGroups'
+import { setImmediate as nextTurn } from 'node:timers/promises'
+import { markMatchingPending, matchingPending, settleMatching } from './scanMatching'
 import { assignPlaceGroups, resolvePhotos } from './places'
 import { mergeRawTags } from './tags'
 import { applyDeletedMarks, deletedPhotoOf, filesOf, finishRestores, isDeletedPhotoId, keepDeletedPhoto, moveTrashPaths, purgeDeletedPhotos, stampOf, type FileStamp } from './deletedPhotos'
@@ -127,7 +127,7 @@ function queryPhotosUnderDir(baseNorm: string): CleanupRow[] {
   const likePattern = `${escapeLike(dirPrefix(baseNorm))}%`
   return db
     .prepare(
-      "SELECT id, storageKey, fileSize, lastModified, mimeType, originalUrl, scanRoot, thumbnailKey, miniThumbnailKey, previewKey, rawKey, livePhotoVideoKey FROM photos WHERE storageKey LIKE ? ESCAPE '\\'",
+      "SELECT id, storageKey, fileSize, lastModified, mimeType, originalUrl, scanRoot, thumbnailKey, miniThumbnailKey, previewKey, rawKey, livePhotoVideoKey FROM photos INDEXED BY idx_photos_storageKey WHERE storageKey LIKE ? ESCAPE '\\'",
     )
     .all(likePattern) as CleanupRow[]
 }
@@ -138,16 +138,21 @@ function queryPhotosUnderDir(baseNorm: string): CleanupRow[] {
  * - 落在 unreadableDirs 之下的记录跳过
  * - 单文件 stat 报非 ENOENT/ENOTDIR 错误时只跳过该文件并打日志，不记入 unreadableDirs
  */
-function filterDeletedPhotos(
+async function filterDeletedPhotos(
   rows: CleanupRow[],
   baseNorm: string,
   unreadableDirs: Set<string>,
   label: string,
-): CleanupRow[] {
+): Promise<CleanupRow[]> {
   console.log(`[Scan] ${label}: Found ${rows.length} records to check`)
 
   const deleted: CleanupRow[] = []
+  let started = performance.now()
   for (const r of rows) {
+    if (performance.now() - started > 12) {
+      await nextTurn()
+      started = performance.now()
+    }
     const absKey = normalizeKey(r.storageKey)
     if (!isUnderDir(absKey, baseNorm)) continue
     if (isInsideAnyDir(absKey, unreadableDirs)) continue
@@ -170,7 +175,7 @@ function filterDeletedPhotos(
  * - 单文件 stat 报非 ENOENT/ENOTDIR 错误时只跳过该文件并打日志，不记入 unreadableDirs
  * - JPEG 没了、同名 RAW 还在但这次读取出错的（failedRaws）留着，等下次能读时再改用 RAW
  */
-function findDeletedPhotos(baseAbs: string, unreadableDirs: Set<string>, failedRaws: Set<string>): CleanupRow[] {
+async function findDeletedPhotos(baseAbs: string, unreadableDirs: Set<string>, failedRaws: Set<string>): Promise<CleanupRow[]> {
   const baseNorm = normalizeKey(baseAbs)
   const rows = queryPhotosUnderDir(baseNorm).filter((r) => !r.rawKey || !failedRaws.has(r.rawKey))
   return filterDeletedPhotos(rows, baseNorm, unreadableDirs, 'Cleanup')
@@ -185,6 +190,7 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
   const raw = db.prepare('SELECT portfolioPick, rating, userTags, placeOverride, placeNameMode, placeGroupId, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE id = ?').get(rawId) as
     { portfolioPick: number | null; rating: number | null; userTags: string | null; placeOverride: string | null; placeNameMode: string | null; placeGroupId: number | null; thumbnailKey: string | null; miniThumbnailKey: string | null; previewKey: string | null }
   db.transaction(() => {
+    markMatchingPending()
     // 手动填的地点（坐标、名字、城市）是一起的，不逐列拼；JPEG 已有手动坐标时优先，单张改名独立保留
     db.prepare(`UPDATE photos SET (manualLat, manualLng, manualName, manualCity, manualCountry, gpsArea) =
       (SELECT manualLat, manualLng, manualName, manualCity, manualCountry, gpsArea FROM photos WHERE id = ?)
@@ -284,7 +290,7 @@ async function detectAndApplyMoves(
   }
   if (addedByKey.size === 0) return noPairs()
 
-  const goneRows = filterDeletedPhotos(rows, baseNorm, unreadableDirs, 'Move detection')
+  const goneRows = await filterDeletedPhotos(rows, baseNorm, unreadableDirs, 'Move detection')
   if (goneRows.length === 0) return noPairs()
 
   const goneByKey = new Map<string, CleanupRow[]>()
@@ -338,6 +344,7 @@ async function detectAndApplyMoves(
       return next && present.has(next) && checkPhotoFileStatus(path.normalize(old)) === 'deleted' ? next : old
     }
     const saved = db.transaction(() => {
+      markMatchingPending()
       for (const { row, storageKey } of pairs) {
         const originalUrl = row.originalUrl?.startsWith('/preview/')
           ? row.originalUrl
@@ -648,6 +655,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
 
     if (existing && sameMeta && hasThumb && hasPreview) {
       // 升级时硬盘没连上、还没从原图补读拍摄时间的，这次补上
+      if (existing.timePending) markMatchingPending()
       const timeRefreshed = !!existing.timePending && !!(await refreshCaptureTime(existing.id, file))
       const now = await liveOf()
       return { file, fileName, id, stamps, status: 'existing', timeRefreshed, liveChange: sameLiveState(now, existing) ? undefined : now, rawKeyChange: rawKey !== (existing.rawKey ?? null) ? rawKey : undefined }
@@ -917,6 +925,13 @@ export async function scanOnce(
   shouldCancel?: () => boolean
 ): Promise<ScanResult> {
   let added = 0, updated = 0, moved = 0, skippedFiles = 0, existingPhotos = 0, errors = 0, cleaned = 0, removed = 0
+  // 上一轮在写入后中断，地点和匹配都要补齐。
+  let placesChanged = matchingPending()
+  let marked = false
+  const mark = () => {
+    if (!marked) markMatchingPending()
+    marked = true
+  }
   const rawBase = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
   // 入口统一改写成硬盘真实大小写；库里已有同一图库时沿用库里的写法，保证 storageKey / scanRoot 精确命中且不重复入库
   const scanRoot = resolveScanRoot(rawBase)
@@ -1059,7 +1074,7 @@ export async function scanOnce(
       } else if (result.status === 'existing') {
         if (result.id && uncertain.has(result.id)) reviewed.add(result.id)
         existingPhotos++
-        if (result.timeRefreshed) changedQuietly = true
+        if (result.timeRefreshed) placesChanged = changedQuietly = true
         if (result.id && result.rawKeyChange !== undefined) rawKeyChanges.push({ id: result.id, rawKey: result.rawKeyChange })
         if (result.id && result.liveChange) {
           const c = result.liveChange
@@ -1076,6 +1091,8 @@ export async function scanOnce(
         scanErrors.push({ file: normalizeKey(result.file), reason: result.errorReason ?? 'unknown' })
         console.error('Scan error for', result.file, result.error)
       } else if (result.status === 'added' || result.status === 'updated') {
+        mark()
+        if (result.status === 'updated' || result.photoData?.latitude != null) placesChanged = true
         await writeProcessed(result)
         if (result.photoData && uncertain.has(result.photoData.id)) reviewed.add(result.photoData.id)
         if (result.status === 'added') {
@@ -1111,7 +1128,10 @@ export async function scanOnce(
         const row = getRoot.get(id) as { scanRoot?: string | null } | undefined
         if (!row) continue
         const next = pickOuterRoot(row.scanRoot, scanRoot)
-        if (next !== (row.scanRoot ?? null)) setRoot.run(next, id)
+        if (next !== (row.scanRoot ?? null)) {
+          mark()
+          setRoot.run(next, id)
+        }
       }
     })()
   }
@@ -1134,6 +1154,7 @@ export async function scanOnce(
       const rawId = idOf.get(raw) as string | undefined
       const jpegId = rawId && (idOf.get(jpeg) as string | undefined)
       if (!rawId || !jpegId) continue
+      placesChanged = true
       mergeRawRecord(jpegId, rawId)
       removed++
     }
@@ -1169,13 +1190,14 @@ export async function scanOnce(
           if (!current.every((f) => !f.failure && saved.some((s) => s.path === f.path && s.fileSize === f.fileSize && s.lastModified === f.lastModified))) continue
           if (db.prepare('UPDATE trash SET error = NULL WHERE photoId = ? AND error = ?').run(id, row.error).changes) trashChanged = true
         }
-        const deletedRows = findDeletedPhotos(baseAbs, unreadableDirs, failedRaws)
+        const deletedRows = await findDeletedPhotos(baseAbs, unreadableDirs, failedRaws)
         for (const r of deletedRows) {
           // 删到一半软件被关掉的：文件已进回收站、记录还没来得及删，照样保留手动数据
           if (db.prepare('SELECT 1 FROM trash WHERE photoId = ?').get(r.id)) {
             keepDeletedPhoto(r.id)
             trashChanged = true
           }
+          mark()
           const result = removePhotoRecord(r)
           if (result.removed) removed++
           if (result.thumb) {
@@ -1194,31 +1216,19 @@ export async function scanOnce(
   // 清理计数只算删掉的缩略图，不能用它判断垃圾桶是否变了。
   if (trashChanged || moved || updated) broadcastEvent({ type: 'trash-changed' })
 
-  // 重新判定哪些是修过的作品（纯 DB 计算）
-  try {
-    const s = recomputeEditDetection()
-    console.log(`[Scan] Edit detection: ${s.edited}/${s.total} edited, ${s.paired} paired`)
-  } catch (e) {
-    console.error('[Scan] Edit detection error:', e)
+  // 纯新增且没有坐标的照片不会改变已有地点。还原可能带回手动坐标或组名。
+  await nextTurn()
+  const restores = getDB().prepare('SELECT 1 FROM deleted_photos d JOIN photos p ON p.id=d.photoId LIMIT 1').get()
+  if (placesChanged || removed || restores) {
+    getDB().transaction(() => {
+      assignPlaceGroups()
+      if (restores) finishRestores()
+      resolvePhotos()
+    })()
   }
 
-  // 识别连拍 / 包围曝光（纯 DB 计算，依赖编辑判定结果来挑选重复文件）
-  try {
-    const q = recomputeSequenceGroups()
-    console.log(`[Scan] Sequence groups: ${q.groups} groups, ${q.photos} photos`)
-  } catch (e) {
-    console.error('[Scan] Sequence groups error:', e)
-  }
-
-  // 地点分组（纯 DB）→ 已编码的组立即写回名字。新组的地名查询由扫描任务结束后登记成后台任务（scanTask.ts）
-  try {
-    const g = assignPlaceGroups()
-    console.log(`[Scan] Place groups: +${g.created} created, ${g.assigned} assigned, ${g.removed} removed`)
-    finishRestores()
-    resolvePhotos()
-  } catch (e) {
-    console.error('[Scan] Place groups error:', e)
-  }
+  await nextTurn()
+  if (await settleMatching()) changedQuietly = true
 
   // 删除记录时立即作废各窗口的旧照片。普通增改由任务完成通知刷新，避免同一次扫描重复读取。
   if (removed) broadcastEvent({ type: 'photos-changed', invalidated: true })
