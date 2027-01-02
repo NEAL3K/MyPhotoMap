@@ -29,7 +29,7 @@
       </div>
       <!-- 照片：平铺在世界层，按照片 id 做 key，排布变化时同一张照片是同一个元素，位移才接得上 -->
       <div v-for="c in cards" :key="c.id" class="cell" tabindex="-1" :class="{
-        morph, picked: selecting && selected.has(c.id), trashed: trash.byId.has(c.id),
+        morph, backed: hasBackdrop, picked: selecting && selected.has(c.id), trashed: trash.byId.has(c.id),
         dimmed: selecting && selected.size && !selected.has(c.id) && !trash.byId.has(c.id),
       }" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
         :style="[
@@ -40,7 +40,7 @@
           },
           avgPlaceholderStyle(c.p),
         ]">
-        <img v-if="camReady && c.p.thumbnailUrl" :src="initialThumbSrc(c.p)" alt="" loading="lazy" decoding="async"
+        <img v-if="camReady && !inOverview && c.p.thumbnailUrl" :src="initialThumbSrc(c.p)" alt="" loading="lazy" decoding="async"
           draggable="false" @load="onImgLoad" @error="onImgError($event, c.p)" @vue:mounted="onImgMounted" />
         <span v-if="c.p.isLivePhoto" class="live" role="img" :aria-label="ui('实况照片')" @vue:mounted="onTagMounted"><LiveIcon /></span>
         <TrashTag v-if="trash.byId.has(c.id)" @vue:mounted="onTagMounted" />
@@ -100,6 +100,7 @@ function syncThumbBand(k = cam.k) {
 }
 function initialThumbSrc(p: Photo): string | undefined {
   if (!p.thumbnailUrl) return undefined
+  if (!p.miniThumbnailUrl) upgradedIds.add(p.id)
   if (thumbBand === 'mini' && !upgradedIds.has(p.id) && p.miniThumbnailUrl) return p.miniThumbnailUrl
   return p.thumbnailUrl
 }
@@ -326,26 +327,57 @@ function mountGroups() {
 const cells = shallowRef<Cell[]>([]) // 顺序稳定：留下的照片保持原有先后，新来的追加在后面
 const morph = ref(false) // 位移动画进行中：照片和团标签加上过渡
 const cards = shallowRef<Cell[]>([])
+const hasBackdrop = ref(false)
+const inOverview = ref(false)
 const overviewEl = ref<HTMLCanvasElement | null>(null)
 const overview = createOverview()
 const icons = ref<HTMLElement | null>(null)
 let dense: Cell[] = []
+let firstPaint = 0
 const painted = { x: 0, y: 0, k: 1 }
 const hovered = shallowRef<Cell>()
 function updateViewport() {
-  const next = visibleCells(cells.value, cam, cw, ch, CELL)
+  // 小相册保留所有原生卡片，平移和缩放不重建图片。
+  if (cells.value.length <= 2000) {
+    cards.value = cells.value
+    dense = []
+    inOverview.value = false
+    if (!hasBackdrop.value) return
+  }
+  const next = cells.value.length <= 2000
+    ? { cards: cells.value, overview: [] as Cell[] }
+    : visibleCells(cells.value, cam, cw, ch, CELL)
   // 手势中复用已经绘好的全景，停稳后再按新的像素密度重画。
-  if (interacting && dense.length && next.overview.length && overviewEl.value) {
+  if (interacting && dense.length && next.overview.length && overviewEl.value && !overviewEl.value.hidden) {
     dense = next.overview
     overviewEl.value.style.transform = `translate(${cam.x - painted.x * cam.k / painted.k}px,${cam.y - painted.y * cam.k / painted.k}px) scale(${cam.k / painted.k})`
     return
   }
   Object.assign(painted, cam)
   if (overviewEl.value) overviewEl.value.style.transform = ''
+  const originals = new Map<string, HTMLImageElement>()
+  if (next.overview.length && !dense.length) {
+    worldEl.value?.querySelectorAll<HTMLImageElement>('.cell img.is-loaded').forEach(img => {
+      const id = img.parentElement?.dataset.pid
+      if (id) originals.set(id, img)
+    })
+  }
   dense = next.overview
+  inOverview.value = !!dense.length
+  if (dense.length && !hasBackdrop.value) {
+    hasBackdrop.value = true
+    // 首次全景在布局提交后再分配图集，避免与分组、测量标签挤在同一帧。
+    firstPaint = requestAnimationFrame(schedule)
+    cards.value = []
+    return
+  }
   hovered.value = undefined
   if (cards.value.length !== next.cards.length || next.cards.some((c, i) => cards.value[i] !== c)) cards.value = next.cards
-  if (overviewEl.value) overview.paint(overviewEl.value, dense, cam, cw, ch, CELL, props.selecting ? props.selected : null, id => trash.byId.has(id))
+  if (overviewEl.value && hasBackdrop.value) {
+    const removed = trash.byId
+    overview.paint(overviewEl.value, dense.length ? dense : next.cards, cam, cw, ch, CELL,
+      props.selecting ? props.selected : null, id => removed.has(id), originals, !dense.length)
+  }
 }
 function hit(e: PointerEvent) {
   if (!dense.length || !rootEl.value) return
@@ -356,7 +388,7 @@ function hit(e: PointerEvent) {
 }
 watch([() => props.selecting, () => props.selected, () => trash.rev], schedule)
 
-const placeholders = useFilterFields(() => cards.value.filter(c => !c.gone).map(c => c.p), 'card')
+const placeholders = useFilterFields(() => inOverview.value ? [] : cards.value.filter(c => !c.gone).map(c => c.p), 'card')
 watch(placeholders.loading, loading => {
   if (!loading) nextTick(() => scheduleThumbhashes(cards.value))
 })
@@ -988,6 +1020,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  cancelAnimationFrame(firstPaint)
   cancelAnimationFrame(groupFrame)
   overview.cancel()
   rootEl.value?.removeEventListener('wheel', onWheel)
@@ -1159,6 +1192,9 @@ watch(
   background: color-mix(in srgb, var(--p-muted) 16%, transparent);
   contain: layout paint; /* 照片平铺后几百个元素同层，各自独立绘制，位移时互不牵连 */
 }
+
+/* 全景切到近景时，原有画面一直保留在卡片下，直到图片淡入。 */
+.cell.backed { background: transparent !important; }
 
 /* 缩放时以图标中心为原点，尺寸上限与实况标记一起由 tagTransform 控制。 */
 .cell.trashed img { filter: var(--trash-filter); }

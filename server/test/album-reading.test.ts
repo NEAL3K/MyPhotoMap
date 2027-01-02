@@ -75,6 +75,34 @@ it('视口只取附近的照片，全景超过节点上限时仍保留每张的�
   assert.ok(fit.cards.length <= 32)
   assert.deepEqual(fit.overview, cells)
 })
+it('全景拖动和点选保留已画好的缩略图，不重新请求', async () => {
+  const { createOverview } = await import('../../web/src/utils/albumViewport')
+  let requests = 0
+  const noop = () => {}
+  const context = new Proxy({ drawImage: noop }, { get: (obj, key) => Reflect.get(obj, key) ?? noop })
+  const canvas = () => ({ getContext: () => context, width: 0, height: 0 }) as unknown as HTMLCanvasElement
+  const view = createOverview(canvas, () => ({
+    naturalWidth: 96, naturalHeight: 96,
+    set src(_value: string) { requests++ },
+    decode: async () => {},
+  }) as HTMLImageElement)
+  const cells = Array.from({ length: 400 }, (_, i) => ({
+    x: i % 20 * 72, y: Math.floor(i / 20) * 72, id: String(i), p: { thumbnailUrl: String(i) },
+  }))
+  const screen = canvas()
+  const paint = (x: number, picked = false) => view.paint(screen, cells, { x, y: 0, k: 0.5 }, 800, 800, 66,
+    picked ? new Set(['0']) : null, () => false)
+  paint(0)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(requests, cells.length)
+  for (const c of cells) Object.assign(c.p, { miniThumbnailUrl: 'mini/' + c.id })
+  paint(10)
+  paint(10, true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(requests, cells.length)
+  view.cancel()
+})
+
 it('后台快照与同一库直接查询逐字段一致，可以取消', async () => {
   const { readAlbum } = await import('../src/services/albumRead')
   const controller = new AbortController()

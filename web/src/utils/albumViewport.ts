@@ -11,12 +11,21 @@ export function visibleCells<T extends Position>(all: T[], camera: Camera, width
   return near.length > limit ? { cards: [] as T[], overview: near } : { cards: near, overview: [] as T[] }
 }
 
-/** 小比例全景仍要显示所有照片。按地址合并同图，分批解码；只缓存最近用的一小批图。 */
-export function createOverview() {
-  const cache = new Map<string, HTMLImageElement>()
-  let generation = 0
+type Tile = { x: number; y: number; ready: boolean; detail: number }
+type Cell = Position & { id: string; p: { thumbnailUrl?: string | null; miniThumbnailUrl?: string | null; isLivePhoto?: unknown } }
+
+/** 离屏图集只存裁好的照片，标记始终画在输出层。图集预算按屏幕像素分配。 */
+export function createOverview(
+  makeCanvas = () => document.createElement('canvas'),
+  makeImage = () => new Image(),
+) {
+  let atlas: HTMLCanvasElement | undefined
   let frame = 0
-  const active = new Set<HTMLImageElement>()
+  let side = 0
+  let tiles = new Map<string, Tile>()
+  let pending = new Map<string, string>()
+  const active = new Map<string, HTMLImageElement>()
+  let commit: (url: string, image: HTMLImageElement) => void = () => {}
   // 用同一套 SVG 绘制缩小后的实况、垃圾桶标识。
   function icon(svg: SVGElement) {
     const image = new Image()
@@ -32,38 +41,92 @@ export function createOverview() {
     trash = icon(icons[1])
   }
   function cancel() {
-    generation++
-    cancelAnimationFrame(frame)
-    for (const image of active) image.removeAttribute('src')
+    if (frame) cancelAnimationFrame(frame)
+    pending.clear()
+    for (const img of active.values()) img.removeAttribute('src')
     active.clear()
+    tiles.clear()
+    atlas = undefined
+    commit = () => {}
   }
 
-  function paint<T extends Position & { id: string; p: { thumbnailUrl?: string | null; miniThumbnailUrl?: string | null; isLivePhoto?: unknown } }>(
-    canvas: HTMLCanvasElement, near: T[], cam: Camera, width: number, height: number, size: number,
+  async function load() {
+    while (pending.size) {
+      const [url, src] = pending.entries().next().value!
+      pending.delete(url)
+      const img = makeImage()
+      active.set(url, img)
+      img.src = src
+      try {
+        await img.decode()
+        if (active.get(url) === img) commit(url, img)
+      } catch { /* 缩略图不可用时保留之前的画面 */ }
+      finally { if (active.get(url) === img) active.delete(url) }
+    }
+  }
+
+  function paint(
+    canvas: HTMLCanvasElement, near: Cell[], cam: Camera, width: number, height: number, size: number,
     selected: ReadonlySet<string> | null, trashed: (id: string) => boolean,
+    originals?: Map<string, HTMLImageElement>, backdropOnly = false,
   ) {
-    cancel()
-    const mine = generation
+    if (frame) cancelAnimationFrame(frame)
+    frame = 0
     canvas.hidden = !near.length
     if (!near.length) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    const scale = window.devicePixelRatio || 1
-    canvas.width = Math.ceil(width * scale)
-    canvas.height = Math.ceil(height * scale)
+    const scale = globalThis.devicePixelRatio || 1
+    const w = Math.ceil(width * scale), h = Math.ceil(height * scale)
+    const groups = new Map<string, Cell[]>()
+    for (const c of near) {
+      // 排版索引先给常规缩略图，稍后才补迷你地址。补字段不能让已画出的照片失效。
+      const url = c.p.thumbnailUrl || c.p.miniThumbnailUrl || ''
+      const group = groups.get(url)
+      if (group) group.push(c)
+      else groups.set(url, [c])
+    }
+    // 每张尽量留两倍边长供缩放。只在换档或露出新照片时搬运旧像素。
+    const px = Math.ceil(size * cam.k * scale)
+    const budget = Math.max(1, Math.floor(Math.sqrt(4 * w * h / groups.size)))
+    const target = Math.min(160, budget, Math.max(1, px * 2))
+    if (!atlas || side > budget || side < Math.min(px, target) || [...groups.keys()].some(url => !tiles.has(url))) {
+      const next = makeCanvas()
+      const cols = Math.ceil(Math.sqrt(groups.size))
+      next.width = cols * target
+      next.height = Math.ceil(groups.size / cols) * target
+      const dst = next.getContext('2d')!
+      dst.imageSmoothingQuality = 'high'
+      const packed = new Map<string, Tile>()
+      for (const url of groups.keys()) {
+        const x = packed.size % cols * target, y = Math.floor(packed.size / cols) * target
+        const old = tiles.get(url)
+        if (atlas && old?.ready) dst.drawImage(atlas, old.x, old.y, side, side, x, y, target, target)
+        packed.set(url, { x, y, ready: !!old?.ready, detail: Math.min(target, old?.detail ?? 0) })
+      }
+      atlas = next
+      tiles = packed
+      side = target
+    }
+
+    // 在同一帧内从图集合成可见层。选择、垃圾桶和悬停都不会清空图集。
+    if (canvas.width !== w) canvas.width = w
+    if (canvas.height !== h) canvas.height = h
+    ctx.resetTransform()
+    ctx.clearRect(0, 0, w, h)
+    ctx.imageSmoothingQuality = 'high'
     ctx.setTransform(scale * cam.k, 0, 0, scale * cam.k, scale * cam.x, scale * cam.y)
-    const pending = new Map<string, T[]>()
-    function draw(c: T, img?: HTMLImageElement) {
-      if (!ctx || mine !== generation) return
-      const removed = trashed(c.id)
+    function draw(c: Cell, tile: Tile) {
+      if (!ctx || !atlas) return
+      const removed = tile.ready && trashed(c.id)
       ctx.globalAlpha = selected?.size && !selected.has(c.id) && !removed ? 0.55 : 1
-      if (img) {
-        const side = Math.min(img.naturalWidth, img.naturalHeight)
-        ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, c.x, c.y, size, size)
+      if (tile.ready) {
+        ctx.drawImage(atlas, tile.x, tile.y, side, side, c.x, c.y, size, size)
       } else {
         ctx.fillStyle = 'rgba(128,128,128,.16)'
         ctx.fillRect(c.x, c.y, size, size)
       }
+      if (backdropOnly || !tile.ready) return
       if (selected?.has(c.id)) {
         ctx.strokeStyle = '#e0a63a'
         ctx.lineWidth = 3
@@ -90,45 +153,54 @@ export function createOverview() {
       }
       if (removed && trash?.naturalWidth) ctx.drawImage(trash, c.x + 19.8, c.y + 19.8, 26.4, 26.4)
     }
-    const loading = new Map<string, T[]>()
-    let cursor = 0
-    function batch() {
-      if (mine !== generation) return
+    // 同一张图可对应多处位置。新位置分帧补齐，已经有图的位置必须同步保留。
+    const queue: { group: Cell[]; tile: Tile; from: number; placeholder: boolean }[] = []
+    function flush() {
+      frame = 0
       const start = performance.now()
-      while (cursor < near.length && performance.now() - start < 6) {
-        const c = near[cursor++]
-        const url = c.p.miniThumbnailUrl || c.p.thumbnailUrl
-        const img = url ? cache.get(url) : undefined
-        draw(c, img)
-        if (url && !img) {
-          const list = loading.get(url) ?? pending.get(url)
-          if (list) list.push(c)
-          else pending.set(url, [c])
+      while (queue.length) {
+        const entry = queue[queue.length - 1]
+        if (entry.placeholder && entry.tile.ready) {
+          queue.pop()
+          continue
+        }
+        const end = Math.min(entry.group.length, entry.from + 128)
+        while (entry.from < end) draw(entry.group[entry.from++], entry.tile)
+        if (end === entry.group.length) queue.pop()
+        if (performance.now() - start > 5) {
+          frame = requestAnimationFrame(flush)
+          break
         }
       }
-      if (cursor < near.length) frame = requestAnimationFrame(batch)
-      while (pending.size && loading.size < 6) void load()
     }
-    async function load() {
-      while (pending.size && mine === generation) {
-        const [url, cells] = pending.entries().next().value!
-        pending.delete(url)
-        loading.set(url, cells)
-        const img = new Image()
-        active.add(img)
-        img.src = url
-        try {
-          await img.decode()
-          if (mine !== generation) return
-          if (cache.size >= 192) cache.delete(cache.keys().next().value!)
-          cache.set(url, img)
-          for (const c of cells) draw(c, img)
-        } catch { /* 缩略图暂不可用，保留占位 */ }
-        finally { active.delete(img); loading.delete(url) }
+    function enqueue(group: Cell[], tile: Tile) {
+      queue.push({ group, tile, from: 0, placeholder: !tile.ready })
+      if (!frame) frame = requestAnimationFrame(flush)
+    }
+    const dst = atlas.getContext('2d')!
+    commit = (url, img) => {
+      const group = groups.get(url)
+      if (!group) return
+      const tile = tiles.get(url)!
+      const crop = Math.min(img.naturalWidth, img.naturalHeight)
+      dst.drawImage(img, (img.naturalWidth - crop) / 2, (img.naturalHeight - crop) / 2, crop, crop, tile.x, tile.y, side, side)
+      tile.ready = true
+      tile.detail = side
+      if (group.length > 256 && !originals?.size) enqueue(group, tile)
+      else for (const c of group) draw(c, tile)
+    }
+    pending = new Map()
+    for (const [url, group] of groups) {
+      const tile = tiles.get(url)!
+      const original = originals?.get(group[0].id)
+      if (original?.naturalWidth) commit(url, original)
+      else {
+        if (!tile.ready && near.length > 2000) enqueue(group, tile)
+        else for (const c of group) draw(c, tile)
+        if (!backdropOnly && url && !active.has(url) && (!tile.ready || tile.detail < Math.min(px, side))) pending.set(url, group[0].p.miniThumbnailUrl || url)
       }
     }
-    batch()
+    while (pending.size && active.size < 12) void load()
   }
   return { paint, cancel, setIcons }
 }
-
