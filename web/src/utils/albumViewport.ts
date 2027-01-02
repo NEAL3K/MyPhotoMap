@@ -24,6 +24,7 @@ export function createOverview(
   let side = 0
   let tiles = new Map<string, Tile>()
   let pending = new Map<string, string>()
+  const failed = new Set<string>()
   const active = new Map<string, HTMLImageElement>()
   let commit: (url: string, image: HTMLImageElement) => void = () => {}
   // 用同一套 SVG 绘制缩小后的实况、垃圾桶标识。
@@ -35,16 +36,16 @@ export function createOverview(
   }
   let live: HTMLImageElement | undefined
   let trash: HTMLImageElement | undefined
-  function setIcons(container: HTMLElement) {
-    const icons = container.querySelectorAll('svg')
-    live = icon(icons[0])
-    trash = icon(icons[1])
+  function setIcons(liveIcon: HTMLImageElement, trashIcon: HTMLImageElement) {
+    live = liveIcon
+    trash = trashIcon
   }
   function cancel() {
     if (frame) cancelAnimationFrame(frame)
     pending.clear()
     for (const img of active.values()) img.removeAttribute('src')
     active.clear()
+    failed.clear()
     tiles.clear()
     atlas = undefined
     commit = () => {}
@@ -56,12 +57,23 @@ export function createOverview(
       pending.delete(url)
       const img = makeImage()
       active.set(url, img)
-      img.src = src
       try {
-        await img.decode()
-        if (active.get(url) === img) commit(url, img)
-      } catch { /* 缩略图不可用时保留之前的画面 */ }
-      finally { if (active.get(url) === img) active.delete(url) }
+        // 普通缩略图地址也是图集的键。迷你文件缺失时仍可读取普通文件。
+        for (const candidate of src === url ? [url] : [src, url]) {
+          img.src = candidate
+          try {
+            await img.decode()
+          } catch {
+            if (active.get(url) !== img) return
+            if (candidate === url) failed.add(url)
+            continue
+          }
+          if (active.get(url) === img) commit(url, img)
+          break
+        }
+      } finally {
+        if (active.get(url) === img) active.delete(url)
+      }
     }
   }
 
@@ -116,17 +128,20 @@ export function createOverview(
     ctx.clearRect(0, 0, w, h)
     ctx.imageSmoothingQuality = 'high'
     ctx.setTransform(scale * cam.k, 0, 0, scale * cam.k, scale * cam.x, scale * cam.y)
+    const trashFilter = canvas.ownerDocument?.defaultView?.getComputedStyle(canvas).getPropertyValue('--trash-filter').trim()
     function draw(c: Cell, tile: Tile) {
       if (!ctx || !atlas) return
-      const removed = tile.ready && trashed(c.id)
+      const removed = trashed(c.id)
       ctx.globalAlpha = selected?.size && !selected.has(c.id) && !removed ? 0.55 : 1
       if (tile.ready) {
+        if (removed && trashFilter) ctx.filter = trashFilter
         ctx.drawImage(atlas, tile.x, tile.y, side, side, c.x, c.y, size, size)
+        if (removed && trashFilter) ctx.filter = 'none'
       } else {
         ctx.fillStyle = 'rgba(128,128,128,.16)'
         ctx.fillRect(c.x, c.y, size, size)
       }
-      if (backdropOnly || !tile.ready) return
+      if (backdropOnly) return
       if (selected?.has(c.id)) {
         ctx.strokeStyle = '#e0a63a'
         ctx.lineWidth = 3
@@ -195,12 +210,12 @@ export function createOverview(
       const original = originals?.get(group[0].id)
       if (original?.naturalWidth) commit(url, original)
       else {
-        if (!tile.ready && near.length > 2000) enqueue(group, tile)
+        if (!tile.ready && near.length > 2000 && !group.some(c => selected?.has(c.id) || trashed(c.id))) enqueue(group, tile)
         else for (const c of group) draw(c, tile)
-        if (!backdropOnly && url && !active.has(url) && (!tile.ready || tile.detail < Math.min(px, side))) pending.set(url, group[0].p.miniThumbnailUrl || url)
+        if (!backdropOnly && url && !active.has(url) && !failed.has(url) && (!tile.ready || tile.detail < Math.min(px, side))) pending.set(url, group[0].p.miniThumbnailUrl || url)
       }
     }
     while (pending.size && active.size < 12) void load()
   }
-  return { paint, cancel, setIcons }
+  return { paint, cancel, setIcons, icon }
 }

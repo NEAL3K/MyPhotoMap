@@ -4,7 +4,7 @@
     <div ref="icons" hidden><LiveIcon /><TrashTag /></div>
     <canvas ref="overviewEl" hidden class="overview" aria-hidden="true"></canvas>
     <!-- 世界层：相机只改它的 transform，缩略图列表不依赖相机，平移缩放时不会重渲染 -->
-    <div ref="worldEl" class="world">
+    <div ref="worldEl" class="world" :class="{ overviewMode: inOverview }">
       <!-- 团：只留标签，位置写在容器上（可平移），缩放写在 .label 上，两者互不干扰 -->
       <div v-for="c in layout.shown.slice(0, mountedGroups)" :key="c.rkey" v-memo="[c, morph, selecting, selected, onlyEdited, isEnglish]" class="cluster" :class="{ morph }" :data-fresh="c.fresh ? '' : null"
         :style="{ transform: `translate(${c.x}px, ${c.y}px)` }">
@@ -336,6 +336,7 @@ let dense: Cell[] = []
 let firstPaint = 0
 const painted = { x: 0, y: 0, k: 1 }
 const hovered = shallowRef<Cell>()
+let repaint = true
 function updateViewport() {
   // 小相册保留所有原生卡片，平移和缩放不重建图片。
   if (cells.value.length <= 2000) {
@@ -348,11 +349,11 @@ function updateViewport() {
     ? { cards: cells.value, overview: [] as Cell[] }
     : visibleCells(cells.value, cam, cw, ch, CELL)
   // 手势中复用已经绘好的全景，停稳后再按新的像素密度重画。
-  if (interacting && dense.length && next.overview.length && overviewEl.value && !overviewEl.value.hidden) {
-    dense = next.overview
+  if (!repaint && interacting && dense.length && next.overview.length && overviewEl.value && !overviewEl.value.hidden) {
     overviewEl.value.style.transform = `translate(${cam.x - painted.x * cam.k / painted.k}px,${cam.y - painted.y * cam.k / painted.k}px) scale(${cam.k / painted.k})`
     return
   }
+  repaint = false
   Object.assign(painted, cam)
   if (overviewEl.value) overviewEl.value.style.transform = ''
   const originals = new Map<string, HTMLImageElement>()
@@ -386,7 +387,10 @@ function hit(e: PointerEvent) {
   const y = (e.clientY - box.top - cam.y) / cam.k
   return dense.find(c => x >= c.x && x < c.x + CELL && y >= c.y && y < c.y + CELL)
 }
-watch([() => props.selecting, () => props.selected, () => trash.rev], schedule)
+watch([() => props.selecting, () => props.selected, () => trash.rev], () => {
+  repaint = true
+  schedule()
+})
 
 const placeholders = useFilterFields(() => inOverview.value ? [] : cards.value.filter(c => !c.gone).map(c => c.p), 'card')
 watch(placeholders.loading, loading => {
@@ -416,6 +420,7 @@ const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
 
 // ---------- 版式 ----------
 function buildLayout(animated = false) {
+  repaint = true
   const w = cw || 1600
   const h = ch || 900
   layoutGuess = !cw
@@ -697,10 +702,12 @@ let animId = 0
 let animTo: { x: number; y: number; k: number } | null = null
 
 function cancelAnim() {
+  const interrupted = animating
   if (animId) cancelAnimationFrame(animId)
   animId = 0
   animating = false
   animTo = null
+  if (interrupted) touchWill()
 }
 
 function animateTo(to: { x: number; y: number; k: number }, ms: number, done?: () => void) {
@@ -772,8 +779,8 @@ let downGroup: string | null = null
 function onDown(e: PointerEvent) {
   if (e.button !== 0 || pointerId !== null) return
   const t = e.target as HTMLElement | null
-  downPid = t?.closest?.('[data-pid]')?.getAttribute('data-pid') ?? hit(e)?.id ?? null
-  downGroup = t?.closest?.('[data-group]')?.getAttribute('data-group') ?? null
+  downPid = t?.closest('.label') ? null : t?.closest('[data-pid]')?.getAttribute('data-pid') ?? hit(e)?.id ?? null
+  downGroup = t?.closest('[data-group]')?.getAttribute('data-group') ?? null
   pointerId = e.pointerId
   startX = lastX = e.clientX
   startY = lastY = e.clientY
@@ -786,7 +793,7 @@ function onDown(e: PointerEvent) {
 
 function onMove(e: PointerEvent) {
   if (pointerId === null && dense.length) {
-    const c = hit(e)
+    const c = (e.target as Element | null)?.closest('.label') ? undefined : hit(e)
     if (hovered.value !== c) {
       hovered.value = c
       cards.value = c ? [c] : []
@@ -1007,7 +1014,10 @@ function measure() {
 onMounted(() => {
   const root = rootEl.value
   if (!root) return
-  if (icons.value) overview.setIcons(icons.value)
+  if (icons.value) {
+    const [live, trash] = icons.value.querySelectorAll('svg')
+    overview.setIcons(overview.icon(live), overview.icon(trash))
+  }
   root.addEventListener('wheel', onWheel, { passive: false })
   cw = root.clientWidth
   ch = root.clientHeight
@@ -1065,6 +1075,7 @@ watch(
   () => {
     if (!rootEl.value) return
     if (signature() === layoutSig) {
+      repaint = true
       const L = layout.value
       const byKey = new Map(props.clusters.map((d) => [d.key, d]))
       const photoById = new Map(props.clusters.flatMap((d) => d.photos.map((p) => [p.id, p] as const)))
@@ -1162,7 +1173,10 @@ watch(
   text-overflow: ellipsis;
 }
 
-/* .label 本身不接收指针；被截断的第一行要能悬浮出完整文字 */
+/* 全景里的两行标题都可能盖住照片，不能让点击穿透到画布。 */
+.overviewMode .label { pointer-events: auto; }
+
+/* 普通卡片模式下，被截断的第一行也要能悬浮出完整文字。 */
 .l1 {
   display: flex;
   align-items: center;

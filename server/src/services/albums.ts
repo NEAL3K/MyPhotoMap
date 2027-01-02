@@ -70,12 +70,19 @@ export function parseStoredFilter(json: string | null): PhotoFilter | null {
   }
 }
 
+// 按编号查成员时保留关联查询，整本汇总和建议从相册索引出发。散页排除任一本的手动加入。
+export function manualMemberSql(scope: 'album' | 'photo' | 'anyAlbum', mode: 1 | -1 = 1) {
+  const album = scope === 'anyAlbum' ? '' : 'ap.albumId = ? AND '
+  const photo = scope === 'album' ? '' : 'ap.photoId = p.id AND '
+  return `SELECT ${scope === 'album' ? 'ap.photoId' : '1'} FROM album_photos ap WHERE ${album}${photo}ap.mode = ${mode}`
+}
+
 /**
  * 成员判定的 SQL 片段（作用于别名 p 的 photos）：列表、计数、相册照片查询都用它。
  * filter 为 null / 空时只剩“手动加入”
  */
 export function membershipSql(albumId: number, filter: PhotoFilter | null): { where: string; params: unknown[] } {
-  const manual = (mode: number) => `EXISTS (SELECT 1 FROM album_photos ap WHERE ap.albumId = ? AND ap.photoId = p.id AND ap.mode = ${mode})`
+  const manual = (mode: 1 | -1) => `EXISTS (${manualMemberSql('photo', mode)})`
   if (isEmptyFilter(filter)) return { where: manual(1), params: [albumId] }
   const f = filterToSql(filter)
   return {
@@ -272,7 +279,7 @@ function summarize(row: AlbumRow, save = true): AlbumSummary {
   const filter = parseStoredFilter(row.filter)
   const m = membershipSql(row.id, filter)
   const stat = albumStats(row.id, isEmptyFilter(filter) ? {
-    where: 'p.id IN (SELECT photoId FROM album_photos WHERE albumId = ? AND mode = 1)', params: [row.id],
+    where: `p.id IN (${manualMemberSql('album')})`, params: [row.id],
   } : m, isEmptyFilter(filter))
   const topCities = stat.cities.map(c => ({ ...c }))
 
@@ -540,7 +547,7 @@ export function looseSql(): { where: string; params: unknown[] } {
   const rows = getDB().prepare('SELECT id, filter FROM albums').all() as { id: number; filter: string | null }[]
   if (!rows.length) return { where: 'p.isFinal = 1', params: [] }
   // 任一本的手动加入都排除这张，只需一次按照片编号的索引探测。
-  const parts = ['EXISTS (SELECT 1 FROM album_photos ap WHERE ap.photoId=p.id AND ap.mode=1)']
+  const parts = [`EXISTS (${manualMemberSql('anyAlbum')})`]
   const params: unknown[] = []
   for (const r of rows) {
     const filter = parseStoredFilter(r.filter)

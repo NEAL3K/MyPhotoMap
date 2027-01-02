@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
-import { addPhotos, createAlbum, getAlbum, membershipSql, parseSourcePresetIds, parseStoredFilter, previewFilter, type AlbumSummary } from './albums'
+import { addPhotos, createAlbum, getAlbum, manualMemberSql, membershipSql, parseSourcePresetIds, parseStoredFilter, previewFilter, type AlbumSummary } from './albums'
 import { DAY_SQL, filterToSql, validateFilter, type PhotoFilter, TAKEN_SQL } from './photoFilter'
 import { mergePresetParams, validatePresetParams, type PresetParams } from './presetParams'
 import { getPreset, listPresets, type Preset } from './presets'
@@ -94,7 +94,7 @@ class Context {
         const filter = parseStoredFilter(a.filter)
         // 手动相册从成员索引出发。过滤已移出图库的记录，和 membershipSql 一致。
         if (!filter) {
-          const members = new Set(db.prepare('SELECT p.id FROM album_photos a JOIN photos p ON p.id=a.photoId WHERE a.albumId=? AND a.mode=1').pluck().all(a.id) as string[])
+          const members = new Set(db.prepare(`SELECT p.id FROM (${manualMemberSql('album')}) a JOIN photos p ON p.id=a.photoId`).pluck().all(a.id) as string[])
           return { id: a.id, name: a.name, members, sourcePresetIds: parseSourcePresetIds(a.sourcePresetIds) }
         }
         const m = membershipSql(a.id, filter)

@@ -384,7 +384,7 @@ const enc = encodeURIComponent
 
 // ---------- 预设 ----------
 
-export const fetchPresets = (withCount = false) => getJson<Preset[]>(`/api/presets${withCount ? '?withCount=1' : ''}`)
+export const fetchPresets = (withCount = false, signal?: AbortSignal) => getJson<Preset[]>(`/api/presets${withCount ? '?withCount=1' : ''}`, signal)
 
 export const createPreset = (body: { name: string; description?: string | null; enabled?: boolean; params: PresetParams }) =>
   mutate<Preset>('POST', '/api/presets', body)

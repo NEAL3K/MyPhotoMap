@@ -161,19 +161,20 @@ const form = reactive<{ name: string; description: string; params: PresetParams 
 
 const current = computed(() => presets.value.find((p) => p.id === selectedId.value) ?? null)
 
-let seq = 0
+let listCtrl: AbortController | null = null
 async function load() {
-  const mine = ++seq
+  listCtrl?.abort()
+  const mine = (listCtrl = new AbortController())
   try {
-    const list = await fetchPresets(true)
-    if (mine !== seq) return
+    const list = await fetchPresets(true, mine.signal)
+    if (mine.signal.aborted) return
     presets.value = list
     listError.value = ''
     loaded.value = true
     if (selectedId.value !== NEW && !list.some((p) => p.id === selectedId.value)) select(list[0]?.id ?? null)
     else if (current.value && !dirty.value) fillForm(current.value) // 别处改动了正在看的预设：没改过就跟着更新
   } catch (e: any) {
-    if (mine !== seq) return
+    if (mine.signal.aborted) return
     listError.value = e?.message || String(e)
   }
 }
@@ -366,6 +367,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  listCtrl?.abort()
   window.removeEventListener('keydown', onKey, true)
   if (timer != null) clearTimeout(timer)
   ctrl?.abort()

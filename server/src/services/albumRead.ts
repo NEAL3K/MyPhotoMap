@@ -4,9 +4,14 @@ import { pathToFileURL } from 'node:url'
 import { closeDB, currentDatabaseId, openAlbumSnapshot } from '../db'
 import { ApiError } from '../utils/apiError'
 import { albumMemberIds } from './albumMembers'
-import { querySuggestions } from './suggestions'
+import { countSuggestions, previewPreset, querySuggestions } from './suggestions'
+import { listPresets } from './presets'
 
-type Read = { kind: 'suggestions'; body: unknown } | { kind: 'ids'; id: number | 'loose' }
+type Read =
+  | { kind: 'suggestions'; body: unknown }
+  | { kind: 'counts' }
+  | { kind: 'preview'; body: unknown }
+  | { kind: 'ids'; id: number | 'loose' }
 type Reply = { value: unknown } | { status: number; message: string }
 
 // 打包后入口和服务在同一个模块。工作线程只打开只读快照，不监听端口，也不跑升级。
@@ -16,6 +21,12 @@ if (parentPort && workerData?.albumSnapshot) {
     const db = openAlbumSnapshot()
     const value = db.transaction(() => {
       if (request.kind === 'suggestions') return querySuggestions(request.body)
+      if (request.kind === 'preview') return previewPreset(request.body)
+      if (request.kind === 'counts') {
+        const list = listPresets()
+        const counts = countSuggestions(list)
+        return list.map(p => ({ ...p, draftCount: counts.get(p.id) ?? 0 }))
+      }
       return albumMemberIds(request.id)
     })()
     parentPort.postMessage({ value })
@@ -67,7 +78,7 @@ export async function readAlbum(request: Read, signal: AbortSignal) {
         worker.once('exit', code => signal.aborted ? resolve(undefined) : reject(new Error(`album worker exited: ${code}`)))
       })
       if (!result || signal.aborted) return
-      if (database !== currentDatabaseId()) throw new ApiError(412, '数据库已更换，请重新选择地点组')
+      if (database !== currentDatabaseId()) throw new ApiError(412, '数据库已更换，请刷新页面')
       if ('status' in result) throw new ApiError(result.status, result.message)
       return result.value
     } finally {

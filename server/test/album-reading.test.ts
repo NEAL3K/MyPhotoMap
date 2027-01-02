@@ -103,6 +103,58 @@ it('全景拖动和点选保留已画好的缩略图，不重新请求', async (
   view.cancel()
 })
 
+it('没有图片也绘制选中、实况和垃圾桶标记', async () => {
+  const { createOverview } = await import('../../web/src/utils/albumViewport')
+  const drawn: string[] = []
+  const context = new Proxy({}, { get: (_, key) => (...args: unknown[]) => {
+    drawn.push(key === 'drawImage' ? (args[0] as HTMLImageElement).alt : String(key))
+  } })
+  const canvas = () => ({ getContext: () => context }) as unknown as HTMLCanvasElement
+  const view = createOverview(canvas)
+  const icon = (alt: string) => ({ naturalWidth: 16, alt }) as HTMLImageElement
+  view.setIcons(icon('live'), icon('trash'))
+  view.paint(canvas(), [{ id: 'a', x: 0, y: 0, p: { isLivePhoto: true } }],
+    { x: 0, y: 0, k: 1 }, 100, 100, 66, new Set(['a']), () => true)
+  for (const mark of ['strokeRect', 'stroke', 'live', 'trash']) assert.ok(drawn.includes(mark), mark)
+})
+
+it('迷你图失效时回退到普通缩略图，两个地址均失效则重画不重试', async () => {
+  const { createOverview } = await import('../../web/src/utils/albumViewport')
+  const requests: string[] = []
+  let images = 0
+  const context = new Proxy({}, { get: (_, key) => () => { if (key === 'drawImage') images++ } })
+  const canvas = () => ({ getContext: () => context }) as unknown as HTMLCanvasElement
+  const view = createOverview(canvas, () => {
+    let src = ''
+    return { naturalWidth: 64, naturalHeight: 64,
+      set src(url: string) { requests.push(url); src = url },
+      decode: async () => { if (src !== 'full-a') throw new Error('missing') },
+    } as HTMLImageElement
+  })
+  const cells = ['a', 'b'].map((id, i) => ({ id, x: 70 * i, y: 0, p: { thumbnailUrl: 'full-' + id, miniThumbnailUrl: 'mini-' + id } }))
+  const paint = () => view.paint(canvas(), cells, { x: 0, y: 0, k: 1 }, 200, 100, 66, null, () => false)
+  paint()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(requests.sort(), ['full-a', 'full-b', 'mini-a', 'mini-b'])
+  assert.equal(images, 2)
+  paint()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(requests.length, 4)
+  assert.equal(images, 3)
+})
+
+it('工作线程给出的预设条数和预览与直接计算一致', async () => {
+  const { readAlbum } = await import('../src/services/albumRead')
+  const { listPresets } = await import('../src/services/presets')
+  const { previewPreset, countSuggestions } = await import('../src/services/suggestions')
+  const { signal } = new AbortController()
+  const list = listPresets()
+  const counts = countSuggestions(list)
+  assert.deepEqual(await readAlbum({ kind: 'counts' }, signal), list.map(p => ({ ...p, draftCount: counts.get(p.id) ?? 0 })))
+  const body = { presetId: 'event', params: { minPhotos: 5 } }
+  assert.deepEqual(await readAlbum({ kind: 'preview', body }, signal), previewPreset(body))
+})
+
 it('后台快照与同一库直接查询逐字段一致，可以取消', async () => {
   const { readAlbum } = await import('../src/services/albumRead')
   const controller = new AbortController()
