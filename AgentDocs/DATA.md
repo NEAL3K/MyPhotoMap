@@ -238,7 +238,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 本机识别结果 | `ai_results` | 按照片 id、用途、模型身份与画面版本。大小、修改时间、类型、尺寸、方向或缩略图版本变化时由 `ai_version` 失效。向量、文字和人物的 `device` 记录该次推理的设备，缺失为 NULL，不参与模型身份 | `services/ai` 按图库开关自动识别；大图「识别并保存」单独写入一张文字。主人清除的文字记 `error='cleared'`，不自动重做 |
 | 重复与相似的待办和版本 | `compare_runs.mode` | `pending-files` 记全局文件变化，`pending-root:` 加 `JSON.stringify(root)` 记单库待办（含 null）。`library-index-v1` 保存文件版本及实际参与的向量版本，`library-v1` 保存分组快照 | 完整发布在同一事务写入版本和快照。文件核对清对应库待办，全库核对清全部库待办，无新文件变化时清全局标记。仅更新向量不清文件待办。启动时的 `observedAi` 只去重通知，不能替代发布版本 |
 | 重复与相似的分组、文件摘要 | `compare_runs`、`file_digests` | 文件内容，和 `ai_features` 里正在生效的搜图模型的 `ai_results`。模型或相近标准变了整体重算，其余只补变化的部分 | `services/compareLibrary.ts` 的 `watchComparison`，按库开关安排扫描后和识别收尾的更新，照片范围或垃圾桶变化也会触发核对。手动更新走 `updateComparison` |
-| 拍摄时间：`dateTaken`（照片里记录的钟点，不带时区）、`tzOffset`、`tzInferred` | `photos` | 原图的日期标签 → 文件名 → 文件修改时间；时区只有来自日期标签的才有：取照片里的记录，没有则按 GPS 等推断（`tzInferred = 1`） | 扫描；`services/captureTime.ts`。比较先后用 `days.ts` 的 `takenMs`（SQL 里 `taken_ms`），不直接排钟点。`timePending = 1` 表示升级时还没从原图补读，启动和扫描时接着补（`services/captureTimeUpgrade.ts`） |
+| 拍摄时间：`dateTaken`（照片里记录的钟点，不带时区）、`tzOffset`、`tzInferred` | `photos` | 原图的日期标签 → 文件名 → 文件修改时间；时区只有来自日期标签的才有：取照片里的记录，没有则按 GPS 等推断（`tzInferred = 1`） | 扫描；`services/captureTime.ts`。比较先后用 `days.ts` 的 `takenMs`（SQL 里 `taken_ms`），不直接排钟点。`timePending = 1` 表示升级时还没从原图补读，首屏后（或启动超时后）和扫描时接着补（`services/captureTimeUpgrade.ts`） |
 | 成片判定：`isEdited`、`editReasons`、`originalPhotoId` | `photos` | 照片行里的线索列、路径（`storageKey`、`scanRoot`、`title`）、设置 `editedFolders`；**不读文件** | `editDetection.ts` 的 `recomputeEditDetection()`；`pnpm recompute-edit-detection`。自动触发：扫描结束、`removeLibrary`、`applyRelocate`、改成片文件夹。线索列本身要读文件重取：`pnpm backfill-edit-signals` |
 | 最终成片结果：`isFinal` | `photos` 的虚拟计算列（不占存储） | `portfolioPick`，为 NULL 时取 `isEdited`；定义只在 `db.ts` 的 `FINAL_EXPR` | 不用重算，读取时现算。改表达式要在迁移里删列重建 |
 | 连拍 / 包围分组：`seqGroupId`、`seqKind`、`seqIndex` | `photos` | 连拍线索列 + `isEdited`（挑重复文件时用，所以**先成片、后连拍**） | `sequenceGroups.ts` 的 `recomputeSequenceGroups()`；`pnpm recompute-sequence-groups`；触发时机同上。线索列：`pnpm backfill-sequence-signals` |
@@ -355,6 +355,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 
 ### 读取与刷新的边界
 
+- **启动**。正常启动时先打开数据库、升级表结构、订阅识别和比较事件并读取比较基准，再监听端口。只有进入画廊才需要等待精简排版索引，其他页面各自按需读取。第一个页面绘出主要内容后由 `useFirstPage` 通知后端；监听后 10 秒仍未收到通知也会开始。`afterFirstPage` 只执行一轮，分别清理到期删除记录、检查待补拍摄时间、恢复人物任务、连接识别服务并继续未暂停的识别。
 - **完整范围**。检索、筛选、排序和跨区间选择按操作指定的完整范围计算，不能局限于已加载项。全库搜索和统计优先用索引、聚合，只返回所需结果。判断规则沿用[统一来源](SOURCES.md)。
 - **非核心且计算成本低的派生结果**可不落库，也无需在各处写入逻辑中添加刷新触发器。例如相册页优先显示相册集和封面，主内容显示后约 300 至 500 毫秒，由建议模块异步刷新一次建议草稿。用户提前点开时立即读取并取消待执行的刷新。若请求已发出或本次已有有效结果，直接复用。此例外只适用于可重算的草稿，不包括用户已确认的操作。
 - **相册墙**。列表与散页概览只在当前墙面共享，刷新时替换。卡片按视口分批查缩略图，背景只取样本，建议入口和面板共用当前结果。内页在照片列表为空且未加载时调用 `store.fetchAll()` 读取精简排版索引，再按成员和用途补齐字段。不要把这项依赖带回墙面。
