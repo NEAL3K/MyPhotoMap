@@ -12,7 +12,7 @@
             <BookImage thumbnail-only v-if="coverOf(y.year)" :photo="coverOf(y.year)!" />
           </button>
           <div class="facts"><strong>{{ y.year }}</strong><YearStats :year="y"><HelpTip v-if="!i" :label="ui('颜色说明')"><HeatLegend /></HelpTip></YearStats></div>
-          <PhotoHeatmap class="heat" :year="y" :covered="!!bookYear" @pick="openDay" />
+          <PhotoHeatmap class="heat" :deferred="!drawn.has(y.year)" :year="y" :covered="!!bookYear" @pick="openDay" />
         </article>
       </div>
     </main>
@@ -23,7 +23,7 @@
 <script setup lang="ts">
 import { useFirstPage } from '../composables/firstPage'
 /** 年度画册：每年一行，封面、统计和拍摄热力图。统计图库里全部有拍摄时间的照片，不受画廊的筛选影响 */
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import '../components/gallery/galleryTheme.css'
 import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
@@ -35,7 +35,7 @@ import BookImage from '../components/yearbook/BookImage.vue'
 import { ui } from '../composables/uiText'
 import { usePhotosStore } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
-import { groupPhotosByDate, UNKNOWN_YEAR } from '../utils/groupPhotosByDate'
+import { UNKNOWN_YEAR } from '../utils/groupPhotosByDate'
 import { loadYearBookCovers } from '../utils/yearBook'
 
 const YearBook = defineAsyncComponent(() => import('../components/yearbook/YearBook.vue'))
@@ -43,15 +43,11 @@ const YearBook = defineAsyncComponent(() => import('../components/yearbook/YearB
 const router = useRouter()
 const store = usePhotosStore()
 const trash = useTrashStore()
-const years = computed(() => groupPhotosByDate(store.items).filter((y) => y.year !== UNKNOWN_YEAR))
+const years = computed(() => store.timeline.years.filter((y) => y.year !== UNKNOWN_YEAR))
 
 // 统计和热力图复用已有日期分组，列表额外只取封面编号。
 const covers = shallowRef<Record<string, string | null>>({})
-const byId = computed(() => {
-  const ids = new Set(Object.values(covers.value))
-  return new Map(store.items.filter((p) => ids.has(p.id)).map((p) => [p.id, p]))
-})
-const coverOf = (year: string) => byId.value.get(covers.value[year] ?? '')
+const coverOf = (year: string) => store.timeline.byId.get(covers.value[year] ?? '')
 watch([() => years.value.map((y) => y.year).join(), () => store.version, () => trash.rev], async ([list, version, trashRev], _, onCleanup) => {
   const request = new AbortController()
   onCleanup(() => request.abort())
@@ -81,19 +77,42 @@ function savePlace() {
   clearTimeout(timer)
   history.replaceState({ ...history.state, yearbookTop: page.value?.scrollTop ?? 0 }, '')
 }
+// 空 SVG 按原 viewBox 占位。先批量读取行位置，再画可见年份，滚动时优先补齐新视口。
+const drawn = ref(new Set<string>())
+let frame = 0
+function drawVisible() {
+  if (!page.value || drawn.value.size === years.value.length) return
+  const rows = page.value.querySelectorAll('.line')
+  rows.forEach((row, i) => {
+    const box = row.getBoundingClientRect()
+    if (box.bottom >= 0 && box.top <= window.innerHeight) drawn.value.add(years.value[i].year)
+  })
+}
+function drawNext() {
+  const next = years.value.find(y => !drawn.value.has(y.year))
+  if (!next) return
+  drawn.value.add(next.year)
+  frame = requestAnimationFrame(drawNext)
+}
+let place = Number(history.state?.yearbookTop) || 0
+watch([page, () => years.value.map(y => y.year).join()], ([el, list], _, cleanup) => {
+  if (!el || !list) return
+  if (place) {
+    el.scrollTo({ top: place, behavior: 'instant' })
+    place = 0
+  }
+  drawn.value = new Set(years.value.filter(y => drawn.value.has(y.year)).map(y => y.year))
+  drawVisible()
+  frame = requestAnimationFrame(() => { frame = requestAnimationFrame(drawNext) })
+  cleanup(() => cancelAnimationFrame(frame))
+}, { flush: 'post' })
+
 function onScroll() {
+  drawVisible()
   clearTimeout(timer)
   timer = window.setTimeout(savePlace, 150)
 }
 onBeforeUnmount(() => clearTimeout(timer))
-let place = Number(history.state?.yearbookTop) || 0
-watch(() => years.value.length, async (n) => {
-  if (!n || !place) return
-  await nextTick()
-  page.value?.scrollTo({ top: place, behavior: 'instant' })
-  place = 0
-}, { immediate: true })
-
 onMounted(() => { if (!store.items.length && !store.loading) void store.fetchAll() })
 
 useFirstPage(() => !store.loading)

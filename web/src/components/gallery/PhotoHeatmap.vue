@@ -4,16 +4,18 @@
     <div ref="scroller" class="heat-scroll" @scroll.passive="tip = null">
       <svg class="heat" :viewBox="`0 0 ${grid.width} 115`" role="group" :aria-label="ui('{0} 年拍摄热力图', year.year)"
         @click="onClick" @mouseover="onHover" @mouseleave="tip = null">
-        <text v-for="(name, i) in rowNames" :key="i" x="2" :y="25 + i * 28">{{ name }}</text>
-        <text v-for="m in grid.months" :key="m.name" :x="m.x" y="9" :class="{ go: m.day }" :data-day="m.day"
-          :role="m.day ? 'button' : undefined" :tabindex="m.day ? 0 : undefined" @keydown.enter="m.day && emit('pick', m.day)">{{ m.name }}</text>
-        <template v-for="c in grid.cells" :key="c.day">
-          <rect class="heat-cell" :class="`l${heatLevel(c.count)}`" :x="c.x" :y="c.y" width="11" height="11" rx="2.5"
-            :data-day="c.count ? c.day : undefined" :data-count="c.count || undefined" />
-          <rect v-if="c.breath" class="heat-glow" :style="{ '--s': `${c.breath}s`, '--i': c.row }" :x="c.x" :y="c.y" width="11" height="11" rx="2.5" />
+        <template v-if="!deferred">
+          <text v-for="(name, i) in rowNames" :key="i" x="2" :y="25 + i * 28">{{ name }}</text>
+          <text v-for="m in grid.months" :key="m.name" :x="m.x" y="9" :class="{ go: m.day }" :data-day="m.day"
+            :role="m.day ? 'button' : undefined" :tabindex="m.day ? 0 : undefined" @keydown.enter="m.day && emit('pick', m.day)">{{ m.name }}</text>
+          <template v-for="c in grid.cells" :key="c.day">
+            <rect class="heat-cell" :class="`l${heatLevel(c.count)}`" :x="c.x" :y="c.y" width="11" height="11" rx="2.5"
+              :data-day="c.count ? c.day : undefined" :data-count="c.count || undefined" />
+            <rect v-if="c.breath" class="heat-glow" :style="{ '--s': `${c.breath}s`, '--i': c.row }" :x="c.x" :y="c.y" width="11" height="11" rx="2.5" />
+          </template>
+          <!-- 单独画在最上面，不跟着格子一起变淡 -->
+          <rect v-if="nowCell" class="now" :x="nowCell.x" :y="nowCell.y" width="11" height="11" rx="2.5" />
         </template>
-        <!-- 单独画在最上面，不跟着格子一起变淡 -->
-        <rect v-if="nowCell" class="now" :x="nowCell.x" :y="nowCell.y" width="11" height="11" rx="2.5" />
       </svg>
     </div>
     <div v-if="tip" class="tip" :style="{ left: `${tip.x}px`, top: `${tip.y}px` }">{{ tip.text }}</div>
@@ -21,7 +23,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { isEnglish, monthName, photoCountText, ui } from '../../composables/uiText'
 import type { YearGroup } from '../../utils/groupPhotosByDate'
 import { dayText } from '../../utils/yearBook'
@@ -32,6 +34,7 @@ import { useOnScreen } from './useOnScreen'
 
 const props = defineProps<{
   year: YearGroup
+  deferred?: boolean
   /** 正在看的那一天，描白边 */
   now?: string | null
   /** 被别的窗口整个盖住了，停下呼吸 */
@@ -98,12 +101,13 @@ function onHover(e: MouseEvent) {
 }
 
 // 窄窗口里放不下一整年：先露出正在看的那一天，没有就露出最近有照片的那一天
-onMounted(() => {
+watch([scroller, () => props.deferred], ([, deferred]) => {
+  if (deferred) return
   const el = scroller.value
   if (!el || el.scrollWidth <= el.clientWidth) return
   const cell = nowCell.value ?? [...grid.value.cells].reverse().find((c) => c.count)
   if (cell) el.scrollLeft = ((cell.x + 11 + STEP) / grid.value.width) * el.scrollWidth - el.clientWidth
-})
+}, { flush: 'post' })
 </script>
 
 <style scoped>

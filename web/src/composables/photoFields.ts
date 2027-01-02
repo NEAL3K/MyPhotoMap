@@ -27,9 +27,10 @@ async function fillCards(store: ReturnType<typeof usePhotosStore>) {
       try {
         const rows = await fields([...byId.keys()], 'card', store.databaseId)
         if (revision !== store.layoutRevision) continue
+        store.applyPhotoPatches(rows, byId)
         for (const row of rows) {
           const p = byId.get(row.id)
-          if (p) { Object.assign(p, row); ready.set(p, revision) }
+          if (p) ready.set(p, revision)
         }
       } catch { /* 占位图和标题失败不影响缩略图，重新进入视口可重试 */ }
     }
@@ -65,11 +66,11 @@ export function useFilterFields(read: () => Photo[], scope: Scope = 'filter') {
         const rows = await fields([...batch.keys()], scope, store.databaseId, signal)
         // 照片可能在查询期间被删除，仍补齐其他成员，删除通知会更新成员列表。
         if (signal.aborted || store.layoutRevision !== revision) return
+        store.applyPhotoPatches(rows, batch)
         for (const row of rows) {
           const p = batch.get(row.id)
           if (p) {
             hydrated.set(p, { ...hydrated.get(p), [scope]: revision })
-            Object.assign(p, row)
           }
         }
       }

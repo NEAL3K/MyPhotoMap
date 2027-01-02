@@ -1,3 +1,6 @@
+import { toRaw } from 'vue'
+import { galleryViewerOrder } from '../utils/galleryViewer'
+import { groupPhotosByDate } from '../utils/groupPhotosByDate'
 import { defineStore } from 'pinia'
 import type { PhotoMark, PhotoPlacePatch } from '../composables/appEvents'
 import { awaitingReconnect, subscribeAppEvents, subscribeTaskEvents } from '../composables/appEvents'
@@ -331,6 +334,8 @@ export function parsePhotos(data: unknown[]): Photo[] {
   })
 }
 
+const groupFields = new Set(['dateTaken', 'tzOffset', 'seqGroupId', 'seqKind', 'seqIndex'])
+
 export const usePhotosStore = defineStore('photos', {
   state: () => ({
     items: [] as Photo[],
@@ -347,11 +352,33 @@ export const usePhotosStore = defineStore('photos', {
     version: 0, // 照片数据变过几次（重新读取、成片标记、星级、标签、地名）；按条件筛选的结果据此重新查询
   }),
   getters: {
+    // 分组只跟着照片列表的引用更新。整库重读会换列表，局部写入统一走 applyPhotoPatches。
+    timeline(): { years: ReturnType<typeof groupPhotosByDate>; byId: Map<string, Photo> } {
+      return this.buildTimeline(this.items)
+    },
+    viewerOrder(): Photo[] {
+      return galleryViewerOrder(this.timeline.years, false)
+    },
     /** 用过的标签和张数，用得多的排前面。加标签的小窗口和各处筛选都用它 */
     tags: (s): TagCount[] => countTags(s.items),
     writesInvalid: (s) => s.loadFailed || s.mustVerify || awaitingReconnect.value,
   },
   actions: {
+    buildTimeline(items: Photo[]) {
+      // 只在读取排序字段时绕过逐张订阅。卡片、连拍成员和封面仍持有原响应式照片。
+      const byId = new Map<string, Photo>()
+      for (const photo of items) byId.set(toRaw(photo).id, photo)
+      const years = groupPhotosByDate(items, false, toRaw)
+      return { years, byId }
+    },
+    applyPhotoPatches(patches: ({ id: string } & Partial<Photo>)[], batch?: Map<string, Photo>) {
+      let regroup = false
+      const changed = patchPhotos(batch ?? this.items, patches, key => {
+        if (groupFields.has(key)) regroup = true
+      })
+      if (regroup) this.items = this.items.slice()
+      return changed
+    },
     /**
      * 订阅服务端的改动通知（本窗口、别的窗口、命令行的改动都经这里），已读进来的照片跟着更新。
      * 整个应用只订阅这一次（App.vue），页面不用各自处理
@@ -455,7 +482,7 @@ export const usePhotosStore = defineStore('photos', {
     /** 把服务端返回或广播的成片标记、星级、标签写到已读进来的照片上 */
     applyMarks(marks: PhotoMark[]) {
       if (inFlight) missed = true
-      if (patchPhotos(this.items, marks)) this.version++
+      if (this.applyPhotoPatches(marks)) this.version++
     },
     /** 改地名的结果写到已读进来的照片上；rev 相同的只处理一次 */
     applyPlaces(rev: string, photos?: PhotoPlacePatch[]) {
@@ -467,7 +494,7 @@ export const usePhotosStore = defineStore('photos', {
       }
       seenRevs.add(rev)
       if (inFlight) missed = true
-      patchPhotos(this.items, photos)
+      this.applyPhotoPatches(photos)
       // 整组改名时照片字段可能都没变（都单独改过），筛选项里的组名仍然变了，照样算一次
       this.version++
     },

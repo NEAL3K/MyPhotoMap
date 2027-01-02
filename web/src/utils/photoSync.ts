@@ -37,8 +37,8 @@ export function mergePhotos<T extends SyncPhoto>(current: T[], fresh: T[]): T[] 
 const sameValue = (a: unknown, b: unknown) => a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]))
 
 /** 把几个字段写到对应的照片上；返回是否真的有变化（列表按内容比，同一次改动的回执和通知不算两次） */
-export function patchPhotos<T extends { id: string }>(items: T[], patches: ({ id: string } & Partial<T>)[]): boolean {
-  const byId = new Map(items.map((p) => [p.id, p]))
+export function patchPhotos<T extends { id: string }>(items: T[] | Map<string, T>, patches: ({ id: string } & Partial<T>)[], onChange?: (key: string) => void): boolean {
+  const byId = items instanceof Map ? items : new Map(items.map((p) => [p.id, p]))
   let changed = false
   for (const patch of patches) {
     const photo = byId.get(String(patch.id))
@@ -46,6 +46,7 @@ export function patchPhotos<T extends { id: string }>(items: T[], patches: ({ id
     for (const [key, value] of Object.entries(patch)) {
       if (key === 'id' || sameValue(photo[key as keyof T], value)) continue
       photo[key as keyof T] = value as T[keyof T]
+      onChange?.(key)
       changed = true
     }
   }
