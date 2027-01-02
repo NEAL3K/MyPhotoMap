@@ -34,6 +34,7 @@ const trashStore = defineStore('trash', {
     defaultFiles: 'both' as TrashFiles,
     rev: '',
     loaded: false,
+    filesReady: false,
   }),
   getters: {
     byId: (s) => new Map(s.items.map((i) => [i.id, i])),
@@ -63,11 +64,13 @@ const trashStore = defineStore('trash', {
         this.defaultFiles = s.defaultFiles
         this.rev = s.rev
         this.loaded = true
+        this.filesReady = ['jpg', 'raw', 'both'].includes(s.defaultFiles)
       }
       return s
     },
     load(changed = false) {
       if (!changed && reading?.seq === seq) return reading.promise
+      this.filesReady = false
       const promise: Promise<TrashState> = this.run(async () => {
         const res = await fetch('/api/trash')
         if (!res.ok) throw new Error(ui('读取失败（{0}）', res.status))
@@ -75,6 +78,12 @@ const trashStore = defineStore('trash', {
       }).finally(() => { if (reading?.promise === promise) reading = undefined })
       reading = { seq, promise }
       return promise
+    },
+    /** 未读到服务端选项时，界面初值不能用于制定删除计划。 */
+    async requireFiles(): Promise<TrashFiles> {
+      if (!this.filesReady) await this.load()
+      if (!this.filesReady) throw new Error(ui('读取失败'))
+      return this.defaultFiles
     },
     /** 先改界面再请求，图标和下一张不用等；失败时重新读取，回到原样 */
     async optimistic<T extends TrashState>(change: () => void, request: () => Promise<T>): Promise<T> {

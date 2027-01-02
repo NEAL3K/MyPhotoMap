@@ -78,7 +78,10 @@ let map: mapboxgl.Map | null = null
 const tokenSource = useMapboxToken()
 const { token, loaded: tokenLoaded } = tokenSource
 const mapReady = ref(false)
-useFirstPage(() => tokenLoaded.value && (!token.value || mapReady.value))
+const mapUnavailable = ref(false)
+const mapWait = setTimeout(() => { mapUnavailable.value = true }, 4000)
+onBeforeUnmount(() => clearTimeout(mapWait))
+useFirstPage(() => mapUnavailable.value || (tokenLoaded.value && (!token.value || mapReady.value)))
 let markersData: PhotoMarker[] = []
 let bubbles: PhotoMarker[] = []
 // 每张照片在单位球上的坐标，用于判断它是否在地球背面
@@ -1000,6 +1003,7 @@ const initMap = (tok: string) => {
   // 与地图样式加载并行解析目标位置，样式就绪时通常已经有结果
   targetSession = startIntroTargetSession(async () => { await loadLocations(); return markersData })
   const m0 = map
+  m0.once('error', () => { if (map === m0) mapUnavailable.value = true })
   m0.on('style.load', () => { void onMapReady(m0) })
 }
 

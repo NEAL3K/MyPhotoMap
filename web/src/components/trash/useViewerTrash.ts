@@ -78,19 +78,29 @@ export function useViewerTrash(o: {
     if (inTrash.value) {
       if (!repeated('trash.put', Date.now(), keyboard)) void putBack()
     } else if (isSkipped('trash.put') || !repeated('trash.put', Date.now(), keyboard)) {
-      ask(files.value, true, keyboard)
+      void ask(undefined, true, keyboard)
     }
   }
 
   function askFromKey() {
-    ask(files.value, true, true)
+    void ask(undefined, true, true)
   }
 
   /** 点图标、按键、拖到图标上都走这里。确认时复核照片，用按下时选定的文件。 */
-  function ask(as: TrashFiles = files.value, animate = true, keyboard = false) {
+  let closed = false
+  async function ask(as?: TrashFiles, animate = true, keyboard = false) {
     const p = o.photo.value
     if (o.readOnly?.() || !p || pending.has(p.id) || inTrash.value || o.review?.() || asking.value) return
-    if (blocked(as)) return
+    const key = viewKey(p)
+    if (!as) {
+      try { as = trash.filesReady ? files.value : await trash.requireFiles() }
+      catch (e) {
+        if (!closed) o.notify(ui('放进垃圾桶失败：{0}', displayError((e as Error).message)), true)
+        return
+      }
+    }
+    if (closed || !o.photo.value || viewKey(o.photo.value) !== key || o.readOnly?.() ||
+        o.review?.() || pending.has(p.id) || inTrash.value || asking.value || blocked(as)) return
     target.value = { id: p.id, key: viewKey(p), files: as }
     if (isSkipped('trash.put')) void put(animate, undefined, keyboard)
     else asking.value = true
@@ -110,7 +120,12 @@ export function useViewerTrash(o: {
   }
 
   /** 快捷键：换成只删这一种，再按一次回到删 JPG + RAW。只换选项 */
-  const switchTo = (key: 'jpg' | 'raw') => chooseFiles(switchFiles(files.value, key))
+  async function switchTo(key: 'jpg' | 'raw') {
+    try {
+      const current = await trash.requireFiles()
+      if (!closed) await chooseFiles(switchFiles(current, key))
+    } catch (e) { o.notify(displayError((e as Error).message), true) }
+  }
 
   /** 改这张已经在垃圾桶里的照片要删的文件，不影响上面的选项 */
   async function changeFiles(to: TrashFiles) {
@@ -226,7 +241,7 @@ export function useViewerTrash(o: {
       ghost.value = { ...last, dropped: true }
       setTimeout(() => (ghost.value = null), 180)
     }
-    ask(files.value, !direct)
+    void ask(undefined, !direct)
   }
 
   // 拖完松开鼠标的那次点击不算点了下面的按钮
@@ -277,7 +292,7 @@ export function useViewerTrash(o: {
     asking.value = false
     if (start) stop()
   })
-  onUnmounted(stop)
+  onUnmounted(() => { closed = true; stop() })
 
   return { trash, files, item, pair, switchTo, changeFiles, askedFiles, canRef, inTrash, asking, returning, dragging, over, ghost, toggle, ask, askFromKey, put, onPointerDown }
 }

@@ -50,6 +50,7 @@ import { guardPickWrite, picksRouter } from './routes/picks'
 import { getToken, removeRuntimeFile, writeRuntimeFile } from './services/runtime'
 import { photoIndex } from './services/photoIndex'
 import { resumeGrouping } from './services/faceResults'
+import { isResettingDatabase } from './services/reset'
 import { afterFirstPage } from './services/startup'
 import { mountStaticWeb } from './services/staticWeb'
 
@@ -216,7 +217,7 @@ async function catchUpCaptureTimes(): Promise<void> {
   broadcastEvent({ type: 'albums-changed' })
 }
 
-// 已删除照片的手动数据满 30 天清除：启动时一次，之后每天一次（软件可能一直开着）
+// 已删除照片的手动数据满 30 天清除：首屏显示或监听满 10 秒后一次，之后每天一次（软件可能一直开着）
 function purgeExpired(): void {
   try {
     const n = purgeDeletedPhotos()
@@ -250,7 +251,7 @@ httpServer.listen(APP.PORT, '127.0.0.1', () => {
   if (!upgradeBlocked) startup = afterFirstPage([
     () => { purgeExpired(); setInterval(purgeExpired, 86_400_000).unref() },
     catchUpCaptureTimes, resumeGrouping, resumeFaceTask, startAi,
-  ])
+  ], 10_000, isResettingDatabase)
 })
 
 // 控制程序以管道方式拉起后端时：父进程异常退出会关闭 stdin，后端随之优雅退出不留孤儿进程
