@@ -1,3 +1,4 @@
+import { batches } from './cacheFiles'
 import { readRevision } from './readRevision'
 /**
  * 人物：自动聚好的每一组脸就是一个人物，可以一直不起名。谁有哪些脸、几张照片只在这里算。
@@ -932,10 +933,13 @@ export async function regroupAll(): Promise<void> {
   await groupUnassigned()
 }
 
-async function groupUnassigned() {
+async function groupUnassigned(paged = false) {
   const db = getDB()
   bumpFaces()
-  await placeFaces(db.prepare('SELECT id FROM faces WHERE model = ? ORDER BY score DESC').pluck().all(getFaceModel()) as number[])
+  const model = getFaceModel()
+  const ids = db.prepare('SELECT id FROM faces WHERE model = ? ORDER BY score DESC').pluck().all(model) as number[]
+  const scope = paged ? new Set(db.prepare('SELECT DISTINCT photoId FROM faces WHERE model=?').pluck().all(model) as string[]) : undefined
+  await placeFaces(ids, scope ? { scope, cancelled: () => !db.open || model !== getFaceModel() } : {})
 }
 
 // ---------- 改动 ----------
@@ -1578,11 +1582,18 @@ export function clearAnalysis(photoIds: readonly string[], local = false, limit?
 
 /** 删掉主人起的名字、所有整理和操作历史，按现有特征重新分组 */
 export async function clearPeople(): Promise<void> {
-  getDB().transaction(() => {
-    getDB().exec(`UPDATE faces SET markId = NULL, personId = NULL WHERE markId IS NOT NULL OR personId IS NOT NULL;
+  const db = getDB()
+  const linked = 'markId IS NOT NULL OR personId IS NOT NULL'
+  const clear = `UPDATE faces SET markId = NULL, personId = NULL WHERE (${linked})`
+  const ids = db.prepare(`SELECT id FROM faces WHERE ${linked} ORDER BY id`).pluck().all() as number[]
+  const reset = db.prepare(clear + ' AND id IN (SELECT value FROM json_each(?))')
+  await batches(ids, part => { reset.run(JSON.stringify(part)); bumpFaces() }, 256)
+  // 人工记录保留到最后一个事务，和分批期间产生的新归属一起清除。
+  db.transaction(() => {
+    db.exec(`${clear};
       DELETE FROM face_exclusions; DELETE FROM face_marks; DELETE FROM people;
       DELETE FROM people_ops; DELETE FROM people_op_links; DELETE FROM people_op_faces; DELETE FROM people_op_crops; DELETE FROM people_steps; DELETE FROM people_undone_marks`)
   })()
-  await groupUnassigned()
+  await groupUnassigned(true)
   broadcastEvent({ type: 'people-changed' })
 }

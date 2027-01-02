@@ -457,6 +457,36 @@ describe('整理人物', () => {
     assert.equal(face('b1').personId, id)
   })
 
+  it('清除途中写入新脸，最终与一次清除的分组一致且没有失效归属', async () => {
+    const { jia } = await two()
+    const db = getDB()
+    db.transaction(() => {
+      for (let i = 0; i < 260; i++) detect('old-' + i, [vec(1)], { model: 'previous' })
+      db.prepare("UPDATE faces SET personId=? WHERE model='previous'").run(jia)
+    })()
+    const insert = () => {
+      const [id] = detect('late', [vec(0)])
+      const [other] = detect('late-other', [vec(1)], { model: 'previous' })
+      db.prepare('UPDATE faces SET personId=? WHERE id IN (?,?)').run(jia, id, other)
+    }
+    db.exec('SAVEPOINT reference')
+    insert()
+    db.exec('UPDATE faces SET markId=NULL; DELETE FROM face_exclusions; DELETE FROM face_marks; DELETE FROM people')
+    await people.regroupAll()
+    const expected = list()
+    db.exec('ROLLBACK TO reference; RELEASE reference')
+    people.forgetVectors()
+    const clearing = people.clearPeople()
+    assert.ok(count('face_marks') > 0)
+    assert.ok(db.prepare('SELECT 1 FROM faces WHERE personId IS NOT NULL').get())
+    insert()
+    await clearing
+    assert.deepEqual(list(), expected)
+    assert.equal(db.prepare('SELECT 1 FROM faces WHERE personId NOT IN (SELECT id FROM people)').get(), undefined)
+    assert.equal(count('face_marks'), 0)
+    for (const table of HISTORY) assert.equal(count(table), 0)
+  })
+
   it('清除人物后按原特征重新分组', async () => {
     await two()
     await people.clearPeople()
