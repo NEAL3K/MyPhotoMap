@@ -6,7 +6,9 @@
           <svg viewBox="0 0 40 20" aria-hidden="true"><path :d="l.icon" /></svg>{{ l.label }}
         </button>
       </div>
-      <button type="button" class="act-btn quiet" :disabled="busy || !canChange || !library.covers.some(c => !c.hasPin)" @click="emit('group')">{{ ui('重新挑选封面') }}</button>
+      <span class="tip-host" v-tooltip="groupTip">
+        <button type="button" class="act-btn quiet" :disabled="!!groupTip" @click="emit('group')">{{ ui('重新挑选封面') }}</button>
+      </span>
       <button v-if="library.covers[0]?.pinCount" :disabled="busy" type="button" class="act-btn quiet" @click="emit('reset')">{{ ui('全部改回自动挑选') }}</button>
       <SegmentedControl v-model="scope" class="scope" :options="scopes" :aria-label="ui('照片范围')" />
       <button type="button" class="act-btn primary" @click="emit('done')">{{ ui('完成') }}</button>
@@ -48,7 +50,7 @@ const props = defineProps<{
   covers: LibraryCover[]
   slotOn: number
 }>()
-const emit = defineEmits<{ group: []; available: [value: boolean]; pick: [photoId: string]; layout: [layout: CoverLayout]; reset: []; done: [] }>()
+const emit = defineEmits<{ group: []; available: [reason: string]; pick: [photoId: string]; layout: [layout: CoverLayout]; reset: []; done: [] }>()
 
 const box = (x: number, y: number, w: number, h: number) => `M${x} ${y}h${w}v${h}h${-w}z`
 const LAYOUTS: { value: CoverLayout; label: string; icon: string }[] = [
@@ -71,23 +73,29 @@ const all = computed(() => {
     return same.get(root) && p.thumbnailUrl && !trash.has(p.id)
   })
 })
-const canChange = ref(false)
+const reason = ref('')
+const groupTip = computed(() => props.busy ? ui('正在更换封面') : !props.library.covers.some(c => !c.hasPin)
+  ? ui('全部封面均为手动选择') : reason.value)
+function updateReason(value: string) {
+  reason.value = value
+  emit('available', value)
+}
 watch(() => props.library.covers, async (_, __, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
-  canChange.value = false
-  emit('available', false)
+  updateReason(ui('正在读取封面'))
   try {
     const res = await fetch('/api/libraries/cover/available', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ root: props.library.root }), signal: controller.signal,
     })
     const result = await res.json()
-    if (!controller.signal.aborted && res.ok) {
-      canChange.value = result.available
-      emit('available', canChange.value)
-    }
-  } catch { /* 下次打开或刷新后再试 */ }
+    if (!res.ok) throw new Error()
+    if (!controller.signal.aborted) updateReason(result.available ? '' :
+      result.scanning ? ui('首次扫描尚未完成') : ui('没有其他照片可换'))
+  } catch {
+    if (!controller.signal.aborted) updateReason(ui('读取封面失败'))
+  }
 }, { immediate: true })
 const finals = computed(() => all.value.filter((p) => p.isFinal === 1))
 const scope = ref<'all' | 'final'>('all')

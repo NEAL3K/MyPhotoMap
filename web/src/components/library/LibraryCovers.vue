@@ -17,9 +17,11 @@
           </svg>
         </span>
       </button>
-      <button v-if="slotOn === i" type="button" class="act-btn quiet reroll" :disabled="busy || (!c.hasPin && !canChange)" @click="emit('single')">
-        {{ c.hasPin ? ui('改回自动挑选') : ui('换一张') }}
-      </button>
+      <span v-if="slotOn === i" class="tip-host reroll" v-tooltip="busy ? ui('正在更换封面') : c.hasPin ? '' : changeTip">
+        <button type="button" class="act-btn quiet" :disabled="busy || (!c.hasPin && !!changeTip)" @click="emit('single')">
+          {{ c.hasPin ? ui('改回自动挑选') : ui('换一张') }}
+        </button>
+      </span>
     </div>
     <p v-if="!covers.length" class="none">{{ ui('没有照片') }}</p>
   </div>
@@ -35,7 +37,7 @@ import type { LibraryCover } from './types'
 
 const props = defineProps<{
   covers: LibraryCover[]
-  canChange: boolean
+  changeTip: string
   busy: boolean
   layout: CoverLayout
   /** 正在换哪一格；null 是没在换 */
@@ -164,8 +166,11 @@ onBeforeUnmount(() => observer?.disconnect())
   right: 8px;
   bottom: 8px;
   max-width: calc(100% - 16px);
-  background: var(--ui-bg);
   z-index: 1;
+}
+
+.reroll .act-btn {
+  background: var(--ui-bg);
 }
 
 .pick:focus-visible {

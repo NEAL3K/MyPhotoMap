@@ -8,6 +8,7 @@ const { getDB, closeDB, prepareDB } = await import('../src/db')
 const { createAlbum, updateAlbum, getAlbum, previewCover, deleteAlbum } = await import('../src/services/albums')
 const { canChangeLibraryCover, libraryCovers, pinLibraryCover, changeLibraryCovers, moveLibraryCovers } = await import('../src/services/libraryCovers')
 const { keyOf, setLastScanAt } = await import('../src/services/librarySettings')
+const { enqueueTask, cancelTask, hasActiveTask } = await import('../src/services/tasks')
 const { savedCovers } = await import('../src/services/autoCovers')
 const root = 'D:/samples'
 const filter = { cities: ['Coast'] }
@@ -25,10 +26,12 @@ beforeEach(() => {
 })
 after(() => home.cleanup())
 
-test('完成首次扫描才固定，新增五星和成片、缺缩略图、重启均保留原格序', () => {
+test('没有扫描时间的老图库也能固定和重选，新增五星和成片、缺缩略图、重启均保留原格序', () => {
   const first = ids()
-  assert.equal(saved().length, 0)
-  setLastScanAt(root)
+  assert.ok(canChangeLibraryCover(root))
+  const next = changeLibraryCovers(root, { action: 'single', slot: 0 })
+  assert.notEqual(next.covers[0].id, first[0])
+  changeLibraryCovers(root, { action: 'undo', token: next.undoToken })
   assert.deepEqual(ids(), first)
   assert.equal(saved().length, 9)
   const a = createAlbum({ name: 'a', filter })
@@ -51,7 +54,7 @@ test('旧册首次按最早成片固定，预览不落库，保存采用预览�
   const a = getAlbum(id)
   assert.equal(a.coverPhotoId, 'p2')
   db.exec("UPDATE photos SET portfolioPick=1 WHERE id='p1'")
-  const preview = previewCover({ albumId: id, filter, excludeCoverId: 'p2' })
+  const preview = previewCover({ albumId: id, filter, excludeCoverIds: ['p2'] })
   assert.equal(preview.coverPhotoId, 'p3')
   assert.deepEqual(getAlbum(id).previewPhotoIds, a.previewPhotoIds)
   const next = updateAlbum(id, { autoCoverId: preview.coverPhotoId })
@@ -143,7 +146,7 @@ test('手选封面改回自动时先预览，交换相纸后再保存，入桶�
   const a = createAlbum({ name: 'a', filter, coverPhotoId: 'p4' })
   const [, back, last] = a.previewPhotoIds
   db.prepare('UPDATE photos SET rating=5 WHERE id=?').run(back)
-  const preview = previewCover({ albumId: a.id, filter, excludeCoverId: 'p4' })
+  const preview = previewCover({ albumId: a.id, filter, restoreAuto: true })
   assert.deepEqual(preview.photos.map(p => p.id), [back, 'p4', last])
   assert.deepEqual(getAlbum(a.id).previewPhotoIds, a.previewPhotoIds)
   const changed = updateAlbum(a.id, { autoCoverId: back })
@@ -170,4 +173,58 @@ test('图库未显示的手选格入桶，整组重选仍保留手选及其替�
   db.exec('DELETE FROM trash')
   assert.equal(covers()[8].id, id)
   assert.ok(covers()[8].pinned)
+})
+
+test('首次扫描在排队或运行时只显示，取消后立即固定并允许重选', async () => {
+  const pending = Promise.withResolvers<void>()
+  const first = enqueueTask({ kind: 'scan', target: 'D:/other', run: () => pending.promise })
+  const running = Promise.withResolvers<void>()
+  const second = enqueueTask({ kind: 'scan', target: root, run: () => running.promise })
+  try {
+    assert.equal(second.task.status, 'queued')
+    assert.equal(ids().length, 9)
+    assert.equal(saved().length, 0)
+    assert.equal(canChangeLibraryCover(root), false)
+    pending.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(!hasActiveTask('scan', first.task.target))
+    assert.throws(() => changeLibraryCovers(root, { action: 'group' }), /扫描/)
+    cancelTask(second.task.id)
+    running.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(hasActiveTask('scan', root), false)
+    assert.equal(ids().length, 9)
+    assert.equal(saved().length, 9)
+    assert.ok(canChangeLibraryCover(root))
+  } finally { pending.resolve(); running.resolve() }
+})
+
+test('连续预览按档和拍摄先后排除本轮已看照片，耗尽后重新开始，限制请求长度', () => {
+  getDB().exec("DELETE FROM photos WHERE id NOT IN ('p1','p2','p3','p4','p5','p6'); UPDATE photos SET rating=5 WHERE id='p6'; UPDATE photos SET portfolioPick=1 WHERE id IN ('p4','p5'); UPDATE photos SET rating=4 WHERE id='p3'")
+  const a = createAlbum({ name: '连续预览', filter })
+  const seen = [a.coverPhotoId!]
+  const preview = () => previewCover({ albumId: a.id, filter, excludeCoverIds: seen })
+  for (let n = 0; n < 5; n++) seen.push(preview().coverPhotoId!)
+  assert.deepEqual(seen, ['p6','p4','p5','p3','p1','p2'])
+  assert.equal(preview().restarted, true)
+  assert.equal(preview().coverPhotoId, 'p6')
+  assert.deepEqual(getAlbum(a.id).previewPhotoIds, a.previewPhotoIds)
+  assert.throws(() => previewCover({ albumId: a.id, filter, excludeCoverIds: Array(129).fill('p1') }), /无效/)
+})
+
+test('重新挑选保存后再手选，改回自动复用之前固定的编号，失效才补选', () => {
+  const a = createAlbum({ name: '恢复自动', filter })
+  const b = previewCover({ albumId: a.id, filter, excludeCoverIds: [a.coverPhotoId] }).coverPhotoId!
+  updateAlbum(a.id, { autoCoverId: b })
+  updateAlbum(a.id, { coverPhotoId: 'p9' })
+  getDB().exec("UPDATE photos SET rating=5 WHERE id='p8'")
+  const restore = () => previewCover({ albumId: a.id, filter, restoreAuto: true }).coverPhotoId
+  assert.equal(restore(), b)
+  assert.equal(getAlbum(a.id).coverPhotoId, 'p9')
+  assert.equal(updateAlbum(a.id, { autoCoverId: restore() }).coverPhotoId, b)
+  updateAlbum(a.id, { coverPhotoId: 'p9' })
+  assert.equal(updateAlbum(a.id, { coverPhotoId: null }).coverPhotoId, b)
+  updateAlbum(a.id, { coverPhotoId: 'p9' })
+  getDB().prepare('DELETE FROM photos WHERE id=?').run(b)
+  assert.equal(restore(), 'p8')
 })

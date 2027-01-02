@@ -5,6 +5,7 @@ import { getDB, getSetting, setSetting } from '../db'
 import { dayKey } from './days'
 import { TAKEN_SQL } from './photoFilter'
 import { getMissingThumbIds } from './libraryStorage'
+import { hasActiveTask } from './tasks'
 import { getLastScanAt, keyOf } from './librarySettings'
 import { photoPreviewUrl } from './screenPreview'
 
@@ -133,9 +134,14 @@ function autoCovers(roots: (string | null)[], missing: string): Map<string | nul
   return out
 }
 
+// 记录完成时间之前建的图库也能固定。只在该库确有扫描任务时才查完成时间。
+export function waitingForFirstScan(root: string | null) {
+  return hasActiveTask('scan', root) && !getLastScanAt(root)
+}
+
 // 仅打开选照片窗口时检查是否能再换一张，不在列表展示时探测候选。
 export function canChangeLibraryCover(root: string | null) {
-  if (!getLastScanAt(root)) return false
+  if (waitingForFirstScan(root)) return false
   const missing = getMissingThumbIds(false)
   const shown = readLibrary(root, missing, false).map(c => c.id)
   return !!getDB().prepare(`SELECT 1 FROM photos WHERE scanRoot IS @root AND ${USABLE} LIMIT 1`)
@@ -160,6 +166,16 @@ function prepareLibrary(root: string | null, missingIds: string[], canSave: bool
   const photos = new Map(existing.map(c => [c.id, c]))
   const state = resolveSlots(COVER_SLOTS, rows, new Set(photos.keys()), manual)
   const { slots, holes, used, changes } = state
+  // 手选占了别格的自动图时，只在显示时对调。解除手选后仍能恢复原来的固定顺序。
+  const spareIds = rows.filter(r => !r.priority && manual.has(r.slot) && photos.has(r.photoId) && !used.has(r.photoId))
+  for (const slot of [...holes]) {
+    if (!rows.some(r => r.slot === slot && used.has(r.photoId))) continue
+    const spare = spareIds.find(r => !used.has(r.photoId))
+    if (!spare) break
+    slots.set(slot, spare.photoId)
+    used.add(spare.photoId)
+    holes.splice(holes.indexOf(slot), 1)
+  }
   // 少于九张时最多数到九。已选照片缺缩略图也占格，不再为其找替代。
   const missing = holes.length ? JSON.stringify(missingIds.filter(id => !used.has(id))) : '[]'
   const more = holes.length && db.prepare(`SELECT 1 FROM photos WHERE scanRoot IS @root AND ${USABLE}
@@ -194,7 +210,7 @@ function readLibrary(root: string | null, missing: string[], save: boolean) {
 }
 
 export function libraryCovers(roots: (string | null)[], missing = getMissingThumbIds()) {
-  const plans = roots.map(root => prepareLibrary(root, missing, !!getLastScanAt(root)))
+  const plans = roots.map(root => prepareLibrary(root, missing, !waitingForFirstScan(root)))
   const needed = plans.filter(p => p.more)
   // 照片编号全库唯一。合并排除清单，保留多图库首次挑图的批量查询。
   const pools = needed.length ? autoCovers(needed.map(p => p.root), JSON.stringify([...missing, ...needed.flatMap(p => p.skip)])) : null
@@ -210,13 +226,6 @@ export function pinLibraryCover(root: string | null, slot: number, photoId: stri
   db.transaction(() => {
     const at = db.prepare('SELECT slot FROM library_covers WHERE library = ? AND photoId = ?').pluck().get(library, photoId) as number | undefined
     if (at === slot) return
-    const auto = savedCovers('library', library)
-    const hit = auto.find(r => r.photoId === photoId && r.slot !== slot)
-    if (at === undefined && hit) {
-      const previous = auto.filter(r => r.slot === slot)
-      replaceSlot('library', library, slot, auto.filter(r => r.slot === hit.slot))
-      replaceSlot('library', library, hit.slot, previous)
-    }
     const here = db.prepare('SELECT photoId FROM library_covers WHERE library = ? AND slot = ?').pluck().get(library, slot) as string | undefined
     db.prepare('DELETE FROM library_covers WHERE library = ? AND slot IN (?, ?)').run(library, slot, at ?? slot)
     const add = db.prepare('INSERT INTO library_covers (library, slot, photoId) VALUES (?, ?, ?)')
@@ -286,7 +295,7 @@ export function changeLibraryCovers(root: string | null, input: Change) {
   if (!targets.length && action !== 'reset') throw new ApiError(400, '没有可更换的封面')
   const pool: string[] = []
   if (!release) {
-    if (!getLastScanAt(root)) throw new ApiError(409, '请先完成图库扫描')
+    if (waitingForFirstScan(root)) throw new ApiError(409, '请先完成图库扫描')
     for (const tier of TIERS) {
       const rows = db.prepare(`SELECT id FROM photos WHERE scanRoot IS @root AND ${tier.where} AND ${USABLE}
         ORDER BY random() LIMIT @limit`).pluck().all({ root, missing: JSON.stringify([...missing, ...shown]), limit: targets.length - pool.length })

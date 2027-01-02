@@ -168,7 +168,7 @@ describe('手动操作后马上重新统计', () => {
 })
 
 describe('图库封面', () => {
-  it('缩略图文件不在的照片不做封面，补回后又能用', async () => {
+  it('无扫描时间的图库保留已固定的缺图封面，新挑选时跳过缺图', async () => {
     const { listLibraries } = await import('../src/services/libraries')
     seed('a')
     seed('b')
@@ -178,10 +178,12 @@ describe('图库封面', () => {
 
     fs.rmSync(thumbFile('a'))
     await storage.refreshLibraryStorage()
-    assert.deepEqual(await covers(), ['b'])
+    assert.deepEqual(await covers(), ['a', 'b'])
 
     fs.rmSync(thumbFile('b'))
     await storage.refreshLibraryStorage()
+    assert.deepEqual(await covers(), ['a', 'b'])
+    db.exec("DELETE FROM auto_covers WHERE kind='library'")
     assert.deepEqual(await covers(), [])
 
     put(thumbFile('a'))
