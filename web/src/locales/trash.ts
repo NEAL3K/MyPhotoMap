@@ -66,7 +66,7 @@ export const trashText = {
   '清理 {0} 张': 'cleared {0} {0:photo|photos}',
   '扫描完成：{0}': 'Scan complete: {0}',
   '，{0} 个文件出错': ', errors in {0} {0:file|files}',
-  '。图库文件夹在扫描中途断开，这次没有清理已删除的照片': '. Library disconnected during scanning. Records for deleted photos were kept.',
+  '。图库文件夹在扫描中途断开，清理未完成': '. The library folder disconnected during the scan. Cleanup was incomplete.',
   '，文件夹「{0}」读不到，里面的照片这次没有清理': '. Could not read “{0}”. Photo records in this folder were kept.',
   '，有 {0} 个文件夹读不到，里面的照片这次没有清理': '. Could not read {0} folders. Their photo records were kept.',
   '地名查询已停止：已查询 {0} 个地点': 'Place lookup stopped: checked {0} {0:place|places}',
