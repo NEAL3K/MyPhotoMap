@@ -10,10 +10,10 @@ import { readRevision } from './readRevision'
  * - 脸的编号（ref）：记进 face_marks 的是 m<face_marks.id>，其余是 f<faces.id>。重新分析会换掉 faces 的行，m 开头的不变
  */
 import { createHash } from 'node:crypto'
-import { getDB, getSetting, setSetting } from '../db'
+import { getDB, getOpenDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { broadcastEvent } from './websocket'
-import { alikeOrder, CANDIDATE_SIMILARITY, FaceIndex, FacePlacer, matchMarks, pairKey, similarity, type Box, type FaceNode, type Owner } from './faceGroup'
+import { alikeOrder, CANDIDATE_SIMILARITY, FaceIndex, FacePlacer, MIN_SIMILARITY, matchMarks, pairKey, similarity, type Box, type FaceNode, type Owner } from './faceGroup'
 
 const KEY_MODEL = 'faceModel'
 /** 最多能往回撤多少步 */
@@ -182,9 +182,10 @@ export type OpResult = { opId: number; personId: number | null; skipped: number 
 const isCorrection = (kind: string) => kind === 'reject' || kind === 'allow'
 
 /** 移出、取消排除只给放开的脸找已有的空位。和操作记录一起提交，不启动整批分组。 */
-function matchReleased(ids: ReadonlySet<number>): void {
+function matchReleased(ids: ReadonlySet<number>, candidates?: MatchCandidates): void {
   if (!ids.size) return
-  const index = loadIndex()
+  const subset = candidates && ids.size === 1 && ids.has(candidates.target) ? candidates : undefined
+  const index = subset ? loadIndex(undefined, subset.rows(), subset.vecs) : loadIndex()
   const save = getDB().prepare('UPDATE faces SET personId = ? WHERE id = ?')
   for (const id of ids) {
     index.place(id, true, 'match')
@@ -192,15 +193,32 @@ function matchReleased(ids: ReadonlySet<number>): void {
   }
 }
 
-async function change(kind: string, fn: (op: Op) => { personId?: number; skipped?: number } | void): Promise<OpResult> {
+async function change(
+  kind: string,
+  fn: (op: Op) => { personId?: number; skipped?: number } | void,
+  correction?: { refs: unknown; personId?: unknown },
+): Promise<OpResult> {
+  const db = getDB()
   const op = new Op()
-  const result = getDB().transaction(() => {
+  const commit = db.transaction((candidates?: MatchCandidates) => {
+    // 在写事务的快照里核对，识别或其他整理操作先完成时，整批候选作废。
+    if (candidates && (candidates.rev !== facesRev || candidates.version !== db.pragma('data_version', { simple: true }))) return null
     const { personId = null, skipped = 0 } = fn(op) ?? {}
     recomputeRoots()
     op.tidyPeople()
-    if (isCorrection(kind)) matchReleased(op.replace)
+    if (isCorrection(kind)) matchReleased(op.replace, candidates)
     return { opId: op.save(kind), personId, skipped }
-  })()
+  })
+  let result: OpResult | null
+  if (correction && Array.isArray(correction.refs) && correction.refs.length === 1) {
+    do {
+      const candidates = await matchCandidates(correction.refs[0], kind, correction.personId)
+      if (getOpenDB() !== db) throw new ApiError(409, '图库已更改')
+      result = commit.immediate(candidates)
+    } while (!result)
+  } else {
+    result = commit()!
+  }
   bumpFaces()
   if (!isCorrection(kind)) await placeFaces(op.replace)
   broadcastEvent({ type: 'people-changed' })
@@ -351,7 +369,7 @@ function restore(snap: Snapshot | AfterSnapshot, correction: boolean): Set<numbe
   // 归属已经定下来的脸不再留自动归入的人物
   if (redo) db.prepare('UPDATE faces SET personId = NULL WHERE markId IN (SELECT id FROM face_marks WHERE personId IS NOT NULL AND id IN (SELECT value FROM json_each(?)))').run(jsonIds(kept))
   for (const [id, p] of snap.people) if (!p) db.prepare('DELETE FROM people WHERE id = ?').run(id)
-  free(db.prepare('UPDATE faces SET personId = NULL WHERE personId NOT IN (SELECT id FROM people) RETURNING id').pluck().all())
+  free(db.prepare('UPDATE faces INDEXED BY idx_faces_person SET personId = NULL WHERE personId NOT IN (SELECT id FROM people) RETURNING id').pluck().all())
   db.prepare('DELETE FROM face_exclusions WHERE personId NOT IN (SELECT id FROM people)').run()
   recomputeRoots()
 
@@ -394,7 +412,12 @@ async function travel(kind: 'undo' | 'redo', pick: () => number[]): Promise<Trav
     return { opId: act, ops: [...ops].sort((a, b) => b - a) }
   })()
   bumpFaces()
-  await placeFaces(orphans)
+  // 恢复快照时已经归回原人物的脸，FaceIndex.place 会直接跳过。
+  // 只给仍无归属的脸建索引，保留原队列的顺序。
+  const loose = orphans.size && db.prepare(
+    'SELECT id FROM faces WHERE id IN (SELECT value FROM json_each(?)) AND model = ? AND personId IS NULL LIMIT 1',
+  ).get(jsonIds(orphans), getFaceModel())
+  await placeFaces(loose ? orphans : [])
   broadcastEvent({ type: 'people-changed' })
   return result
 }
@@ -542,9 +565,11 @@ function describe(kind: string, before: Snapshot, live: boolean): Told {
 
   // ---- 涉及谁 ----
   const skip = JSON.stringify(moved.map((m) => m.id))
+  // 同面积保留原查询的顺序：先按标记和脸编号，再按人物和标记编号取没有识别结果的记录。
   const best = db.prepare(
-    `SELECT m.faceId, m.markId, m.photoId FROM ${MEMBERS} m WHERE m.hasCrop AND m.personId IN (SELECT value FROM json_each(@ids)) AND COALESCE(m.markId, 0) NOT IN (SELECT value FROM json_each(@skip))
-     ORDER BY ${visible('m')} DESC, m.area DESC LIMIT 1`,
+    `SELECT m.faceId, m.markId, m.photoId FROM ${historyMembers} m WHERE m.hasCrop AND COALESCE(m.markId, 0) NOT IN (SELECT value FROM json_each(@skip))
+     ORDER BY ${visible('m')} DESC, m.area DESC, m.faceId IS NULL,
+       CASE WHEN m.faceId IS NULL THEN m.personId END, m.markId, m.faceId LIMIT 1`,
   )
   /** 代表脸不用这次动的那几张，免得把移走的人当成留下的人 */
   const who = (id: number, except: number[] = []): Who => {
@@ -554,7 +579,7 @@ function describe(kind: string, before: Snapshot, live: boolean): Told {
     return { id, name: person.name, cover: kept ? itemOf(kept).ref : own ? `m${own.id}` : null }
   }
   const photosOf = (ids: number[]) =>
-    db.prepare(`SELECT DISTINCT m.photoId FROM ${MEMBERS} m WHERE m.personId IN (SELECT value FROM json_each(@ids)) AND ${visible('m')}`).pluck().all({ model, ids: JSON.stringify(ids) }) as string[]
+    db.prepare(`SELECT DISTINCT m.photoId FROM ${historyMembers} m WHERE ${visible('m')}`).pluck().all({ model, ids: JSON.stringify(ids) }) as string[]
 
   if (kind === 'rename' || kind === 'hide' || kind === 'show' || kind === 'merge' || kind === 'unmerge') {
     const changed = before.people.flatMap(([id, p]) => (p && now.has(id) ? [p] : []))
@@ -781,10 +806,14 @@ const VECTOR_IDLE_MS = 120_000
 const toVector = (b: Buffer): Float32Array => new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength))
 export const fromVector = (v: Float32Array): Buffer => Buffer.from(v.buffer, v.byteOffset, v.byteLength)
 
-function vectorsOf(ids: number[], model: string): Map<number, Float32Array> {
+function cacheVectors(next: Map<number, Float32Array>): void {
+  vectors = next
   if (releaseTimer) clearTimeout(releaseTimer)
   releaseTimer = setTimeout(() => (vectors = null), VECTOR_IDLE_MS)
   releaseTimer.unref()
+}
+
+function vectorsOf(ids: number[], model: string): Map<number, Float32Array> {
   const old = vectors
   const next = new Map<number, Float32Array>()
   if (!old) {
@@ -793,13 +822,68 @@ function vectorsOf(ids: number[], model: string): Map<number, Float32Array> {
     const get = getDB().prepare('SELECT embedding FROM faces WHERE id = ?').pluck()
     for (const id of ids) next.set(id, old.get(id) ?? toVector(get.get(id) as Buffer))
   }
-  vectors = next
+  cacheVectors(next)
   return next
 }
 
 type IndexRow = { id: number; photoId: string; auto: number | null; markId: number | null; personId: number | null }
 const indexRows = `SELECT f.id, f.photoId, f.personId AS auto, f.markId, m.personId
   FROM faces f LEFT JOIN face_marks m ON m.id = f.markId WHERE f.model = ?`
+
+type MatchCandidates = {
+  target: number
+  rev: number
+  version: number
+  vecs: Map<number, Float32Array>
+  rows: () => IndexRow[]
+}
+
+// 单脸纠错只看相近的脸和同图占位。事务外分批筛特征，归属、排除、待复核和离线标记仍在事务内读取。
+// 同分按原 idx_faces_summary 的顺序交给 FaceIndex，不能按相似度预先截断。
+async function matchCandidates(ref: unknown, kind: string, personId: unknown): Promise<MatchCandidates | undefined> {
+  const m = typeof ref === 'string' && refPattern.exec(ref)
+  if (!m) return
+  const db = getDB()
+  const rev = facesRev
+  const version = db.pragma('data_version', { simple: true }) as number
+  const model = getFaceModel()
+  const face = db.prepare(indexRows + ` AND f.${m[1] === 'f' ? 'id' : 'markId'} = ?`).get(model, Number(m[2])) as IndexRow | undefined
+  if (!face) return
+  // 只改排除记录时不读特征。实际放开了哪些脸仍由事务中的 op.release 决定。
+  if (kind === 'allow' && face.personId !== null) return
+  if (kind === 'reject' && personId !== undefined && rootIn(loadPeople(), face.personId ?? face.auto) !== personOf(personId).id) return
+  const get = db.prepare('SELECT embedding FROM faces WHERE id = ?').pluck()
+  const target = toVector(get.get(face.id) as Buffer)
+  const old = vectors
+  const vecs = new Map<number, Float32Array>()
+  const near: number[] = []
+  const page = db.prepare('SELECT id, embedding FROM faces NOT INDEXED WHERE id > ? AND model = ? ORDER BY id LIMIT 256')
+  const ids = old ? db.prepare('SELECT id FROM faces WHERE model = ?').pluck().all(model) as number[] : null
+  let after = 0
+  while (true) {
+    const rows = ids ? ids.slice(after, after + 256).map(id => ({ id, embedding: undefined }))
+      : page.all(after, model) as { id: number; embedding: Buffer }[]
+    for (const row of rows) {
+      const vec = old?.get(row.id) ?? toVector(row.embedding ?? get.get(row.id) as Buffer)
+      vecs.set(row.id, vec)
+      if (similarity(target, vec) >= MIN_SIMILARITY) near.push(row.id)
+    }
+    if (rows.length < 256) break
+    after = ids ? after + rows.length : rows[rows.length - 1].id
+    await new Promise(resolve => setImmediate(resolve))
+    if (getOpenDB() !== db) throw new ApiError(409, '图库已更改')
+    if (rev !== facesRev) break
+  }
+  return {
+    rev, version, target: face.id, vecs,
+    rows: () => {
+      cacheVectors(vecs)
+      return db.prepare(indexRows + ` AND f.id IN (
+        SELECT value FROM json_each(?) UNION SELECT id FROM faces WHERE photoId = ? AND model = ?
+      ) ORDER BY f.markId, f.id`).all(model, jsonIds(near), face.photoId, model) as IndexRow[]
+    },
+  }
+}
 
 // 发布后按编号分段读，段间有人工操作或模型变动时，丢弃旧快照。
 async function readPublishedIndex(scope: ReadonlySet<string>, rev: number) {
@@ -826,13 +910,13 @@ async function readPublishedIndex(scope: ReadonlySet<string>, rev: number) {
   return null
 }
 
-function loadIndex(scope?: ReadonlySet<string>, snapshot?: IndexRow[]): FaceIndex {
+function loadIndex(scope?: ReadonlySet<string>, snapshot?: IndexRow[], prepared?: Map<number, Float32Array>): FaceIndex {
   const db = getDB()
   const model = getFaceModel()
   const people = loadPeople()
   const root = (id: number | null) => (id === null ? null : (people.get(id)?.rootId ?? null))
   const faces = snapshot ?? db.prepare(indexRows).all(model) as IndexRow[]
-  const vecs = vectorsOf(faces.map((f) => f.id), model)
+  const vecs = prepared ?? vectorsOf(faces.map((f) => f.id), model)
 
   const not = new Map<number, Set<number>>()
   // 排除过的脸现在对不上：这张照片里谁都不再归给那个人
@@ -977,7 +1061,10 @@ function targetsOf(op: Op, refs: unknown): Target[] {
 /** 把自动归在这个人名下的脸都记下来：主人整理过以后，重新分组不再打散，拆走的也不会又并回来 */
 function pin(op: Op, id: number): void {
   const db = getDB()
-  const rows = db.prepare('SELECT f.id, f.markId FROM faces f JOIN people p ON p.id = f.personId WHERE p.rootId = ? AND f.model = ?').all(id, getFaceModel()) as { id: number; markId: number | null }[]
+  const rows = db.prepare(
+    `SELECT f.id, f.markId FROM faces f INDEXED BY idx_faces_person
+     WHERE f.personId IN (SELECT id FROM people WHERE rootId = ?) AND f.model = ? ORDER BY f.markId, f.id`,
+  ).all(id, getFaceModel()) as { id: number; markId: number | null }[]
   const save = db.prepare('UPDATE face_marks SET personId = ?, lost = 0, confirmedAt = ? WHERE id = ?')
   const now = new Date().toISOString()
   for (const r of rows) {
@@ -1079,7 +1166,7 @@ export function rejectFaces(refs: unknown, personId?: unknown): Promise<OpResult
       if (t.faceId !== null) op.release([t.faceId])
     }
     for (const id of sources) pin(op, id)
-  })
+  }, { refs, personId })
 }
 
 /** 取消排除 */
@@ -1091,7 +1178,7 @@ export function allowPerson(ref: unknown, personId: unknown): Promise<OpResult> 
       db.prepare('DELETE FROM face_exclusions WHERE markId = ? AND personId IN (SELECT id FROM people WHERE rootId = ?)').run(t.id, person.id)
       if (t.faceId !== null && t.personId === null) op.release([t.faceId])
     }
-  })
+  }, { refs: [ref] })
 }
 
 /** 起名、改名；空的是去掉名字 */
@@ -1126,9 +1213,9 @@ function peopleOf(ids: unknown): Person[] {
 export function sharedPhotos(ids: unknown): string[] {
   const list = peopleOf(ids).map((p) => p.id)
   return getDB().prepare(
-    `SELECT m.photoId FROM ${MEMBERS} m JOIN people p ON p.id = m.personId WHERE p.rootId IN (${list.map(() => '?').join(',')})
+    `SELECT m.photoId FROM ${rootMembers} m JOIN people p ON p.id = m.personId
      GROUP BY m.photoId HAVING COUNT(DISTINCT p.rootId) > 1`,
-  ).pluck().all({ model: getFaceModel() }, ...list) as string[]
+  ).pluck().all({ model: getFaceModel(), roots: jsonIds(list) }) as string[]
 }
 
 /** 把几个人物合成一个。合进有名字的那个；原来互相移走过的不再算数，主人已经说明是同一个人 */
@@ -1324,19 +1411,21 @@ export type Merged = { id: number; name: string | null; photoCount: number; cove
 export type PersonDetail = PersonSummary & { merged: Merged[]; photoIds: string[]; faces: FaceItem[] }
 
 // 自动归属和人工标记分开走 personId 索引。没有匹配识别结果的标记仍要保留。
-const rootMembers = `(
-  WITH owners AS (SELECT id FROM people WHERE rootId IN (SELECT value FROM json_each(@roots)))
-  SELECT f.id faceId, f.markId, f.photoId, f.personId, f.w*f.h area, 1 located, f.crop IS NOT NULL hasCrop, f.embedding
+const membersOf = (owners: string, includeVectors: boolean) => `(
+  WITH owners AS (${owners})
+  SELECT f.id faceId, f.markId, f.photoId, f.personId, f.w*f.h area, 1 located, f.crop IS NOT NULL hasCrop${includeVectors ? ', f.embedding' : ''}
     FROM faces f INDEXED BY idx_faces_person LEFT JOIN face_marks k ON k.id=f.markId
     WHERE f.personId IN owners AND f.model=@model AND k.personId IS NULL
   UNION ALL
   SELECT f.id, k.id, COALESCE(f.photoId,k.photoId), k.personId,
     CASE WHEN f.id IS NULL THEN k.w*k.h ELSE f.w*f.h END, f.id IS NOT NULL OR k.x IS NOT NULL,
-    CASE WHEN f.id IS NULL THEN k.crop IS NOT NULL ELSE f.crop IS NOT NULL END,
-    CASE WHEN f.id IS NOT NULL THEN f.embedding WHEN k.model=@model THEN k.embedding END
+    CASE WHEN f.id IS NULL THEN k.crop IS NOT NULL ELSE f.crop IS NOT NULL END
+    ${includeVectors ? ', CASE WHEN f.id IS NOT NULL THEN f.embedding WHEN k.model=@model THEN k.embedding END' : ''}
     FROM face_marks k LEFT JOIN faces f ON f.markId=k.id AND f.model=@model
     WHERE k.personId IN owners
 )`
+const rootMembers = membersOf('SELECT id FROM people WHERE rootId IN (SELECT value FROM json_each(@roots))', true)
+const historyMembers = membersOf('SELECT value FROM json_each(@ids)', false)
 
 export function personDetail(id: unknown): PersonDetail {
   const db = getDB()

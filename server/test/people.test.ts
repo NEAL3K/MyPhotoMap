@@ -342,6 +342,32 @@ describe('整理人物', () => {
     return { jia, yi }
   }
 
+  it('连续两次合并只成功一次，撤销后保留名字和原来的归属', async () => {
+    const { jia, yi } = await two()
+    const before = people.listPeople()
+    const merge = () => people.mergePeople([jia, yi], yi)
+    const [first, second] = await Promise.allSettled([merge(), merge()])
+    assert.equal(first.status, 'fulfilled')
+    assert.equal(second.status, 'rejected')
+    assert.equal(people.listHistory().items.filter(item => item.kind === 'merge').length, 1)
+    assert.equal(people.personDetail(jia).name, '甲')
+    await people.undoOp(first.value.opId)
+    assert.deepEqual(people.listPeople(), before)
+  })
+
+  it('纠错分批计算时新识别的脸也参加匹配', async () => {
+    const { jia, yi } = await two()
+    for (let i = 0; i < 260; i++) detect('extra' + i, [vec(3)])
+    people.forgetVectors()
+    const pending = people.rejectFaces(refsOf(jia, 'a1'))
+    const [added] = detect('new', [vec(0)])
+    getDB().prepare('UPDATE faces SET personId = ? WHERE id = ?').run(yi, added)
+    await pending
+    assert.equal(face('a1').personId, yi)
+    assert.equal(people.personDetail(jia).name, '甲')
+    assert.equal(people.personDetail(yi).photoCount, 5)
+  })
+
   it('名字可以起、改、去掉；重名不行；新照片自动算进来', async () => {
     const { jia, yi } = await two()
     await shot('a4', [vec(0)])
