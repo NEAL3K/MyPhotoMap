@@ -41,7 +41,7 @@
           <select class="pe-select pe-narrow" :value="entry?.id ?? ''" :aria-label="ui('没有地点的照片')" @change="onEntryChange">
             <option v-if="!entry" value="" disabled>{{ unplacedHint }}</option>
             <optgroup v-for="sec in unplacedSections" :key="sec.key" :label="sec.title">
-              <option v-for="r in sec.items" :key="r.id" :value="r.id">{{ optionText(r.name, r.start, r.end, r.photos.length) }}</option>
+              <option v-for="r in sec.items" :key="r.id" :value="r.id">{{ optionText(r.name, r.start, r.end, r.count) }}</option>
             </optgroup>
           </select>
           <nav ref="listRef" class="pe-list pe-wide" :aria-label="ui('没有地点的照片')">
@@ -49,7 +49,7 @@
             <div v-for="sec in unplacedSections" :key="sec.key" class="pe-gsec" :style="{ '--rows': sec.items.length }">
               <div class="pe-gsec-title">{{ sec.title }}</div>
               <PlaceRow v-for="r in sec.items" :key="r.id" :data-gid="r.id" :thumb="r.photos[0].thumbnailUrl" :name="r.name" :start="r.start" :end="r.end"
-                :count="r.photos.length" :active="r.id === entry?.id" @click="requestEntry(r.id)" />
+                :count="r.count" :active="r.id === entry?.id" @click="requestEntry(r.id)" />
             </div>
           </nav>
         </template>
@@ -78,7 +78,7 @@
         @moved="onMoved" @star="star" @open-favorite="openFavorite" @notice="notify" />
       <GroupNamePane v-else-if="tab === 'all' && selectedId !== null" ref="paneRef" :group-id="selectedId" :resume="resume" :hand-name="selectedHand" :row-name="rowName" :rev="groupRev" :current-id="currentId" :favorites="favorites"
         @moved="onMoved" @loaded="applyGroupToList" @saved="onNamed" @star="star" @open-favorite="openFavorite" @notice="notify" />
-      <PlaceFillPane v-else-if="tab === 'unplaced' && entry" ref="paneRef" :entry="entry" :favorites="favorites" :groups="locatedGroups" :current-id="currentId" @saved="onFilled"
+      <PlaceFillPane v-else-if="tab === 'unplaced' && entry" ref="paneRef" :entry="entry" :favorites="favorites" :groups="locatedGroups" :current-id="currentId" @saved="onFilled" @stale="refreshSegment"
         @star="star" @open-favorite="openFavorite" @notice="notify" />
       <FavoritePlacePane v-else-if="tab === 'favorites'" ref="paneRef" :favorite="favorite" :favorites="favorites" :adding="adding" :groups="locatedGroups" :select-name="selectName"
         @saved="onFavoriteSaved" @summary="value => liveSummary = value" />
@@ -124,7 +124,7 @@ import { useNotice, type Notice, type NoticeAction } from '../../composables/use
 import { usePlaceReceipts, usePlaceWrites } from './place/placeWrites'
 import { hasOwnGps, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import {
-  createFavorite, updateFavorite, deleteFavorite, FAVORITE_RADIUS, fetchFavorites, fetchSuggestions, fetchUnplaced, placeLabel, restoreFill, restoreName, UNNAMED_PLACE,
+  createFavorite, updateFavorite, deleteFavorite, FAVORITE_RADIUS, fetchFavorites, fetchSuggestions, fetchUnplaced, fetchSegmentLayout, placeLabel, restoreFill, restoreName, UNNAMED_PLACE,
   type FavoriteChange, type FavoritePlace, type FavoriteSummary, type LatLng, type UnplacedGroup,
 } from '../../utils/placesApi'
 import PlaceWindow from './PlaceWindow.vue'
@@ -162,7 +162,7 @@ const TABS = computed<Array<{ value: Tab; label: string }>>(() => [
 const tab = ref<Tab>('all')
 /** 从查看器打开时的那张照片 */
 const currentId = ref<string | null>(null)
-type Pane = { refreshGroup?: (g: PlaceGroup) => void; currentHand?: () => string | null | undefined; isDirty: () => boolean; isSaving: () => boolean; stage: { countRow: HTMLElement | null; handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
+type Pane = { refreshGroup?: (g: PlaceGroup) => void; currentHand?: () => string | null | undefined; isDirty: () => boolean; isSaving: () => boolean; stage: { reveal?: (id: string) => Promise<void>; countRow: HTMLElement | null; handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
 const paneRef = ref<Pane | null>(null)
 const gpx = ref<InstanceType<typeof GpxPane> | null>(null)
 const activeStage = computed(() => tab.value === 'gpx' ? gpx.value?.stage : paneRef.value?.stage)
@@ -740,8 +740,6 @@ const unplacedError = ref('')
 const entry = shallowRef<FillEntry | null>(null)
 // 从查看器打开、已经填过地点的照片不在「未标地点」里，单独列一条
 const extraEntry = shallowRef<FillEntry | null>(null)
-const asEntry = (g: UnplacedGroup): FillEntry => ({ id: g.id, photos: g.photos, suggestions: g.suggestions, current: null })
-
 const ONLY_KEY = 'places-only-suggested'
 const readOnly = () => { try { return localStorage.getItem(ONLY_KEY) !== '0' } catch { return true } }
 const onlySuggested = ref(readOnly())
@@ -754,19 +752,19 @@ const unplacedHint = computed(() => {
   if (unplacedLoading.value) return ui('读取中…')
   return unplaced.value.length ? ui('没有符合条件的照片') : ui('没有未标地点的照片')
 })
-type EntryRow = { id: string; name: string; start: string | null; end: string | null; photos: UnplacedGroup['photos'] }
+type EntryRow = { id: string; name: string; start: string | null; end: string | null; count: number; photos: UnplacedGroup['photos'] }
 const unplacedSections = computed(() => {
   const out: { key: string; title: string; items: EntryRow[] }[] = []
   const x = extraEntry.value
   if (x) {
     const at = x.photos[0].dateTaken
-    out.push({ key: 'extra', title: monthTitle(at && at.slice(0, 10)), items: [{ id: x.id, name: x.current?.name || ui(UNNAMED_PLACE), start: at, end: null, photos: x.photos }] })
+    out.push({ key: 'extra', title: monthTitle(at && at.slice(0, 10)), items: [{ id: x.id, name: x.current?.name || ui(UNNAMED_PLACE), start: at, end: null, count: x.photos.length, photos: x.photos }] })
   }
   for (const g of visible.value) {
     const key = g.day?.slice(0, 7) ?? 'none'
     if (out[out.length - 1]?.key !== key) out.push({ key, title: monthTitle(g.day), items: [] })
     const top = g.suggestions[0]
-    out[out.length - 1].items.push({ id: g.id, name: top ? top.name || ui(UNNAMED_PLACE) : ui('未标地点'), start: g.startTime, end: g.endTime, photos: g.photos })
+    out[out.length - 1].items.push({ id: g.id, name: top ? top.name || ui(UNNAMED_PLACE) : ui('未标地点'), start: g.startTime, end: g.endTime, count: g.photoCount, photos: g.photos })
   }
   return out
 })
@@ -778,24 +776,30 @@ function onOnlyChange(e: Event) {
   const apply = () => {
     onlySuggested.value = next
     try { localStorage.setItem(ONLY_KEY, next ? '1' : '0') } catch { /* 存不了就只在这次有效 */ }
-    if (entry.value && entry.value !== extraEntry.value && !findSegment(visible.value, entry.value.photos[0].id)) selectEntry(visible.value[0] ?? null)
+    if (entry.value && entry.value !== extraEntry.value && !findSegment(visible.value, entry.value.photos[0]?.id)) selectEntry(visible.value[0] ?? null)
     else if (!entry.value) selectEntry(visible.value[0] ?? null)
   }
   // 正在看的这一段还在列表里，就不用问
-  const stays = !next || entry.value === extraEntry.value || !!findSegment(visibleSegments(unplaced.value, next, keepId.value), entry.value?.photos[0].id)
+  const stays = !next || entry.value === extraEntry.value || !!findSegment(visibleSegments(unplaced.value, next, keepId.value), entry.value?.photos[0]?.id)
   if (stays) apply()
   else guard(apply)
 }
 
-async function loadUnplaced(token: number): Promise<boolean> {
+let segmentVersion = ''
+let segmentRequest = 0
+function applySegments({ groups, version }: Awaited<ReturnType<typeof fetchUnplaced>>) {
+  segmentVersion = version
+  unplacedError.value = ''
+  const at = (g: UnplacedGroup) => g.startTime ?? g.day ?? ''
+  unplaced.value = [...groups].sort((a, b) => at(b).localeCompare(at(a)))
+}
+async function loadUnplaced(token: number, target: string | null = null): Promise<boolean> {
   unplacedLoading.value = true
   unplacedError.value = ''
   try {
-    const list = await fetchUnplaced()
+    const result = await fetchUnplaced(keepId.value, target)
     if (token !== openToken) return false
-    // 从晚到早，和「全部」一个顺序；没有拍摄时间的排最后
-    const at = (g: UnplacedGroup) => g.startTime ?? g.day ?? ''
-    unplaced.value = [...list].sort((a, b) => at(b).localeCompare(at(a)))
+    applySegments(result)
     return true
   } catch (e: any) {
     if (token === openToken) unplacedError.value = placeFailure('读取失败', e)
@@ -827,15 +831,63 @@ async function openUnplaced(token: number, photo: Photo | null) {
   selectEntry(findSegment(visible.value, photo?.id) ?? visible.value[0] ?? null)
 }
 
-function selectEntry(g: UnplacedGroup | null) {
-  entry.value = g && asEntry(g)
-  if (g) revealRow(g.id)
+// 同一批可见行可能同时发现版本过期。只刷新一次，切换或关闭后丢弃旧响应。
+let recovering = false
+async function refreshSegment(id: string, fromPage = true) {
+  if (recovering || tab.value !== 'unplaced') return
+  recovering = true
+  const token = openToken
+  const seq = ++segmentRequest
+  const previous = entry.value
+  try {
+    const fallback = fromPage ? previous?.photos.find(p => p.id !== id)?.id : null
+    const result = await fetchUnplaced(fallback ?? keepId.value, id)
+    if (seq !== segmentRequest || token !== openToken || tab.value !== 'unplaced') return
+    const target = findSegment(result.groups, id) ?? findSegment(result.groups, fallback)
+    keepId.value = target?.id ?? null
+    applySegments(result)
+    notify(ui('未标地点列表已更新'))
+    const next = target ?? visible.value[0] ?? null
+    if (!next && previous && paneRef.value?.isDirty()) {
+      entry.value = { ...previous, photos: [], refreshed: true, version: result.version }
+      return
+    }
+    await selectEntry(next, true, fromPage && !!previous)
+    if (fromPage && token === openToken && entry.value?.photos.some(p => p.id === id)) {
+      await nextTick()
+      await paneRef.value?.stage?.reveal?.(id)
+    }
+  } catch (e) {
+    if (seq === segmentRequest && token === openToken) unplacedError.value = placeFailure('读取失败', e)
+  } finally {
+    recovering = false
+  }
+}
+
+async function selectEntry(g: UnplacedGroup | null, retry = false, refreshed = false) {
+  const seq = ++segmentRequest
+  const version = segmentVersion
+  const token = openToken
+  if (!g) { entry.value = null; return }
+  try {
+    const { layout, suggestions } = await fetchSegmentLayout(version, g.id)
+    if (seq !== segmentRequest || token !== openToken || version !== segmentVersion) return
+    const photos = layout.map(p => ({ ...p, thumbnailUrl: null, dateTaken: null }))
+    entry.value = { id: g.id, photos, suggestions, current: null, version, refreshed }
+    revealRow(g.id)
+  } catch (e) {
+    if (seq !== segmentRequest || token !== openToken) return
+    if ((e as { status?: number }).status === 409) {
+      if (!retry) await refreshSegment(g.id, false)
+      else notify(ui('未标地点列表已更新'))
+    } else unplacedError.value = placeFailure('读取失败', e)
+  }
 }
 function requestEntry(id: string) {
-  if (id === entry.value?.id) return
+  if (id === entry.value?.id) { segmentRequest++; return }
   const g = unplaced.value.find((x) => x.id === id)
-  const next = extraEntry.value?.id === id ? extraEntry.value : g && asEntry(g)
-  if (next) guard(() => { entry.value = next })
+  if (extraEntry.value?.id === id) guard(() => { segmentRequest++; entry.value = extraEntry.value })
+  else if (g) guard(() => { void selectEntry(g) })
 }
 const onEntryChange = (e: Event) => requestEntry(revert(e, entry.value?.id ?? null))
 
@@ -843,7 +895,7 @@ const onEntryChange = (e: Event) => requestEntry(revert(e, entry.value?.id ?? nu
 async function showUnplaced(photoId: string | null) {
   const token = openToken
   void loadGroups(token)
-  if (await loadUnplaced(token)) selectEntry(findSegment(visible.value, photoId) ?? visible.value[0] ?? null)
+  if (await loadUnplaced(token, photoId)) selectEntry(findSegment(visible.value, photoId) ?? visible.value[0] ?? null)
 }
 
 function onFilled(r: { previous: unknown[]; photoIds: string[]; restoreMessage?: string }) {

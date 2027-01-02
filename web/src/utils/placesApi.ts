@@ -31,7 +31,7 @@ export interface UnplacedGroup {
   endTime: string | null
   photoCount: number
   photos: UnplacedPhoto[]
-  suggestions: PlaceSuggestion[]
+  suggestions: Pick<PlaceSuggestion, 'name'>[]
 }
 
 export interface FavoritePlace extends LatLng {
@@ -112,7 +112,23 @@ async function change<T extends Changed>(url: string, method: string, body: unkn
 export const nearbyAt = (point: LatLng, far = false) => request<{
   candidates: { name: string; label?: string; lat?: number; lng?: number }[]; city: string | null; country: string | null; warning?: string
 }>('/nearby', 'POST', { ...point, far })
-export const fetchUnplaced = () => request<UnplacedGroup[]>('/unplaced')
+type Stamp = string | number | null
+type SegmentRow = [string, number, Stamp, Stamp, number, number, number, ...string[]]
+const time = (s: Stamp) => typeof s === 'number' ? new Date(s * 1000).toISOString().slice(0, -1) : s
+export async function fetchUnplaced(keep: string | null, target: string | null) {
+  const query = new URLSearchParams({ keep: keep ?? '', target: target ?? '' })
+  const { version, strings, rows } = await request<{ version: string; strings: (string | null)[]; rows: SegmentRow[] }>('/unplaced?' + query)
+  return { version, groups: rows.map(([id, day, start, end, photoCount, thumb, name, ...extra]) => ({
+    id, day: strings[day], startTime: time(start), endTime: time(typeof start === 'number' && typeof end === 'number' ? start + end : end), photoCount,
+    photos: [id, ...extra].map(id => ({ id, thumbnailUrl: strings[thumb], dateTaken: time(start) })),
+    suggestions: name < 0 ? [] : [{ name: strings[name] }],
+  })) }
+}
+export type SegmentLayout = { id: string; width: number | null; height: number | null; aspectRatio: number | null }[]
+export const fetchSegmentLayout = (version: string, id: string) =>
+  request<{ layout: SegmentLayout; suggestions: PlaceSuggestion[] }>('/unplaced/layout?' + new URLSearchParams({ version, id }))
+export const fetchSegmentPage = (version: string, id: string, offset: number) =>
+  request<UnplacedPhoto[]>('/unplaced/page?' + new URLSearchParams({ version, id, offset: String(offset) }))
 export const fetchSuggestions = (photoId: string) => request<PlaceSuggestion[]>(`/suggest?photoId=${encodeURIComponent(photoId)}`)
 export type SearchProvider = PlaceHit['provider']
 export const searchOptions = (at?: LatLng) =>
