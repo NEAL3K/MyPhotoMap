@@ -996,15 +996,14 @@ async function moveSelection() {
   modePicker.value?.close()
   picker.value = null
   const selection = picked.value
-  const restore = restoring.value
+  if (restoring.value) return void restorePhotos(selectedPhotoIds.value)
   let files: TrashFiles
-  try { files = await trash.requireFiles() }
+  try { files = trash.filesReady ? trash.defaultFiles : await trash.requireFiles() }
   catch (e) {
     if (!galleryClosed) notify(ui('放进垃圾桶失败：{0}', displayError((e as Error).message)), true)
     return
   }
-  if (galleryClosed || selection !== picked.value || restore !== restoring.value || readOnly.value || moving.value || pendingPut.value) return
-  if (restoring.value) return void restorePhotos(selectedPhotoIds.value)
+  if (galleryClosed || selection !== picked.value || restoring.value || readOnly.value || moving.value || pendingPut.value) return
   const plan = putPlan(files)
   if (!plan.ids.length) return notify(ui('选中的 {0} 张只有一种文件，没有放进垃圾桶', plan.skipped))
   // 有看不到的照片时总要确认，不受「以后不再显示」影响
