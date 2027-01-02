@@ -2,7 +2,7 @@
 const fs = require('node:fs'),
   crypto = require('node:crypto'),
   sharp = require('sharp')
-exports.generate = async function (dir) {
+exports.generate = async function (dir, published) {
   const J = JSON.stringify
   const { prepareDB, getDB, setSetting } = require('../../src/db.ts'),
     { modelKey } = require('../../src/services/ai/client.ts'),
@@ -14,9 +14,11 @@ exports.generate = async function (dir) {
   prepareDB()
   const db = getDB()
   if (db.prepare('select 1 from photos limit 1').get()) throw Error('nonempty')
-  const roots = ['real', 'A', 'B', 'C'].map((x) => dir + '/' + x),
-    folder = dir + '/picks'
-  for (const p of [...roots, folder, dir + '/thumbs', dir + '/mini-thumbs']) fs.mkdirSync(p, { recursive: true })
+  // 先在临时目录落盘，数据库只记录发布后的路径。
+  const names = ['real', 'A', 'B', 'C']
+  const roots = names.map((x) => published + '/' + x)
+  const folder = published + '/picks'
+  for (const name of [...names, 'picks', 'thumbs', 'mini-thumbs']) fs.mkdirSync(dir + '/' + name)
   const imgs = []
   for (let i = 0; i < 32; i++) {
     let img = sharp({
@@ -110,15 +112,16 @@ exports.generate = async function (dir) {
         fileSize = 4000000 + i,
         lastModified = now
       if (i < 320) {
-        fs.writeFileSync(storageKey, imgs[i % 32])
-        let st = fs.statSync(storageKey)
+        const file = dir + '/real/' + title
+        fs.writeFileSync(file, imgs[i % 32])
+        let st = fs.statSync(file)
         fileSize = st.size
         lastModified = st.mtime.toISOString()
-        let mainStamp = pickStamp(fs.statSync(storageKey, { bigint: true }))
+        let mainStamp = pickStamp(fs.statSync(file, { bigint: true }))
         put('pick_sources', { photoId: id, mainStamp })
         if (i < 24) {
           let target = folder + '/' + title
-          if (!fs.existsSync(target)) fs.linkSync(storageKey, target)
+          fs.linkSync(file, dir + '/picks/' + title)
           put('pick_links', {
             source: storageKey,
             target,

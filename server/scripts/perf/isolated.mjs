@@ -1,9 +1,10 @@
 import net from 'node:net'
+import path from 'node:path'
 // 端口由系统分配，父进程只向本子进程通过 IPC 报出的端口发请求。
 if (
   !process.send ||
   process.env.PORT !== '0' ||
-  process.env.PHOTOMAP_DATA_DIR !== process.cwd().replaceAll('\\', '/') + '/data'
+  process.env.PHOTOMAP_DATA_DIR !== path.join(process.cwd(), 'data').replaceAll('\\', '/')
 )
   throw Error('只允许由测量命令启动')
 const listen = net.Server.prototype.listen

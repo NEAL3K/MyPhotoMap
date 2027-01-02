@@ -22,10 +22,15 @@ const server = path.resolve(
 const entry = path.join(server, 'src/index.ts')
 fs.accessSync(entry)
 const selected = only ? new RegExp(only) : null
-const temp = fs.realpathSync(os.tmpdir()).replaceAll('\\', '/')
-const seed = temp + '/myphotomap-synthetic-v2'
-const work = fs.mkdtempSync(temp + '/myphotomap-run-')
-const data = work + '/data'
+// Node 启动时可能已根据环境变量启用代理，本命令只访问自己的回环端口。
+for (const name of Object.keys(process.env)) {
+  if (/^(NODE_USE_ENV_PROXY|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY)$/i.test(name)) delete process.env[name]
+}
+const join = (...parts) => path.join(...parts).replaceAll('\\', '/')
+const temp = fs.realpathSync(os.tmpdir())
+const seed = join(temp, 'myphotomap-synthetic-v3')
+const work = fs.mkdtempSync(join(temp, 'myphotomap-run-'))
+const data = join(work, 'data')
 const env = (dir) => ({
   SystemRoot: process.env.SystemRoot,
   PATH: process.env.PATH,
@@ -61,24 +66,66 @@ async function digest(dir) {
   await visit(dir)
   return hash.digest('hex')
 }
-let child, exited
-try {
-  if (!fs.existsSync(seed)) {
-    fs.mkdirSync(seed, { mode: 0o700 })
-    for (const k of Object.keys(process.env)) if (/^(PHOTOMAP_|PHOTOS_|.*_BASE_PATH)/i.test(k)) delete process.env[k]
-    Object.assign(process.env, env(seed))
-    await generate(seed)
-    fs.writeFileSync(seed + '/manifest', await digest(seed), { flag: 'wx' })
+// 生成器、识别模型身份和画面指纹规则都参与校验。比较其他版本时仍由当前命令生成同一套数据。
+function recipe() {
+  const hash = createHash('sha256')
+  for (const file of [
+    'generate.cjs',
+    '../../src/services/ai/client.ts',
+    '../../src/services/ai/schema.ts',
+    '../../src/services/scenes/rules.ts',
+  ]) {
+    hash.update(fs.readFileSync(path.join(import.meta.dirname, file)))
   }
-  if (
-    fs.lstatSync(seed).isSymbolicLink() ||
-    !fs.lstatSync(seed + '/manifest').isFile() ||
-    fs.readFileSync(seed + '/manifest', 'utf8') !== (await digest(seed))
-  )
-    throw Error('合成库校验失败，拒绝使用')
+  return hash.digest('hex')
+}
+
+async function prepareSeed() {
+  if (!fs.existsSync(seed)) {
+    const staging = fs.mkdtempSync(join(temp, 'myphotomap-building-'))
+    try {
+      for (const k of Object.keys(process.env)) if (/^(PHOTOMAP_|PHOTOS_|.*_BASE_PATH)/i.test(k)) delete process.env[k]
+      Object.assign(process.env, env(staging))
+      await generate(staging, seed)
+      const manifest = { recipe: recipe(), files: await digest(staging) }
+      fs.writeFileSync(join(staging, 'manifest'), JSON.stringify(manifest), { flag: 'wx' })
+      try {
+        fs.renameSync(staging, seed)
+      } catch (error) {
+        if (!fs.existsSync(seed)) throw error // 并发首次运行时，另一份可能已先发布。
+      }
+    } finally {
+      if (fs.existsSync(staging)) fs.rmSync(staging, { recursive: true, maxRetries: 6 })
+    }
+  }
+  try {
+    const file = join(seed, 'manifest')
+    if (!fs.lstatSync(seed).isSymbolicLink() && fs.lstatSync(file).isFile()) {
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
+      if (saved.recipe === recipe() && saved.files === (await digest(seed))) return
+    }
+  } catch {
+    /* 清单缺失、损坏或包含链接，统一拒绝使用。 */
+  }
+  throw Error(`合成图库校验失败（${seed}）。请检查目录内容，确认只有测试数据后可删除此目录，再运行命令重新生成。`)
+}
+
+let child, exited
+const stop = new AbortController()
+function interrupt() {
+  stop.abort()
+  child?.kill()
+  process.exitCode = 130
+}
+process.on('SIGINT', interrupt)
+if (process.platform === 'win32') process.on('SIGBREAK', interrupt)
+try {
+  await prepareSeed()
+  stop.signal.throwIfAborted()
   fs.mkdirSync(data)
   copy(seed, data)
   const run = await prepare(data, bulk)
+  stop.signal.throwIfAborted()
   child = fork(new URL('./isolated.mjs', import.meta.url), [pathToFileURL(entry).href], {
     cwd: work,
     env: env(data),
@@ -96,6 +143,7 @@ try {
   ])
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('后端没有返回有效端口')
   const request = async (url, options) => {
+    stop.signal.throwIfAborted()
     if (child.exitCode !== null || child.signalCode) throw Error('后端已退出')
     const r = await fetch('http://127.0.0.1:' + port + url, {
       ...options,
@@ -182,6 +230,8 @@ try {
     return value
   })
   if (!count) throw Error('没有匹配的操作')
+} catch (error) {
+  if (!stop.signal.aborted) throw error
 } finally {
   if (child) {
     child.kill()

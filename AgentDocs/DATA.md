@@ -271,7 +271,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 图库列表与维护共用的照片汇总、图库封面 | 按根目录缓存在内存中，连接内临时触发器将变化记入 `library_dirty` | `photos` 相关字段变化标记新旧根。只有增删已入组照片、改变所属组或已入组照片换库时，才使跨库地点归属失效。`place_groups` 变化只重算地点归属。垃圾桶、手选或自动封面、预览方式变化刷新对应库封面，缺失缩略图清单变化刷新所有库封面 | `libraries.ts` 的 `libraryStats` 按标记重算汇总，首次读取、换连接或其他连接提交导致 `data_version` 变化时全量重算。列表与维护汇总共用 `currentLibraryCovers`，由它调用 `libraryCovers` 补齐失效的封面 |
 | 相册成员、散页、建议草稿 | **不落库**，每次查询实时算 | — | — |
 
-**地点待办**。`placePending.ts` 的持久触发器与原写入一起提交。`place_pending.id` 记照片编号（含组消失、组名或城市、国家变化的成员），`place_pending_groups.id` 记需要重新统计的旧组和新组。删除照片时移除照片待办，保留旧组号以清空组。两表不保存手动数据，丢失时需完整分组并解析地名。旧库首次升级时登记全部照片和组，修正组号仍然有效但地名过期的记录。分组或地名计算新读取一列时，同步加进触发器的监听列，否则改动后不会重新整理。单独更改文件路径不影响地点。
+**地点待办**。`placePending.ts` 的持久触发器与原写入一起提交。`place_pending.id` 记照片编号（含组消失、组名或城市、国家变化的成员），`place_pending_groups.id` 记需要重新统计的旧组和新组。删除照片时移除照片待办，保留旧组号以清空组。启动时核对两张待办表和全部 `place_*` 触发器。表缺失或触发器有增删、定义变化时，在同一事务里补表、重建触发器并登记全部照片和组，防止旧库漏掉变化。定义相同且两表齐全时不写库。分组或地名计算新读取一列时，同步加进触发器的监听列，否则改动后不会重新整理。单独更改文件路径不影响地点。
 
 `settlePlaces` 在同一写事务内按原先顺序分配照片、统计受影响的组、接回还原的组名、按待办写回地名并清除待办。中心移动后，越界成员记入下一轮待办。地点待办独立于成片、连拍，出错回滚后无变化扫描也会重试。`settlePlaces` 返回组号或地名（含原地名、城市和国家）实际变化的照片编号。无文件变化的扫描据此通知。填地点和撤销先接回新组的地名再写回，变动超出本次选择时另发不带操作编号和照片清单的刷新通知。
 
@@ -392,15 +392,17 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 |---|---|---|---|
 | 只看这张照片，如公共节日、年份、相机 | 不保存结果，打开页面时直接查 | 画廊按日期筛选 `photoFilter.ts` 的 `filterClauses()` | `capture-store.test.ts` |
 | 还要看别的照片，如按地点分组 | 数据库自动记下变化，共用步骤只整理受影响的照片和组 | 地点组 `places.ts` 的 `settlePlaces()` | `place-pending.test.ts` |
-| 每次都要看全部照片，如搜图、统计张数 | 交给单独的线程计算，照片和其他输入没变就复用上次结果 | 找相似 `ai/findPhotos.ts` 的 `createFinder()`、相册条件 `albumRead.ts` 的 `readPage()` | `find-photos.test.ts`、`album-facets.test.ts` |
-| 要逐张读照片文件，如生成缩略图、识别 | 在后台分批做，允许暂停，只处理缺少或过时的项 | 补齐缩略图 `thumbBackfill.ts` 的 `runThumbBackfill()`、智能识别 `ai/index.ts` 的 `batch()` | `cache-rules.test.ts`、`ai-library.test.ts` |
+| 每次都要看全部照片，如搜图、统计张数 | 单独开线程计算，输入没变就复用上次结果。把依赖的表和列登记在 `readRevision.ts` 的 `inputs` 里，漏登记会一直显示旧结果 | 找相似 `ai/findPhotos.ts` 的 `createFinder()`、相册条件 `albumRead.ts` 的 `readPage()` | `find-photos.test.ts`、`page-reading.test.ts` |
+| 要逐张读照片文件，如生成缩略图、识别 | 只处理缺少或过时的项。分批做，每批之间让出主线程，允许取消。耗时长的还要能暂停和继续 | 智能识别 `ai/index.ts` 的 `batch()`，补齐缩略图 `thumbBackfill.ts` 的 `runThumbBackfill()`（可取消，不能暂停） | `cache-rules.test.ts`、`ai-library.test.ts` |
 
-第二类照地点组登记变化。在 `placePending.ts` 的 `preparePlacePending()` 里用触发器把照片编号和新旧组号记入 `place_pending`、`place_pending_groups`，新增输入列也要监听。各入口只调用共用步骤。扫描在 `scan.ts` 的 `scanOnce()` 收尾时调用，垃圾桶删除和移除图库经同文件的 `settleAfterRemoval()` 调用，填地点和撤销经 `placeFill.ts` 的 `regroup()` 调用。
+第二类照地点组登记变化。在 `placePending.ts` 的 `preparePlacePending()` 里用触发器把照片编号和新旧组号记入 `place_pending`、`place_pending_groups`，新增输入列也要监听。地点组触发器会自动换新。其他模块用 `IF NOT EXISTS` 建的触发器不会自动换新，改定义时先删旧的再建，并加旧库升级测试。
 
-**每次提交自动跑以下三项，控制在几秒内。** 大图库测量只在[验收](#验收方法)时做。
+各入口只调用共用步骤。扫描在 `scan.ts` 的 `scanOnce()` 收尾时调用，垃圾桶删除和移除图库经同文件的 `settleAfterRemoval()` 调用，填地点和撤销经 `placeFill.ts` 的 `regroup()` 调用。
+
+**每次提交自动跑以下三项。** 大图库测量只在[验收](#验收方法)时做。
 
 1. 随机增删、修改照片，每轮都和全部重算的结果比对，必须相同。个别例外写明原因。见 `place-pending.test.ts`。
-2. 从数据库读取照片列名，逐列修改，每改一列就比对复用和重算的结果。以后新增的列也要自动测到。见 [reuse.test.ts](../server/test/reuse.test.ts)。
+2. 从数据库读取照片列名，逐列修改，每改一列就比对复用和重算的结果。[reuse.test.ts](../server/test/reuse.test.ts) 本机单独运行约 11～15 秒。新增列会自动测到，新增的复用结果要加进它的 `read()`。
 3. 扫描或识别正在进行时，功能仍能正常使用。见 `ai-library.test.ts` 中扫描打断后台识别时的搜图和文字识别测试。
 
 ### 读取与刷新的边界
