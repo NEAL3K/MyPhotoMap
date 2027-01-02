@@ -75,7 +75,7 @@ export const albumsText = {
   '估算失败': 'Could not estimate',
   '读取封面失败': 'Could not load cover',
   '已选封面': 'Selected cover',
-  '恢复自动封面': 'Restore automatic cover',
+  '所选封面在垃圾桶里，暂用自动封面': 'The selected cover is in the trash. Using the automatic cover for now.',
   '所选封面已移出相册，暂用自动封面': 'The selected cover was removed. Using the automatic cover for now.',
   '所选封面不在当前范围内，暂用自动封面': 'The selected cover is outside these criteria. Using the automatic cover for now.',
   '相册里还没有照片': 'This album is empty',

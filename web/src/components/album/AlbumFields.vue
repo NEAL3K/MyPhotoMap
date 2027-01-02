@@ -186,6 +186,7 @@ const filter = defineModel<PhotoFilter | null>('filter', { default: null })
 const changed = defineModel<boolean>('changed', { default: false })
 const valid = defineModel<boolean>('valid', { default: true })
 const autoCoverId = defineModel<string | null>('autoCoverId', { default: null })
+const coverFailed = defineModel<boolean>('coverFailed', { default: false })
 const coverPending = defineModel<boolean>('coverPending', { default: false })
 const coverId = defineModel<string | null>('coverId', { default: null })
 
@@ -496,16 +497,20 @@ function scheduleCover(delay = 150) {
     const mine = (coverCtrl = new AbortController())
     try {
       const r = await previewCover({ filter: cleanFilter(currentObj.value), albumId, coverPhotoId: coverId.value,
-        excludeCoverIds: repicking ? seenCovers : undefined, restoreAuto }, mine.signal)
+        excludeCoverIds: repicking ? seenCovers : undefined }, mine.signal)
       if (mine === coverCtrl) {
         cover.value = r
+        coverFailed.value = false
         if (r.restarted) seenCovers = []
-        autoCoverId.value = repicking || restoreAuto ? r.coverPhotoId : null
+        autoCoverId.value = repicking ? r.coverPhotoId : null
         coverPending.value = false
       }
     } catch (e: any) {
       if (mine !== coverCtrl || e?.name === 'AbortError') return
       cover.value = null
+      coverPending.value = false
+      autoCoverId.value = null
+      coverFailed.value = true
       coverError.value = e?.message || ui('读取封面失败')
     }
   }, delay)
@@ -521,6 +526,7 @@ const coverHint = computed(() => {
   if (coverError.value) return coverError.value
   const c = cover.value
   if (!c) return ''
+  if (c.reason === 'trash') return ui('所选封面在垃圾桶里，暂用自动封面')
   if (c.reason === 'removed') return ui('所选封面已移出相册，暂用自动封面')
   if (c.reason === 'outside') return ui('所选封面不在当前范围内，暂用自动封面')
   return c.coverPhotoId ? '' : ui('相册里还没有照片')

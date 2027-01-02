@@ -1,4 +1,15 @@
 import { getDB } from '../db'
+import { ApiError } from '../utils/apiError'
+
+export const COVER_HISTORY_LIMIT = 128
+export function coverHistory(ids: unknown): string[] | undefined {
+  if (ids === undefined) return
+  if (!Array.isArray(ids) || ids.length > COVER_HISTORY_LIMIT ||
+      ids.some(id => typeof id !== 'string' || !id || id.length > 128)) {
+    throw new ApiError(400, '封面预览记录无效')
+  }
+  return ids
+}
 
 export type CoverRow = { slot: number; priority: number; photoId: string }
 type Kind = 'album' | 'library'

@@ -2,12 +2,12 @@
   <section class="picker" :aria-label="ui('换封面')">
     <header>
       <div class="layouts" role="radiogroup" :aria-label="ui('封面排法')">
-        <button v-for="l in LAYOUTS" :key="l.value" type="button" role="radio" :aria-checked="layout === l.value" @click="emit('layout', l.value)">
+        <button v-for="l in LAYOUTS" :key="l.value" type="button" role="radio" :disabled="busy" :aria-checked="layout === l.value" @click="emit('layout', l.value)">
           <svg viewBox="0 0 40 20" aria-hidden="true"><path :d="l.icon" /></svg>{{ l.label }}
         </button>
       </div>
       <span class="tip-host" v-tooltip="groupTip">
-        <button type="button" class="act-btn quiet" :disabled="!!groupTip" @click="emit('group')">{{ ui('重新挑选封面') }}</button>
+        <button type="button" class="act-btn quiet" :disabled="busy || !!groupTip" @click="emit('group')">{{ ui('重新挑选封面') }}</button>
       </span>
       <button v-if="library.covers[0]?.pinCount" :disabled="busy" type="button" class="act-btn quiet" @click="emit('reset')">{{ ui('全部改回自动挑选') }}</button>
       <SegmentedControl v-model="scope" class="scope" :options="scopes" :aria-label="ui('照片范围')" />
@@ -18,7 +18,7 @@
       <PhotoRows :rows="rows">
         <template #part="{ row }"><h3>{{ monthText(row.part.key) }}</h3></template>
         <template #cell="{ cell }">
-          <RowPhoto class="photo" :class="{ used: used.has(cell.card.photo.id), here: here === cell.card.photo.id }" :cell="cell"
+          <RowPhoto :disabled="busy" class="photo" :class="{ used: used.has(cell.card.photo.id), here: here === cell.card.photo.id }" :cell="cell"
             :aria-label="ui('用「{0}」做封面', cell.card.photo.title ?? '')" :aria-pressed="here === cell.card.photo.id"
             @click="emit('pick', cell.card.photo.id)" />
         </template>

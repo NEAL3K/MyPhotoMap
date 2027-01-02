@@ -36,7 +36,8 @@ describe('手动封面', () => {
     assert.deepEqual([back.coverPhotoId, back.coverChosen], ['p4', true])
 
     const auto = updateAlbum(a.id, { coverPhotoId: null })
-    assert.deepEqual([auto.coverPhotoId, auto.coverChosen, auto.coverSelectedId], ['p3', false, null])
+    // 东京的自动主图仍保留，京都的 p3 已在后排，空位由 p4 补上。
+    assert.deepEqual([auto.coverPhotoId, auto.coverChosen, auto.coverSelectedId], ['p4', false, null])
   })
 
   it('预览按实际成员：含手动加入、不含手动移出；原因区分移出与范围外', () => {
@@ -70,7 +71,7 @@ describe('手动封面', () => {
     }
   })
 
-  it('自动封面取最早拍摄的成片，墙、内页和预览一致；没有成片时取最早一张，手选优先', () => {
+  it('自动封面固定后清除手选不重排，新册预览按最早成片挑选', () => {
     const filter = { dateFrom: '2025-01-01', dateTo: '2025-01-02' }
     const a = createAlbum({ name: 'a', filter })
     // 三处取封面的地方必须相同：相册接口、墙上叠放的第一张、保存前的预览（含还没建的相册）
@@ -85,14 +86,15 @@ describe('手动封面', () => {
     try {
       // 自动认出的和手动标记的都算；手动排除的不算
       db.exec("UPDATE photos SET isEdited = 1 WHERE id IN ('p2', 'p3'); UPDATE photos SET portfolioPick = 1 WHERE id = 'p4'")
-      assert.equal(cover(), 'p2')
+      assert.equal(cover(), 'p1')
       assert.equal(previewCover({ filter }).coverPhotoId, 'p2')
       db.exec("UPDATE photos SET portfolioPick = -1 WHERE id = 'p2'")
-      assert.equal(cover(), 'p3')
+      assert.equal(cover(), 'p1')
+      assert.equal(previewCover({ filter }).coverPhotoId, 'p3')
       assert.equal(cover('p1'), 'p1')
-      // 手选的移出后暂用成片，记录保留；放回后恢复
+      // 手选的移出后暂用其他格以外的照片，记录保留；放回后恢复
       removePhotos(a.id, { ids: ['p1'] })
-      assert.equal(cover('p1'), 'p3')
+      assert.equal(cover('p1'), 'p2')
       addPhotos(a.id, { ids: ['p1'] })
       assert.equal(getAlbum(a.id).coverPhotoId, 'p1')
       // 成片都不在相册里：不越出成员范围去找

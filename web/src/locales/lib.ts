@@ -376,6 +376,7 @@ export const libText = {
   '正在读取封面': 'Loading covers',
   '重新挑选封面': 'Pick covers again',
   '全部改回自动挑选': 'Reset all to automatic',
+  '封面已更改，无法撤销': 'The cover has changed and cannot be undone.',
   '已更换封面': 'Cover changed',
   '改回自动挑选': 'Back to automatic',
   '用「{0}」做封面': 'Use “{0}” as cover',

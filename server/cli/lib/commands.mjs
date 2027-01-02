@@ -455,7 +455,7 @@ export const COMMANDS = [
       expectPositionals(positionals, 1, 1, 'photomap album delete <相册id> --yes')
       const id = parseId(positionals[0])
       if (!values.yes) {
-        const album = await api('GET', `/api/albums/${id}`)
+        const album = await api('GET', `/api/albums/${id}?preview=1`)
         throw usageError(`删除 ${albumLine(album)}（${album.photoCount} 张照片）需要加 --yes 确认。只会删除相册本身，不会删除任何照片`, { album })
       }
       const r = await api('DELETE', `/api/albums/${id}`)

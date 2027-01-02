@@ -102,7 +102,11 @@ test('单格与整组重选、单格与全部解除手选均可撤销，撤销�
   changeLibraryCovers(root, { action: 'undo', token: change.undoToken })
   assert.equal(covers()[2].id, later)
   assert.ok(covers()[2].pinned)
+  const target = keyOf('D:/coast')
+  getDB().prepare("INSERT INTO auto_covers VALUES('library', ?, 0, 0, 'p1')").run(target)
+  getDB().prepare("INSERT INTO library_covers VALUES(?, 2, 'p1')").run(target)
   moveLibraryCovers(root, 'D:/coast')
+  assert.equal(getDB().prepare('SELECT photoId FROM library_covers WHERE library=? AND slot=2').pluck().get(target), later)
   assert.equal(saved().length, 0)
   assert.equal(savedCovers('library', keyOf('D:/coast')).length, 9)
 })
@@ -141,21 +145,22 @@ test('满格和不足时稳定读取均不查候选、不写入', t => {
   }
 })
 
-test('手选封面改回自动时先预览，交换相纸后再保存，入桶恢复不影响其他格', () => {
+test('从未固定主图时改回自动只补首格，入桶恢复不影响其他格', () => {
   const db = getDB()
   const a = createAlbum({ name: 'a', filter, coverPhotoId: 'p4' })
   const [, back, last] = a.previewPhotoIds
   db.prepare('UPDATE photos SET rating=5 WHERE id=?').run(back)
-  const preview = previewCover({ albumId: a.id, filter, restoreAuto: true })
-  assert.deepEqual(preview.photos.map(p => p.id), [back, 'p4', last])
+  const preview = previewCover({ albumId: a.id, filter, coverPhotoId: null })
+  const front = preview.coverPhotoId!
+  assert.deepEqual(preview.photos.map(p => p.id), [front, back, last])
   assert.deepEqual(getAlbum(a.id).previewPhotoIds, a.previewPhotoIds)
-  const changed = updateAlbum(a.id, { autoCoverId: back })
+  const changed = updateAlbum(a.id, { coverPhotoId: null })
   assert.equal(changed.coverSelectedId, null)
-  assert.deepEqual(changed.previewPhotoIds, [back, 'p4', last])
-  db.prepare("INSERT INTO trash(photoId,addedAt) VALUES(?,'2026')").run(back)
+  assert.deepEqual(changed.previewPhotoIds, [front, back, last])
+  db.prepare("INSERT INTO trash(photoId,addedAt) VALUES(?,'2026')").run(front)
   const temporary = getAlbum(a.id)
-  assert.notEqual(temporary.coverPhotoId, back)
-  assert.deepEqual(temporary.previewPhotoIds.slice(1), ['p4', last])
+  assert.notEqual(temporary.coverPhotoId, front)
+  assert.deepEqual(temporary.previewPhotoIds.slice(1), [back, last])
   db.exec('DELETE FROM trash')
   assert.deepEqual(getAlbum(a.id).previewPhotoIds, changed.previewPhotoIds)
 })
@@ -185,6 +190,16 @@ test('首次扫描在排队或运行时只显示，取消后立即固定并允�
     assert.equal(ids().length, 9)
     assert.equal(saved().length, 0)
     assert.equal(canChangeLibraryCover(root), false)
+    getDB().exec("UPDATE photos SET scanRoot='stable', city='Hill' WHERE id='p22'")
+    const mixed = createAlbum({ name: '跨图库', filter: { cities: ['Hill','Coast'] } })
+    const stable = createAlbum({ name: '不在扫描中', filter: { cities: ['Hill'] } })
+    const rows = () => savedCovers('album', String(mixed.id))
+    assert.equal(rows().length, 0)
+    assert.equal(savedCovers('album', String(stable.id)).length, 1)
+    assert.equal(updateAlbum(mixed.id, { coverPhotoId: 'p2' }).coverSelectedId, 'p2')
+    assert.equal(rows().length, 0)
+    updateAlbum(mixed.id, { autoCoverId: 'p3' })
+    assert.equal(rows()[0].photoId, 'p3')
     pending.resolve()
     await new Promise(resolve => setImmediate(resolve))
     assert.ok(!hasActiveTask('scan', first.task.target))
@@ -218,13 +233,62 @@ test('重新挑选保存后再手选，改回自动复用之前固定的编号�
   updateAlbum(a.id, { autoCoverId: b })
   updateAlbum(a.id, { coverPhotoId: 'p9' })
   getDB().exec("UPDATE photos SET rating=5 WHERE id='p8'")
-  const restore = () => previewCover({ albumId: a.id, filter, restoreAuto: true }).coverPhotoId
+  const restore = () => previewCover({ albumId: a.id, filter, coverPhotoId: null }).coverPhotoId
   assert.equal(restore(), b)
   assert.equal(getAlbum(a.id).coverPhotoId, 'p9')
-  assert.equal(updateAlbum(a.id, { autoCoverId: restore() }).coverPhotoId, b)
+  assert.equal(updateAlbum(a.id, { coverPhotoId: null }).coverPhotoId, b)
   updateAlbum(a.id, { coverPhotoId: 'p9' })
   assert.equal(updateAlbum(a.id, { coverPhotoId: null }).coverPhotoId, b)
   updateAlbum(a.id, { coverPhotoId: 'p9' })
   getDB().prepare('DELETE FROM photos WHERE id=?').run(b)
   assert.equal(restore(), 'p8')
+})
+
+test('清除手选不覆盖入桶的自动主图，恢复后回到原图', () => {
+  const a = createAlbum({ name: '入桶', filter })
+  updateAlbum(a.id, { coverPhotoId: 'p9' })
+  getDB().exec("INSERT INTO trash(photoId,addedAt) VALUES('p1','2026'),('p9','2026')")
+  assert.equal(previewCover({ albumId: a.id, filter, coverPhotoId: 'p9' }).reason, 'trash')
+  getDB().exec("DELETE FROM trash WHERE photoId='p9'")
+  const backup = previewCover({ albumId: a.id, filter, coverPhotoId: null }).coverPhotoId
+  assert.notEqual(backup, 'p1')
+  assert.equal(updateAlbum(a.id, { coverPhotoId: null }).coverPhotoId, backup)
+  getDB().exec('DELETE FROM trash')
+  assert.equal(getAlbum(a.id).coverPhotoId, 'p1')
+})
+
+test('没有手选时清除封面不改变已固定的三张', () => {
+  const a = createAlbum({ name: '自动', filter })
+  getDB().exec("UPDATE photos SET rating=5 WHERE id='p8'")
+  assert.deepEqual(updateAlbum(a.id, { coverPhotoId: null }).previewPhotoIds, a.previewPhotoIds)
+})
+
+test('撤销手选对调恢复两格，其他窗口已改过时报告零格', () => {
+  const [a,b,c] = ids()
+  const pin = (slot: number, photoId: string) => changeLibraryCovers(root, { action: 'pin', slot, photoId })
+  pin(0, a)
+  pin(1, b)
+  const swap = pin(0, b)
+  assert.deepEqual(ids().slice(0,2), [b,a])
+  assert.equal(changeLibraryCovers(root, { action: 'undo', token: swap.undoToken }).restored, 2)
+  assert.deepEqual(ids().slice(0,2), [a,b])
+  const first = pin(0,c)
+  pin(0,b)
+  assert.equal(changeLibraryCovers(root, { action: 'undo', token: first.undoToken }).restored, 0)
+})
+
+test('图库连续换图跳过本轮旧图，同档先用普通比例，用尽才开始下一轮', () => {
+  const shown = ids()
+  getDB().exec('UPDATE photos SET aspectRatio=4')
+  const normal = Array.from({ length: 22 }, (_, i) => 'p' + (i + 1)).find(id => !shown.includes(id))
+  getDB().prepare('UPDATE photos SET aspectRatio=1 WHERE id=?').run(normal)
+  let excludeCoverIds: string[] = []
+  for (let i=0; i<14; i++) {
+    const result = changeLibraryCovers(root, { action: 'single', slot: 0, excludeCoverIds })
+    const id = result.covers[0].id
+    if (!i) assert.equal(id, normal)
+    assert.equal(shown.includes(id), i === 13)
+    shown.push(id)
+    excludeCoverIds = result.nextHistory!
+  }
 })

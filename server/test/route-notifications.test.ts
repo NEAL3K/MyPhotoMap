@@ -385,7 +385,6 @@ const CASES: Record<string, Case> = {
     ok: post('/api/libraries/cover/change', { root, action: 'reset' }),
     bad: post('/api/libraries/cover/change', { root, action: 'invalid' }),
   },
-  'DELETE /api/libraries/cover': { sends: ['libraries-changed'], ok: post('/api/libraries/cover', { root }), bad: post('/api/libraries/cover', {}) },
   'PUT /api/libraries/cover-layout': { sends: ['libraries-changed'], ok: post('/api/libraries/cover-layout', { layout: 'four' }), bad: post('/api/libraries/cover-layout', { layout: 'x' }) },
   'PUT /api/libraries/feature-state': {
     sends: ['libraries-changed'],
