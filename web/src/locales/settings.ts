@@ -72,6 +72,7 @@ export const settingsText = {
   '已保存 · 上限 {0}（已清理 {1} 张，腾出 {2}）': 'Saved · Limit {0} (cleared {1} {1:photo|photos}, freed {2})',
   '已保存 · 上限 {0}': 'Saved · Limit {0}',
   '保存失败：{0}': 'Save failed: {0}',
+  '成片文件夹已保存。张数统计失败，下次扫描时会重新统计。': 'Edited folders saved. The photo count could not be calculated. It will be updated on the next scan.',
   '已保存 · 识别出 {0} 张': 'Saved · {0} {0:photo|photos} identified',
   '修图软件处理过的照片会自动识别为成片': 'Photos processed in editing software are marked as edited automatically',
   '这里是补充规则：放在这些文件夹里的照片一律算成片，适合没留下修图痕迹的照片': 'All photos in these folders count as edited, including those with no editing metadata',

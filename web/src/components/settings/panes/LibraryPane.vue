@@ -239,7 +239,10 @@ async function saveFolders() {
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`)
     foldersText.value = foldersSaved.value = (data.folders as string[]).join('、')
-    foldersStatus.value = ui('已保存 · 识别出 {0} 张', data.summary?.edited ?? 0)
+    foldersError.value = !!data.pending
+    foldersStatus.value = data.pending
+      ? ui('成片文件夹已保存。张数统计失败，下次扫描时会重新统计。')
+      : ui('已保存 · 识别出 {0} 张', data.summary?.edited ?? 0)
   } catch (e: any) {
     foldersError.value = true
     foldersStatus.value = ui('保存失败：{0}', e?.message || e)

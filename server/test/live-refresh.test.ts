@@ -337,3 +337,30 @@ describe('填地点同时整理了其他照片', () => {
     })
   }
 })
+
+it('同时保存两次成片文件夹，各自返回对应张数', async () => {
+  for (let i = 0; i < 800; i++) seed(String(i), { storageKey: `/lib/x/${i < 100 ? 'aaa' : 'bbb'}/${i}.jpg` })
+  const results = await Promise.all(['aaa', 'bbb'].map(folder => call('PUT', '/api/config/edited-folders', { folders: [folder] })))
+  assert.deepEqual(results.map(r => [r.json.folders, r.json.summary.edited]), [[['aaa'], 100], [['bbb'], 700]])
+  assert.equal(changed().length, 2)
+})
+
+it('成片文件夹已保存但匹配失败时保留设置和待办，仍通知并可补算', async () => {
+  const { getEditedFolders } = await import('../src/services/editDetection')
+  const { matchingPending, settleMatching } = await import('../src/services/scanMatching')
+  seed('a', { storageKey: '/lib/x/out/a.jpg', isEdited: 0 })
+  db.exec("CREATE TEMP TRIGGER reject_edit BEFORE UPDATE OF isEdited ON photos BEGIN SELECT RAISE(ABORT,'failure'); END")
+  try {
+    const result = await call('PUT', '/api/config/edited-folders', { folders: ['out'] })
+    assert.equal(result.status, 200)
+    assert.deepEqual(result.json, { folders: ['out'], pending: true })
+    assert.deepEqual(getEditedFolders(), ['out'])
+    assert.ok(matchingPending())
+    assert.equal(changed().length, 1)
+  } finally {
+    db.exec('DROP TRIGGER reject_edit')
+  }
+  await settleMatching()
+  assert.equal(matchingPending(), false)
+  assert.equal(db.prepare('SELECT isEdited FROM photos').pluck().get(), 1)
+})
