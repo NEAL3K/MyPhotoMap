@@ -210,9 +210,18 @@ export function photosIn(roots: string[]) {
   const s = inRoots(roots)
   return getDB().prepare(`SELECT p.id FROM photos p WHERE ${s.where}`).pluck().all(...s.params) as string[]
 }
-/** 去掉这些照片这一项的全部结果 */
+// 主键索引同时含有任务、照片编号和行号，固定旧版本不需要读取向量或文字正文。
+// 沿模型、照片编号的索引顺序取行，减少相邻批次反复改写同一批索引页。
+export function resultRows(task: AiTask, ids: string[]) {
+  return getDB().prepare(`SELECT rowid FROM ai_results WHERE task=? AND photoId IN (SELECT value FROM json_each(?))
+    ORDER BY model, photoId`).pluck().all(task, JSON.stringify(ids)) as number[]
+}
+export function removeResultRows(task: AiTask, rows: number[]) {
+  // 避免 SQLite 按 task 扫完整个模型索引，每批只按行号定位。
+  getDB().prepare('DELETE FROM ai_results NOT INDEXED WHERE rowid IN (SELECT value FROM json_each(?)) AND task=?').run(JSON.stringify(rows), task)
+}
 export function removeResults(task: AiTask, ids: string[]) {
-  getDB().prepare('DELETE FROM ai_results WHERE task=? AND photoId IN (SELECT value FROM json_each(?))').run(task, JSON.stringify(ids))
+  removeResultRows(task, resultRows(task, ids))
 }
 /** 只留正在用的和正要换成的模型 */
 export function dropUnselected(f: Feature) {

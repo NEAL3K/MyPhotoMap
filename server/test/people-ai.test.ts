@@ -200,7 +200,7 @@ test('MT 与本机服务按图库开关，来回切换、重启、清除都保�
   await t.test('清除一个图库的识别结果后关闭，名字和手动整理还在，重新开启后接回', async () => {
     const marks = () => getDB().prepare('SELECT id,photoId,personId,lost,confirmedAt FROM face_marks ORDER BY id').all()
     const before = [marks(), p.listHistory(), getDB().prepare('SELECT id,name,hidden FROM people ORDER BY id').all()]
-    ai.clear(task, [root])
+    await ai.clear(task, [root])
     assert.equal(photo(0).analysed, false)
     assert.equal(photo(6).analysed, true)
     assert.equal(library().state, 'off')
@@ -218,7 +218,7 @@ test('MT 与本机服务按图库开关，来回切换、重启、清除都保�
     await settled()
     assert.equal(photo(0).analysed, true)
     assert.equal(face(0).box.x, 70 / 400)
-    ai.clear(task, [second])
+    await ai.clear(task, [second])
     assert.equal(photo(6).analysed, false)
     await usePeopleProvider('ai')
     ai.setSwitch(task, [root], true)

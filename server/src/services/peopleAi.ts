@@ -79,7 +79,13 @@ export const peopleModule: AiModule<typeof faceTask> = {
     })()
   },
   // 只清识别结果。名字、合并、拆分这些记在 people 和 face_marks 里，不动
-  clear: ids => clearAnalysis(ids, peopleProvider() === 'ai'),
+  prepareClear() {
+    const local = peopleProvider() === 'ai'
+    const limit = getDB().prepare(`SELECT COALESCE((SELECT MAX(id) FROM faces),0) AS face,
+      COALESCE((SELECT MAX(rowid) FROM face_scans),0) AS scan`).get() as { face: number; scan: number }
+    const model = getFaceModel()
+    return ids => clearAnalysis(ids, local, limit, model)
+  },
 }
 
 // 只有主动进入人物页才取一次截止位置。识别同时写入的新结果留到下次。

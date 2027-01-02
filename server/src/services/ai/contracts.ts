@@ -124,7 +124,7 @@ export interface AiLibrary {
   setPreparation(photos: number): void
   chooseModel(task: AiTask, model: ModelId): void
   retry(task: AiTask, roots?: (string | null)[]): void
-  clear(task: AiTask, roots: (string | null)[]): void
+  clear(task: AiTask, roots: (string | null)[]): Promise<void>
   /** 所有开启的图库重新识别人物，识别好一个图库换一个 */
   rebuildFaces(): void
   activeModel(task: AiTask): AiModel | null
@@ -161,4 +161,5 @@ export interface AiModule<T extends AiTask> {
   activate?(model: AiModel): void
   partial?(model: AiModel): boolean
   clear?(photoIds: readonly string[]): void
+  prepareClear?(): (photoIds: readonly string[]) => void
 }

@@ -928,7 +928,12 @@ export async function placeFaces(ids: Iterable<number>, { scope, cancelled }: { 
 /** 全部重新分组：主人整理过的人物不动 */
 export async function regroupAll(): Promise<void> {
   const db = getDB()
-  db.prepare('UPDATE faces SET personId = NULL').run()
+  db.prepare('UPDATE faces SET personId = NULL WHERE personId IS NOT NULL').run()
+  await groupUnassigned()
+}
+
+async function groupUnassigned() {
+  const db = getDB()
   bumpFaces()
   await placeFaces(db.prepare('SELECT id FROM faces WHERE model = ? ORDER BY score DESC').pluck().all(getFaceModel()) as number[])
 }
@@ -1560,23 +1565,24 @@ export function forgetVectors(): void {
  * 清掉这些照片的人脸识别结果。只清一种服务的，另一种的留着，换回去还能用；local 为 true 是 MyPhotoMap AI，否则是 MT Photos AI。
  * 换服务期间人物页还显示原来那种的结果，所以正在显示的总会清掉。人工整理都留着
  */
-export function clearAnalysis(photoIds: readonly string[], local = false): void {
+export function clearAnalysis(photoIds: readonly string[], local = false, limit?: { face: number; scan: number }, model = getFaceModel()): void {
   const ids = JSON.stringify(photoIds)
   getDB().transaction(() => {
     for (const table of ['faces', 'face_scans']) getDB().prepare(`DELETE FROM ${table} WHERE photoId IN (SELECT value FROM json_each(?))
-      AND (model=? OR (model LIKE 'ai:%' OR model LIKE 'pending:ai:%')=?)`).run(ids, getFaceModel(), Number(local))
+      AND rowid<=? AND (model=? OR (model LIKE 'ai:%' OR model LIKE 'pending:ai:%')=?)`).run(ids,
+        limit ? (table === 'faces' ? limit.face : limit.scan) : Number.MAX_SAFE_INTEGER, model, Number(local))
   })()
   forgetVectors()
-  broadcastEvent({ type: 'people-changed' })
+  if (!limit) broadcastEvent({ type: 'people-changed' })
 }
 
 /** 删掉主人起的名字、所有整理和操作历史，按现有特征重新分组 */
 export async function clearPeople(): Promise<void> {
   getDB().transaction(() => {
-    getDB().exec(`UPDATE faces SET markId = NULL; DELETE FROM face_exclusions; DELETE FROM face_marks; DELETE FROM people;
+    getDB().exec(`UPDATE faces SET markId = NULL, personId = NULL WHERE markId IS NOT NULL OR personId IS NOT NULL;
+      DELETE FROM face_exclusions; DELETE FROM face_marks; DELETE FROM people;
       DELETE FROM people_ops; DELETE FROM people_op_links; DELETE FROM people_op_faces; DELETE FROM people_op_crops; DELETE FROM people_steps; DELETE FROM people_undone_marks`)
   })()
-  bumpFaces()
-  await regroupAll()
+  await groupUnassigned()
   broadcastEvent({ type: 'people-changed' })
 }

@@ -112,7 +112,7 @@
 | `ocr_corrections.photoId` | 文字订正 | 无 | 移除图库文件夹、关闭文本识别都保留订正。通过软件删除照片后，满 30 天仍不在库里才由 `purgeDeletedPhotos` 清掉订正。合并 RAW 与 JPEG 时 `mergeRawRecord` 迁到 JPEG，同一画面同一行有冲突时 JPEG 优先 | 换路径重扫后，若照片 id 改变，旧订正不会自动关联。id 相同时，画面版本和行标记都匹配才生效，未匹配的订正可查阅、不参与搜索 |
 | `face_marks.photoId` | 主人整理过的脸 | 无 | 记录留着，人物页和张数都 `JOIN photos`，所以不计入；由软件删除的满 30 天随 `purgeDeletedPhotos` 清掉 | id 相同则继续生效；id 不同则成孤儿。RAW 和 JPG 两行合并时由 `mergePhotoMarks` 改到保留的那行（保留的那行已有记录时用它自己的） |
 | `people_op_crops.photoId`、`people_undone_marks.photoId`，`people_steps` 的 `before`、`after`、`photos` 里的照片 id | 操作历史的头像、撤销和重做用的数据 | 无 | 记录留着，展开时不列不在图库里的照片。由软件删除的满 30 天，头像和待重做的脸随 `purgeDeletedPhotos` 清掉，文字和数量留着。RAW 与 JPG 合成一条时由 `mergePhotoMarks` 改成留下的 id | 同上 |
-| `faces.photoId`、`face_scans.photoId` | 分析结果 | 无 | 移除图库、扫描清理、删除照片都经 `dropPhotoFaces` 删掉。`face_version` 按 `ai/schema.ts` 的画面版本让两种服务的旧结果和暂存同时失效。主动清除按图库进行，只删当前人物服务的结果（`people.ts` 的 `clearAnalysis`）；换服务途中，正在显示的旧结果也一起删 | 派生，图库开着人物识别时自动重新识别 |
+| `faces.photoId`、`face_scans.photoId` | 分析结果 | 无 | 移除图库、扫描清理、删除照片都经 `dropPhotoFaces` 删掉。`face_version` 按 `ai/schema.ts` 的画面版本让两种服务的旧结果和暂存同时失效。主动清除先关闭所选图库的开关，按开始时的结果行号分批删除，只删当前人物服务的结果（`people.ts` 的 `clearAnalysis`）；换服务途中，正在显示的旧结果也一起删 | 派生，图库开着人物识别时自动重新识别 |
 | `albums.filter.placeGroupScopes`、`dismissed_suggestions.filter.placeGroupScopes` | 某个地点组只收哪些照片（数组）或排除哪些照片（`{ exclude: [...] }`），由纠偏并组写入，见 2.3 | 无 | 留着。名单里不在库的照片不命中，一个组的范围全部落空时分面把它列为已失效的值 | id 相同且仍在这个组里则继续生效，回来后进了别的组则不命中 |
 | `settings` 中以 `placeFillUndo:v1:` 开头的记录 | 保存填地点时改动的相册、已忽略建议的旧范围及匹配依据，范围可能引用照片 id | 无 | 不随照片删除逐条改写。撤销缺照时失败，记录到期后在下次保存时清理 | 同库重启仍校验整批旧值和手动版本，不给重扫回来的照片补做撤销 |
 | `photos.originalPhotoId` | 成片配对到的原片 | 无 | 派生，扫描时只写回变化的行 | 重算 |
@@ -246,7 +246,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 画廊精简排版索引 | `gallery_layout` | 照片增删、排版输入列更新（包括星级、标签、成片和坐标的来源列）、`pick_sources` 或 `settings.libraryPreviewModes` 改动时，触发器在同一事务删除缓存 | `services/photoIndex.ts` 按需重建。已用过索引后，照片、选片、照片标记或预览地址停止变化一分钟且没有活跃任务时可后台重建，五分钟内最多一次，退出不等待 |
 | 场景分类 | `scene_prompts`、`scene_rules`、`scene_scores` | 文字缓存按模型、实际设备、查询前缀和原文分开。`ai_results.device` 记录图像的实际执行器，`scene_rules.device` 记录文字的实际执行器，混用时按描述顺序用逗号分隔。得分按规则版本隔离。规则变化后旧分不参与筛选 | `services/scenes/index.ts` 的 `classifyScenes` 只补指定照片缺失或已失效的类别 |
 | 分图库识别进度 | 当前连接的临时表 `progress_ai_results`、`progress_face_scans` | 按识别项、模型和图库汇总。结果变化时在同一事务内修正单张计数 | `services/ai/progressCounts.ts` 按需重建。已有图库增删照片、放进或移出垃圾桶时只修正该照片。新增图库、照片换库或编号变化时失效，关闭连接后丢弃，不影响识别结果 |
-| 本机识别结果 | `ai_results` | 按照片 id、用途、模型身份与画面版本。大小、修改时间、类型、尺寸、方向或缩略图版本变化时由 `ai_version` 失效。向量、文字和人物的 `device` 记录该次推理的设备，缺失为 NULL，不参与模型身份 | `services/ai` 按图库开关自动识别；大图「识别并保存」单独写入一张文字。主人清除的文字记 `error='cleared'`，不自动重做 |
+| 本机识别结果 | `ai_results` | 按照片 id、用途、模型身份与画面版本。按图库清除先关开关，再按开始时的行号分批删除，保留期间单张识别的新结果。大小、修改时间、类型、尺寸、方向或缩略图版本变化时由 `ai_version` 失效。向量、文字和人物的 `device` 记录该次推理的设备，缺失为 NULL，不参与模型身份 | `services/ai` 按图库开关自动识别；大图「识别并保存」单独写入一张文字。主人清除的文字记 `error='cleared'`，不自动重做 |
 | 全画廊文字搜索索引 | 每个连接在内存中保留一份规范化文字行、结果行号和覆盖计数。估算超过 24 MiB 时仍搜完全部照片，但不保留索引 | 生效的文字模型、文字识别结果、人工订正、垃圾桶、照片增删及 id、存储路径、RAW 预览可用性或画面版本字段变化时失效 | `services/ocr/gallery.ts` 的 `searchAll` 分批核对画面指纹，按需重建。未识别清单单独查 |
 | 人物列表汇总 | 每个连接在内存中保留一份人物列表，不限字节数 | `people`、`faces`、`face_marks` 的临时触发器把新旧归属涉及的根人物记入 `changed_people`。换模型、照片增删或 id 更新、垃圾桶变化时整份失效 | `services/people.ts` 的 `listPeople` 在变动的根人物少于原列表一半时只重算这些人物，否则重算全部。`idx_faces_summary` 覆盖按模型和标记查询的汇总字段，跳过向量和头像内容 |
 | 搜图范围预览 | 每个连接在内存中只保留最近一组条件和计数，不限字节数 | 生效的搜图模型、筛选条件、照片、地点分组、垃圾桶或搜图识别结果变化时失效 | `services/ai/findPhotos.ts` 的 `previewFind` 按需统计。用主键统计已有记录，再用只收录 `payload IS NULL` 记录的部分索引 `ai_missing` 扣除没有向量的记录并区分失败和清除 |
