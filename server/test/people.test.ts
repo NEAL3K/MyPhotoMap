@@ -669,6 +669,22 @@ describe('整理人物', () => {
     assert.equal(face('b1').personId, id)
   })
 
+  it('第二批清除报错后不再自动续做，之后起的名字保留', async () => {
+    const { jia } = await two()
+    const db = getDB()
+    for (let i = 0; i < 260; i++) detect('old-' + i, [vec(0)])
+    db.prepare('UPDATE faces SET personId=? WHERE personId IS NULL').run(jia)
+    const clearing = people.clearPeople()
+    assert.equal(db.prepare('SELECT COUNT(*) FROM faces WHERE personId IS NULL AND markId IS NULL').pluck().get(), 256)
+    db.exec("CREATE TEMP TRIGGER fail_clear BEFORE UPDATE ON faces BEGIN SELECT RAISE(ABORT, 'second batch failed'); END")
+    try { await assert.rejects(clearing, /second batch failed/) }
+    finally { db.exec('DROP TRIGGER fail_clear') }
+    assert.equal(db.prepare("SELECT 1 FROM settings WHERE key='clearingPeople'").get(), undefined)
+    await people.renamePerson(jia, '新名字')
+    await people.resumeClearPeople()
+    assert.ok(list().some(p => p.name === '新名字'))
+  })
+
   it('第一批清除后关闭数据库，下次启动接着清完并重新分组', async () => {
     const { jia } = await two()
     const db = getDB()

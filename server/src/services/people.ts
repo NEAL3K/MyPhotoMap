@@ -1715,18 +1715,25 @@ export async function resumeClearPeople() {
 export async function clearPeople(): Promise<void> {
   const db = getDB()
   setSetting(CLEARING, '1')
-  const linked = 'SELECT id FROM faces INDEXED BY idx_faces_summary WHERE markId IS NOT NULL OR personId IS NOT NULL'
-  const clear = `UPDATE faces SET markId = NULL, personId = NULL WHERE id IN`
-  const ids = db.prepare(linked).pluck().all() as number[]
-  const reset = db.prepare(clear + ' (SELECT value FROM json_each(?))')
-  await batches(ids, part => { reset.run(JSON.stringify(part)); bumpFaces() }, 256)
-  // 人工记录保留到最后一个事务，和分批期间产生的新归属一起清除。
-  db.transaction(() => {
-    db.prepare('DELETE FROM settings WHERE key=?').run(CLEARING)
-    db.exec(`${clear} (${linked});
-      DELETE FROM face_exclusions; DELETE FROM face_marks; DELETE FROM people;
-      DELETE FROM people_ops; DELETE FROM people_op_links; DELETE FROM people_op_faces; DELETE FROM people_op_crops; DELETE FROM people_steps; DELETE FROM people_undone_marks`)
-  })()
+  const forgetClear = () => db.prepare('DELETE FROM settings WHERE key=?').run(CLEARING)
+  try {
+    const linked = 'SELECT id FROM faces INDEXED BY idx_faces_summary WHERE markId IS NOT NULL OR personId IS NOT NULL'
+    const clear = `UPDATE faces SET markId = NULL, personId = NULL WHERE id IN`
+    const ids = db.prepare(linked).pluck().all() as number[]
+    const reset = db.prepare(clear + ' (SELECT value FROM json_each(?))')
+    await batches(ids, part => { reset.run(JSON.stringify(part)); bumpFaces() }, 256)
+    // 人工记录保留到最后一个事务，和分批期间产生的新归属一起清除。
+    db.transaction(() => {
+      forgetClear()
+      db.exec(`${clear} (${linked});
+        DELETE FROM face_exclusions; DELETE FROM face_marks; DELETE FROM people;
+        DELETE FROM people_ops; DELETE FROM people_op_links; DELETE FROM people_op_faces; DELETE FROM people_op_crops; DELETE FROM people_steps; DELETE FROM people_undone_marks`)
+    })()
+  } catch (error) {
+    // 请求失败后由用户决定是否重试。退出时原连接已关闭，保留标记供下次启动继续。
+    try { forgetClear() } catch { /* 保留原始错误 */ }
+    throw error
+  }
   await new Promise(resolve => setImmediate(resolve))
   await groupUnassigned(true)
   broadcastEvent({ type: 'people-changed' })
