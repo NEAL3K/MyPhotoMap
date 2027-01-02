@@ -105,10 +105,11 @@ function stripDateTags(exif: string | null): string | null {
  */
 export async function refreshCaptureTime(id: string, file: string): Promise<boolean | null> {
   try {
+    const db = getDB()
     const stat = fs.statSync(file)
     const { readExifTags } = await import('./exif')
     const next = await readCaptureTime(file, await readExifTags(file), stat.mtime)
-    const db = getDB()
+    if (!db.open) return null
     const old = db.prepare('SELECT dateTaken, tzOffset FROM photos WHERE id = ? AND timePending = 1').get(id) as { dateTaken: string | null; tzOffset: string | null } | undefined
     if (!old) return false
     db.transaction(() => {
@@ -124,14 +125,26 @@ export async function refreshCaptureTime(id: string, file: string): Promise<bool
 
 /** 第 2 步：补读所有待补读的照片 */
 export async function refreshPendingCaptureTimes(): Promise<{ done: number; left: number; changed: number }> {
-  const rows = getDB().prepare('SELECT id, storageKey FROM photos WHERE timePending = 1').all() as { id: string; storageKey: string | null }[]
+  const db = getDB()
+  const page = db.prepare(`SELECT rowid AS pos, CASE WHEN timePending=1 THEN id END AS id,
+    CASE WHEN timePending=1 THEN storageKey END AS storageKey FROM photos WHERE rowid > ? ORDER BY rowid LIMIT 1024`)
+  let pos = Number.MIN_SAFE_INTEGER
+  let left = 0
   let done = 0
   let changed = 0
-  for (const r of rows) {
-    const res = r.storageKey ? await refreshCaptureTime(r.id, r.storageKey) : null
-    if (res === null) continue
-    done++
-    if (res) changed++
+  while (db.open) {
+    const rows = page.all(pos) as { pos: number; id: string | null; storageKey: string | null }[]
+    for (const r of rows) {
+      pos = r.pos
+      if (r.id === null) continue
+      const res = r.storageKey ? await refreshCaptureTime(r.id, r.storageKey) : null
+      if (!db.open) return { done, left, changed: 0 }
+      if (res === null) { left++; continue }
+      done++
+      if (res) changed++
+    }
+    if (rows.length < 1024) break
+    await new Promise(resolve => setImmediate(resolve))
   }
-  return { done, left: rows.length - done, changed }
+  return { done, left, changed: db.open ? changed : 0 }
 }

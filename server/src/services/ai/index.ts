@@ -1,3 +1,4 @@
+import { setImmediate as yieldTurn } from 'node:timers/promises'
 import { stat } from 'node:fs/promises'
 import { getDB, getSetting, setSetting } from '../../db'
 import { ApiError } from '../../utils/apiError'
@@ -13,7 +14,7 @@ import { forgetModels, linkStatus, onLinkChange, refreshLink, relink, watchLink 
 import { canRun, external, moduleOf } from './modules'
 import { preparePage } from './prepare'
 import { RecognitionTiming } from './timing'
-import { count, countByRoot, dropUnselected, enabledRoots, hasResult, hasResults, invalidate, isPaused, libraryRoots, loadFeature, losesPrevious,
+import { count, countsForPlan, rootProgress, countByRoot, dropUnselected, enabledRoots, hasResult, hasResults, invalidate, isPaused, libraryRoots, loadFeature, losesPrevious,
   markCleared, ocrOf, pending, photo, photosIn, plannedPhoto, removeResults, rootOf, rootsOf, samePhoto, saveFeature, savePaused, saveSwitches, selection, switches, switching,
   taskOf, vectors, writeResult, type Feature, type Photo } from './store'
 
@@ -162,7 +163,7 @@ function runningNow(features: AiFeature[]) {
 
 // 排队中的补图也算，连续几项之间不要抢先恢复识别。
 function schedule(task: AiTask) {
-  if (suspended || hasActiveTask(libraryWork) || isPaused() || external(task) || !canRun(task)) return
+  if (deferred || suspended || hasActiveTask(libraryWork) || isPaused() || external(task) || !canRun(task)) return
   const f = loadFeature(task)
   if (!f.model || f.error || ![...switches(task).values()].some(Boolean)) return
   queued.add(task)
@@ -288,6 +289,12 @@ async function sharePhoto(models: AiModel[], p: Photo, picture: AiPicture, root:
   return models.filter(m => !saved.has(m.task))
 }
 
+function hasPendingClip(root: string) {
+  const clip = loadFeature('clip')
+  const counts = countsForPlan(clip)
+  return counts ? counts.some(row => row.root === root && row.pending > 0) : pending(clip, root, '').length > 0
+}
+
 async function batch(task: AiTask, signal: AbortSignal, run: Run) {
   const { model, error } = loadFeature(task)
   if (!model || error) return
@@ -295,12 +302,19 @@ async function batch(task: AiTask, signal: AbortSignal, run: Run) {
   let first = true
   // 开启的图库在前。换模型时还要识别已关闭的图库里识别过的照片
   const list = [...switches(task)]
+  // 常见的重启没有新照片。与状态接口共用分批统计，避免逐库查空和结尾再次扫库。
+  await rootProgress(task, model).prepare()
+  check(signal)
+  if (hasActiveTask(libraryWork)) return
   for (const [root] of [...list.filter(([, on]) => on), ...list.filter(([, on]) => !on)]) {
     let after = ''
     for (;;) {
       check(signal)
       if (hasActiveTask(libraryWork)) return
-      const ids = pending(loadFeature(task), root, after)
+      const feature = loadFeature(task)
+      const remaining = countsForPlan(feature)
+      if (remaining && !remaining.some(row => row.root === root && row.pending)) break
+      const ids = pending(feature, root, after)
       if (!ids.length) break
       if (!after) {
         if (await isAway(root)) break
@@ -362,8 +376,10 @@ async function batch(task: AiTask, signal: AbortSignal, run: Run) {
       check(signal)
       publish(task)
       // 加速模式的人物、文本主项也可能写入搜图结果。只在本库交完后通知一次。
-      if (!away.has(root) && !hasActiveTask(libraryWork) && (task === 'clip' || !pending(loadFeature('clip'), root, '').length)) {
+      if (!away.has(root) && !hasActiveTask(libraryWork) && (task === 'clip' || !hasPendingClip(root))) {
         broadcastEvent({ type: 'ai-changed', progressOnly: true, completedRoot: rootOf(root) })
+        await yieldTurn()
+        check(signal)
         if (hasActiveTask(libraryWork)) return
       }
     }
@@ -371,9 +387,13 @@ async function batch(task: AiTask, signal: AbortSignal, run: Run) {
   check(signal)
   // 最后一张写入后再次查询当前范围。新增、删除、移动都可能和上述 await 交错。
   const f = loadFeature(task)
-  const c = count(f)
+  const rows = countsForPlan(f)
+  const c = rows ? rows.reduce((sum, r) => ({
+    pending: sum.pending + r.pending, analysed: sum.analysed + r.analysed, failed: sum.failed + r.failed,
+  }), { pending: 0, analysed: 0, failed: 0 }) : count(f)
   if (c.pending) {
-    if (libraryRoots().some(root => !away.has(root) && pending(f, root, '').length)) schedule(task)
+    if (rows ? rows.some(r => !away.has(r.root) && r.pending)
+      : libraryRoots().some(root => !away.has(root) && pending(f, root, '').length)) schedule(task)
     return
   }
   const plugin = moduleOf(task)
@@ -475,7 +495,7 @@ async function drainQueue(run: Run) {
 
 /** fresh：刚连上服务，或有了能用的模型 */
 export function resumeAi(fresh = false) {
-  if (suspended) return
+  if (deferred || suspended) return
   if (fresh) {
     getDB().prepare('UPDATE ai_features SET error=NULL WHERE error IN (SELECT value FROM json_each(?))').run(JSON.stringify(waiting))
     for (const task of aiTasks) publish(task)
@@ -489,9 +509,20 @@ onLinkChange(fresh => {
   resumeAi(fresh)
   aiChanged()
 })
-/** 软件启动后一直留意识别服务和照片的变化。返回停止 */
-export function watchAi() {
-  const offLink = watchLink()
+let deferred = false
+let offLink: (() => void) | undefined
+export function startAi() {
+  if (!deferred) return
+  deferred = false
+  offLink = watchLink()
+  // 直接进入图库或设置时，服务可能已经连上。
+  if (linkStatus().connected) resumeAi(true)
+}
+
+/** 启动即订阅，首屏之后再连接服务。 */
+export function watchAi(defer = false) {
+  deferred = defer
+  if (!defer) offLink = watchLink()
   function refresh() {
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => {
@@ -517,7 +548,7 @@ export function watchAi() {
     }
     refresh()
   })
-  return () => { offLink(); offTasks(); offEvents() }
+  return () => { offLink?.(); offLink = undefined; offTasks(); offEvents() }
 }
 export function suspendAi() {
   suspended = true
@@ -637,7 +668,9 @@ export const aiLibrary: AiLibrary = {
     // 三项共用本次读取的图库列表，下次读取仍能看到新增或移除的图库。
     const roots = libraryRoots()
     const features = order.map(task => featureState(task, roots))
-    return { ...connectionStatus(), connected, connecting, failure: code && failure(code), paused: isPaused(),
+    const connection = connectionStatus()
+    const waiting = deferred && connection.configured && !connected && !code
+    return { ...connection, connected, connecting: connecting || waiting, failure: code && failure(code), paused: isPaused(),
       people: peopleProgress(features.find(f => f.task === 'facial-recognition')!),
       batch: batchState(features), preparation: getAiPreparation(), running: runningNow(features), features }
   },

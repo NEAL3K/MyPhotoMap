@@ -32,6 +32,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../composables/firstPage'
 import { ui } from '../composables/uiText'
 import { computed, markRaw, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import PhotoHoverPreview, { type SpotCard } from '../components/PhotoHoverPreview.vue'
@@ -77,6 +78,11 @@ const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
 const tokenSource = useMapboxToken()
 const { token, loaded: tokenLoaded } = tokenSource
+const mapReady = ref(false)
+const mapUnavailable = ref(false)
+const mapWait = setTimeout(() => { mapUnavailable.value = true }, 4000)
+onBeforeUnmount(() => clearTimeout(mapWait))
+useFirstPage(() => mapUnavailable.value || (tokenLoaded.value && (!token.value || mapReady.value)))
 let markersData: PhotoMarker[] = []
 let bubbles: PhotoMarker[] = []
 // 每张照片在单位球上的坐标，用于判断它是否在地球背面
@@ -774,6 +780,7 @@ const onMapReady = async (m: mapboxgl.Map) => {
   applyTerrain(m, layers.value)
   mountLights(m)
   syncOcclusion()
+  mapReady.value = true
   const loaded = loadLocations().then(() => { if (map === m) computeAndUpdate() })
   if (introPhase !== 'waiting' || !targetSession) { await loaded; return }
   const target = await pickIntroTarget(targetSession)
@@ -997,6 +1004,7 @@ const initMap = (tok: string) => {
   // 与地图样式加载并行解析目标位置，样式就绪时通常已经有结果
   targetSession = startIntroTargetSession(async () => { await loadLocations(); return markersData })
   const m0 = map
+  m0.once('error', () => { if (map === m0) mapUnavailable.value = true })
   m0.on('style.load', () => { void onMapReady(m0) })
 }
 

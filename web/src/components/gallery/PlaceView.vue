@@ -105,6 +105,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../../composables/firstPage'
 import { ui, isEnglish, photoCountText } from '../../composables/uiText'
 /** 「地点」：左边选一组照片，中间是地图和照片，右边选地名。平时是整页（paged），从大图里打开时是盖在照片上的窗口 */
 import { watchPostEffect, ref, computed, shallowRef, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
@@ -1031,4 +1032,6 @@ const mapSlot = providePlaceMap()
 const mapTarget = computed(() => mapSlot.host.value ?? mapHolder.value)
 const mapSeen = ref(false)
 watch(() => mapSlot.view.value, (v) => { if (v) mapSeen.value = true })
+
+useFirstPage(() => !!props.paged && !groupsLoading.value)
 </script>
