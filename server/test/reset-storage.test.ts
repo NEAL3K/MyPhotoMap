@@ -69,6 +69,27 @@ describe('重置与只读快照', () => {
     assert.equal(getDB().prepare('SELECT COUNT(*) FROM photos').pluck().get(), 0)
   })
 
+  it('后台分批保存排版时重置，关闭快照并且不向新库写入旧索引', async t => {
+    assert.match(PATHS.DB_PATH, /photomap-test-/)
+    const { photoIndex } = await import('../src/services/photoIndex')
+    const { broadcastEvent } = await import('../src/services/websocket')
+    const db = getDB()
+    db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1536)
+      INSERT INTO photos(id,storageKey) SELECT 'old'||i, i||'.jpg' FROM n`)
+    await photoIndex()
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    db.exec("UPDATE photos SET rating=3 WHERE id='old1'")
+    broadcastEvent({ type: 'albums-changed', photos: [{ id: 'old1', rating: 3 }] })
+    t.mock.timers.tick(60_000)
+    t.mock.timers.reset()
+    assert.ok(db.prepare('SELECT 1 FROM gallery_layout WHERE body IS NULL').get())
+    const result = await resetDatabase()
+    assert.equal(result.success, true)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(db.open, false)
+    assert.equal(getDB().prepare('SELECT 1 FROM gallery_layout').get(), undefined)
+  })
+
   it('主库被占用时保留原记录、缩略图、预览图和辅助文件，重新开放读取', async t => {
     for (const dir of [PATHS.DATA_DIR, PATHS.THUMBS_BASE_PATH, PATHS.PREVIEWS_BASE_PATH]) assert.match(dir, /photomap-test-/)
     prepareDB()
