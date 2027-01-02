@@ -358,7 +358,7 @@ function updateViewport() {
     ? { cards: cells.value, overview: [] as Cell[] }
     : visibleCells(cells.value, cam, cw, ch, CELL)
   buffered = undefined
-  if (next.overview.length > 5000) {
+  if (interacting && next.overview.length > 5000) {
     buffered = { x: (cam.x + cw * .3) / 1.6, y: (cam.y + ch * .3) / 1.6, k: cam.k / 1.6 }
     next.overview = visibleCells(cells.value, buffered, cw, ch, CELL).overview
   }

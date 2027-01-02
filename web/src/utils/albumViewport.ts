@@ -11,7 +11,7 @@ export function visibleCells<T extends Position>(all: T[], camera: Camera, width
   return near.length > limit ? { cards: [] as T[], overview: near } : { cards: near, overview: [] as T[] }
 }
 
-type Tile = { x: number; y: number; ready: boolean }
+type Tile = { x: number; y: number; ready: boolean; resolution?: number }
 type Cell = Position & { id: string; p: { thumbnailUrl?: string | null; miniThumbnailUrl?: string | null; isLivePhoto?: unknown } }
 
 /** 离屏图集只存裁好的照片，标记始终画在输出层。图集预算按屏幕像素分配。 */
@@ -20,6 +20,14 @@ export function createOverview(
   makeImage = () => new Image(),
 ) {
   let atlas: HTMLCanvasElement | undefined
+  let detail: HTMLCanvasElement | undefined
+  let detailSide = 0
+  const sharp = new Map<string, Tile>()
+  function resetDetail(next?: HTMLCanvasElement) {
+    observe(detail, next)
+    detail = next
+    sharp.clear()
+  }
   let screen: HTMLCanvasElement | undefined
   let layout: Cell[] | undefined
   let restore: (() => void) | undefined
@@ -27,6 +35,7 @@ export function createOverview(
   function onLost(e: Event) {
     const target = e.currentTarget as HTMLCanvasElement
     lost.add(target)
+    if (target === detail) sharp.clear()
     if (target === atlas) for (const tile of tiles.values()) tile.ready = false
   }
   function onRestored(e: Event) {
@@ -69,6 +78,7 @@ export function createOverview(
     active.clear()
     failed.clear()
     tiles.clear()
+    resetDetail()
     observe(screen)
     observe(atlas)
     screen = atlas = layout = restore = undefined
@@ -101,6 +111,62 @@ export function createOverview(
     }
   }
 
+  // 平移时复用格位，先保留视口内的照片，再替换视口外最早分配的格位。
+  function reserveDetail(groups: Map<string, Cell[]>, pixels: number, room: number,
+    cam: Camera, width: number, height: number, size: number) {
+    const wanted = new Map<string, Tile>()
+    const capacity = detail ? detail.width * detail.height / (detailSide * detailSide) : 0
+    const across = Math.ceil(Math.sqrt(groups.size))
+    const fit = Math.floor(Math.sqrt(room / (across * Math.ceil(groups.size / across))))
+    if (!detail || detailSide < pixels || (capacity < groups.size && detailSide > pixels) || detail.width * detail.height > room) {
+      detailSide = Math.min(160, Math.max(pixels, Math.floor(fit * .95)))
+      const slots = Math.floor(room / (detailSide * detailSide))
+      if (slots > 0) {
+        const next = makeCanvas()
+        const cols = Math.ceil(Math.sqrt(slots))
+        next.width = cols * detailSide
+        next.height = Math.floor(slots / cols) * detailSide
+        next.getContext('2d')!.imageSmoothingQuality = 'high'
+        resetDetail(next)
+      } else resetDetail()
+    }
+    if (detail) {
+      const cols = detail.width / detailSide
+      const limit = cols * (detail.height / detailSide)
+      const keys = [...groups.keys()]
+      // 预取边缘可能超过预算，先给真正显示在屏幕上的照片分格。
+      if (keys.length > limit) {
+        const visible = (url: string) => groups.get(url)!.some(c =>
+          cam.x + c.x * cam.k < width && cam.x + (c.x + size) * cam.k > 0 &&
+          cam.y + c.y * cam.k < height && cam.y + (c.y + size) * cam.k > 0)
+        keys.sort((a, b) => Number(visible(b)) - Number(visible(a)))
+        keys.length = limit
+      }
+      const recycle = sharp.keys()
+      for (const url of keys) {
+        const tile = sharp.get(url)
+        if (!tile) continue
+        wanted.set(url, tile)
+      }
+      for (const url of keys) {
+        if (wanted.has(url)) continue
+        let tile: Tile
+        if (sharp.size < limit) {
+          tile = { x: sharp.size % cols * detailSide, y: Math.floor(sharp.size / cols) * detailSide, ready: false }
+        } else {
+          let oldest = recycle.next().value!
+          while (wanted.has(oldest)) oldest = recycle.next().value!
+          tile = sharp.get(oldest)!
+          sharp.delete(oldest)
+          tile.ready = false
+        }
+        sharp.set(url, tile)
+        wanted.set(url, tile)
+      }
+    }
+    return wanted
+  }
+
   function paint(
     canvas: HTMLCanvasElement, near: Cell[], cam: Camera, width: number, height: number, size: number,
     selected: ReadonlySet<string> | null, trashed: (id: string) => boolean,
@@ -128,15 +194,21 @@ export function createOverview(
       if (group) group.push(c)
       else groups.set(url, [c])
     }
-    // 整册固定格位，像素总量不超过四屏。只加载视口附近，移出视口时仍保留小图。
-    // 近景的清晰图由原生卡片接手，缩回全景不必重新解码。
-    if (!atlas || layout !== all || canvas.width !== w || canvas.height !== h) {
-      layout = all
+    // 整册小图够清晰时独占四屏。首次放大超过格子大小后，再腾出空间给附近的清晰图。
+    const pixels = Math.min(160, Math.ceil(size * cam.k * scale))
+    const budget = 4 * w * h
+    const overview = !backdropOnly && all.length > 2000
+    const needDetail = overview && pixels > side
+    if (!atlas || layout !== all || canvas.width !== w || canvas.height !== h || (needDetail && !detail)) {
       const urls = new Set(all.map(c => c.p.thumbnailUrl || c.p.miniThumbnailUrl || ''))
       const cols = Math.ceil(Math.sqrt(urls.size))
       const rows = Math.ceil(urls.size / cols)
-      const target = Math.max(1, Math.min(160, Math.floor(Math.sqrt(4 * w * h / (cols * rows)))))
+      const full = Math.min(160, Math.floor(Math.sqrt(budget / (cols * rows))))
+      const split = (overview && pixels > full) || (!!detail && full < 160)
+      const target = Math.max(1, split ? Math.floor(Math.sqrt(1.5 * w * h / (cols * rows))) : full)
+      layout = all
       if (!atlas || target !== side || tiles.size !== urls.size || [...urls].some(url => !tiles.has(url))) {
+        resetDetail()
         const next = makeCanvas()
         next.width = cols * target
         next.height = rows * target
@@ -157,6 +229,11 @@ export function createOverview(
       }
     }
 
+    if (!atlas) return
+    const wanted = overview && pixels > side
+      ? reserveDetail(groups, pixels, budget - atlas.width * atlas.height, cam, width, height, size)
+      : undefined
+
     // 在同一帧内从图集合成可见层。选择、垃圾桶和悬停都不会清空图集。
     if (canvas.width !== w) canvas.width = w
     if (canvas.height !== h) canvas.height = h
@@ -166,7 +243,7 @@ export function createOverview(
     ctx.imageSmoothingQuality = 'low'
     ctx.setTransform(scale * cam.k, 0, 0, scale * cam.k, scale * cam.x, scale * cam.y)
     const trashFilter = canvas.ownerDocument?.defaultView?.getComputedStyle(canvas).getPropertyValue('--trash-filter').trim()
-    function draw(c: Cell, tile: Tile, image?: HTMLImageElement) {
+    function draw(c: Cell, tile: Tile, image?: HTMLImageElement, fine?: Tile) {
       if (!ctx || !atlas) return
       const removed = trashed(c.id)
       ctx.globalAlpha = selected?.size && !selected.has(c.id) && !removed ? 0.55 : 1
@@ -177,6 +254,15 @@ export function createOverview(
           const crop = Math.min(image.naturalWidth, image.naturalHeight)
           ctx.drawImage(image, (image.naturalWidth - crop) / 2, (image.naturalHeight - crop) / 2, crop, crop, c.x, c.y, size, size)
           ctx.imageSmoothingQuality = 'low'
+        } else if (fine?.ready && detail) {
+          // 同一比例平移时按设备像素原样贴回，避免对已缩小的小图再做一次插值。
+          const resolution = fine.resolution ?? detailSide
+          const unit = scale * cam.k
+          if (resolution === pixels && size * unit <= 160) {
+            const x = (Math.round(c.x * unit + scale * cam.x) - scale * cam.x) / unit
+            const y = (Math.round(c.y * unit + scale * cam.y) - scale * cam.y) / unit
+            ctx.drawImage(detail, fine.x, fine.y, resolution, resolution, x, y, resolution / unit, resolution / unit)
+          } else ctx.drawImage(detail, fine.x, fine.y, resolution, resolution, c.x, c.y, size, size)
         } else ctx.drawImage(atlas, tile.x, tile.y, side, side, c.x, c.y, size, size)
         if (removed && trashFilter) ctx.filter = 'none'
       } else {
@@ -240,7 +326,14 @@ export function createOverview(
       const tile = tiles.get(url)
       if (!tile || lost.size) return
       const crop = Math.min(img.naturalWidth, img.naturalHeight)
-      dst.drawImage(img, (img.naturalWidth - crop) / 2, (img.naturalHeight - crop) / 2, crop, crop, tile.x, tile.y, side, side)
+      const fine = wanted?.get(url)
+      if (fine && detail) {
+        detail.getContext('2d')!.drawImage(img, (img.naturalWidth - crop) / 2, (img.naturalHeight - crop) / 2,
+          crop, crop, fine.x, fine.y, pixels, pixels)
+        fine.resolution = pixels
+        fine.ready = true
+      }
+      if (!tile.ready) dst.drawImage(img, (img.naturalWidth - crop) / 2, (img.naturalHeight - crop) / 2, crop, crop, tile.x, tile.y, side, side)
       tile.ready = true
       if (!group) return
       if (group.length > 256 && !originals?.size) enqueue(group, tile, img)
@@ -251,7 +344,7 @@ export function createOverview(
     if (originals?.size) {
       for (const [url, group] of groups) {
         const original = originals.get(group[0].id)
-        if (original?.naturalWidth && !tiles.get(url)?.ready) {
+        if (original?.naturalWidth && (!tiles.get(url)?.ready || wanted?.get(url)?.ready === false)) {
           commit(url, original)
           imported.add(url)
         }
@@ -261,9 +354,13 @@ export function createOverview(
     for (const [url, group] of groups) {
       if (imported.has(url)) continue
       const tile = tiles.get(url)!
+      const fine = wanted?.get(url)
       if (!tile.ready && near.length > 2000 && !group.some(c => selected?.has(c.id) || trashed(c.id))) enqueue(group, tile)
-      else for (const c of group) draw(c, tile)
-      if (!backdropOnly && url && !active.has(url) && !failed.has(url) && !tile.ready) pending.set(url, group[0].p.miniThumbnailUrl || url)
+      else for (const c of group) draw(c, tile, undefined, fine)
+      const needsImage = !tile.ready || (fine && (!fine.ready || (fine.resolution ?? 0) < pixels))
+      if (needsImage && !backdropOnly && url && !active.has(url) && !failed.has(url)) {
+        pending.set(url, group[0].p.miniThumbnailUrl || url)
+      }
     }
     while (pending.size && active.size < 12) void load()
   }

@@ -151,6 +151,47 @@ it('全景载入直接画原图，缩回不补图，屏幕与图集恢复后重�
   view.cancel()
 })
 
+it('整册小图不够清晰时，平移按屏幕像素重画，移回已看过的位置不画灰格', async () => {
+  const { createOverview } = await import('../../web/src/utils/albumViewport')
+  const widths: number[] = []
+  let gray = 0
+  const atlases: HTMLCanvasElement[] = []
+  const canvas = () => {
+    const context = new Proxy({}, { get: (_, key) => (source: unknown, _x: number, _y: number, width: number) => {
+      if (target !== screen) return
+      if (key === 'fillRect') gray++
+      if (key === 'drawImage' && atlases.includes(source as HTMLCanvasElement)) widths.push(width)
+    } })
+    const target = { getContext: () => context } as unknown as HTMLCanvasElement
+    return target
+  }
+  const screen = canvas()
+  const view = createOverview(() => {
+    const atlas = canvas()
+    atlases.push(atlas)
+    return atlas
+  }, () => ({ naturalWidth: 160, naturalHeight: 160, decode: async () => {} }) as HTMLImageElement)
+  const cells = Array.from({ length: 10000 }, (_, i) => ({
+    x: i % 20 * 40, y: Math.floor(i / 20) * 40, id: String(i), p: { thumbnailUrl: String(i) },
+  }))
+  const paint = (start: number, shift = 0) => view.paint(screen, cells.slice(start, start + 400),
+    { x: shift, y: -start * 2, k: 1 }, 800, 800, 40, null, () => false, undefined, false, cells)
+  for (const start of [0, 400, 800, 1200]) {
+    paint(start)
+    await new Promise(resolve => setImmediate(resolve))
+    widths.length = 0
+    paint(start, -1)
+    assert.equal(widths.length, 400)
+    assert.ok(widths.every(width => width >= 40))
+  }
+  gray = 0
+  paint(0)
+  assert.equal(gray, 0)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(atlases.reduce((sum, a) => sum + a.width * a.height, 0) <= 4 * 800 * 800)
+  view.cancel()
+})
+
 it('没有图片也绘制选中、实况和垃圾桶标记', async () => {
   const { createOverview } = await import('../../web/src/utils/albumViewport')
   const drawn: string[] = []
