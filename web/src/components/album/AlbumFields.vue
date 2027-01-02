@@ -456,16 +456,26 @@ const coverError = ref('')
 let coverTimer: number | null = null
 let coverCtrl: AbortController | null = null
 
-let excludeCoverId: string | undefined
+// 记录只随本次设置窗口存在，上限由预览接口给出。
+let seenCovers: string[] = []
+let repicking = false
+let restoreAuto = false
 function selectCover(id: string) {
-  excludeCoverId = undefined
+  repicking = false
+  restoreAuto = false
   autoCoverId.value = null
   coverId.value = id
   scheduleCover(0)
 }
 function repickCover() {
   if (!albumId) { coverId.value = null; return }
-  excludeCoverId = coverId.value ?? cover.value?.coverPhotoId ?? excludeCoverId
+  restoreAuto = !!coverId.value
+  repicking = !restoreAuto
+  const current = cover.value?.coverPhotoId
+  if (current && repicking) {
+    if (seenCovers.length >= (cover.value?.historyLimit ?? 1)) seenCovers = []
+    seenCovers = [...seenCovers.filter(id => id !== current), current]
+  }
   coverId.value = null
   scheduleCover(0)
 }
@@ -475,7 +485,7 @@ function scheduleCover(delay = 150) {
   if (coverTimer != null) clearTimeout(coverTimer)
   coverCtrl?.abort()
   coverCtrl = null
-  coverPending.value = !!excludeCoverId
+  coverPending.value = repicking || restoreAuto
   coverError.value = ''
   if (!dateOk.value || isEmpty.value) {
     cover.value = null
@@ -485,10 +495,12 @@ function scheduleCover(delay = 150) {
     coverTimer = null
     const mine = (coverCtrl = new AbortController())
     try {
-      const r = await previewCover({ filter: cleanFilter(currentObj.value), albumId, coverPhotoId: coverId.value, excludeCoverId }, mine.signal)
+      const r = await previewCover({ filter: cleanFilter(currentObj.value), albumId, coverPhotoId: coverId.value,
+        excludeCoverIds: repicking ? seenCovers : undefined, restoreAuto }, mine.signal)
       if (mine === coverCtrl) {
         cover.value = r
-        autoCoverId.value = excludeCoverId ? r.coverPhotoId : null
+        if (r.restarted) seenCovers = []
+        autoCoverId.value = repicking || restoreAuto ? r.coverPhotoId : null
         coverPending.value = false
       }
     } catch (e: any) {

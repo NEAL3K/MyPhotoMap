@@ -16,7 +16,7 @@ import { getMissingThumbIds, getLibraryStorage, invalidateLibraryStorage, type C
 import { keyOf as libraryKeyOf, deleteLibrarySettings, getLastScanAt, getPreviewMode, getLibrarySettingsState, type LibrarySettingsState } from './librarySettings'
 import { resolveExistingLibraryRoot } from './libraryRoot'
 import { hasPending } from './autoCovers'
-import { libraryCovers, type LibraryCover } from './libraryCovers'
+import { waitingForFirstScan, libraryCovers, type LibraryCover } from './libraryCovers'
 import { deleteScanErrors, getScanErrorCount } from './scanErrors'
 import { enqueueTask, listTasks, type TaskInfo } from './tasks'
 import { previewEligibleSql } from './screenPreview'
@@ -243,7 +243,7 @@ function createListCache(db: ReturnType<typeof getDB>) {
     watch('place_groups', ['NULL'])
   }
   return { db, version: -1, stats: new Map<Root, Summary>(), covers: new Map<Root, LibraryCover[]>(),
-    scanned: new Set<Root>(),
+    waitingForScan: new Set<Root>(),
     buckets: null as ReturnType<typeof placeBucketsByRoot> | null, modes: new Map<Root, string>(),
     missing: [] as string[] }
 }
@@ -261,7 +261,7 @@ function libraryStats() {
   if (full) {
     state.stats.clear()
     state.covers.clear()
-    state.scanned.clear()
+    state.waitingForScan.clear()
     state.modes.clear()
     state.buckets = null
   }
@@ -308,10 +308,10 @@ export function currentLibraryCovers(refreshStorage = false, state = libraryStat
   }
   const changed = stats.filter(({ root }) => {
     const mode = getPreviewMode(root)
-    const scanned = !!getLastScanAt(root)
-    const sameStatus = scanned === state.scanned.has(root)
-    if (scanned) state.scanned.add(root)
-    else state.scanned.delete(root)
+    const waitingForScan = waitingForFirstScan(root)
+    const sameStatus = waitingForScan === state.waitingForScan.has(root)
+    if (waitingForScan) state.waitingForScan.add(root)
+    else state.waitingForScan.delete(root)
     if (sameStatus && !hasPending('library', libraryKeyOf(root)) && state.covers.has(root) && state.modes.get(root) === mode) return false
     state.modes.set(root, mode)
     state.covers.delete(root)

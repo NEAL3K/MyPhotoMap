@@ -6,7 +6,7 @@ import { getMissingThumbIds, cleanOrphanCache, settleLibraryStorage, missingThum
 import { FEATURE_KEYS, getLibrarySettingsState, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { libraryScopeKey } from '../services/libraryRoot'
 import { estimateOnDemandEviction, evictOnDemandPreviews } from '../services/screenPreview'
-import { canChangeLibraryCover, libraryCovers, changeLibraryCovers, clearLibraryCovers, COVER_LAYOUTS, COVER_SLOTS, getCoverLayout, pinLibraryCover, setCoverLayout, type CoverLayout } from '../services/libraryCovers'
+import { waitingForFirstScan, canChangeLibraryCover, libraryCovers, changeLibraryCovers, clearLibraryCovers, COVER_LAYOUTS, COVER_SLOTS, getCoverLayout, pinLibraryCover, setCoverLayout, type CoverLayout } from '../services/libraryCovers'
 import { requireToken } from '../middleware/auth'
 import { broadcastEvent, broadcastLibraryChanged } from '../services/websocket'
 import { listScanErrors, revealScanError } from '../services/scanErrors'
@@ -98,7 +98,7 @@ librariesRouter.get('/maint-summary', (req, res) => {
 librariesRouter.post('/cover/available', route((req, res) => {
   const p = parseRoot(req.body)
   if ('error' in p) return res.status(400).json({ error: p.error })
-  res.json({ available: canChangeLibraryCover(p.root) })
+  res.json({ available: canChangeLibraryCover(p.root), scanning: waitingForFirstScan(p.root) })
 }))
 
 librariesRouter.post('/cover/change', requireToken, route((req, res) => {

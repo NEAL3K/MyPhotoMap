@@ -19,6 +19,7 @@ import { diagnoseZeroFilter, type ZeroHint } from './albumFacets'
 const MAX_NAME = 100
 const MAX_DESCRIPTION = 500
 export const MAX_IDS = 20000
+const COVER_HISTORY_LIMIT = 128
 
 type AlbumRow = {
   id: number
@@ -120,20 +121,20 @@ type Scope = { where: string; params: unknown[] }
 
 // 设置预览和实际显示共用同一套规则，只有缺位和主动重选才查候选。
 function albumCovers(albumId: number | undefined, { where, params }: Scope, selected: string | null,
-  count = 3, save = false, exclude?: string, requested?: string): { photos: string[]; cover: string | null; chosen: boolean } {
+  count = 3, save = false, exclude?: string[], requested?: string, restore = false): { photos: string[]; cover: string | null; chosen: boolean; restarted?: boolean } {
   const db = getDB()
   const version = dataVersion()
   const owner = String(albumId)
   if (save) retryCovers('album', owner)
   const rows = albumId ? savedCovers('album', owner) : []
   const member = `(${where}) AND p.id NOT IN (SELECT photoId FROM trash)`
-  const previous = exclude && albumId ? getRow(albumId).coverPhotoId : null
-  const ids = [...rows.map(r => r.photoId), selected, requested, exclude, previous].filter(Boolean)
+  const previous = (exclude || restore || requested) && albumId ? getRow(albumId).coverPhotoId : null
+  const ids = [...rows.map(r => r.photoId), selected, requested, previous].filter(Boolean)
   const valid = new Set(db.prepare(`SELECT p.id FROM photos p WHERE p.id IN (SELECT value FROM json_each(?)) AND ${member}`)
     .pluck().all(JSON.stringify(ids), ...params) as string[])
   const chosen = !!selected && valid.has(selected)
   const { slots, changes } = resolveSlots(3, rows, valid, chosen ? new Map([[0, selected!]]) : new Map())
-  const legacy = albumId && !rows.length && !exclude && !requested && getRow(albumId).createdAt < (getSetting('autoCoversSince') ?? '')
+  const legacy = albumId && !rows.length && !exclude && !requested && !restore && getRow(albumId).createdAt < (getSetting('autoCoversSince') ?? '')
   const order = legacy ? 'p.isFinal DESC' : 'CASE WHEN p.rating=5 THEN 0 WHEN p.isFinal=1 THEN 1 WHEN p.rating=4 THEN 2 ELSE 3 END'
   const candidates = (skip: string[], limit: number) => db.prepare(`
     SELECT p.id FROM photos p WHERE ${member} AND p.id NOT IN (SELECT value FROM json_each(?))
@@ -154,9 +155,20 @@ function albumCovers(albumId: number | undefined, { where, params }: Scope, sele
     if (!db.prepare(`SELECT 1 FROM photos p WHERE ${member} AND p.id NOT IN (SELECT value FROM json_each(?)) LIMIT 1`)
       .get(...params, JSON.stringify(unavailable))) count = slots.size
   }
-  const next = chosen ? selected : requested ?? (exclude
-    ? candidates([exclude], 1)[0] ?? (valid.has(exclude) ? exclude : null)
-    : front ?? (count > slots.size ? candidates([...slots.values()], 1)[0] : null))
+  let restarted = false
+  const pick = () => {
+    if (exclude) {
+      const unused = candidates(exclude, 1)[0]
+      if (unused) return unused
+      restarted = true
+      const current = exclude.at(-1)
+      return candidates(current ? [current] : [], 1)[0] ?? candidates([], 1)[0]
+    }
+    if (front) return front
+    if (restore) return candidates([], 1)[0]
+    return count > slots.size ? candidates([...slots.values()], 1)[0] : null
+  }
+  const next = chosen ? selected : requested ?? pick()
   if (next && (next !== front || requested)) {
     const collision = [1, 2].find(i => slots.get(i) === next)
     if (collision) {
@@ -176,7 +188,7 @@ function albumCovers(albumId: number | undefined, { where, params }: Scope, sele
   }
   if (save && !saveMissing('album', owner, changes, version)) return albumCovers(albumId, { where, params }, selected, count)
   const photos = [0, 1, 2].map(i => slots.get(i)).filter((id): id is string => !!id)
-  return { photos, cover: photos[0] ?? null, chosen }
+  return { photos, cover: photos[0] ?? null, chosen, restarted }
 }
 
 /**
@@ -348,13 +360,15 @@ export function updateAlbum(id: number, input: unknown): AlbumSummary {
   return db.transaction(() => {
     if (automatic) {
       const filter = 'filter' in body ? parseStoredFilter(filterToStored(body.filter)) : parseStoredFilter(row.filter)
-      albumCovers(id, membershipSql(id, filter), null, 3, true, row.coverPhotoId ?? undefined, automatic)
+      albumCovers(id, membershipSql(id, filter), null, 3, true, undefined, automatic)
     }
     db.prepare(`UPDATE albums SET ${sets.join(', ')} WHERE id = ?`).run(...vals, row.id)
     if (!automatic && body.coverPhotoId === null) {
       const current = getRow(id)
       const scope = membershipSql(id, parseStoredFilter(current.filter))
-      const pick = albumCovers(undefined, scope, null).cover
+      const pick = row.coverPhotoId
+        ? albumCovers(id, scope, null, 3, false, undefined, undefined, true).cover
+        : albumCovers(undefined, scope, null).cover
       if (pick) albumCovers(id, scope, null, 3, true, undefined, pick)
       else replaceSlot('album', String(id), 0, [])
     }
@@ -573,18 +587,25 @@ function previewScope(albumId: unknown, filter: PhotoFilter): { where: string; p
  * 以及所选封面暂时用不上的原因：removed = 已被手动移出这本相册，outside = 不在当前收纳范围内
  */
 export function previewCover(input: unknown): {
+  restarted?: boolean
+  historyLimit?: number
   coverPhotoId: string | null
   reason: 'removed' | 'outside' | null
   photos: { id: string; thumbnailUrl: string | null }[]
 } {
   const body = asBody(input)
-  assertKeys(body, ['filter', 'albumId', 'coverPhotoId', 'excludeCoverId'])
+  assertKeys(body, ['filter', 'albumId', 'coverPhotoId', 'excludeCoverIds', 'restoreAuto'])
+  const skip = body.excludeCoverIds
+  if (skip !== undefined && (!Array.isArray(skip) || skip.length > COVER_HISTORY_LIMIT ||
+      skip.some(id => typeof id !== 'string' || !id || id.length > 128))) {
+    throw new ApiError(400, '封面预览记录无效')
+  }
   const scope = previewScope(body.albumId, validateFilter(body.filter))
   const selected = typeof body.coverPhotoId === 'string' && body.coverPhotoId ? body.coverPhotoId : null
   if (!scope) return { coverPhotoId: null, reason: null, photos: [] }
   const db = getDB()
-  const { cover, chosen, photos: ids } = albumCovers(body.albumId as number | undefined, scope, selected,
-    undefined, false, typeof body.excludeCoverId === 'string' ? body.excludeCoverId : undefined)
+  const { cover, chosen, photos: ids, restarted } = albumCovers(body.albumId as number | undefined, scope, selected,
+    undefined, false, skip, undefined, body.restoreAuto === true)
   let reason: 'removed' | 'outside' | null = null
   if (selected && !chosen) {
     const removed = body.albumId != null && db.prepare('SELECT 1 FROM album_photos WHERE albumId = ? AND photoId = ? AND mode = -1').get(body.albumId, selected)
@@ -595,7 +616,7 @@ export function previewCover(input: unknown): {
     id,
     thumbnailUrl: (thumb.get(id) as { thumbnailUrl: string | null }).thumbnailUrl,
   }))
-  return { coverPhotoId: cover, reason, photos }
+  return { coverPhotoId: cover, reason, photos, ...(cover ? { historyLimit: COVER_HISTORY_LIMIT } : {}), ...(restarted ? { restarted } : {}) }
 }
 
 /** 新建相册会收进哪些照片：给定筛选条件，返回数量、成片数、日期范围、按时间均匀取样的若干张和零匹配诊断 */
