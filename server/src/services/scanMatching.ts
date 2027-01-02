@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { getDB, getSetting, setSetting } from '../db'
-import { editBatches, getEditedFolders, type DetectionRow } from './editDetection'
+import { editBatches, editSummary, getEditedFolders, type DetectionRow, type EditSummary } from './editDetection'
 import { detectSequences, type SequenceRow } from './sequenceGroups'
 
 const pending = 'scanMatchingPending'
@@ -34,7 +34,7 @@ const sql = `SELECT rowid AS pos, id, title, dateTaken, tzOffset, storageKey, sc
   bracketShot, focusPosition, isEdited, editReasons, originalPhotoId, seqGroupId, seqKind, seqIndex
   FROM photos WHERE rowid > ? ORDER BY rowid LIMIT 512`
 
-function* calculate() {
+function* calculate(onSummary?: (summary: EditSummary) => void) {
   const read = getDB().prepare(sql)
   const rows: Row[] = []
   let pos = -Infinity
@@ -53,6 +53,7 @@ function* calculate() {
   }
 
   const edits = yield* editBatches(rows, getEditedFolders())
+  onSummary?.(editSummary(edits))
   const changed = new Set<Row>()
   for (let i = 0; i < rows.length; i++) {
     if (i % 1024 === 0) yield
@@ -82,7 +83,7 @@ function* calculate() {
   return [...changed]
 }
 
-export async function settleMatching(initial = matchingToken()) {
+export async function settleMatching(initial = matchingToken(), onSummary?: (summary: EditSummary) => void) {
   if (!initial) return false
   const db = getDB()
   // 同一连接只跟踪匹配输入，其他连接提交的变化由 SQLite 标识。
@@ -94,7 +95,7 @@ export async function settleMatching(initial = matchingToken()) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const before = version.get()
     const token = getSetting(pending)
-    const work = calculate()
+    const work = calculate(onSummary)
     let step = work.next()
     while (!step.done) {
       await nextTurn()
@@ -124,7 +125,7 @@ export async function settleMatching(initial = matchingToken()) {
 
   // 连续两次被打断时锁定写入，一次算完。只清本轮开始时的待办。
   return db.transaction(() => {
-    const work = calculate()
+    const work = calculate(onSummary)
     let step = work.next()
     while (!step.done) step = work.next()
     for (const row of step.value) update.run(row)

@@ -1004,3 +1004,31 @@ for (const action of ['垃圾桶删除', '移除图库']) {
     assert.equal(matchingPending(), false)
   })
 }
+
+it('地点整理失败仍报告删除成功、通知页面，下一轮扫描补做', async () => {
+  const { onAppEvent } = await import('../src/services/websocket')
+  const { settlePlaces } = await import('../src/services/places')
+  const { matchingPending } = await import('../src/services/scanMatching')
+  await put('a.jpg')
+  await scan()
+  const db = getDB()
+  db.exec("UPDATE photos SET latitude=1,longitude=2")
+  settlePlaces()
+  await addToTrash({ ids: [id('a.jpg')] })
+  db.exec("CREATE TEMP TRIGGER reject_group BEFORE DELETE ON place_groups BEGIN SELECT RAISE(ABORT,'place failure'); END")
+  const events: string[] = []
+  const off = onAppEvent(e => events.push(e.type))
+  try {
+    assert.equal((await deleteAll(fakeBin())).deleted, 1)
+    assert.equal(count('photos'), 0)
+    for (const kind of ['trash-changed', 'photos-changed', 'albums-changed']) assert.ok(events.includes(kind))
+    assert.equal(count('place_pending_groups'), 1)
+    assert.equal(matchingPending(), false)
+  } finally {
+    off()
+    db.exec('DROP TRIGGER reject_group')
+  }
+  await scan()
+  assert.equal(count('place_groups'), 0)
+  assert.equal(count('place_pending_groups'), 0)
+})

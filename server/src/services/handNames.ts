@@ -1,3 +1,4 @@
+import { latitudeMargin } from '../utils/gcj02'
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { assertCoords } from './favoritePlaces'
@@ -9,7 +10,6 @@ import { HAND_NAME_SQL } from './placeName'
  */
 
 const NEARBY = 300 // 米
-const METERS_PER_DEGREE = 111195
 
 export type HandName = { name: string; lat: number; lng: number; city: string | null; country: string | null; groupId: number | null }
 type Point = { lat: number; lng: number }
@@ -44,7 +44,7 @@ export function handNames({ groupId, at }: HandNameScope): HandName[] {
     ) WHERE name IS NOT NULL AND (d <= ${NEARBY} OR groupId = @groupId)`)
   const found = new Map<string, { best: Row; ids: Set<string> }>()
   for (const { lat, lng } of at) {
-    const dLat = (NEARBY / METERS_PER_DEGREE) * 1.01
+    const dLat = latitudeMargin(NEARBY)
     const dLng = dLat / Math.max(Math.cos((lat * Math.PI) / 180), 1e-6)
     for (const r of stmt.all({ lat, lng, dLat, dLng, groupId }) as Row[]) {
       const old = found.get(r.name)

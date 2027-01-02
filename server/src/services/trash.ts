@@ -10,13 +10,11 @@ import { getDB, getSetting, setSetting } from '../db'
 import { createLimiter } from '../utils/concurrency'
 import { ApiError } from '../utils/apiError'
 import { isRawPath } from '../utils/rawFile'
-import { settleMatching } from './scanMatching'
-import { settlePlaces } from './places'
 import { filesOf, keepDeletedFile, keepDeletedPhoto, stampOf, type FileStamp } from './deletedPhotos'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { isLiveVideoPath, liveProblem, liveVideoStamp, type LiveProblem } from './livePhotos'
 import { openRecycler, type Recycler, type RecycleFailure } from './recycleBin'
-import { removePhotoRecord, switchToRaw } from './scan'
+import { removePhotoRecord, settleAfterRemoval, switchToRaw } from './scan'
 import { enqueueTask, hasActiveTask, type TaskInfo } from './tasks'
 import { releaseTileSource, tileKey } from './tiles'
 import { broadcastEvent } from './websocket'
@@ -377,8 +375,7 @@ async function deleteOne(row: Row, files: string[], bin: Recycler, counts: Count
 
 /** 照片少了：成片配对、连拍、地点组都要重算，再通知界面 */
 async function settle() {
-  settlePlaces()
-  await settleMatching()
+  await settleAfterRemoval()
   invalidateLibraryStorage()
   broadcastEvent({ type: 'trash-changed' })
   broadcastEvent({ type: 'photos-changed', invalidated: true })

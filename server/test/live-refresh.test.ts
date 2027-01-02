@@ -191,13 +191,14 @@ describe('改动后发出通知', () => {
     })
   }
 
-  it('改成片文件夹会留下匹配待办并通知页面', async () => {
+  it('改成片文件夹完成匹配后清除待办并通知页面', async () => {
     const { matchingPending } = await import('../src/services/scanMatching')
     assert.equal(matchingPending(), false)
     seed('a')
     const r = await call('PUT', '/api/config/edited-folders', { folders: ['out'] })
     assert.equal(r.status, 200)
-    assert.ok(matchingPending())
+    assert.equal(matchingPending(), false)
+    assert.deepEqual(r.json.summary, { total: 1, edited: 0, paired: 0, byReason: {} })
     assert.equal(changed().length, 1)
   })
 

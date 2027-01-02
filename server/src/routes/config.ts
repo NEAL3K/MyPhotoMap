@@ -6,9 +6,8 @@ import { PATHS } from '../config'
 import { getApiUsageWithReset } from '../services/apiUsage'
 import { checkApiKey } from '../services/geo'
 import { getApiKeyStatus, getMapboxToken, setApiKey, deleteApiKeys, type KeyProvider } from '../services/apiKeys'
-import { getEditedFolders, setEditedFolders, recomputeEditDetection } from '../services/editDetection'
-import { recomputeSequenceGroups } from '../services/sequenceGroups'
-import { markMatchingPending } from '../services/scanMatching'
+import { getEditedFolders, setEditedFolders, type EditSummary } from '../services/editDetection'
+import { markMatchingPending, settleMatching } from '../services/scanMatching'
 import { getDB } from '../db'
 import { getResidence, setResidence } from '../services/residence'
 import {
@@ -78,21 +77,19 @@ configRouter.get('/edited-folders', (_req, res) => {
   res.json({ folders: getEditedFolders() })
 })
 
-configRouter.put('/edited-folders', (req, res) => {
+configRouter.put('/edited-folders', async (req, res) => {
   try {
     const raw = req.body?.folders
     if (!Array.isArray(raw)) return res.status(400).json({ error: 'folders must be an array' })
     const folders = [...new Set(raw.map((f) => String(f ?? '').trim()).filter(Boolean))]
     if (folders.length > 20) return res.status(400).json({ error: 'too many folders (max 20)' })
     if (folders.some((f) => /[\\/]/.test(f))) return res.status(400).json({ error: 'folder names must not contain path separators' })
-    const summary = getDB().transaction(() => {
-      markMatchingPending()
+    const token = getDB().transaction(() => {
       setEditedFolders(folders)
-      const result = recomputeEditDetection()
-      // 同一次快门有多份文件时，连拍优先保留未修过的那份。
-      recomputeSequenceGroups()
-      return result
+      return markMatchingPending()
     })()
+    let summary: EditSummary | undefined
+    await settleMatching(token, result => { summary = result })
     res.json({ folders, summary })
     broadcastEvent({ type: 'photos-changed' })
   } catch (e: any) {

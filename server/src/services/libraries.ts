@@ -3,13 +3,13 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
 import { getDB } from '../db'
 import { PATHS } from '../config'
-import { safeJoin } from './scan'
+import { safeJoin, settleAfterRemoval } from './scan'
 import { heicPreviewFileName, miniThumbFileName } from '../utils/cacheNames'
 import { removeScreenPreview } from './screenPreview'
 import { changeAiRoot } from './ai/schema'
 import { dropPhotoFaces } from './people'
-import { markMatchingPending, settleMatching } from './scanMatching'
-import { settlePlaces, resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, PENDING_SQL, type GeocodeQueue } from './places'
+import { markMatchingPending } from './scanMatching'
+import { resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, PENDING_SQL, type GeocodeQueue } from './places'
 import type { GeoError } from './geoErrors'
 import { getApiUsage } from './apiUsage'
 import { getMissingThumbIds, getLibraryStorage, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
@@ -101,8 +101,9 @@ function tryUnlink(file: string): boolean {
 export async function removeLibrary(rootIn: string | null): Promise<RemoveLibraryResult | null> {
   const root = rootIn === null ? null : resolveExistingLibraryRoot(rootIn)
   const db = getDB()
-  const where = root === null ? 'scanRoot IS NULL' : 'scanRoot = ?'
-  const args = root === null ? [] : [root]
+  // 命中已有表达式索引，额外核对 NULL 与空串，保持移除边界。
+  const where = "COALESCE(scanRoot,'') = ? AND scanRoot IS ?"
+  const args = [root ?? '', root]
 
   const rows = db.prepare(`SELECT id, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE ${where}`).all(...args) as any[]
   if (rows.length === 0) return null
@@ -145,8 +146,7 @@ export async function removeLibrary(rootIn: string | null): Promise<RemoveLibrar
   deleteScanErrors(root)
 
   await nextTurn()
-  const placeGroupsRemoved = settlePlaces()
-  await settleMatching()
+  const placeGroupsRemoved = await settleAfterRemoval()
   invalidateLibraryStorage()
   return { removedPhotos, thumbnailsDeleted, previewsDeleted, placeGroupsRemoved }
 }
