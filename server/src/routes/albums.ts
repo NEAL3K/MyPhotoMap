@@ -8,6 +8,7 @@ import { listMoveBatches, splitPhotos, undoSplit } from '../services/albumMoves'
 import { validatePage } from '../services/photoQuery'
 import { broadcastEvent } from '../services/websocket'
 import { listRemovedPhotos, restoreEarlyRemoval } from '../services/albums'
+import { readAlbum } from '../services/albumRead'
 
 export const albumsRouter = Router()
 
@@ -91,6 +92,13 @@ albumsRouter.post('/', requireToken, route((req, res) => {
   const expected = req.header('X-PhotoMap-Database')
   if (expected !== undefined && expected !== currentDatabaseId()) throw new ApiError(412, '数据库已更换，请重新选择地点组')
   res.status(201).json(createAlbum(req.body))
+}))
+
+albumsRouter.get('/:id/member-ids', route(async (req, res) => {
+  const controller = new AbortController()
+  res.once('close', () => controller.abort())
+  const result = await readAlbum({ kind: 'ids', id: albumId(req.params.id) }, controller.signal)
+  if (!res.destroyed) res.json(result)
 }))
 
 albumsRouter.get('/:id', route((req, res) => res.json(getAlbum(albumId(req.params.id)))))

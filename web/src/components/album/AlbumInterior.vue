@@ -319,12 +319,12 @@ const filter = ref(emptyFilter())
 const onlyEdited = computed(() => filter.value.onlyEdited)
 const layoutMode = ref<LayoutMode>('day')
 const { loading: fillingFilters, failed: filterFieldsFailed } = useFilterFields(() => props.photos)
-const facets = computed(() => computeFacets(props.photos))
+const facets = computed(() => computeFacets(fillingFilters.value ? [] : props.photos))
 const activeN = computed(() => activeCount(filter.value))
 
 // 相册内容变了（照片被移出、地点被改）后，去掉已经不存在的已选项
 watch([facets, fillingFilters], ([f, loading]) => {
-  if (!loading && !filterFieldsFailed.value) filter.value = pruneFilter(filter.value, f)
+  if (!loading && !filterFieldsFailed.value && activeN.value) filter.value = pruneFilter(filter.value, f)
 })
 
 function clearFilter() {

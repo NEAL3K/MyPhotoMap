@@ -47,6 +47,8 @@ class Context {
   readonly photos: Photo[]
   readonly residence: string[]
   readonly groups: Map<number, Group>
+  private positions = new Map<string, number>()
+  private groupPositions = new Map<number, number[]>()
   private _albums: AlbumMembers[] | null = null
   private _dismissed: DismissedEntry[] | null = null
 
@@ -70,6 +72,13 @@ class Context {
       })
     }
     this.photos.sort((a, b) => a.dayN - b.dayN || (a.ts ?? 0) - (b.ts ?? 0) || (a.id < b.id ? -1 : 1))
+    this.photos.forEach((p, index) => {
+      this.positions.set(p.id, index)
+      if (p.gid == null) return
+      const list = this.groupPositions.get(p.gid)
+      if (list) list.push(index)
+      else this.groupPositions.set(p.gid, [index])
+    })
     this.residence = residenceCities()
     this.groups = new Map()
     for (const g of db.prepare('SELECT id, lat, lng FROM place_groups').all() as { id: number; lat: number; lng: number }[]) {
@@ -82,7 +91,13 @@ class Context {
     if (!this._albums) {
       const db = getDB()
       this._albums = (db.prepare('SELECT id, name, filter, sourcePresetIds FROM albums').all() as { id: number; name: string; filter: string | null; sourcePresetIds: string | null }[]).map((a) => {
-        const m = membershipSql(a.id, parseStoredFilter(a.filter))
+        const filter = parseStoredFilter(a.filter)
+        // 手动相册从成员索引出发。过滤已移出图库的记录，和 membershipSql 一致。
+        if (!filter) {
+          const members = new Set(db.prepare('SELECT p.id FROM album_photos a JOIN photos p ON p.id=a.photoId WHERE a.albumId=? AND a.mode=1').pluck().all(a.id) as string[])
+          return { id: a.id, name: a.name, members, sourcePresetIds: parseSourcePresetIds(a.sourcePresetIds) }
+        }
+        const m = membershipSql(a.id, filter)
         const ids = db.prepare(`SELECT p.id AS id FROM photos p WHERE ${m.where}`).all(...m.params) as { id: string }[]
         return { id: a.id, name: a.name, members: new Set(ids.map((r) => r.id)), sourcePresetIds: parseSourcePresetIds(a.sourcePresetIds) }
       })
@@ -115,7 +130,12 @@ class Context {
   matched(f: PhotoFilter): Photo[] {
     // 按天分段只含闭区间。photos.day 已由同一个 DAY_SQL 算出且按日排序，
     // 直接定位首尾，避免每段再对整张照片表调用 local_day。其他条件仍交给筛选 SQL。
-    if (f.dateFrom && f.dateTo && Object.keys(f).length === 2) {
+    const key = JSON.stringify(f)
+    const cached = this._matched.get(key)
+    if (cached) return cached
+    // 两种分段只会产生日期闭区间，或日期闭区间与完整地点组的交集。
+    // 只用相同的 local_day 和 placeGroupId；带例外范围的条件仍走公共 SQL。
+    if (f.dateFrom && f.dateTo && Object.keys(f).every(k => ['dateFrom', 'dateTo', 'placeGroupIds'].includes(k))) {
       const bound = (day: string, after: boolean) => {
         let lo = 0
         let hi = this.photos.length
@@ -127,15 +147,29 @@ class Context {
         }
         return lo
       }
-      return this.photos.slice(bound(f.dateFrom, false), bound(f.dateTo, true))
+      const start = bound(f.dateFrom, false)
+      const end = bound(f.dateTo, true)
+      const list = !f.placeGroupIds?.length ? this.photos.slice(start, end) : [...new Set(f.placeGroupIds)].flatMap(id => {
+        const positions = this.groupPositions.get(id) ?? []
+        let lo = 0
+        let hi = positions.length
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1
+          if (positions[mid] < start) lo = mid + 1
+          else hi = mid
+        }
+        let stop = lo
+        while (stop < positions.length && positions[stop] < end) stop++
+        return positions.slice(lo, stop)
+      }).sort((a, b) => a - b).map(i => this.photos[i])
+      this._matched.set(key, list)
+      return list
     }
     const s = filterToSql(f)
-    const key = JSON.stringify([s.where, s.params])
-    let list = this._matched.get(key)
-    if (!list) {
-      const ids = new Set((getDB().prepare(`SELECT p.id AS id FROM photos p WHERE ${s.where}`).all(...s.params) as { id: string }[]).map((r) => r.id))
-      this._matched.set(key, (list = this.photos.filter((p) => ids.has(p.id))))
-    }
+    const ids = getDB().prepare(`SELECT p.id FROM photos p WHERE ${s.where}`).pluck().all(...s.params) as string[]
+    const list = ids.map(id => this.positions.get(id)).filter((i): i is number => i !== undefined)
+      .sort((a, b) => a - b).map(i => this.photos[i])
+    this._matched.set(key, list)
     return list
   }
 

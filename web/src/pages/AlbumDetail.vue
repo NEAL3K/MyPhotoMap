@@ -29,7 +29,7 @@ import { ui } from '../composables/uiText'
  * 成员 id 从相册接口读，照片本身（缩略图、EXIF 等）取自照片库，再交给 AlbumInterior 渲染。
  * 相册在别处被改动、删除时自动刷新；在抬头的「⋯」菜单里删除后回到相册墙。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumInterior from '../components/album/AlbumInterior.vue'
@@ -65,6 +65,12 @@ const noteEl = ref<HTMLElement | null>(null)
 
 let seq = 0
 let gone = false // 这本相册刚被删除、正在回相册墙：不再读取，免得闪出“相册不存在”
+let read: AbortController | undefined
+onBeforeUnmount(() => {
+  gone = true
+  seq++
+  read?.abort()
+})
 async function load(initial = false) {
   if (gone) return
   const mine = ++seq
@@ -75,8 +81,12 @@ async function load(initial = false) {
     return
   }
   try {
-    const fetched = id === 'loose' ? null : await fetchAlbum(id)
-    const ids = await fetchMemberIds(id)
+    read?.abort()
+    read = new AbortController()
+    const [fetched, ids] = await Promise.all([
+      id === 'loose' ? null : fetchAlbum(id, read.signal),
+      fetchMemberIds(id, read.signal),
+    ])
     if (mine !== seq || gone) return
     album.value = fetched
     title.value = fetched ? fetched.name : ui('散页')

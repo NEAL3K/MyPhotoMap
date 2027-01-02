@@ -57,7 +57,7 @@ export const fetchWallThumbnails = (ids: string[], signal: AbortSignal) =>
   getJson<WallThumbnail[]>(`/api/albums/thumbnails?${new URLSearchParams(ids.map(id => ['id', id]))}`, signal)
 export const fetchBackdropSample = (groups: string[], total: number, signal: AbortSignal) =>
   getJson<WallThumbnail[]>(`/api/albums/backdrop?total=${total}&groups=${groups.join(',')}`, signal)
-export const fetchAlbum = (id: number) => getJson<AlbumSummary>(`/api/albums/${id}`)
+export const fetchAlbum = (id: number, signal?: AbortSignal) => getJson<AlbumSummary>(`/api/albums/${id}`, signal)
 
 /** 被手动移出的照片（含移出时间与清除记录后是否符合当前筛选条件） */
 export type RemovedPhoto = {
@@ -104,12 +104,13 @@ export async function fetchAllRemovedPhotos(id: number): Promise<RemovedPhotosPa
 }
 
 /** 取一本相册（或散页）里全部照片的 id，按拍摄时间正序；分页拉完 */
-export async function fetchMemberIds(id: number | 'loose'): Promise<string[]> {
-  const base = id === 'loose' ? '/api/albums/loose/photos' : `/api/albums/${id}/photos`
+export async function fetchMemberIds(id: number | 'loose', signal?: AbortSignal): Promise<string[]> {
+  if (id !== 'loose') return getJson<string[]>(`/api/albums/${id}/member-ids`, signal)
+  const base = '/api/albums/loose/photos'
   const PAGE = 5000
   const ids: string[] = []
   for (;;) {
-    const r = await getJson<{ total: number; photos: { id: string }[] }>(`${base}?limit=${PAGE}&offset=${ids.length}`)
+    const r = await getJson<{ total: number; photos: { id: string }[] }>(`${base}?limit=${PAGE}&offset=${ids.length}`, signal)
     for (const p of r.photos) ids.push(p.id)
     if (!r.photos.length || ids.length >= r.total) return ids
   }

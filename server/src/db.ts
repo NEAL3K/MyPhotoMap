@@ -37,6 +37,14 @@ export function getDB() {
   return db
 }
 
+/** 仅供独立工作线程使用，禁止创建新库或执行写操作。 */
+export function openAlbumSnapshot() {
+  if (db) throw new Error('Database already open')
+  db = new Database(PATHS.DB_PATH, { readonly: true, fileMustExist: true })
+  registerPhotoFunctions(db)
+  return db
+}
+
 function registerPhotoFunctions(db: Database.Database) {
   // SQL 里的“一天”：与 services/days.ts 是同一个函数，筛选、分组统计和画廊的分天结果一致。无日期返回 NULL
   db.function('local_day', { deterministic: true }, (dateTaken: unknown) => dayKey(typeof dateTaken === 'string' ? dateTaken : null))
