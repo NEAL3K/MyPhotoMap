@@ -5,7 +5,7 @@ import { currentDatabaseId, getDB, getOpenDB } from '../../db'
 import { FROM_PHOTOS } from '../photoQuery'
 import { filterToSql, type PhotoFilter } from '../photoFilter'
 import { eligible, FAILED, loadFeature, photo, selection } from './store'
-import { inferPhoto, serial, signalFor } from './inference'
+import { inferPhoto, searchInference } from './inference'
 import { AiError, modelKey } from './client'
 import { aiLibrary, assertAiAvailable } from './index'
 import type { AiLibrary } from './contracts'
@@ -166,8 +166,7 @@ export function createFinder(library: Library) {
         // 这张还没有识别过：当场识别一次，只用于这次查找，不写成功或失败记录
         const p = photo(query.photoId)
         if (!p) throw new AiError('image')
-        const inference = AbortSignal.any([signal, signalFor('use:clip')])
-        target = await serial(inference, () => {
+        target = await searchInference(signal, inference => {
           if (scope(database, {}).identity !== identity) throw new AiError('model')
           return inferPhoto('clip', model, p, inference, { persist: false })
         })

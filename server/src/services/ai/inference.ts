@@ -31,6 +31,22 @@ export function serial<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T
   return result
 }
 
+// 页面取消只放弃排队或等待。已经开始的推理继续占用串行通道，由任务信号控制连接。
+export function searchInference<T>(request: AbortSignal | undefined, run: (task: AbortSignal) => Promise<T>) {
+  const task = signalFor('use:clip')
+  const result = serial(task, () => {
+    request?.throwIfAborted()
+    return run(task)
+  })
+  if (!request) return result
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(request.reason)
+    if (request.aborted) abort()
+    else request.addEventListener('abort', abort, { once: true })
+    result.then(resolve, reject).finally(() => request.removeEventListener('abort', abort))
+  })
+}
+
 /** 后台只有一个消费者。等待期间再有交互请求，继续让它先走，不占用队列的位置。 */
 export async function background<T>(signal: AbortSignal, run: () => Promise<T>) {
   for (;;) {
@@ -140,10 +156,8 @@ async function finishPhoto<T extends AiTask>(task: T, model: AiModel, p: Photo, 
 
 /** 搜索用。图库关闭、识别暂停时照常能用，只需要识别服务能运行正在提供结果的模型 */
 export function encode(input: Buffer | string, request?: AbortSignal) {
-  const task = signalFor('use:clip')
-  const signal = request ? AbortSignal.any([task, request]) : task
   const { active: model } = loadFeature('clip')
   if (!model) throw new AiError('model')
-  return serial(signal, () => inferChecked('clip', model, signal, async () =>
+  return searchInference(request, signal => inferChecked('clip', model, signal, async () =>
     typeof input === 'string' ? input : analysisJpeg(input, 'original').catch(() => { throw new AiError('image') })))
 }

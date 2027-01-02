@@ -25,6 +25,31 @@ const model: AiModel = {
 const vector = (...values: number[]) => Float32Array.from(values)
 const put = (id: string, v: Float32Array, m = model) => writeResult(m, photo(id)!, Buffer.from(v.buffer), null)
 
+test('取消搜索立即停止等待，保留在途推理的连接并跳过已取消的排队请求', async () => {
+  const { searchInference } = await import('../src/services/ai/inference')
+  const page = new AbortController()
+  const queued = new AbortController()
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const events: string[] = []
+  const first = searchInference(page.signal, async task => {
+    events.push('start')
+    await pending
+    assert.equal(task.aborted, false)
+    events.push('done')
+  })
+  await Promise.resolve()
+  const skipped = searchInference(queued.signal, async () => { events.push('skipped') })
+  const next = searchInference(undefined, async () => { events.push('next') })
+  page.abort()
+  queued.abort()
+  await Promise.all([assert.rejects(first, { name: 'AbortError' }), assert.rejects(skipped, { name: 'AbortError' })])
+  assert.deepEqual(events, ['start'])
+  release()
+  await next
+  assert.deepEqual(events, ['start', 'done', 'next'])
+})
+
 test('画廊只保留最相关的照片，同分按编号排序，拒绝异常向量', () => {
   function* rows() {
     for (let n = 0; n < 5000; n++) yield { photoId: String(n), vector: vector(1, 5000 - n) }
@@ -149,11 +174,17 @@ test('按描述和参考图查找共用真实画廊筛选与版本，图库关�
     db.prepare("UPDATE photos SET storageKey=?, fileSize=?, lastModified=? WHERE id='d'").run(file, size, mtime.toISOString())
     let calls = 0
     let received
+    let hold: ((res: import('node:http').ServerResponse) => void) | undefined
     const mock = createServer(async (req, res) => {
       if (req.url === '/ping') return res.end('pong')
       if (req.url === '/v1/capabilities') return res.end(JSON.stringify({
         protocolVersion: 1, serviceVersion: '1', features: ['clip'], models: [model],
       }))
+      if (hold) {
+        req.resume()
+        hold(res)
+        return
+      }
       calls++
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
@@ -174,6 +205,24 @@ test('按描述和参考图查找共用真实画廊筛选与版本，图库关�
     const onceOnly = { kind: 'photo', photoId: 'd' }
     assert.equal((await query({ ...onceOnly, photoId: file })).code, 'image')
     assert.equal(calls, 0)
+    const { encode, searchInference } = await import('../src/services/ai/inference')
+    const { createFinder } = await import('../src/services/ai/findPhotos')
+    const find = createFinder(aiLibrary)
+    for (const start of [
+      (signal: AbortSignal) => encode('山谷', signal),
+      (signal: AbortSignal) => find(database, {}, onceOnly, signal),
+    ]) {
+      const page = new AbortController()
+      const arrived = new Promise<import('node:http').ServerResponse>(resolve => { hold = resolve })
+      const pending = start(page.signal)
+      const response = await arrived
+      page.abort()
+      await assert.rejects(pending, { name: 'AbortError' })
+      response.end(JSON.stringify({ imageWidth: 36, imageHeight: 24, clip: '[0,1]' }))
+      await searchInference(undefined, async () => {})
+      assert.equal(response.writableFinished, true)
+      hold = undefined
+    }
     const result = await query(onceOnly)
     assert.deepEqual(result.ids, en.ids)
     assert.deepEqual(received, ['image.jpg', 'jpeg', false, false])
