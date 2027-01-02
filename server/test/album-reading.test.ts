@@ -103,6 +103,54 @@ it('全景拖动和点选保留已画好的缩略图，不重新请求', async (
   view.cancel()
 })
 
+it('全景载入直接画原图，缩回不补图，屏幕与图集恢复后重新显示全部照片', async () => {
+  const { createOverview } = await import('../../web/src/utils/albumViewport')
+  let requests = 0, reads = 0, gray = 0, photos = 0
+  const canvas = () => {
+    const target = new EventTarget() as HTMLCanvasElement
+    const context = new Proxy({}, { get: (_, key) => (source: unknown) => {
+      if (target !== screen) return
+      if (key === 'fillRect') gray++
+      if (key === 'drawImage') {
+        photos++
+        if (source === atlas) reads++
+      }
+    } })
+    return Object.assign(target, { getContext: () => context })
+  }
+  const screen = canvas(), atlas = canvas()
+  const view = createOverview(() => atlas, () => ({
+    naturalWidth: 96, naturalHeight: 96,
+    set src(_url: string) { requests++ },
+    decode: async () => {},
+  }) as HTMLImageElement)
+  const cells = Array.from({ length: 400 }, (_, i) => ({
+    x: i % 20 * 72, y: Math.floor(i / 20) * 72, id: String(i), p: { thumbnailUrl: String(i) },
+  }))
+  const paint = (near = cells, k = .5) => view.paint(screen, near, { x: 0, y: 0, k }, 800, 800, 66,
+    null, () => false, undefined, false, cells)
+  paint()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(photos, cells.length)
+  assert.equal(reads, 0)
+  gray = 0
+  paint(cells.slice(0, 50), 1.4)
+  paint()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(requests, cells.length)
+  assert.equal(gray, 0)
+  assert.equal(reads, cells.length + 50)
+  for (const target of [screen, atlas]) {
+    photos = 0
+    target.dispatchEvent(new Event('contextlost'))
+    target.dispatchEvent(new Event('contextrestored'))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(photos, cells.length)
+  }
+  assert.equal(requests, cells.length * 2)
+  view.cancel()
+})
+
 it('没有图片也绘制选中、实况和垃圾桶标记', async () => {
   const { createOverview } = await import('../../web/src/utils/albumViewport')
   const drawn: string[] = []

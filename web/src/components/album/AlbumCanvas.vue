@@ -334,7 +334,7 @@ const overview = createOverview()
 const icons = ref<HTMLElement | null>(null)
 let dense: Cell[] = []
 let firstPaint = 0
-const painted = { x: 0, y: 0, k: 1 }
+let buffered: { x: number; y: number; k: number } | undefined
 const hovered = shallowRef<Cell>()
 let repaint = true
 function updateViewport() {
@@ -345,17 +345,26 @@ function updateViewport() {
     inOverview.value = false
     if (!hasBackdrop.value) return
   }
+  // 数万张同屏时，预画四周各三成的余量。只有旧画面完整覆盖新视口时才可平移复用。
+  if (!repaint && interacting && buffered && overviewEl.value && !overviewEl.value.hidden) {
+    const ratio = cam.k / buffered.k
+    const x = cam.x - buffered.x * ratio, y = cam.y - buffered.y * ratio
+    if (x <= 0 && y <= 0 && x + cw * ratio >= cw && y + ch * ratio >= ch && ratio <= 2) {
+      overviewEl.value.style.transform = `translate(${x}px,${y}px) scale(${ratio})`
+      return
+    }
+  }
   const next = cells.value.length <= 2000
     ? { cards: cells.value, overview: [] as Cell[] }
     : visibleCells(cells.value, cam, cw, ch, CELL)
-  // 手势中复用已经绘好的全景，停稳后再按新的像素密度重画。
-  if (!repaint && interacting && dense.length && next.overview.length && overviewEl.value && !overviewEl.value.hidden) {
-    overviewEl.value.style.transform = `translate(${cam.x - painted.x * cam.k / painted.k}px,${cam.y - painted.y * cam.k / painted.k}px) scale(${cam.k / painted.k})`
-    return
+  buffered = undefined
+  if (next.overview.length > 5000) {
+    buffered = { x: (cam.x + cw * .3) / 1.6, y: (cam.y + ch * .3) / 1.6, k: cam.k / 1.6 }
+    next.overview = visibleCells(cells.value, buffered, cw, ch, CELL).overview
   }
   repaint = false
-  Object.assign(painted, cam)
-  if (overviewEl.value) overviewEl.value.style.transform = ''
+  if (overviewEl.value) overviewEl.value.style.transform = buffered
+    ? `translate(${-cw * .3}px,${-ch * .3}px) scale(1.6)` : ''
   const originals = new Map<string, HTMLImageElement>()
   if (next.overview.length && !dense.length) {
     worldEl.value?.querySelectorAll<HTMLImageElement>('.cell img.is-loaded').forEach(img => {
@@ -376,8 +385,8 @@ function updateViewport() {
   if (cards.value.length !== next.cards.length || next.cards.some((c, i) => cards.value[i] !== c)) cards.value = next.cards
   if (overviewEl.value && hasBackdrop.value) {
     const removed = trash.byId
-    overview.paint(overviewEl.value, dense.length ? dense : next.cards, cam, cw, ch, CELL,
-      props.selecting ? props.selected : null, id => removed.has(id), originals, !dense.length)
+    overview.paint(overviewEl.value, dense.length ? dense : next.cards, buffered ?? { ...cam }, cw, ch, CELL,
+      props.selecting ? props.selected : null, id => removed.has(id), originals, !dense.length, cells.value)
   }
 }
 function hit(e: PointerEvent) {
