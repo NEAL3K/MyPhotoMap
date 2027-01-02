@@ -20,7 +20,12 @@ before(() => {
     add.run('p' + i, i ? `2026-03-0${day}T10:00:00.000` : null, i ? '山城' : null, 1 + i % 2, i % 3 ? 1 : 0, '山谷', '+11:00')
   }
 })
-after(() => home.cleanup())
+after(async () => {
+  // 重置完成后会重新安排后台比较。先取消定时任务并等在途比较退出，再删除临时库。
+  const { pauseComparison } = await import('../src/services/compareLibrary')
+  await pauseComparison()
+  await home.cleanup()
+})
 
 it('逐字段对照原建议，包括同刻顺序、手动覆盖、两个地点和缺失日期', () => {
   const results = [{}, { presetId: 'event', overrides: { editedOnly: true, minPhotos: 5, denseMinPhotos: 5, awayOnly: true } }].map(querySuggestions)
