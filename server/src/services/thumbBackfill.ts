@@ -1,4 +1,4 @@
-import fs from 'node:fs'
+import { listDir, foldFile, checkSources, type SourceCheck } from './cacheFiles'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { PATHS } from '../config'
@@ -79,13 +79,13 @@ function safeResolve(baseDir: string, key: string | null): string | null {
 function resolveThumbPath(key: string | null): string | null {
   if (!key) return null
   const p = safeResolve(PATHS.THUMBS_BASE_PATH, normalizeKey(key))
-  return p && fs.existsSync(p) ? p : null
+  return p
 }
 
-function scanAll(
+async function scanAll(
   root?: string | null,
   mode: ThumbBackfillMode = 'fill',
-): { list: Pending[]; done: number; missingSource: number; total: number; bytes: number } {
+): Promise<{ list: Pending[]; done: number; missingSource: number; total: number; bytes: number }> {
   const db = getDB()
   const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
   const rows = db
@@ -114,15 +114,18 @@ function scanAll(
   let missingSource = 0
   let bytes = 0
 
+  const [thumbs, miniThumbs, previews] = await Promise.all([listDir(PATHS.THUMBS_BASE_PATH, true), listDir(PATHS.MINI_THUMBS_BASE_PATH, false), listDir(PATHS.PREVIEWS_BASE_PATH, false)])
+  const checks: SourceCheck[] = []
+  const unavailable = new Set<string>()
   for (const r of rows) {
     const rowRoot = r.scanRoot ?? null
     const skipMini = !miniAllowed(rowRoot)
     const skipThumbhash = !hashAllowed(rowRoot)
     const thumbAbs = resolveThumbPath(r.thumbnailKey)
-    const exists = !!thumbAbs
+    const exists = !!thumbAbs && thumbs.has(foldFile(path.basename(thumbAbs)))
     if (exists) {
       done++
-      try { bytes += fs.statSync(thumbAbs!).size } catch {}
+      bytes += thumbs.get(foldFile(path.basename(thumbAbs!)))!.size
       if (mode === 'fill') continue
     }
     if (!r.storageKey) {
@@ -134,16 +137,20 @@ function scanAll(
     const miniKey = miniThumbFileName(r.id)
     const miniAbs = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, r.miniThumbnailKey)
     // 已停用的项视为「已有」，补齐时不再顺带生成
-    const hasMini = skipMini || !!(r.miniThumbnailKey && r.miniThumbnailUrl && miniAbs && fs.existsSync(miniAbs))
+    const hasMini = skipMini || !!(r.miniThumbnailKey && r.miniThumbnailUrl && miniAbs && miniThumbs.has(foldFile(path.basename(miniAbs))))
     const hasThumbhash = skipThumbhash || !!(r.thumbhash && r.thumbhash !== '')
 
     const heicPreviewAbs = path.join(PATHS.PREVIEWS_BASE_PATH, heicPreviewFileName(r.id))
-    const source = thumbSource(r.mimeType, r.mimeType === IMG_HEIC && fs.existsSync(heicPreviewAbs), heicAllowed(rowRoot))
+    const source = thumbSource(r.mimeType, r.mimeType === IMG_HEIC && previews.has(foldFile(path.basename(heicPreviewAbs))), heicAllowed(rowRoot))
     const base = { id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, miniThumbnailKey: miniKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini }
     const origAbs = path.normalize(normStorage)
     if (source === 'heic-preview') {
       list.push({ ...base, sourceKind: 'heic-preview', sourcePath: heicPreviewAbs })
-    } else if (source === 'original' && fs.existsSync(origAbs)) {
+    } else if (source === 'original') {
+      checks.push({ file: origAbs, root: r.scanRoot, blocked: () => {
+        unavailable.add(r.id)
+        if (!exists) missingSource++
+      } })
       list.push(
         r.mimeType === IMG_HEIC
           ? { ...base, sourceKind: 'heic-original', sourcePath: origAbs, heicPreviewPath: heicPreviewAbs }
@@ -154,18 +161,20 @@ function scanAll(
     }
   }
 
-  return { list, done, missingSource, total: rows.length, bytes }
+  await checkSources(checks)
+  return { list: list.filter(item => !unavailable.has(item.id)), done, missingSource, total: rows.length, bytes }
 }
 
-export const countPendingThumbs = (root?: string | null, mode: ThumbBackfillMode = 'fill') => scanAll(root, mode).list.length
+export const countPendingThumbs = async (root?: string | null, mode: ThumbBackfillMode = 'fill') => (await scanAll(root, mode)).list.length
 
 let current: { root: string | null | undefined; run: ThumbBackfillRun; done: Promise<ThumbBackfillRun> } | null = null
+const activeRun = () => current?.done
 let lastAnyRun: ThumbBackfillRun | null = null
 const lastRunByScope = new Map<string, ThumbBackfillRun>()
 
-export function getThumbStatus(root?: string | null): ThumbStatus {
+export async function getThumbStatus(root?: string | null): Promise<ThumbStatus> {
   const normRoot = normalizeRoot(root)
-  const s = scanAll(normRoot, 'fill')
+  const s = await scanAll(normRoot, 'fill')
 
   const isCurr =
     current !== null &&
@@ -196,11 +205,13 @@ export type ThumbBackfillOptions = {
   signal?: AbortSignal
 }
 
-export function runThumbBackfill(opts: ThumbBackfillOptions = {}): Promise<ThumbBackfillRun> {
+export async function runThumbBackfill(opts: ThumbBackfillOptions = {}): Promise<ThumbBackfillRun> {
   if (current) return current.done
   const normRoot = normalizeRoot(opts.root)
   const mode: ThumbBackfillMode = opts.mode === 'rebuild' ? 'rebuild' : 'fill'
-  const queue = scanAll(normRoot, mode).list.slice(0, opts.maxItems ?? Infinity)
+  const queue = (await scanAll(normRoot, mode)).list.slice(0, opts.maxItems ?? Infinity)
+  const active = activeRun()
+  if (active) return active
   const run: ThumbBackfillRun = {
     startedAt: new Date().toISOString(),
     finishedAt: null,

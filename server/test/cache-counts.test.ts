@@ -53,13 +53,13 @@ function seed(id: string, opts: { heic?: boolean; big?: boolean } = {}) {
 const summary = () => listLibraryMaintSummary().find((s) => s.root === ROOT)!
 
 /** 各缓存状态接口与图库汇总对同一个图库必须给出相同的张数 */
-function assertSame() {
+async function assertSame() {
   const s = summary()
-  const t = getThumbStatus(ROOT)
-  const m = getMiniThumbStatus(ROOT)
-  const h = getThumbhashStatus(ROOT)
-  const e = getHeicStatus(ROOT)
-  const p = getPreviewStatus(ROOT)
+  const t = await getThumbStatus(ROOT)
+  const m = await getMiniThumbStatus(ROOT)
+  const h = await getThumbhashStatus(ROOT)
+  const e = await getHeicStatus(ROOT)
+  const p = await getPreviewStatus(ROOT)
   assert.deepEqual(
     [s.thumbDone, s.thumbBlocked, s.miniDone, s.miniBlocked, s.thumbhashDone, s.heicDone, s.heicBlocked, s.previewDone],
     [t.done, t.missingSource, m.done, m.missing, h.done, e.done, e.missingSource, p.done],
@@ -87,7 +87,7 @@ describe('缓存张数以硬盘上的文件为准', () => {
     seed('b', { big: true })
     seed('c', { heic: true })
     await storage.refreshLibraryStorage()
-    assertSame()
+    await assertSame()
     assert.equal(summary().thumbDone, 3)
 
     fs.rmSync(thumbFile('a'))
@@ -98,7 +98,7 @@ describe('缓存张数以硬盘上的文件为准', () => {
     const s = summary()
     assert.deepEqual([s.thumbDone, s.miniDone, s.previewDone, s.heicDone], [2, 2, 1, 0])
     assert.deepEqual([s.thumbBlocked, s.miniBlocked, s.previewBlocked, s.heicBlocked], [0, 0, 0, 0])
-    assertSame()
+    await assertSame()
   })
 
   it('原图也不在、没法重新生成的单独计数，不算进「待补齐」', async () => {
@@ -113,12 +113,12 @@ describe('缓存张数以硬盘上的文件为准', () => {
     await storage.refreshLibraryStorage()
     const s = summary()
     assert.deepEqual([s.thumbBlocked, s.miniBlocked, s.thumbhashBlocked, s.heicBlocked, s.previewBlocked], [2, 2, 2, 1, 1])
-    assertSame()
+    await assertSame()
   })
 
   for (const [name, clean, read] of [
-    ['HEIC 转换', () => deleteLibraryHeicPreviews(ROOT), () => summary().heicDone],
-    ['占位图', () => deleteLibraryThumbhashes(ROOT), () => summary().thumbhashDone],
+    ['HEIC 转换', async () => (await deleteLibraryHeicPreviews(ROOT)), () => summary().heicDone],
+    ['占位图', async () => (await deleteLibraryThumbhashes(ROOT)), () => summary().thumbhashDone],
   ] as const) {
     it(`清理${name}后，统计完成才通知，收到通知时读到的已是新张数`, async () => {
       seed('c', { heic: true })
@@ -126,7 +126,7 @@ describe('缓存张数以硬盘上的文件为准', () => {
       const seen: (number | null)[] = []
       const off = storage.onStorageChange(() => seen.push(read()))
       try {
-        clean()
+        await clean()
         assert.deepEqual(seen, [], '清理返回时还没有重新统计，不能通知')
         await storage.flushLibraryStorage()
         assert.deepEqual(seen, [0])

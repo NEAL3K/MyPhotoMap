@@ -70,9 +70,9 @@ describe('预览补生成任务', () => {
     setPreviewMode(libraryKeyOf(lib), 'eager')
     const { task: scan } = startScanTask(lib, 2)
     await until(() => finished(scan.id), '扫描结束')
-    assert.equal(getPreviewStatus().eligible, N)
-    assert.equal(countPendingPreviews(), 0)
-    const r = startPreviewTask()
+    assert.equal((await getPreviewStatus()).eligible, N)
+    assert.equal(await countPendingPreviews(), 0)
+    const r = await startPreviewTask()
     assert.equal(r.started, false)
     assert.equal(r.task, undefined)
     assert.equal(previewTasks().length, 0)
@@ -80,11 +80,11 @@ describe('预览补生成任务', () => {
 
   it('登记成 preview 任务，进度和结果摘要都在任务里', async () => {
     resetPreviews()
-    assert.equal(countPendingPreviews(), N)
+    assert.equal(await countPendingPreviews(), N)
     const seen: number[] = []
     const off = onTaskChange((t) => { if (t.kind === 'preview' && t.status === 'running') seen.push(t.processed) })
 
-    const r = startPreviewTask()
+    const r = await startPreviewTask()
     off()
     assert.equal(r.started, true)
     assert.equal(r.pending, N)
@@ -99,7 +99,7 @@ describe('预览补生成任务', () => {
     assert.equal(t.result?.failed, 0)
     assert.equal(t.result?.cancelled, false)
     assert.ok(Number(t.result?.bytes) > 0, '结果里应有预览占用的空间')
-    assert.equal(countPendingPreviews(), 0)
+    assert.equal(await countPendingPreviews(), 0)
     const files = db.prepare('SELECT previewKey FROM photos').all() as { previewKey: string }[]
     for (const f of files) assert.ok(fs.existsSync(screenPreviewPath(f.previewKey)), '预览文件缺失')
   })
@@ -107,12 +107,12 @@ describe('预览补生成任务', () => {
   it('读盘车道被占着时排队，不重复登记，轮到后才开始', async () => {
     resetPreviews()
     const b = blockDisk()
-    const r = startPreviewTask()
+    const r = await startPreviewTask()
     assert.equal(r.started, true)
     assert.equal(getTask(r.task!.id)!.status, 'queued')
 
     // 排队中再点：返回已有的任务
-    const again = startPreviewTask()
+    const again = await startPreviewTask()
     assert.equal(again.duplicate, true)
     assert.equal(again.task?.id, r.task!.id)
     assert.equal(previewTasks().filter((t) => t.status === 'queued').length, 1)
@@ -120,28 +120,28 @@ describe('预览补生成任务', () => {
     b.release()
     await until(() => finished(r.task!.id), '补生成结束')
     assert.equal(getTask(r.task!.id)!.status, 'done')
-    assert.equal(countPendingPreviews(), 0)
+    assert.equal(await countPendingPreviews(), 0)
   })
 
   it('排队中取消：没有生成任何预览，之后还能再开始', async () => {
     resetPreviews()
     const b = blockDisk()
-    const r = startPreviewTask()
+    const r = await startPreviewTask()
     assert.equal(cancelTask(r.task!.id), 'ok')
     assert.equal(getTask(r.task!.id)!.status, 'cancelled')
     b.release()
     await wait(50)
-    assert.equal(countPendingPreviews(), N)
+    assert.equal(await countPendingPreviews(), N)
 
-    const next = startPreviewTask()
+    const next = await startPreviewTask()
     assert.equal(next.started, true)
     await until(() => finished(next.task!.id), '补生成结束')
-    assert.equal(countPendingPreviews(), 0)
+    assert.equal(await countPendingPreviews(), 0)
   })
 
   it('运行中取消后停下，已生成的保留，再开始只做剩下的', async () => {
     resetPreviews()
-    const r = startPreviewTask()
+    const r = await startPreviewTask()
     // 生成出第一张就取消
     await until(() => (getTask(r.task!.id)?.processed ?? 0) >= 1 || finished(r.task!.id), '生成出第一张')
     cancelTask(r.task!.id)
@@ -152,20 +152,20 @@ describe('预览补生成任务', () => {
     const generated = Number(t.result?.generated)
     assert.ok(generated >= 1 && generated < N, `取消后应只生成了一部分，实际 ${generated}`)
     assert.equal(t.result?.cancelled, true)
-    assert.equal(countPendingPreviews(), N - generated)
+    assert.equal(await countPendingPreviews(), N - generated)
     // 取消后不会自己继续
     await wait(150)
-    assert.equal(countPendingPreviews(), N - generated)
+    assert.equal(await countPendingPreviews(), N - generated)
 
-    const resume = startPreviewTask()
+    const resume = await startPreviewTask()
     assert.equal(resume.started, true)
     assert.equal(resume.pending, N - generated)
     await until(() => finished(resume.task!.id), '续跑结束')
     const t2 = getTask(resume.task!.id)!
     assert.equal(t2.status, 'done')
     assert.equal(t2.result?.generated, N - generated)
-    assert.equal(countPendingPreviews(), 0)
-    assert.equal(getPreviewStatus().done, N)
+    assert.equal(await countPendingPreviews(), 0)
+    assert.equal((await getPreviewStatus()).done, N)
   })
 })
 
@@ -232,24 +232,24 @@ describe('按图库预览补生成、排队与接口', async () => {
     }
   }
 
-  it('按图库统计只算自己图库的大图和占用空间，不传 root 时保持全库', () => {
+  it('按图库统计只算自己图库的大图和占用空间，不传 root 时保持全库', async () => {
     setupLibraries()
-    const stAll = getPreviewStatus()
+    const stAll = await getPreviewStatus()
     assert.deepEqual(
       { eligible: stAll.eligible, done: stAll.done, pending: stAll.pending, bytes: stAll.bytes },
       { eligible: NA + NB + NO, done: 0, pending: NA + NB + NO, bytes: 0 },
     )
-    const stA = getPreviewStatus(rootA)
+    const stA = await getPreviewStatus(rootA)
     assert.deepEqual(
       { eligible: stA.eligible, done: stA.done, pending: stA.pending, bytes: stA.bytes },
       { eligible: NA, done: 0, pending: NA, bytes: 0 },
     )
-    const stB = getPreviewStatus(rootB)
+    const stB = await getPreviewStatus(rootB)
     assert.deepEqual(
       { eligible: stB.eligible, done: stB.done, pending: stB.pending, bytes: stB.bytes },
       { eligible: NB, done: 0, pending: NB, bytes: 0 },
     )
-    const stNull = getPreviewStatus(null)
+    const stNull = await getPreviewStatus(null)
     assert.deepEqual(
       { eligible: stNull.eligible, done: stNull.done, pending: stNull.pending, bytes: stNull.bytes },
       { eligible: NO, done: 0, pending: NO, bytes: 0 },
@@ -258,7 +258,7 @@ describe('按图库预览补生成、排队与接口', async () => {
 
   it('按图库生成：只处理该图库的照片，target 记为图库路径，其他图库和未归属不动', async () => {
     setupLibraries()
-    const rA = startPreviewTask(rootA)
+    const rA = await startPreviewTask(rootA)
     assert.equal(rA.started, true)
     assert.equal(rA.pending, NA)
     assert.equal(rA.task?.target, rootA)
@@ -270,30 +270,30 @@ describe('按图库预览补生成、排队与接口', async () => {
     assert.equal(tA.result?.done, NA)
     assert.equal(tA.result?.eligible, NA)
 
-    const stA = getPreviewStatus(rootA)
+    const stA = await getPreviewStatus(rootA)
     assert.equal(stA.done, NA)
     assert.equal(stA.pending, 0)
     assert.ok(stA.bytes > 0)
 
     // B 和未归属完全没动
-    const stB = getPreviewStatus(rootB)
+    const stB = await getPreviewStatus(rootB)
     assert.equal(stB.done, 0)
     assert.equal(stB.pending, NB)
     assert.equal(stB.bytes, 0)
-    const stNull = getPreviewStatus(null)
+    const stNull = await getPreviewStatus(null)
     assert.equal(stNull.done, 0)
     assert.equal(stNull.pending, NO)
     assert.equal(stNull.bytes, 0)
-    assert.equal(getPreviewStatus().done, NA)
+    assert.equal((await getPreviewStatus()).done, NA)
 
     // 单独为未归属图库生成
-    const rNull = startPreviewTask(null)
+    const rNull = await startPreviewTask(null)
     assert.equal(rNull.started, true)
     assert.equal(rNull.pending, NO)
     assert.equal(rNull.task?.target, null)
     await until(() => finished(rNull.task!.id), '未归属图库补生成结束')
-    assert.equal(getPreviewStatus(null).done, NO)
-    assert.equal(getPreviewStatus(rootB).done, 0)
+    assert.equal((await getPreviewStatus(null)).done, NO)
+    assert.equal((await getPreviewStatus(rootB)).done, 0)
   })
 
   it('同一图库重复点合并返回，不同图库预览与扫描在 disk 车道排队且一次只跑一个', async () => {
@@ -305,9 +305,9 @@ describe('按图库预览补生成、排队与接口', async () => {
       if (n > maxDiskRunning) maxDiskRunning = n
     })
 
-    const rA1 = startPreviewTask(rootA)
-    const rA2 = startPreviewTask(rootA)
-    const rB = startPreviewTask(rootB)
+    const rA1 = await startPreviewTask(rootA)
+    const rA2 = await startPreviewTask(rootA)
+    const rB = await startPreviewTask(rootB)
     const scanDir = path.join(home.dir, 'scan-empty')
     fs.mkdirSync(scanDir, { recursive: true })
     const s = startScanTask(scanDir, 1)
@@ -329,14 +329,14 @@ describe('按图库预览补生成、排队与接口', async () => {
     assert.equal(maxDiskRunning, 1, 'disk 车道一次只能跑一个任务')
     assert.equal(getTask(rA1.task!.id)?.status, 'done')
     assert.equal(getTask(rB.task!.id)?.status, 'done')
-    assert.equal(getPreviewStatus(rootA).done, NA)
-    assert.equal(getPreviewStatus(rootB).done, NB)
-    assert.equal(getPreviewStatus(null).done, 0)
+    assert.equal((await getPreviewStatus(rootA)).done, NA)
+    assert.equal((await getPreviewStatus(rootB)).done, NB)
+    assert.equal((await getPreviewStatus(null)).done, 0)
   })
 
   it('按图库取消后只保留已生成的，再开始只补剩下这个图库的照片', async () => {
     setupLibraries()
-    const rA = startPreviewTask(rootA)
+    const rA = await startPreviewTask(rootA)
     await until(() => (getTask(rA.task!.id)?.processed ?? 0) >= 1 || finished(rA.task!.id), '图库 A 生成第一张')
     cancelTask(rA.task!.id)
     await until(() => finished(rA.task!.id), '图库 A 停下')
@@ -345,16 +345,16 @@ describe('按图库预览补生成、排队与接口', async () => {
     assert.equal(tA.status, 'cancelled')
     const gen = Number(tA.result?.generated)
     assert.ok(gen >= 1 && gen < NA, `取消后应只生成一部分，实际 ${gen}`)
-    assert.equal(countPendingPreviews(rootA), NA - gen)
-    assert.equal(countPendingPreviews(rootB), NB)
+    assert.equal(await countPendingPreviews(rootA), NA - gen)
+    assert.equal(await countPendingPreviews(rootB), NB)
 
-    const resumeA = startPreviewTask(rootA)
+    const resumeA = await startPreviewTask(rootA)
     assert.equal(resumeA.started, true)
     assert.equal(resumeA.pending, NA - gen)
     await until(() => finished(resumeA.task!.id), '图库 A 续跑结束')
     assert.equal(getTask(resumeA.task!.id)?.result?.generated, NA - gen)
-    assert.equal(getPreviewStatus(rootA).pending, 0)
-    assert.equal(getPreviewStatus(rootB).pending, NB)
+    assert.equal((await getPreviewStatus(rootA)).pending, 0)
+    assert.equal((await getPreviewStatus(rootB)).pending, NB)
   })
 
   it('HTTP 接口 GET /status 和 POST /backfill 支持按 root 过滤、409 重复和不传 root 全库', async () => {
@@ -415,7 +415,7 @@ describe('按图库预览补生成、排队与接口', async () => {
       assert.equal(dataAll.task.target, null)
       await until(() => finished(dataAll.task.id), '全库补充结束')
       assert.equal(getTask(dataAll.task.id)?.result?.generated, NO)
-      assert.equal(getPreviewStatus().pending, 0)
+      assert.equal((await getPreviewStatus()).pending, 0)
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }

@@ -1,4 +1,4 @@
-import fs from 'node:fs'
+import { listDir, foldFile, deleteCached, unlinkCache } from './cacheFiles'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { PATHS } from '../config'
@@ -61,10 +61,10 @@ function safeResolve(baseDir: string, key: string | null): string | null {
 
 export type MiniThumbBackfillMode = 'fill' | 'rebuild'
 
-function scanAll(
+async function scanAll(
   root?: string | null,
   mode: MiniThumbBackfillMode = 'fill',
-): { list: Pending[]; done: number; missing: number; total: number; bytes: number } {
+): Promise<{ list: Pending[]; done: number; missing: number; total: number; bytes: number }> {
   const db = getDB()
   const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
   const rows = db
@@ -81,18 +81,19 @@ function scanAll(
   let done = 0
   let missing = 0
   let bytes = 0
+  const [miniThumbs, thumbs] = await Promise.all([listDir(PATHS.MINI_THUMBS_BASE_PATH, true), listDir(PATHS.THUMBS_BASE_PATH, false)])
   for (const r of rows) {
     const miniAbs = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, r.miniThumbnailKey)
-    const exists = !!(r.miniThumbnailKey && r.miniThumbnailUrl && miniAbs && fs.existsSync(miniAbs))
+    const exists = !!(r.miniThumbnailKey && r.miniThumbnailUrl && miniAbs && miniThumbs.has(foldFile(path.basename(miniAbs))))
     if (exists) {
       done++
-      try { bytes += fs.statSync(miniAbs!).size } catch {}
+      bytes += miniThumbs.get(foldFile(path.basename(miniAbs!)))!.size
       if (mode === 'fill') continue
     }
     // 已停用迷你缩略图的图库：补齐和重新生成都跳过
     if (!allowed(r.scanRoot ?? null)) continue
     const thumbAbs = safeResolve(PATHS.THUMBS_BASE_PATH, r.thumbnailKey)
-    if (r.thumbnailKey && thumbAbs && fs.existsSync(thumbAbs)) {
+    if (r.thumbnailKey && thumbAbs && thumbs.has(foldFile(path.basename(thumbAbs)))) {
       list.push({ id: r.id, miniKey: miniThumbFileName(r.id), thumbAbs })
     } else if (!exists) {
       missing++
@@ -102,10 +103,10 @@ function scanAll(
 }
 
 /** 还没生成且 460px 缩略图文件存在的照片数；rebuild 时为全部有缩略图的照片数 */
-export const countPendingMiniThumbs = (root?: string | null, mode: MiniThumbBackfillMode = 'fill') => scanAll(root, mode).list.length
+export const countPendingMiniThumbs = async (root?: string | null, mode: MiniThumbBackfillMode = 'fill') => (await scanAll(root, mode)).list.length
 
 /** 删除指定图库（或不传 root 时全库）的迷你缩略图文件并清空数据库字段 */
-export function deleteLibraryMiniThumbs(root?: string | null): { deletedFiles: number; freedBytes: number } {
+export async function deleteLibraryMiniThumbs(root?: string | null): Promise<{ deletedFiles: number; freedBytes: number }> {
   const db = getDB()
   const normRoot = normalizeRoot(root)
   const { sql: rootSql, args } = rootClause(normRoot, 'p')
@@ -113,37 +114,22 @@ export function deleteLibraryMiniThumbs(root?: string | null): { deletedFiles: n
     .prepare(`SELECT id, thumbnailKey, miniThumbnailKey FROM photos p WHERE (p.miniThumbnailKey IS NOT NULL OR p.miniThumbnailUrl IS NOT NULL) AND ${rootSql}`)
     .all(...args) as { id: string; thumbnailKey: string | null; miniThumbnailKey: string | null }[]
 
-  let deletedFiles = 0
-  let freedBytes = 0
   const clear = db.prepare('UPDATE photos SET miniThumbnailKey = NULL, miniThumbnailUrl = NULL WHERE id = ?')
-  db.transaction(() => {
-    for (const r of rows) {
-      const key = r.miniThumbnailKey || miniThumbFileName(r.id)
-      const abs = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, key)
-      if (abs && fs.existsSync(abs)) {
-        try {
-          const size = fs.statSync(abs).size
-          fs.unlinkSync(abs)
-          deletedFiles++
-          freedBytes += size
-        } catch {
-          // 忽略单个文件删除失败
-        }
-      }
-      clear.run(r.id)
-    }
-  })()
-  if (rows.length > 0) invalidateLibraryStorage()
-  return { deletedFiles, freedBytes }
+  const result = await deleteCached(rows,
+    r => unlinkCache(safeResolve(PATHS.MINI_THUMBS_BASE_PATH, r.miniThumbnailKey || miniThumbFileName(r.id))),
+    db.transaction(part => { for (const r of part) clear.run(r.id) }))
+  if (rows.length) invalidateLibraryStorage()
+  return result
 }
 
 let current: { root: string | null | undefined; run: MiniThumbBackfillRun; done: Promise<MiniThumbBackfillRun> } | null = null
+const activeRun = () => current?.done
 let lastAnyRun: MiniThumbBackfillRun | null = null
 const lastRunByScope = new Map<string, MiniThumbBackfillRun>()
 
-export function getMiniThumbStatus(root?: string | null): MiniThumbStatus {
+export async function getMiniThumbStatus(root?: string | null): Promise<MiniThumbStatus> {
   const normRoot = normalizeRoot(root)
-  const s = scanAll(normRoot)
+  const s = await scanAll(normRoot)
 
   const isCurr =
     current !== null &&
@@ -179,11 +165,13 @@ export type MiniThumbBackfillOptions = {
  * 开始从 460px 缩略图补生成迷你缩略图，返回的 Promise 在做完或被中断后 resolve。
  * 已经在跑时不会重复开始，返回正在跑的那一次。
  */
-export function runMiniThumbBackfill(opts: MiniThumbBackfillOptions = {}): Promise<MiniThumbBackfillRun> {
+export async function runMiniThumbBackfill(opts: MiniThumbBackfillOptions = {}): Promise<MiniThumbBackfillRun> {
   if (current) return current.done
   const normRoot = normalizeRoot(opts.root)
   const mode: MiniThumbBackfillMode = opts.mode === 'rebuild' ? 'rebuild' : 'fill'
-  const queue = scanAll(normRoot, mode).list.slice(0, opts.maxItems ?? Infinity)
+  const queue = (await scanAll(normRoot, mode)).list.slice(0, opts.maxItems ?? Infinity)
+  const active = activeRun()
+  if (active) return active
   const run: MiniThumbBackfillRun = {
     startedAt: new Date().toISOString(),
     finishedAt: null,

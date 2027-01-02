@@ -1,3 +1,4 @@
+import { changingLibrary } from './picks'
 import { Router } from 'express'
 import { settleLibraryStorage } from '../services/libraryStorage'
 import { requireToken } from '../middleware/auth'
@@ -22,20 +23,20 @@ function parseBodyRoot(body: any): { root: string | null | undefined } | { error
 // 旧照片 thumbhash 补算 / 重新生成 / 删除
 thumbhashRouter.get(
   '/status',
-  route((req, res) => {
+  route(async (req, res) => {
     let root: string | null | undefined
     if ('root' in req.query && req.query.root !== undefined) {
       if (typeof req.query.root !== 'string') return res.status(400).json({ error: 'root 参数无效' })
       root = req.query.root === '' ? null : req.query.root
     }
-    res.json(getThumbhashStatus(root))
+    res.json(await getThumbhashStatus(root))
   }),
 )
 
 thumbhashRouter.post(
   '/backfill',
   requireToken,
-  route((req, res) => {
+  route(async (req, res) => {
     const p = parseBodyRoot(req.body)
     if ('error' in p) return res.status(400).json({ error: p.error })
     const rawMode = req.body?.mode
@@ -43,8 +44,8 @@ thumbhashRouter.post(
       return res.status(400).json({ error: "mode 必须是 'fill' 或 'rebuild'" })
     }
     const mode: ThumbhashBackfillMode = rawMode === 'rebuild' ? 'rebuild' : 'fill'
-    const r = startThumbhashTask(p.root, mode)
-    if (!r.started && !r.task) return res.json({ started: false, ...getThumbhashStatus(p.root) })
+    const r = await changingLibrary(() => startThumbhashTask(p.root, mode))
+    if (!r.started && !r.task) return res.json({ started: false, ...(r.status ?? await getThumbhashStatus(p.root)) })
     if (r.duplicate) {
       return res.status(409).json({
         error: '正在补算占位图',
@@ -52,20 +53,20 @@ thumbhashRouter.post(
         task: r.task,
       })
     }
-    res.status(202).json({ started: true, task: r.task, ...getThumbhashStatus(p.root) })
+    res.status(202).json({ started: true, task: r.task, ...await getThumbhashStatus(p.root) })
   }),
 )
 
 thumbhashRouter.delete(
   '/',
   requireToken,
-  route((req, res) => {
+  route(async (req, res) => {
     const p = parseBodyRoot(req.body)
     if ('error' in p) return res.status(400).json({ error: p.error })
     if (hasActiveTask(['scan', 'thumbhash', 'thumb'], p.root)) {
       return res.status(409).json({ error: '有相关任务在进行，结束后再清除' })
     }
-    const result = deleteLibraryThumbhashes(p.root)
+    const result = await changingLibrary(() => deleteLibraryThumbhashes(p.root), true)
     res.json({ ...result, finishedAt: settleLibraryStorage() })
     broadcastEvent({ type: 'photos-changed' }) // 已读进来的照片带着清掉的缓存地址
   }),

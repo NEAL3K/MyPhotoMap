@@ -8,18 +8,19 @@ import { countPendingPreviews, getPreviewStatus, runPreviewBackfill, type Previe
  * 与扫描共用读盘车道，一次只跑一个，其余排队；同一个对象已有排队或运行中的不再新建。
  * 没有需要补的照片时不登记（started: false）。可随时取消，已生成的保留，再开始从没做的接着做。
  */
-export function startPreviewTask(
+export async function startPreviewTask(
   root?: string | null,
   mode: PreviewBackfillMode = 'fill',
-): { started: boolean; pending: number; task?: TaskInfo; duplicate?: boolean } {
+): Promise<{ started: boolean; pending: number; task?: TaskInfo; duplicate?: boolean }> {
   const normRoot = resolveRootOpt(root)
   const target = normRoot ?? null
   const existing = findActiveTask('preview', target)
   if (existing) {
-    return { started: false, pending: countPendingPreviews(normRoot, mode), task: existing, duplicate: true }
+    return { started: false, pending: await countPendingPreviews(normRoot, mode), task: existing, duplicate: true }
   }
 
-  const pending = countPendingPreviews(normRoot, mode)
+  // 任务还负责清理不再符合尺寸条件的旧预览，这些不计入状态里的缺口。
+  const pending = await countPendingPreviews(normRoot, mode)
   if (pending === 0) return { started: false, pending: 0 }
 
   const { task, duplicate } = enqueueTask({
@@ -27,14 +28,14 @@ export function startPreviewTask(
     target,
     run: async (ctx) => {
       // 排队期间扫描可能已经顺手生成了一些，开跑时再算总数
-      ctx.report(0, countPendingPreviews(normRoot, mode))
+      ctx.report(0, pending)
       const run = await runPreviewBackfill({
         root: normRoot,
         mode,
         signal: ctx.signal,
         onProgress: (r) => ctx.report(r.processed, r.total),
       })
-      const status = getPreviewStatus(normRoot)
+      const status = await getPreviewStatus(normRoot)
       // 一张都没生成成功：当作失败，在齿轮里能看到原因
       if (!run.stopped && run.generated === 0 && run.failed > 0) {
         throw new Error(`预览生成失败：${run.lastError ?? '未知错误'}`)

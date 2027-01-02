@@ -1,4 +1,6 @@
-import fs, { promises as fsp } from 'node:fs'
+import { listDir, foldFile, checkSources, type SourceCheck } from './cacheFiles'
+import { setImmediate as nextTurn } from 'node:timers/promises'
+import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { getDB } from '../db'
 import { PATHS } from '../config'
@@ -88,38 +90,6 @@ const dirOf = (c: Category) =>
         ? PATHS.PREVIEWS_BASE_PATH
         : PATHS.SCREEN_PREVIEWS_BASE_PATH
 
-// 缓存文件名为 <id>.webp / <id>.jpg；Windows 上文件系统大小写不敏感，这里用小写做文件存在性去重
-const foldFile = (s: string) => (process.platform === 'win32' ? s.toLowerCase() : s)
-
-const STAT_CONCURRENCY = 24
-
-/** 只列出目录第一层的普通文件及其大小（不进子目录，不碰目录本身；目录不存在返回空） */
-async function listDir(root: string): Promise<Map<string, { name: string; size: number }>> {
-  const out = new Map<string, { name: string; size: number }>()
-  let entries: fs.Dirent[]
-  try {
-    entries = await fsp.readdir(root, { withFileTypes: true })
-  } catch {
-    return out
-  }
-  const names = entries.filter((e) => !e.isDirectory()).map((e) => e.name)
-
-  let next = 0
-  const worker = async () => {
-    while (next < names.length) {
-      const name = names[next++]
-      try {
-        const st = await fsp.stat(path.join(root, name))
-        if (st.isFile()) out.set(foldFile(name), { name, size: st.size })
-      } catch {
-        // 统计途中被删了：不算
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: STAT_CONCURRENCY }, worker))
-  return out
-}
-
 type OrphanCacheFile = { category: Category; name: string; size: number; absPath: string }
 
 type PhotoCacheRow = {
@@ -149,47 +119,10 @@ const emptyCounts = (): CacheCounts => ({
   previewBlocked: 0,
 })
 
-const exists = (p: string) => fsp.access(p).then(() => true, () => false)
-
-/** 缓存文件不在、要看原图还在不在才能分类的一张照片 */
-type SourceCheck = { file: string; root: string | null; blocked: () => void }
-
-/**
- * 原图不在的调用 blocked()。缺缓存的照片可能有几万张，按原图所在目录列一次再比对，不逐张 stat；
- * 整个图库文件夹都不在（硬盘没接、网络盘离线）时下面的目录不再去读
- */
-async function checkSources(checks: SourceCheck[]): Promise<void> {
-  const byDir = new Map<string, SourceCheck[]>()
-  for (const c of checks) {
-    const dir = path.dirname(c.file)
-    const list = byDir.get(dir)
-    if (list) list.push(c)
-    else byDir.set(dir, [c])
-  }
-  const roots = new Map<string, Promise<boolean>>()
-  const rootThere = (root: string) => {
-    let p = roots.get(root)
-    if (!p) roots.set(root, (p = exists(root)))
-    return p
-  }
-  for (const [dir, list] of byDir) {
-    let names = new Set<string>()
-    const root = list[0].root
-    if (root === null || (await rootThere(root))) {
-      try {
-        names = new Set((await fsp.readdir(dir)).map(foldFile))
-      } catch {
-        // 目录读不到：里面的原图都算找不到
-      }
-    }
-    for (const c of list) if (!names.has(foldFile(path.basename(c.file)))) c.blocked()
-  }
-}
-
 /** 统一扫描四个缓存目录的第一层文件并与数据库比对，统计和清理共用这一个定义 */
-async function scanStorage(): Promise<{ snapshot: StorageSnapshot; orphans: OrphanCacheFile[]; missingThumbs: string[] }> {
+async function scanStorage(cleaning = false): Promise<{ snapshot: StorageSnapshot; orphans: OrphanCacheFile[]; missingThumbs: string[] }> {
   const startedAt = new Date().toISOString()
-  // 先列文件，再读数据库：读库是同步的，放最后，期间不会有新写入插进来
+  // 先列文件再读数据库。清理残留时不在核对引用的各批之间让出。
   const listed = await Promise.all(CATEGORIES.map((c) => listDir(dirOf(c))))
   const files: Record<Category, Map<string, { name: string; size: number }>> = {
     thumbs: listed[0],
@@ -263,24 +196,31 @@ async function scanStorage(): Promise<{ snapshot: StorageSnapshot; orphans: Orph
     }
   }
 
-  const rows = getDB()
+  const query = getDB()
     .prepare(
-      `SELECT p.id, p.scanRoot, p.storageKey, p.mimeType, p.thumbnailKey, p.miniThumbnailKey, p.miniThumbnailUrl, p.previewKey, p.previewUrl,
+      `SELECT p.rowid AS cursor, p.id, p.scanRoot, p.storageKey, p.mimeType, p.thumbnailKey, p.miniThumbnailKey, p.miniThumbnailUrl, p.previewKey, p.previewUrl,
          (p.thumbhash IS NOT NULL AND p.thumbhash != '') AS hasThumbhash,
          ${previewEligibleSql('p')} AS previewEligible
-       FROM photos p`,
+       FROM photos p WHERE p.rowid > ? ORDER BY p.rowid LIMIT 1024`,
     )
-    .iterate() as IterableIterator<PhotoCacheRow>
-  for (const r of rows) {
-    count(r)
-    const root = r.scanRoot ?? null
-    claim('thumbs', r.thumbnailKey, root)
-    claim('miniThumbs', r.miniThumbnailKey, root)
-    // HEIC 转换图没有数据库列，只认领 mimeType = 'image/heic' 的照片按 cacheNames.ts 算出的文件名
-    if (r.mimeType === 'image/heic') {
-      claim('previews', heicPreviewFileName(r.id), root)
+  // 不跨事件循环持有 SQLite 游标。清理残留时连续核对所有引用。
+  let after = Number.MIN_SAFE_INTEGER
+  for (;;) {
+    const rows = query.all(after) as (PhotoCacheRow & { cursor: number })[]
+    if (!rows.length) break
+    for (const r of rows) {
+      count(r)
+      const root = r.scanRoot ?? null
+      claim('thumbs', r.thumbnailKey, root)
+      claim('miniThumbs', r.miniThumbnailKey, root)
+      // HEIC 转换图没有数据库列，只认领 mimeType = 'image/heic' 的照片按 cacheNames.ts 算出的文件名
+      if (r.mimeType === 'image/heic') {
+        claim('previews', heicPreviewFileName(r.id), root)
+      }
+      claim('screenPreviews', r.previewKey, root)
     }
-    claim('screenPreviews', r.previewKey, root)
+    after = rows[rows.length - 1].cursor
+    if (!cleaning) await nextTurn()
   }
 
   // 数据库里没有照片的图库不会出现在列表里；这里只输出有文件的图库，界面按图库列表取，缺的当 0
@@ -324,7 +264,7 @@ export async function computeLibraryStorage(): Promise<StorageSnapshot> {
  */
 export async function cleanOrphanCache(): Promise<CleanOrphanResult> {
   if (hasActiveTask()) throw new OrphanCleanupBusyError()
-  const { orphans } = await scanStorage()
+  const { orphans } = await scanStorage(true)
   // 列文件期间可能有任务开始或排队，删除前再校验一次
   if (hasActiveTask()) throw new OrphanCleanupBusyError()
 

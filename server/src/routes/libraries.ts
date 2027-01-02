@@ -136,7 +136,7 @@ librariesRouter.put('/cover-layout', requireToken, (req, res) => {
 const settingsOf = (roots: (string | null)[]) => roots.map((root) => ({ root, ...getLibrarySettingsState(root) }))
 
 // 设置单个或批量图库的高像素图片预览生成方式（eager / on-demand / off）
-librariesRouter.put('/preview-mode', requireToken, (req, res) => {
+librariesRouter.put('/preview-mode', requireToken, async (req, res) => {
   const body = req.body ?? {}
   const mode = body.mode as PreviewMode
   if (mode !== 'eager' && mode !== 'on-demand' && mode !== 'off') {
@@ -160,7 +160,7 @@ librariesRouter.put('/preview-mode', requireToken, (req, res) => {
     }
     // 只有「常驻」的图库有缺口、要核对原图，改了方式要重新统计
     invalidateLibraryStorage()
-    const evict = mode === 'on-demand' ? evictOnDemandPreviews() : { evicted: 0, freedBytes: 0 }
+    const evict = mode === 'on-demand' ? await evictOnDemandPreviews() : { evicted: 0, freedBytes: 0 }
     res.json({ ok: true, mode, ...evict, libraries: settingsOf(roots) })
     broadcastEvent({ type: 'libraries-changed' })
     broadcastEvent({ type: 'photos-changed' })
@@ -170,7 +170,7 @@ librariesRouter.put('/preview-mode', requireToken, (req, res) => {
 })
 
 // 预估这批改动会清掉多少预览（只读），界面在改成按需前据此决定要不要先确认
-librariesRouter.post('/preview-mode/eviction-estimate', (req, res) => {
+librariesRouter.post('/preview-mode/eviction-estimate', async (req, res) => {
   const changes = req.body?.changes
   if (!Array.isArray(changes)) return res.status(400).json({ error: 'changes 必须是数组' })
   const overrides = new Map<string, PreviewMode>()
@@ -187,7 +187,7 @@ librariesRouter.post('/preview-mode/eviction-estimate', (req, res) => {
     }
   }
   try {
-    res.json(estimateOnDemandEviction(overrides))
+    res.json(await estimateOnDemandEviction(overrides))
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }
