@@ -48,6 +48,7 @@
 | `people_undone_marks` | 撤销时删掉的 `face_marks` 行，重做时放回；有新的操作后清空 | 4.2 |
 | `face_scans` / `faces` | 哪些照片用哪个模型分析过；找到的脸、特征、头像，`faces.personId` 是自动归入的人物（可重算；有 `markId` 时以 `face_marks` 为准）。按 `model` 隔离，MT 为检测器/识别模型，MyPhotoMap AI 为 `ai:` 加完整 `modelKey`，两者不比较特征。`pending:` 前缀标记暂存结果，MT 单张失败也记在这里，重试成功后移除，`face_scans.needsGrouping` 是成功切换后待分组的照片，重启后继续 | 2.1、4.1 |
 | `pick_sources` | 扫描时记下的原片文件身份：`photoId` 主键、`mainStamp`（主文件）、`rawStamp`（配对的 RAW，没有为 NULL），格式为 `卷号:文件号:大小:修改时间`（`pickWindows.ts` 的 `pickStamp`）。加入选片夹时用它确认原片没被换过，也参与 `pickVersion`。`pendingMain`、`pendingRaw` 分别暂存扫描唯一配对后等待重选图库外指定根的旧原片路径，不代表已加入。接回对应格式时清除，扫描发现文件身份变化时两项都清除 | 2.1、4.1 |
+| `gallery_layout` | 画廊精简排版索引的压缩缓存，整库最多一行。只保存可重算的结果，不存完整照片详情 | 4.1 |
 | `pick_links` | 选片夹登记：`source`（原片路径）+ `target`（链接路径）为主键，`identity`（加入时原片的 `卷号:文件号`），`managed`（1 = 这次加入新建；0 = 去向原本就是同一文件，扫描不跳过）。`sourceDir` 和 `targetDir` 记两端父目录身份（卷号、文件号、创建时间），`folder` 记指定根（空串为原图旁），`folderId` 记根目录身份。早期仅有 `source` 的登记按原图旁旧名 `picked` 补 `target`，新列为空的登记待原路径核实后补齐 | 3.2、4.2 |
 | `settings` | 键值设置 | 3、4.2 |
 | `api-usage.sqlite3`（另一个文件） | `api_usage` 用量、`api_keys` 密钥；重置数据库不会清它 | 4.2 |
@@ -183,7 +184,7 @@
 | `trash.filesAtAdd` | 放入时各文件的绝对路径（写法同 `storageKey`）、大小、修改时间 | `applyRelocate` 按相对路径换根，`detectAndApplyMoves` 只改一对一配对的主文件和随它移动的原配 RAW，均由 `moveTrashPaths` 在同一事务内更新。大小和修改时间不变，核对不上仍拒绝删除。缺这一列的早期条目只核对主文件，配对 RAW 无法核实时同样拒绝 |
 | `deleted_files.path` | 已放进回收站的文件的绝对路径 | 整库搬家按相对路径换根；图库内识别出照片移动时，同一 id 在原目录里已删除的文件跟着换目录。目标已有记录时不覆盖，保留期不重新计算 |
 | `settings`：`editedFolders` | 成片**文件夹名**（不含分隔符，不分大小写），不是路径；判定时只看 `scanRoot` 以下的目录段，所以 `scanRoot` 或相对路径变了，判定结果会变 | 路径变后重算成片判定 |
-| `pick_links.source`、`pick_links.target` | 原片和选片夹里链接的绝对路径（写法同 `storageKey`）。是否已加入按 `source IN (storageKey, rawKey)` 现查，不存照片 id | 整库搬家由 `applyRelocate` 调 `movePickPaths` 换根（`UPDATE OR REPLACE`）。图库内移动由 `planPickMoves` 核实两端与目录身份，`applyPickMoves` 和照片配对在同一事务改登记，提交后才从第二遍排除链接。重选同一指定根时仅按旧登记的相对路径复核 |
+| `pick_links.source`、`pick_links.target` | 原片和选片夹里链接的绝对路径（写法同 `storageKey`）。整库从登记的 `source` 按 `storageKey` 和 `rawKey` 两个索引查照片，同一张照片只匹配一次；单张先按照片编号查，不存照片 id | 整库搬家由 `applyRelocate` 调 `movePickPaths` 换根（`UPDATE OR REPLACE`）。图库内移动由 `planPickMoves` 核实两端与目录身份，`applyPickMoves` 和照片配对在同一事务改登记，提交后才从第二遍排除链接。重选同一指定根时仅按旧登记的相对路径复核 |
 | `settings`：`pickFolder` | 选片夹的指定文件夹（`resolveCanonicalPath` 写法），空串或没有 = 原图旁 | 随整库搬家时 `movePickPaths` 一起换；扫描认出指定根移动且当前仍用此根时，`applyPickMoves` 同步换根 |
 | 后台任务的 `target`（内存，不落库） | 图库根，同写法 | 不用管，但搬家时要拒绝有任务在跑 |
 | 画廊网址的 `folder=` 参数（`web/src/utils/galleryFilterUrl.ts`） | 文件夹路径，存在网址里 | 书签里的旧网址不会被改 |
@@ -233,6 +234,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 
 | 数据 | 存在哪 | 由什么算出 | 重算入口 |
 |---|---|---|---|
+| 画廊精简排版索引 | `gallery_layout` | 照片增删、排版输入列更新（包括星级、标签、成片和坐标的来源列）、`pick_sources` 或 `settings.libraryPreviewModes` 改动时，触发器在同一事务删除缓存 | `services/photoIndex.ts` 按需重建。已用过索引后，照片、选片或照片标记通知停止一分钟且没有活跃任务时可后台重建，五分钟内最多一次，退出不等待 |
 | 场景分类 | `scene_prompts`、`scene_rules`、`scene_scores` | 文字缓存按模型、实际设备、查询前缀和原文分开。`ai_results.device` 记录图像的实际执行器，`scene_rules.device` 记录文字的实际执行器，混用时按描述顺序用逗号分隔。得分按规则版本隔离。规则变化后旧分不参与筛选 | `services/scenes/index.ts` 的 `classifyScenes` 只补指定照片缺失或已失效的类别 |
 | 分图库识别进度 | 当前连接的临时表 `progress_ai_results`、`progress_face_scans` | 按识别项、模型和图库汇总。结果变化时在同一事务内修正单张计数 | `services/ai/progressCounts.ts` 按需重建。已有图库新增照片时只补入该照片。新增图库、移走照片或垃圾桶变化时失效，关闭连接后丢弃，不影响识别结果 |
 | 本机识别结果 | `ai_results` | 按照片 id、用途、模型身份与画面版本。大小、修改时间、类型、尺寸、方向或缩略图版本变化时由 `ai_version` 失效。向量、文字和人物的 `device` 记录该次推理的设备，缺失为 NULL，不参与模型身份 | `services/ai` 按图库开关自动识别；大图「识别并保存」单独写入一张文字。主人清除的文字记 `error='cleared'`，不自动重做 |
@@ -262,6 +264,8 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 重算入口**不能写用户数据**：上面这些只写派生列，不碰 `portfolioPick`、`rating`、`userTags`、`placeOverride` 和手动地点各列（`placeNameMode`、`gpsArea`、`manualLat`、`manualLng`、`manualName`、`manualCity`、`manualCountry`）；扫描对已有照片的 `UPDATE` 也不含这些列。
 
 **旧库升级拍摄时间**（`services/captureTimeUpgrade.ts`）：库里还有带 `Z` 的 `dateTaken` 时，`prepareDB()` 先用 `VACUUM INTO` 备份到数据库旁的 `backups/`，再在一个事务里改成钟点（只有旧值等于 EXIF `DateTimeOriginal` 且记了时区的照片直接算准；其余先保持原来显示的钟点、标 `timePending`，启动后从原图补读，没有拍摄日期但记了时区的也在此列）；磁盘不够或备份失败就不升级，后端只回答说明（`middleware/upgradeBlocked.ts`）。备份里有全部用户数据，程序不会自动删除。
+
+**画廊索引版本**。改动排版字段、排序、选片校验或预览地址生成规则时，必须同步提高 `services/layoutCache.ts` 的 `version`，并核对触发器覆盖所有输入列。重建前写入带唯一编号的空记录，压缩后只更新编号仍匹配的空记录。数据库身份、版本或校验值不符以及未写完的记录均不复用。单独清理索引只删 `gallery_layout` 的记录，不能连带删除照片、选片登记或手选封面。重置数据库时该表随主库删除，建库后留空。
 
 ### 4.2 用户数据：绝不能丢
 

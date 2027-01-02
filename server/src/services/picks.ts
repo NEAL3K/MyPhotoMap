@@ -183,11 +183,18 @@ type PickLink = Registered & { id: string; scanRoot: string | null }
 type PickItem = { id: string; key: string; jpg?: string; raw?: string }
 
 // 用照片编号限定候选登记，去向只从库里读。旧位置不受当前设置影响。
-function registeredLinks(id?: string) {
+export function registeredLinks(id?: string) {
   const db = getDB()
-  const rows = db.prepare(`SELECT p.id,p.scanRoot,l.* FROM photos p
-    JOIN pick_links l ON l.source IN (p.storageKey,p.rawKey)
-    ${id ? 'WHERE p.id=?' : ''} ORDER BY l.target`).all(...(id ? [id] : [])) as PickLink[]
+  // 单张先按编号找照片。全库从登记出发，SQLite 的多索引 OR 按 rowid 去重。
+  // 同一去向沿用照片入库顺序，同一张照片的两个来源按路径排列。
+  const sql = id
+    ? `SELECT p.id,p.scanRoot,l.* FROM photos p
+       JOIN pick_links l ON l.source IN (p.storageKey,p.rawKey)
+       WHERE p.id=? ORDER BY l.target,l.source`
+    : `SELECT p.id,p.scanRoot,l.* FROM pick_links l
+       CROSS JOIN photos p ON p.storageKey=l.source OR p.rawKey=l.source
+       ORDER BY l.target,p.rowid,l.source`
+  const rows = db.prepare(sql).all(...(id ? [id] : [])) as PickLink[]
   return rows.filter(r => r.scanRoot && safePickPath(r.source) && isPhotoInFolder(r.source, r.scanRoot) &&
     (isJpegPath(r.source) || isRawPath(r.source)) && safePickPath(r.target))
 }
