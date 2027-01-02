@@ -774,6 +774,8 @@ export function prepareDB() {
   upgradeFaceGroups(d)
   splitPeopleOps(d)
   d.exec('CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(personId)')
+  // 按模型和标记读取汇总字段，跳过向量和头像。
+  d.exec('CREATE INDEX IF NOT EXISTS idx_faces_summary ON faces(model,markId,id,personId,photoId,w,h,crop IS NOT NULL)')
 
   prepareMoveHistory(d, upgradeMoveItems)
   prepareAi(d)

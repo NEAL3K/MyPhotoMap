@@ -87,6 +87,18 @@ describe('生成判定', () => {
     assert.equal(plan(0, 0), null)
   })
 
+  it('批量预览地址与逐张相同，照片翻倍只读一次设置', async t => {
+    const { briefRows } = await import('../src/services/photoQuery')
+    const reads = t.mock.method(db, 'prepare')
+    for (const n of [32, 64]) {
+      const rows = Array.from({ length: n }, (_, i) => ({ id: String(i), width: 6000, height: 4000, mimeType: 'image/jpeg', scanRoot: null }))
+      const expected = rows.map(row => sp.photoPreviewUrl(row))
+      reads.mock.resetCalls()
+      assert.deepEqual(briefRows(rows as unknown as Parameters<typeof briefRows>[0]).map(row => row.previewUrl), expected)
+      assert.equal(reads.mock.callCount(), 1)
+    }
+  })
+
   it('SQL 条件与 JS 判定一致', () => {
     const cases: [number, number, string][] = [
       [4032, 3024, 'image/jpeg'], [6000, 4000, 'image/jpeg'], [22807, 4745, 'image/jpeg'], [3840, 2160, 'image/png'],

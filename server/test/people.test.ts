@@ -85,6 +85,26 @@ beforeEach(() => {
 })
 
 describe('自动归入', () => {
+  it('单人详情与列表逐项相同，成员翻倍不逐张读取特征', async t => {
+    const db = getDB()
+    const reads = t.mock.method(db, 'prepare')
+    const counts: number[] = []
+    for (const n of [16, 32]) {
+      for (let i = n === 16 ? 0 : 16; i < n; i++) await shot('test' + i, [vec(0), vec(1)])
+      const [summary] = people.listPeople()
+      reads.mock.resetCalls()
+      const { faces, merged, photoIds, ...detail } = people.personDetail(summary.id)
+      counts.push(reads.mock.callCount())
+      assert.deepEqual(detail, summary)
+      assert.equal(faces.length, n)
+      assert.equal(photoIds.length, faces.length)
+      assert.deepEqual(merged, [])
+      assert.ok(!reads.mock.calls.some(c => String(c.arguments[0]).includes('SELECT embedding FROM faces WHERE id = ?')))
+      assert.deepEqual(people.listLoose(10), { total: 0, items: [] })
+    }
+    assert.equal(counts[0], counts[1])
+  })
+
   it('够三张相近的就是一个人物，不用确认；后来的直接归进去，附近没归属的旧脸一起补上', async () => {
     await shot('a1', [vec(0)])
     await shot('a2', [vec(0)])
