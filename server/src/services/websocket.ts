@@ -40,7 +40,7 @@ export type AppEvent =
   | { type: 'picks-changed' }
   | { type: 'albums-changed'; albumId?: number; photos?: PhotoMark[] }
   | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean; captureTimesOnly?: boolean; invalidated?: boolean }
-  | { type: 'libraries-changed' }
+  | { type: 'libraries-changed'; root?: string | null; covers?: import('./libraryCovers').LibraryCover[] }
   | { type: 'presets-changed'; presetId?: string }
   | { type: 'suggestions-changed' }
   | { type: 'confirms-changed' }

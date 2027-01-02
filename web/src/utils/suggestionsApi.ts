@@ -476,7 +476,7 @@ export type CoverPreview = {
 }
 
 /** 保存前的封面预览；albumId 省略表示还没建的相册 */
-export const previewCover = (body: { filter: PhotoFilter; albumId?: number; coverPhotoId: string | null }, signal?: AbortSignal) =>
+export const previewCover = (body: { filter: PhotoFilter; albumId?: number; coverPhotoId: string | null; excludeCoverId?: string }, signal?: AbortSignal) =>
   postRead<CoverPreview>('/api/albums/cover/preview', body, signal)
 
 /** 按当前条件计算全部维度的分面计数（每个维度排除自身条件） */

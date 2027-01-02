@@ -151,7 +151,7 @@ function makeMembershipCommand(verb) {
     async run({ positionals, values }) {
       expectPositionals(positionals, 1, 1, `photomap album ${verb} <相册id> …`)
       const id = parseId(positionals[0])
-      const album = await api('GET', `/api/albums/${id}`)
+      const album = await api('GET', `/api/albums/${id}${values["dry-run"] ? "?preview=1" : ""}`)
       const { ids, source } = await selectPhotoIds(values)
       const base = { album: id, action: verb, selectedBy: source, selected: ids.length }
       if (!ids.length) {

@@ -159,7 +159,7 @@
           <template v-else-if="cur">
             <div class="lib-head">
               <LibraryCovers class="lib-covers" :covers="cur.covers" :layout="coverLayout" :slot-on="slotOn" :src="coverSrc"
-                @pick="slotOn = $event" @error="onCoverError" @shown="onCoversShown" />
+                :busy="coverBusy" :can-change="canChangeCover" @single="reroll('single')" @pick="slotOn = $event" @error="onCoverError" @shown="onCoversShown" />
               <div class="lib-info">
                 <h1 class="lib-name">{{ nameOf(cur) }}</h1>
                 <p v-if="cur.root !== null" class="lib-path">{{ cur.root }}</p>
@@ -219,7 +219,7 @@
 
             <!-- 换封面：占用下面「空间与维护」的位置 -->
             <CoverPicker v-if="slotOn !== null" :key="keyOf(cur)" class="lib-lower" :library="cur" :layout="coverLayout" :covers="cur.covers.slice(0, coversShown)" :slot-on="slotOn"
-              @pick="pinCover" @layout="pickCoverLayout" @reset="resetCovers" @done="slotOn = null" />
+              @pick="pinCover" @layout="pickCoverLayout" :busy="coverBusy" @available="canChangeCover = $event" @group="reroll('group')" @reset="reroll('reset')" @done="slotOn = null" />
 
             <!-- 空间与维护：按视图切换 A+B 列表视图 / C 派生关系图 -->
             <LibraryGraphView v-else-if="maintView === 'graph'" class="lib-lower"
@@ -566,17 +566,39 @@ function onCoversShown(n: number) {
   if (slotOn.value !== null && slotOn.value >= n) slotOn.value = 0
 }
 
-/** 改完封面重读列表，左边的小图、上面的封面一起换 */
-async function changeCover(path: string, method: 'PUT' | 'DELETE', body: Record<string, unknown>) {
+const coverBusy = ref(false)
+const canChangeCover = ref(false)
+let coverRevision = 0
+const changedAt = new Map<string | null, number>()
+function receiveCovers(root: string | null, covers: LibraryInfo['covers']) {
+  changedAt.set(root, ++coverRevision)
+  const lib = displayLibs.value.find(l => l.root === root)
+  if (lib) lib.covers = covers
+}
+
+async function changeCover(path: string, method: 'PUT' | 'POST', body: Record<string, unknown>) {
+  if (coverBusy.value) return
+  const root = body.root as string | null
+  const start = coverRevision
+  coverBusy.value = true
   try {
-    await authJson(path, method, body)
+    const result = await authJson(path, method, body)
+    if (result.covers && (changedAt.get(root) ?? 0) <= start) receiveCovers(root, result.covers)
+    if (result.undoToken) {
+      showWireToast({ text: ui('已更换封面'), canUndo: true, undo: () =>
+        changeCover(path, 'POST', { root, action: 'undo', token: result.undoToken }) }, 5000)
+    } else if (body.action === 'undo') showWireToast({ text: ui('已撤销'), canUndo: false }, 2200)
   } catch (e: any) {
     showResult(ui('设置失败：{0}', e?.message || e), true)
+    await reloadList()
+  } finally {
+    coverBusy.value = false
   }
-  await reloadList()
 }
-const pinCover = (photoId: string) => changeCover('/api/libraries/cover', 'PUT', { root: cur.value!.root, slot: slotOn.value, photoId })
-const resetCovers = () => changeCover('/api/libraries/cover', 'DELETE', { root: cur.value!.root })
+const selectedSlot = () => cur.value?.covers[slotOn.value ?? 0]?.slot
+const pinCover = (photoId: string) => changeCover('/api/libraries/cover', 'PUT', { root: cur.value!.root, slot: selectedSlot(), photoId })
+const reroll = (action: 'single' | 'group' | 'reset') =>
+  changeCover('/api/libraries/cover/change', 'POST', { root: cur.value!.root, action, slot: selectedSlot() })
 function pickCoverLayout(layout: CoverLayout) {
   coverLayout.value = layout
   return changeCover('/api/libraries/cover-layout', 'PUT', { layout })
@@ -903,8 +925,9 @@ const unread = computed(() => unreadScans(tasks.value, settledScans.value))
 
 type SummaryRead = { items: LibraryMaintSummary[]; countedAt: string | null }
 let coverVersion: number | undefined
-type ListRead = { libraries: LibraryInfo[]; coverLayout: CoverLayout; finished: string[]; summary: SummaryRead; missingVersion: number }
+type ListRead = { revision: number; libraries: LibraryInfo[]; coverLayout: CoverLayout; finished: string[]; summary: SummaryRead; missingVersion: number }
 async function readLibraries(): Promise<ListRead> {
+  const revision = coverRevision
   const finished = finishedScanIds(tasks.value)
   try {
     // 超时算读取失败，界面不能一直等着
@@ -912,14 +935,14 @@ async function readLibraries(): Promise<ListRead> {
     if (!res.ok) throw new Error(ui('请求失败（{0}）', res.status))
     const data = (await res.json()) as ListRead
     listFailures.value = 0
-    return { ...data, libraries: data.libraries ?? [], finished: [...finished, ...(data.finished ?? [])] }
+    return { ...data, revision, libraries: data.libraries ?? [], finished: [...finished, ...(data.finished ?? [])] }
   } catch (e) {
     listFailures.value++
     throw e
   }
 }
 
-function setList({ libraries: list, coverLayout: layout, finished, summary, missingVersion }: ListRead) {
+function setList({ revision, libraries: list, coverLayout: layout, finished, summary, missingVersion }: ListRead) {
   summarySeq++
   applySummary(summary)
   coverVersion = missingVersion
@@ -943,6 +966,9 @@ function setList({ libraries: list, coverLayout: layout, finished, summary, miss
     }
   }
   listLoaded = true
+  for (const l of list) {
+    if ((changedAt.get(l.root) ?? 0) > revision) l.covers = displayLibs.value.find(old => old.root === l.root)?.covers ?? l.covers
+  }
   displayLibs.value = list
 }
 
@@ -1475,6 +1501,7 @@ function onBatchSelect(l: LibraryInfo) {
 
 let summarySeq = 0
 async function loadMaintSummary() {
+  const revision = coverRevision
   const mine = ++summarySeq
   try {
     const res = await fetch('/api/libraries/maint-summary?coverVersion=' + (coverVersion ?? ''))
@@ -1487,7 +1514,7 @@ async function loadMaintSummary() {
     applySummary(data)
     if (data.covers) {
       const byRoot = new Map(data.covers.map(l => [l.root, l.covers]))
-      for (const l of displayLibs.value) l.covers = byRoot.get(l.root) ?? l.covers
+      for (const l of displayLibs.value) if ((changedAt.get(l.root) ?? 0) <= revision) l.covers = byRoot.get(l.root) ?? l.covers
       coverVersion = data.missingVersion
     }
   } catch { /* 保持旧数据 */ }
@@ -1552,8 +1579,10 @@ async function manualRefresh() {
     refreshing.value = false
   }
 }
-onBeforeUnmount(subscribeLibraryEvents(() => {
-  if (alive.value) void reloadList()
+onBeforeUnmount(subscribeLibraryEvents(event => {
+  if (!alive.value) return
+  if (event.type === 'libraries-changed' && event.covers && event.root !== undefined) receiveCovers(event.root, event.covers)
+  else void reloadList()
 }))
 
 const ym = (iso: string) => iso.slice(0, 7)

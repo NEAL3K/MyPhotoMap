@@ -1,6 +1,8 @@
+import { dataVersion, replaceSlot, resolveSlots, retryCovers, savedCovers, saveMissing } from './autoCovers'
+import { getMissingThumbIds } from './libraryStorage'
 import { beginRemoval, signAlbumChange } from './albumMoves'
 import { movePhotoVersion } from './albumMoveSchema'
-import { getDB } from '../db'
+import { getDB, getSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { BRIEF_COLUMNS, FROM_PHOTOS, briefRows, orderLimitSql, type BriefPhoto, type PageOptions } from './photoQuery'
 import { DAY_SQL, filterToSql, isEmptyFilter, validateFilter, type PhotoFilter, TAKEN_SQL } from './photoFilter'
@@ -37,7 +39,7 @@ export type AlbumSummary = {
   filter: PhotoFilter | null // null = 没有筛选条件
   sourcePresetIds: string[] | null // 确认建议时记下的来源预设；null = 手动建的、拆分复制的或老相册。只用来判断建议是否已收，接口不能直接改
   position: number | null
-  coverPhotoId: string | null // 实际封面：设定的封面仍是成员就用它，否则自动选（见 pickCover）；相册为空时 null
+  coverPhotoId: string | null // 实际封面：设定的封面仍是成员就用它，否则自动选（见 albumCovers）；相册为空时 null
   coverChosen: boolean // 封面是否是手动设定的
   coverSelectedId: string | null // 库里存的手动选择：照片暂时不在相册里时仍保留（此时 coverChosen 为 false），回到相册后恢复
   createdAt: string
@@ -114,16 +116,67 @@ function spread<T>(list: T[], k: number): T[] {
   return out
 }
 
-/** 实际封面（唯一定义处）：手动选的那张仍在 where 范围内就用它，否则取最早拍摄的成片，没有成片时取最早拍摄的一张；范围里没有照片时为 null */
-function pickCover(where: string, params: unknown[], selected: string | null): { cover: string | null; chosen: boolean } {
+type Scope = { where: string; params: unknown[] }
+
+// 设置预览和实际显示共用同一套规则，只有缺位和主动重选才查候选。
+function albumCovers(albumId: number | undefined, { where, params }: Scope, selected: string | null,
+  count = 3, save = false, exclude?: string, requested?: string): { photos: string[]; cover: string | null; chosen: boolean } {
   const db = getDB()
-  if (selected && db.prepare(`SELECT 1 FROM photos p WHERE ${where} AND p.id = ?`).get(...params, selected)) {
-    return { cover: selected, chosen: true }
+  const version = dataVersion()
+  const owner = String(albumId)
+  if (save) retryCovers('album', owner)
+  const rows = albumId ? savedCovers('album', owner) : []
+  const member = `(${where}) AND p.id NOT IN (SELECT photoId FROM trash)`
+  const previous = exclude && albumId ? getRow(albumId).coverPhotoId : null
+  const ids = [...rows.map(r => r.photoId), selected, requested, exclude, previous].filter(Boolean)
+  const valid = new Set(db.prepare(`SELECT p.id FROM photos p WHERE p.id IN (SELECT value FROM json_each(?)) AND ${member}`)
+    .pluck().all(JSON.stringify(ids), ...params) as string[])
+  const chosen = !!selected && valid.has(selected)
+  const { slots, changes } = resolveSlots(3, rows, valid, chosen ? new Map([[0, selected!]]) : new Map())
+  const legacy = albumId && !rows.length && !exclude && !requested && getRow(albumId).createdAt < (getSetting('autoCoversSince') ?? '')
+  const order = legacy ? 'p.isFinal DESC' : 'CASE WHEN p.rating=5 THEN 0 WHEN p.isFinal=1 THEN 1 WHEN p.rating=4 THEN 2 ELSE 3 END'
+  const candidates = (skip: string[], limit: number) => db.prepare(`
+    SELECT p.id FROM photos p WHERE ${member} AND p.id NOT IN (SELECT value FROM json_each(?))
+    ORDER BY ${order},
+      (p.dateTaken IS NULL), ${TAKEN_SQL()} ASC, p.id LIMIT ?`)
+    .pluck().all(...params, JSON.stringify([...getMissingThumbIds(false), ...skip]), limit) as string[]
+  function assign(slot: number, photoId: string, force = false) {
+    const primary = rows.find(r => r.slot === slot && !r.priority)
+    const priority = !force && primary && !valid.has(primary.photoId) ? 1 : 0
+    changes.push({ slot, priority, photoId })
+    slots.set(slot, photoId)
   }
-  const first = db
-    .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY p.isFinal DESC, (p.dateTaken IS NULL), ${TAKEN_SQL()} ASC, p.id ASC LIMIT 1`)
-    .get(...params) as { id: string } | undefined
-  return { cover: first?.id ?? null, chosen: false }
+  if (requested && !valid.has(requested)) throw new ApiError(409, '这张照片已不在相册里')
+  const front = slots.get(0)
+  // 相册统计含垃圾桶和缺图记录。格数不足时只探测是否还有可用照片，避免反复排序。
+  if (slots.size < Math.min(count, 3) && !exclude && !requested) {
+    const unavailable = [...getMissingThumbIds(false), ...slots.values()]
+    if (!db.prepare(`SELECT 1 FROM photos p WHERE ${member} AND p.id NOT IN (SELECT value FROM json_each(?)) LIMIT 1`)
+      .get(...params, JSON.stringify(unavailable))) count = slots.size
+  }
+  const next = chosen ? selected : requested ?? (exclude
+    ? candidates([exclude], 1)[0] ?? (valid.has(exclude) ? exclude : null)
+    : front ?? (count > slots.size ? candidates([...slots.values()], 1)[0] : null))
+  if (next && (next !== front || requested)) {
+    const collision = [1, 2].find(i => slots.get(i) === next)
+    if (collision) {
+      slots.delete(collision)
+      const displaced = previous && valid.has(previous) ? previous : front
+      if (displaced && displaced !== next) assign(collision, displaced)
+    }
+    if (chosen) slots.set(0, next)
+    else assign(0, next, !!requested)
+  }
+  if (slots.size < Math.min(3, count) && slots.has(0)) {
+    const free = [1, 2].filter(i => !slots.has(i))
+    const pool = !rows.length && free.length === 2
+      ? pickPreviewIds(`${member} AND p.id NOT IN (SELECT value FROM json_each(?))`, [...params, JSON.stringify(getMissingThumbIds(false))], slots.get(0)!).slice(1)
+      : candidates([...slots.values()], free.length)
+    for (const [i, id] of pool.entries()) assign(free[i], id)
+  }
+  if (save && !saveMissing('album', owner, changes, version)) return albumCovers(albumId, { where, params }, selected, count)
+  const photos = [0, 1, 2].map(i => slots.get(i)).filter((id): id is string => !!id)
+  return { photos, cover: photos[0] ?? null, chosen }
 }
 
 /**
@@ -144,7 +197,7 @@ function pickPreviewIds(where: string, params: unknown[], cover: string | null):
   return [cover, ...spread(pool, 2)]
 }
 
-function summarize(row: AlbumRow): AlbumSummary {
+function summarize(row: AlbumRow, save = true): AlbumSummary {
   const db = getDB()
   const filter = parseStoredFilter(row.filter)
   const m = membershipSql(row.id, filter)
@@ -161,7 +214,7 @@ function summarize(row: AlbumRow): AlbumSummary {
     )
     .all(...m.params) as { city: string; count: number }[]
 
-  const { cover, chosen: coverChosen } = pickCover(m.where, m.params, row.coverPhotoId)
+  const { cover, chosen: coverChosen, photos } = albumCovers(row.id, m, row.coverPhotoId, stat.n, save)
   const manual = db
     .prepare('SELECT COALESCE(SUM(mode = 1), 0) AS added, COALESCE(SUM(mode = -1), 0) AS removed FROM album_photos WHERE albumId = ?')
     .get(row.id) as { added: number; removed: number }
@@ -183,7 +236,7 @@ function summarize(row: AlbumRow): AlbumSummary {
     dateFrom: stat.dFrom,
     dateTo: stat.dTo,
     topCities,
-    previewPhotoIds: pickPreviewIds(m.where, m.params, cover),
+    previewPhotoIds: photos,
     manualAddedCount: manual.added,
     manualRemovedCount: manual.removed,
   }
@@ -194,7 +247,7 @@ function summarize(row: AlbumRow): AlbumSummary {
 /** 全部相册：有手动顺序的在前（按 position），其余按成员的拍摄日期，新的在前；没有成员的排最后 */
 export function listAlbums(): AlbumSummary[] {
   const rows = getDB().prepare('SELECT * FROM albums').all() as AlbumRow[]
-  const list = rows.map(summarize)
+  const list = rows.map(row => summarize(row))
   const cmpStr = (a: string | null, b: string | null) => (a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? 1 : -1) // 新的在前，null 最后
   return list.sort((a, b) => {
     if (a.position != null || b.position != null) {
@@ -206,8 +259,8 @@ export function listAlbums(): AlbumSummary[] {
   })
 }
 
-export function getAlbum(id: number): AlbumSummary {
-  return summarize(getRow(id))
+export function getAlbum(id: number, save = true): AlbumSummary {
+  return summarize(getRow(id), save)
 }
 
 export function checkName(v: unknown): string {
@@ -275,7 +328,7 @@ export function createAlbum(input: unknown, sourcePresetIds?: string[]): AlbumSu
 export function updateAlbum(id: number, input: unknown): AlbumSummary {
   const row = getRow(id)
   const body = asBody(input)
-  assertKeys(body, ALBUM_FIELDS)
+  assertKeys(body, [...ALBUM_FIELDS, 'autoCoverId'])
   const sets: string[] = []
   const vals: unknown[] = []
   const set = (col: string, v: unknown) => {
@@ -287,12 +340,26 @@ export function updateAlbum(id: number, input: unknown): AlbumSummary {
   if ('filter' in body) set('filter', filterToStored(body.filter))
   if ('coverPhotoId' in body) set('coverPhotoId', checkCover(body.coverPhotoId))
   if ('position' in body) set('position', checkPosition(body.position))
+  const automatic = checkCover(body.autoCoverId)
+  if (automatic) set('coverPhotoId', null)
   if (!sets.length) throw new ApiError(400, `没有要修改的内容（可改：${ALBUM_FIELDS.join('、')}）`)
   set('updatedAt', new Date().toISOString())
-  getDB()
-    .prepare(`UPDATE albums SET ${sets.join(', ')} WHERE id = ?`)
-    .run(...vals, row.id)
-  return getAlbum(id)
+  const db = getDB()
+  return db.transaction(() => {
+    if (automatic) {
+      const filter = 'filter' in body ? parseStoredFilter(filterToStored(body.filter)) : parseStoredFilter(row.filter)
+      albumCovers(id, membershipSql(id, filter), null, 3, true, row.coverPhotoId ?? undefined, automatic)
+    }
+    db.prepare(`UPDATE albums SET ${sets.join(', ')} WHERE id = ?`).run(...vals, row.id)
+    if (!automatic && body.coverPhotoId === null) {
+      const current = getRow(id)
+      const scope = membershipSql(id, parseStoredFilter(current.filter))
+      const pick = albumCovers(undefined, scope, null).cover
+      if (pick) albumCovers(id, scope, null, 3, true, undefined, pick)
+      else replaceSlot('album', String(id), 0, [])
+    }
+    return getAlbum(id)
+  })()
 }
 
 /** 删除相册：只删相册本身和它的手动记录，不碰照片 */
@@ -511,19 +578,20 @@ export function previewCover(input: unknown): {
   photos: { id: string; thumbnailUrl: string | null }[]
 } {
   const body = asBody(input)
-  assertKeys(body, ['filter', 'albumId', 'coverPhotoId'])
+  assertKeys(body, ['filter', 'albumId', 'coverPhotoId', 'excludeCoverId'])
   const scope = previewScope(body.albumId, validateFilter(body.filter))
   const selected = typeof body.coverPhotoId === 'string' && body.coverPhotoId ? body.coverPhotoId : null
   if (!scope) return { coverPhotoId: null, reason: null, photos: [] }
   const db = getDB()
-  const { cover, chosen } = pickCover(scope.where, scope.params, selected)
+  const { cover, chosen, photos: ids } = albumCovers(body.albumId as number | undefined, scope, selected,
+    undefined, false, typeof body.excludeCoverId === 'string' ? body.excludeCoverId : undefined)
   let reason: 'removed' | 'outside' | null = null
   if (selected && !chosen) {
     const removed = body.albumId != null && db.prepare('SELECT 1 FROM album_photos WHERE albumId = ? AND photoId = ? AND mode = -1').get(body.albumId, selected)
     reason = removed ? 'removed' : 'outside'
   }
   const thumb = db.prepare('SELECT thumbnailUrl FROM photos WHERE id = ?')
-  const photos = pickPreviewIds(scope.where, scope.params, cover).map((id) => ({
+  const photos = ids.map((id) => ({
     id,
     thumbnailUrl: (thumb.get(id) as { thumbnailUrl: string | null }).thumbnailUrl,
   }))

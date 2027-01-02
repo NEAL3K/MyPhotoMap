@@ -210,7 +210,7 @@ export function created<T extends { id: number }>(album: T): T {
 }
 
 /** 修改相册：只改带上的字段；description、filter 传 null 表示清除 */
-export const updateAlbum = (id: number, patch: { name?: string; description?: string | null; filter?: PhotoFilter | null; coverPhotoId?: string | null }) =>
+export const updateAlbum = (id: number, patch: { name?: string; description?: string | null; filter?: PhotoFilter | null; coverPhotoId?: string | null; autoCoverId?: string }) =>
   mutate<AlbumSummary>('PATCH', `/api/albums/${id}`, patch)
 
 /** 删除相册：只删相册和它的手动记录，照片不动 */

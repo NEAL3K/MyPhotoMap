@@ -101,7 +101,7 @@ albumsRouter.get('/:id/member-ids', route(async (req, res) => {
   if (!res.destroyed) res.json(result)
 }))
 
-albumsRouter.get('/:id', route((req, res) => res.json(getAlbum(albumId(req.params.id)))))
+albumsRouter.get('/:id', route((req, res) => res.json(getAlbum(albumId(req.params.id), req.query.preview !== '1'))))
 
 albumsRouter.patch('/:id', requireToken, route((req, res) => res.json(updateAlbum(albumId(req.params.id), req.body))))
 

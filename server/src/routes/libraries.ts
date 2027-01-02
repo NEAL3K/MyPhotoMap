@@ -1,11 +1,12 @@
+import { route } from '../utils/apiError'
 import { Router } from 'express'
 import { clearLibraryAutoPlaceNames, currentLibraryCovers, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
 import { hasActiveTask, listTasks } from '../services/tasks'
-import { cleanOrphanCache, settleLibraryStorage, missingThumbVersion, getLibraryStorage, invalidateLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
+import { getMissingThumbIds, cleanOrphanCache, settleLibraryStorage, missingThumbVersion, getLibraryStorage, invalidateLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
 import { FEATURE_KEYS, getLibrarySettingsState, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { libraryScopeKey } from '../services/libraryRoot'
 import { estimateOnDemandEviction, evictOnDemandPreviews } from '../services/screenPreview'
-import { clearLibraryCovers, COVER_LAYOUTS, COVER_SLOTS, getCoverLayout, pinLibraryCover, setCoverLayout, type CoverLayout } from '../services/libraryCovers'
+import { canChangeLibraryCover, libraryCovers, changeLibraryCovers, clearLibraryCovers, COVER_LAYOUTS, COVER_SLOTS, getCoverLayout, pinLibraryCover, setCoverLayout, type CoverLayout } from '../services/libraryCovers'
 import { requireToken } from '../middleware/auth'
 import { broadcastEvent, broadcastLibraryChanged } from '../services/websocket'
 import { listScanErrors, revealScanError } from '../services/scanErrors'
@@ -94,6 +95,20 @@ librariesRouter.get('/maint-summary', (req, res) => {
   }
 })
 
+librariesRouter.post('/cover/available', route((req, res) => {
+  const p = parseRoot(req.body)
+  if ('error' in p) return res.status(400).json({ error: p.error })
+  res.json({ available: canChangeLibraryCover(p.root) })
+}))
+
+librariesRouter.post('/cover/change', requireToken, route((req, res) => {
+  const p = parseRoot(req.body)
+  if ('error' in p) return res.status(400).json({ error: p.error })
+  const result = changeLibraryCovers(p.root, req.body)
+  broadcastEvent({ type: 'libraries-changed', root: p.root, covers: result.covers })
+  res.json(result)
+}))
+
 // 封面选一张照片，放进某一格（slot 从 0 开始，0 是大的那张）
 librariesRouter.put('/cover', requireToken, (req, res) => {
   const p = parseRoot(req.body)
@@ -104,8 +119,9 @@ librariesRouter.put('/cover', requireToken, (req, res) => {
   }
   try {
     if (!pinLibraryCover(p.root, slot, photoId)) return res.status(404).json({ error: '这张照片不在这个图库里' })
-    res.json({ ok: true })
-    broadcastEvent({ type: 'libraries-changed' })
+    const covers = libraryCovers([p.root], getMissingThumbIds(false)).get(p.root)!
+    broadcastEvent({ type: 'libraries-changed', root: p.root, covers })
+    res.json({ ok: true, covers })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }
@@ -117,8 +133,9 @@ librariesRouter.delete('/cover', requireToken, (req, res) => {
   if ('error' in p) return res.status(400).json({ error: p.error })
   try {
     clearLibraryCovers(p.root)
-    res.json({ ok: true })
-    broadcastEvent({ type: 'libraries-changed' })
+    const covers = libraryCovers([p.root], getMissingThumbIds(false)).get(p.root)!
+    broadcastEvent({ type: 'libraries-changed', root: p.root, covers })
+    res.json({ ok: true, covers })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }
