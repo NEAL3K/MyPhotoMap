@@ -234,7 +234,7 @@ export function listUnplaced(): UnplacedGroup[] {
 
 // 固定同一轮分组的成员顺序，避免分页期间跨快照拼接。
 let segments: { db: ReturnType<typeof getDB>; version: string; groups: Map<string, UnplacedGroup>; revision: string } | undefined
-function currentSegments() {
+export function unplacedSummary(targets: string[]) {
   const db = getDB()
   const revision = readRevision('unplaced')
   if (segments?.db !== db || segments.revision !== revision) {
@@ -245,11 +245,6 @@ function currentSegments() {
     const version = hash.digest('hex')
     segments = { db, revision, version, groups: new Map(list.map(g => [g.id, g])) }
   }
-  return segments
-}
-
-export function unplacedSummary(targets: string[]) {
-  const segments = currentSegments()
   const groups = [...segments.groups.values()].map(g => ({
     ...g, photos: g.photos.filter((p, i) => !i || targets.includes(p.id)),
   }))
@@ -257,19 +252,16 @@ export function unplacedSummary(targets: string[]) {
 }
 
 export function unplacedPage(version: string, id: string, offset: number) {
-  const segments = currentSegments()
-  if (segments.version !== version) return
+  if (segments?.db !== getDB() || segments.version !== version) return
   return segments.groups.get(id)?.photos.slice(offset, offset + 60)
 }
 
 export function unplacedLayout(version: string, id: string) {
-  const segments = currentSegments()
-  if (segments.version !== version) return
+  if (segments?.db !== getDB() || segments.version !== version) return
   const group = segments.groups.get(id)
   if (!group) return
   const ids = group.photos.map(p => p.id)
-  const layout = getDB().prepare(`SELECT p.id, p.width, p.height, p.aspectRatio FROM json_each(?) j
-    JOIN photos p ON p.id=j.value ORDER BY j.key`).all(JSON.stringify(ids)) as { id: string; width: number | null; height: number | null; aspectRatio: number | null }[]
-  if (layout.length !== ids.length) return
+  const layout = getDB().prepare(`SELECT j.value AS id, p.width, p.height, p.aspectRatio FROM json_each(?) j
+    LEFT JOIN photos p ON p.id=j.value ORDER BY j.key`).all(JSON.stringify(ids)) as { id: string; width: number | null; height: number | null; aspectRatio: number | null }[]
   return { layout, suggestions: group.suggestions }
 }

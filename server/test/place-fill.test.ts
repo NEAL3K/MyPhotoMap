@@ -1113,10 +1113,12 @@ it('另一个连接写入后重新读取未标地点和足迹，分组相同时�
     assert.equal(unplacedSummary([]).version, first.version)
     assert.equal(unplacedPage(first.version, 'a', 0)?.length, 2)
     other.exec("UPDATE photos SET latitude=10,longitude=20 WHERE id='a'")
-    assert.equal(unplacedPage(first.version, 'a', 0), undefined)
+    assert.equal(unplacedPage(first.version, 'a', 0)?.length, 2)
+    assert.equal(unplacedLayout(first.version, 'a')?.layout.length, 2)
     const next = unplacedSummary([])
     assert.notEqual(next.version, first.version)
     assert.equal(next.groups[0].id, 'b')
+    assert.equal(unplacedPage(first.version, 'a', 0), undefined)
     assert.equal(unplacedLayout(first.version, 'a'), undefined)
     const delta = locationData(before.version)
     assert.equal(delta.full, true)
@@ -1124,4 +1126,19 @@ it('另一个连接写入后重新读取未标地点和足迹，分组相同时�
     assert.deepEqual(delta.rows.map(r => r[1]), ['a'])
     assert.equal(locationData(delta.version).full, false)
   } finally { other.close() }
+})
+
+it('新增照片后选组和翻页复用原快照，重读列表才重新分组', async () => {
+  const { unplacedSummary, unplacedPage, unplacedLayout } = await import('../src/services/placeSuggest')
+  add('a')
+  const { version } = unplacedSummary([])
+  const first = unplacedPage(version, 'a', 0)![0]
+  add('b')
+  assert.equal(unplacedLayout(version, 'a')?.layout.length, 1)
+  assert.strictEqual(unplacedPage(version, 'a', 0)?.[0], first)
+  const next = unplacedSummary([])
+  assert.notEqual(next.version, version)
+  assert.equal(unplacedPage(next.version, 'a', 0)?.length, 2)
+  getDB().exec("DELETE FROM photos WHERE id='a'")
+  assert.deepEqual(unplacedLayout(next.version, 'a')?.layout.map(p => p.id), ['a', 'b'])
 })
