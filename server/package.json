@@ -1,12 +1,13 @@
 {
   "name": "myphotomap-server",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": true,
   "type": "module",
   "bin": {
     "photomap": "./cli/photomap.mjs"
   },
   "scripts": {
+    "perf": "node --no-use-env-proxy --import tsx scripts/perf/run.mjs",
     "dev": "node scripts/dev.mjs",
     "start": "node --enable-source-maps dist/index.js",
     "build": "tsc -p tsconfig.json",

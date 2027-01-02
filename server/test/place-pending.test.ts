@@ -105,6 +105,37 @@ it('旧库没有匹配待办时也修正组号有效但已过期的地名和城�
   assert.equal(db.prepare('SELECT count(*) FROM place_pending').pluck().get(), 0)
 })
 
+it('旧触发器少监听一列时换新并补登记一次，定义相同不写库', async () => {
+  const { preparePlacePending } = await import('../src/services/placePending')
+  const db = getDB()
+  db.exec(`DELETE FROM photos; DELETE FROM place_groups;
+    INSERT INTO photos(id,storageKey,latitude,longitude) VALUES ('a','a',1,2),('b','b',NULL,NULL)`)
+  settlePlaces()
+  const definition = db.prepare("SELECT sql FROM sqlite_master WHERE name='place_changed'").pluck().get() as string
+  db.exec('DROP TRIGGER place_changed')
+  db.exec(definition.replace(', manualCity', ''))
+  db.exec("UPDATE photos SET manualCity='旧城' WHERE id='a'")
+  assert.equal(db.prepare('SELECT count(*) FROM place_pending').pluck().get(), 0)
+  closeDB()
+  prepareDB()
+  const upgraded = getDB()
+  assert.deepEqual(upgraded.prepare('SELECT id FROM place_pending ORDER BY id').pluck().all(), ['a', 'b'])
+  assert.equal(upgraded.prepare('SELECT count(*) FROM place_pending_groups').pluck().get(), 1)
+  settlePlaces()
+  upgraded.exec("UPDATE photos SET manualCity='新城' WHERE id='a'")
+  assert.deepEqual(upgraded.prepare('SELECT id FROM place_pending').pluck().all(), ['a'])
+  settlePlaces()
+  closeDB()
+  const reopened = getDB()
+  // query_only 连删建触发器这种 total_changes() 不计数的写入也会拒绝。
+  reopened.pragma('query_only=ON')
+  try {
+    preparePlacePending(reopened)
+    assert.equal(reopened.prepare('SELECT count(*) FROM place_pending').pluck().get(), 0)
+    assert.equal(reopened.prepare('SELECT count(*) FROM place_pending_groups').pluck().get(), 0)
+  } finally { reopened.pragma('query_only=OFF') }
+})
+
 it('移除后分批核对升级待办，保留过期地名、失效组号和越界照片', async () => {
   const db = getDB()
   db.exec(`DELETE FROM photos; DELETE FROM place_groups;
