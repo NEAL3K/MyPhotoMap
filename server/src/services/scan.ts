@@ -1239,7 +1239,7 @@ export async function scanOnce(
     console.error('[Scan] 保存出错文件明细失败:', e)
   }
 
-  if (!cancelled && !cleanupSkipped) setLastScanAt(scanRoot)
+  if (!cancelled) setLastScanAt(scanRoot)
 
   console.log('[Scan] All steps completed')
 
