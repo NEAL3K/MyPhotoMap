@@ -90,7 +90,7 @@ import CompareView from './compare/CompareView.vue'
 import PeopleView from './people/PeopleView.vue'
 import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
-import { useAi } from '../composables/ai'
+import { refreshAi, useAi } from '../composables/ai'
 import { aiApi, type AiTask } from '../utils/aiApi'
 import { actAi } from './ai/connection'
 import AiProgressText from './ai/AiProgressText.vue'
@@ -148,6 +148,7 @@ function toggleMenu() {
 }
 watch(menuOpen, (v) => {
   if (!v) return menuKeys.close()
+  void refreshAi()
   menuKeys.open()
   failedShown.value = failedUnseen.value.map((t) => t.id)
   markFailedSeen()

@@ -6,7 +6,7 @@ import { pictureMemoryLimit } from './librarySettings'
 import os from 'node:os'
 import { getDB } from '../db'
 import { modelKey } from './ai/client'
-import { loadFeature, selection } from './ai/store'
+import { loadFeature, eligible } from './ai/store'
 import { similarGroups } from './similarPairs'
 import type { TaskContext } from './tasks'
 
@@ -35,12 +35,22 @@ export function pictureSource() {
   return { model, dimension: model.dimension, min, key: JSON.stringify([identity, min, LIMIT]) }
 }
 
-export function pictureRows(source: ReturnType<typeof pictureSource>) {
-  if (!source) return []
-  const q = selection('clip', source.model)
-  return getDB().prepare(`SELECT p.id, p.scanRoot AS root, r.rowid AS row, r.fingerprint AS version ${q.sql}
-    AND r.payload IS NOT NULL AND length(r.payload)=? ORDER BY p.id`)
-    .all(...q.params, source.dimension * 4) as {id: string; root: string | null; row: number; version: string}[]
+type PictureRow = { id: string; root: string | null; row: number; version: string }
+
+export function* picturePages(source: ReturnType<typeof pictureSource>) {
+  if (!source) return
+  const read = getDB().prepare(`SELECT p.id, p.scanRoot AS root, r.rowid AS row, r.fingerprint AS version
+    FROM ai_results r INDEXED BY ai_clip_valid CROSS JOIN photos p ON p.id=r.photoId
+    WHERE r.task='clip' AND r.model=? AND r.payload IS NOT NULL AND length(r.payload)=?
+      AND r.photoId>? AND ${eligible} ORDER BY r.photoId LIMIT 512`)
+  const model = modelKey(source.model)
+  let cursor: string | number = -Infinity
+  for (;;) {
+    const rows = read.all(model, source.dimension * 4, cursor) as PictureRow[]
+    yield rows
+    if (rows.length < 512) return
+    cursor = rows[rows.length - 1].id
+  }
 }
 
 function insert(hits: Hit[], id: string, score: number, earlier?: Set<string>) {
@@ -58,7 +68,7 @@ function insert(hits: Hit[], id: string, score: number, earlier?: Set<string>) {
 
 /** candidates 里内容相同的几份（groupOf 相同）只用一份去比。识别结果无效、已被清除的跳过，usable 是其余的 */
 export async function updatePictures(
-  source: NonNullable<ReturnType<typeof pictureSource>>, candidates: ReturnType<typeof pictureRows>,
+  source: NonNullable<ReturnType<typeof pictureSource>>, candidates: PictureRow[],
   groupOf: (id: string) => string, previous: Graph | undefined, ctx: TaskContext,
 ) {
   const old = previous?.model === source.key ? previous.nodes : {}

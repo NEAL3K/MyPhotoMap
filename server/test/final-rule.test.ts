@@ -132,15 +132,20 @@ describe('别处不直接读自动识别结果和手动标记', () => {
   // 新增用法时先确认它要的是「自动识别」本身（识别过程、原片配对、修图信息、连拍挑重复文件），再改这里
   const allowed: Record<string, Record<string, number>> = {
     isEdited: {
+      'server/src/services/layoutCache.ts': 1, // 触发器监听计算列的输入变化，不读取字段值
+      'server/src/services/locationData.ts': 1, // 仅监听写入，按 isFinal 判断是否变化
       'server/src/db.ts': 3, // 列定义、计算列表达式、行类型
       'server/src/routes/photos.ts': 1, // 判断想要的结果是否等于自动识别
       'server/src/services/editDetection.ts': 12, // 识别过程与原片配对
+      'server/src/services/scanMatching.ts': 8, // 比对并写回自动识别结果，连拍挑重复文件也用这次的自动结果
       'server/src/services/sequenceGroups.ts': 4, // 连拍分组挑重复文件
       'server/src/scripts/recompute-edit-detection.ts': 1,
       'web/src/stores/photos.ts': 1, // 类型声明
       'web/src/components/gallery/PhotoViewer.vue': 1, // 修图信息与原片卡片
     },
     portfolioPick: {
+      'server/src/services/layoutCache.ts': 1, // 触发器监听计算列的输入变化，不读取字段值
+      'server/src/services/locationData.ts': 1, // 仅监听写入，按 isFinal 判断是否变化
       'server/src/services/scan.ts': 5, // 同名 JPG 和 RAW 的两条记录合成一条时搬运手动标记
       'server/src/db.ts': 4, // 另有已删除照片的保留记录
       'server/src/services/deletedPhotos.ts': 4, // 删除照片时留一份手动标记，还原时写回

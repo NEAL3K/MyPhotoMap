@@ -196,7 +196,7 @@ test('连接支持加速的服务后，批量模式和三项进度每次读取�
   ai.setSwitch('ocr', [root, other], false)
   let reads = 0
   db.prepare = ((sql: string) => {
-    if (/SELECT DISTINCT .*scanRoot.* FROM photos p/i.test(sql)) reads++
+    if (sql.startsWith('WITH RECURSIVE roots(library)')) reads++
     return prepare.call(db, sql)
   }) as typeof prepare
   for (const provider of ['ai', 'mt'] as const) {
@@ -709,6 +709,25 @@ test('后台已在等前一个交互请求时，后来的交互也优先', async
   gate.resolve()
   await Promise.all([first, queued, search])
   assert.deepEqual(order, ['search', 'background'])
+})
+
+test('先订阅扫描事件，首屏前不连接识别服务，连接后保留暂停', async () => {
+  const { startAi } = await import('../src/services/ai')
+  ai.setPaused(true)
+  models = [clip]
+  const unwatch = watchAi(true)
+  try {
+    await delay(20)
+    assert.equal(checks, 0)
+    startAi()
+    startAi()
+    await until(() => checks > 0)
+    assert.equal(checks, 1)
+    assert.equal(ai.state().paused, true)
+    assert.equal(calls.length, 0)
+  } finally {
+    unwatch()
+  }
 })
 
 test('扫描打断后台识别，取消后等所有补图结束再继续，期间仍可搜图和识别文字', async () => {
@@ -1253,14 +1272,14 @@ test('识别增量计数在照片、开关、模型和结果变化后与重新�
     check(() => scan.run('pending:demo', p.fingerprint, null), true)
     check(() => db.exec("DELETE FROM face_scans WHERE model='demo'; UPDATE face_scans SET model='demo' WHERE model='pending:demo'"), true)
     check(() => db.exec("BEGIN; DELETE FROM ai_results; DELETE FROM face_scans; ROLLBACK"), true)
-    check(() => db.exec("INSERT INTO trash(photoId,addedAt) VALUES ('a','2025')"))
-    check(() => db.exec("DELETE FROM trash WHERE photoId='a'"))
+    check(() => db.exec("INSERT INTO trash(photoId,addedAt) VALUES ('a','2025')"), true)
+    check(() => db.exec("DELETE FROM trash WHERE photoId='a'"), true)
     check(() => db.prepare("UPDATE photos SET scanRoot=? WHERE id='a'").run(other))
     check(() => db.exec("UPDATE photos SET exif='{}' WHERE id='a'"), true)
     check(() => db.exec("UPDATE photos SET fileSize=fileSize+1 WHERE id='a'"), true)
     check(() => writeResult(next, photo('b')!, null, 'image'), true)
     check(() => ai.clear('clip', [other]))
-    check(() => db.exec("DELETE FROM photos WHERE id='added'"))
+    check(() => db.exec("DELETE FROM photos WHERE id='added'"), true)
     check(() => removeLibrary(other))
   } finally {
     setFaceModel(original)
@@ -1279,7 +1298,10 @@ test('首次分段统计期间写入、补缩略图和更新画面信息只修�
     db.prepare(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4500)
       INSERT INTO photos(id,storageKey,scanRoot) SELECT printf('sample%04d', x),'test.jpg',? FROM n`).run(root)
     const clipCounts = rootProgress('clip', clip), faces = faceProgress()
-    const ready = Promise.all([clipCounts.prepare(), faces.prepare()])
+    const first = clipCounts.prepare()
+    assert.equal(rootProgress('clip', clip).prepare(), first)
+    assert.equal(clipCounts.ready(), false)
+    const ready = Promise.all([first, faces.prepare()])
     db.prepare("INSERT INTO photos(id,storageKey,scanRoot) VALUES ('early','early.jpg',?),('z','z.jpg',?)").run(root, root)
     for (const table of ['progress_ai_results', 'progress_face_scans']) {
       assert.ok(db.prepare(`SELECT 1 FROM ${table} WHERE root=? AND cursor IS NOT NULL`).get(root))
@@ -1291,6 +1313,7 @@ test('首次分段统计期间写入、补缩略图和更新画面信息只修�
       scan.run(id, p.fingerprint)
     }
     await Promise.all([ready, clipCounts.prepare(), faces.prepare()])
+    assert.equal(clipCounts.ready(), true)
     const check = (expected: number) => {
       for (const table of ['progress_ai_results', 'progress_face_scans']) {
         assert.ok(db.prepare(`SELECT 1 FROM ${table} WHERE root=? AND cursor IS NULL`).get(root))
@@ -1310,4 +1333,48 @@ test('首次分段统计期间写入、补缩略图和更新画面信息只修�
   } finally {
     setFaceModel(original)
   }
+})
+
+test('连续删除期间识别状态仍会完成，分批统计和完整统计一致', { timeout: 5000 }, async () => {
+  const { prepareRecognitionStatus } = await import('../src/services/peopleAi')
+  const { faceProgress } = await import('../src/services/faceTask')
+  const { rootProgress } = await import('../src/services/ai/store')
+  const db = getDB()
+  ai.setPaused(true)
+  db.prepare(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<3000)
+    INSERT INTO photos(id,storageKey,scanRoot) SELECT printf('del%04d',x),'test.jpg',? FROM n`).run(root)
+  const faces = faceProgress(), clipCounts = rootProgress('clip', null)
+  const clear = () => db.exec('DELETE FROM progress_ai_results; DELETE FROM progress_face_scans')
+  clear()
+  let deleted = 0
+  const remove = db.prepare('DELETE FROM photos WHERE id=?')
+  let timer: NodeJS.Immediate
+  function next() {
+    remove.run('del' + String(++deleted).padStart(4, '0'))
+    timer = setImmediate(next)
+  }
+  timer = setImmediate(next)
+  try {
+    await prepareRecognitionStatus()
+    assert.ok(deleted > 1 && deleted < 1000, String(deleted))
+  } finally { clearImmediate(timer) }
+  const status = ai.state().features
+  const actual = [faces.read(), clipCounts.read()]
+  clear()
+  assert.deepEqual(actual, [faces.read(), clipCounts.read()])
+  assert.deepEqual(ai.state().features, status)
+  clear()
+  const pending = faces.prepare()
+  for (let i = 0; i < 4 && !faces.ready(); i++) {
+    db.exec('DELETE FROM progress_face_scans')
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  await pending
+  assert.deepEqual(faces.read(), actual[0])
+  clear()
+  const partial = faces.prepare()
+  assert.equal(faces.ready(), false)
+  faces.finish()
+  await partial
+  assert.deepEqual(faces.read(), actual[0])
 })

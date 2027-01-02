@@ -84,6 +84,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../../composables/firstPage'
 import { useFilterFields } from '../../composables/photoFields'
 /** 重复与相似：按月看各组缩略图，进组后整页对比。平时是整页，从大图里打开时（windowed）盖在照片上，返回后还是这张照片 */
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
@@ -578,6 +579,8 @@ onBeforeUnmount(() => {
   keys.close()
   unlock?.()
 })
+
+useFirstPage(() => ready.value || !!error.value)
 </script>
 
 <style scoped>

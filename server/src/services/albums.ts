@@ -1,4 +1,7 @@
-import { dataVersion, replaceSlot, resolveSlots, retryCovers, savedCovers, saveMissing } from './autoCovers'
+import { readRevision } from './readRevision'
+import { hasActiveTask, listTasks } from './tasks'
+import { waitingForFirstScan } from './libraryCovers'
+import { COVER_HISTORY_LIMIT, coverHistory, dataVersion, resolveSlots, retryCovers, savedCovers, saveMissing } from './autoCovers'
 import { getMissingThumbIds } from './libraryStorage'
 import { beginRemoval, signAlbumChange } from './albumMoves'
 import { movePhotoVersion } from './albumMoveSchema'
@@ -19,7 +22,6 @@ import { diagnoseZeroFilter, type ZeroHint } from './albumFacets'
 const MAX_NAME = 100
 const MAX_DESCRIPTION = 500
 export const MAX_IDS = 20000
-const COVER_HISTORY_LIMIT = 128
 
 type AlbumRow = {
   id: number
@@ -131,20 +133,24 @@ type Scope = { where: string; params: unknown[] }
 
 // 设置预览和实际显示共用同一套规则，只有缺位和主动重选才查候选。
 function albumCovers(albumId: number | undefined, { where, params }: Scope, selected: string | null,
-  count = 3, save = false, exclude?: string[], requested?: string, restore = false): { photos: string[]; cover: string | null; chosen: boolean; restarted?: boolean } {
+  count = 3, save = false, exclude?: string[], requested?: string): { photos: string[]; cover: string | null; chosen: boolean; restarted?: boolean } {
   const db = getDB()
   const version = dataVersion()
   const owner = String(albumId)
+  if (save && !requested && hasActiveTask('scan')) {
+    const includesRoot = db.prepare(`SELECT 1 FROM photos p WHERE p.scanRoot IS ? AND (${where}) LIMIT 1`)
+    save = !listTasks().some(t => t.kind === 'scan' && waitingForFirstScan(t.target) && includesRoot.get(t.target, ...params))
+  }
   if (save) retryCovers('album', owner)
   const rows = albumId ? savedCovers('album', owner) : []
   const member = `(${where}) AND p.id NOT IN (SELECT photoId FROM trash)`
-  const previous = (exclude || restore || requested) && albumId ? getRow(albumId).coverPhotoId : null
+  const previous = (exclude || requested) && albumId ? getRow(albumId).coverPhotoId : null
   const ids = [...rows.map(r => r.photoId), selected, requested, previous].filter(Boolean)
   const valid = new Set(db.prepare(`SELECT p.id FROM photos p WHERE p.id IN (SELECT value FROM json_each(?)) AND ${member}`)
     .pluck().all(JSON.stringify(ids), ...params) as string[])
   const chosen = !!selected && valid.has(selected)
   const { slots, changes } = resolveSlots(3, rows, valid, chosen ? new Map([[0, selected!]]) : new Map())
-  const legacy = albumId && !rows.length && !exclude && !requested && !restore && getRow(albumId).createdAt < (getSetting('autoCoversSince') ?? '')
+  const legacy = albumId && !rows.length && !exclude && !requested && getRow(albumId).createdAt < (getSetting('autoCoversSince') ?? '')
   const order = legacy ? 'p.isFinal DESC' : 'CASE WHEN p.rating=5 THEN 0 WHEN p.isFinal=1 THEN 1 WHEN p.rating=4 THEN 2 ELSE 3 END'
   const candidates = (skip: string[], limit: number) => db.prepare(`
     SELECT p.id FROM photos p WHERE ${member} AND p.id NOT IN (SELECT value FROM json_each(?))
@@ -175,7 +181,6 @@ function albumCovers(albumId: number | undefined, { where, params }: Scope, sele
       return candidates(current ? [current] : [], 1)[0] ?? candidates([], 1)[0]
     }
     if (front) return front
-    if (restore) return candidates([], 1)[0]
     return count > slots.size ? candidates([...slots.values()], 1)[0] : null
   }
   const next = chosen ? selected : requested ?? pick()
@@ -225,30 +230,16 @@ type AlbumStats = {
 }
 
 // 只缓存派生统计，封面仍由 albumCovers 按有效性读取。事务内不发布未提交的结果。
-type WallStats = { version: unknown; albums: Map<number, AlbumStats>; loose?: LooseSummary }
+type WallStats = { version: string; albums: Map<number, AlbumStats>; loose?: LooseSummary }
 const wallStats = new WeakMap<ReturnType<typeof getDB>, WallStats>()
 function currentStats() {
   const db = getDB()
   if (db.inTransaction) return
+  const version = readRevision('albums')
   let cache = wallStats.get(db)
-  if (!cache) {
-    // 本连接的 data_version 不跟随自己的写操作。只记录相关表有无改变，回滚时标记一同回滚。
-    db.exec('CREATE TEMP TABLE IF NOT EXISTS album_stats_dirty (id INTEGER PRIMARY KEY)')
-    for (const table of ['photos', 'albums', 'album_photos']) {
-      for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
-        db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS album_stats_${table}_${op} AFTER ${op} ON main.${table}
-          BEGIN INSERT INTO album_stats_dirty VALUES(1) ON CONFLICT DO NOTHING; END`)
-      }
-    }
-    cache = { version: dataVersion(), albums: new Map() }
+  if (cache?.version !== version) {
+    cache = { version, albums: new Map() }
     wallStats.set(db, cache)
-  }
-  const version = dataVersion()
-  if (cache.version !== version || db.prepare('SELECT 1 FROM album_stats_dirty').get()) {
-    db.exec('DELETE FROM album_stats_dirty')
-    cache.albums.clear()
-    cache.loose = undefined
-    cache.version = version
   }
   return cache
 }
@@ -420,17 +411,8 @@ export function updateAlbum(id: number, input: unknown): AlbumSummary {
       albumCovers(id, membershipSql(id, filter), null, 3, true, undefined, automatic)
     }
     db.prepare(`UPDATE albums SET ${sets.join(', ')} WHERE id = ?`).run(...vals, row.id)
-    if (!automatic && body.coverPhotoId === null) {
-      const current = getRow(id)
-      const scope = membershipSql(id, parseStoredFilter(current.filter))
-      const pick = row.coverPhotoId
-        ? albumCovers(id, scope, null, 3, false, undefined, undefined, true).cover
-        : albumCovers(undefined, scope, null).cover
-      if (pick) albumCovers(id, scope, null, 3, true, undefined, pick)
-      else replaceSlot('album', String(id), 0, [])
-    }
     return getAlbum(id)
-  })()
+  }).immediate()
 }
 
 /** 删除相册：只删相册本身和它的手动记录，不碰照片 */
@@ -648,32 +630,28 @@ function previewScope(albumId: unknown, filter: PhotoFilter): { where: string; p
 
 /**
  * 保存前的封面预览（只读）：{ filter?, albumId?, coverPhotoId? }。返回实际封面和相册墙上会叠放的几张（取法与相册墙相同），
- * 以及所选封面暂时用不上的原因：removed = 已被手动移出这本相册，outside = 不在当前收纳范围内
+ * 以及所选封面暂时用不上的原因：trash = 在垃圾桶里，removed = 已被手动移出这本相册，outside = 不在当前收纳范围内
  */
 export function previewCover(input: unknown): {
   restarted?: boolean
   historyLimit?: number
   coverPhotoId: string | null
-  reason: 'removed' | 'outside' | null
+  reason: 'trash' | 'removed' | 'outside' | null
   photos: { id: string; thumbnailUrl: string | null }[]
 } {
   const body = asBody(input)
-  assertKeys(body, ['filter', 'albumId', 'coverPhotoId', 'excludeCoverIds', 'restoreAuto'])
-  const skip = body.excludeCoverIds
-  if (skip !== undefined && (!Array.isArray(skip) || skip.length > COVER_HISTORY_LIMIT ||
-      skip.some(id => typeof id !== 'string' || !id || id.length > 128))) {
-    throw new ApiError(400, '封面预览记录无效')
-  }
+  assertKeys(body, ['filter', 'albumId', 'coverPhotoId', 'excludeCoverIds'])
+  const skip = coverHistory(body.excludeCoverIds)
   const scope = previewScope(body.albumId, validateFilter(body.filter))
   const selected = typeof body.coverPhotoId === 'string' && body.coverPhotoId ? body.coverPhotoId : null
   if (!scope) return { coverPhotoId: null, reason: null, photos: [] }
   const db = getDB()
   const { cover, chosen, photos: ids, restarted } = albumCovers(body.albumId as number | undefined, scope, selected,
-    undefined, false, skip, undefined, body.restoreAuto === true)
-  let reason: 'removed' | 'outside' | null = null
+    undefined, false, skip)
+  let reason: 'trash' | 'removed' | 'outside' | null = null
   if (selected && !chosen) {
     const removed = body.albumId != null && db.prepare('SELECT 1 FROM album_photos WHERE albumId = ? AND photoId = ? AND mode = -1').get(body.albumId, selected)
-    reason = removed ? 'removed' : 'outside'
+    reason = db.prepare('SELECT 1 FROM trash WHERE photoId=?').get(selected) ? 'trash' : removed ? 'removed' : 'outside'
   }
   const thumb = db.prepare('SELECT thumbnailUrl FROM photos WHERE id = ?')
   const photos = ids.map((id) => ({

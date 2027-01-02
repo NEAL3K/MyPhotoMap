@@ -6,7 +6,7 @@ import { PATHS } from '../config'
 import { getDB } from '../db'
 import { screenPreviewFileName } from '../utils/cacheNames'
 import { imageSource, RAW_MIME } from './raw'
-import { getPreviewCacheLimitBytes, getPreviewMode, type PreviewMode } from './librarySettings'
+import { getPreviewCacheLimitBytes, getPreviewMode, previewModes, type PreviewMode } from './librarySettings'
 import { libraryScopeKey } from './libraryRoot'
 import { getLibraryStorage, invalidateLibraryStorage, scheduleLibraryStorageRefresh, type StorageSnapshot } from './libraryStorage'
 
@@ -19,6 +19,7 @@ import { getLibraryStorage, invalidateLibraryStorage, scheduleLibraryStorageRefr
  * HEIC 不走这里：它本来就要转一份 JPEG（services/heic.ts），那一份已经是屏幕尺寸。
  */
 
+// 改像素门槛或格式清单时同步提高 layoutCache.ts 的 version。
 // 原图像素超过这个数才生成预览（约预览档的 2 倍；12MP 的手机照 4032×3024 = 12.2MP 不生成）
 export const PREVIEW_MIN_PIXELS = 12_500_000
 // 普通照片的预览长边；宽幅（宽高比大于 PREVIEW_WIDE_RATIO）用更大的一档，否则画框里的宽度不够
@@ -55,11 +56,13 @@ export const onDemandPreviewUrl = (photoId: string) => `/api/photos/${encodeURIC
  * 已经生成的给文件地址（图库把高像素预览「关闭」后照样用，关闭只表示以后不再生成）；
  * 没生成的，关闭的图库给 null，其余需要预览的给现场生成地址，不需要的给 null
  */
-export function photoPreviewUrl(row: PreviewInfo & { id: string; previewUrl?: string | null; scanRoot?: string | null }): string | null {
+export function photoPreviewUrl(row: PreviewInfo & { id: string; previewUrl?: string | null; scanRoot?: string | null }, mode = getPreviewMode): string | null {
   if (row.previewUrl) return row.previewUrl
-  if (getPreviewMode(row.scanRoot ?? null) === 'off') return null
+  if (mode(row.scanRoot ?? null) === 'off') return null
   return planScreenPreview(row) ? onDemandPreviewUrl(row.id) : null
 }
+
+photoPreviewUrl.batch = previewModes
 
 /** 给 SELECT * 查出来的照片补上 previewUrl */
 export function withPreviewUrl<T extends { id: string; previewUrl?: string | null; scanRoot?: string | null }>(row: T & PreviewInfo): T {
@@ -376,7 +379,12 @@ export function estimateOnDemandEviction(overrides: PreviewModeOverrides): { evi
 
 // 单图生成和缓存淘汰不发全库通知。下次读取排版索引时校验地址版本。
 export let previewUrlRevision = 0
-export function notePreviewChange() { previewUrlRevision++ }
+let previewChanged: (() => void) | undefined
+export function onPreviewChange(listener: () => void) { previewChanged = listener }
+export function notePreviewChange() {
+  previewUrlRevision++
+  previewChanged?.()
+}
 
 export function evictOnDemandPreviews(): { evicted: number; freedBytes: number } {
   const { victims, freedBytes } = planOnDemandEviction()

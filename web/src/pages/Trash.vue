@@ -92,6 +92,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../composables/firstPage'
 import { ui } from '../composables/uiText'
 import { displayError } from '../locales/errors'
 /** 垃圾桶审核页：单张、选中、全部都按每张照片自己记下的要删的文件来，共用确认清单 */
@@ -297,6 +298,8 @@ onUnmounted(() => {
   window.removeEventListener('keydown', noteEsc, true)
   window.removeEventListener('keydown', onEsc)
 })
+
+useFirstPage(() => ready.value || !!error.value)
 </script>
 
 <style scoped src="../components/gallery/selectedCard.css"></style>

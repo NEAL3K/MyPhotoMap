@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { dataVersion, replaceSlot, resolveSlots, retryCovers, savedCovers, saveMissing } from './autoCovers'
+import { COVER_HISTORY_LIMIT, coverHistory, dataVersion, replaceSlot, resolveSlots, retryCovers, savedCovers, saveMissing } from './autoCovers'
 import { ApiError } from '../utils/apiError'
 import { getDB, getSetting, setSetting } from '../db'
 import { dayKey } from './days'
@@ -113,7 +113,7 @@ function autoCovers(roots: (string | null)[], missing: string): Map<string | nul
     const rows = needed.length === 1
       ? getDB().prepare(`
           SELECT ${COLUMNS} FROM photos
-          WHERE scanRoot IS @root AND ${tier.where} AND ${USABLE}
+          WHERE COALESCE(scanRoot,'')=COALESCE(@root,'') AND scanRoot IS @root AND ${tier.where} AND ${USABLE}
           ORDER BY ${EXTREME}, ${tier.order} LIMIT ${POOL}
         `).all({ root: needed[0], missing })
       : getDB().prepare(`
@@ -243,6 +243,8 @@ export const clearLibraryCovers = (root: string | null) => {
 /** 重新指定图库位置：换到新根的键下 */
 export function moveLibraryCovers(oldRoot: string, newRoot: string) {
   if (keyOf(oldRoot) === keyOf(newRoot)) return
+  clearLibraryCovers(newRoot)
+  getDB().prepare("DELETE FROM auto_covers WHERE kind='library' AND owner=?").run(keyOf(newRoot))
   getDB().prepare("UPDATE auto_covers SET owner=? WHERE kind='library' AND owner=?").run(keyOf(newRoot), keyOf(oldRoot))
   getDB().prepare('UPDATE library_covers SET library = ? WHERE library = ?').run(keyOf(newRoot), keyOf(oldRoot))
 }
@@ -258,7 +260,7 @@ function snapshot(owner: string) {
 }
 type Snapshot = ReturnType<typeof snapshot>
 const history = new Map<string, { db: ReturnType<typeof getDB>; owner: string; before: Snapshot; after: Snapshot }>()
-type Change = { action: 'group' | 'single' | 'reset' | 'undo'; slot?: number; token?: string }
+type Change = { action: 'group' | 'single' | 'reset' | 'undo' | 'pin'; photoId?: string; excludeCoverIds?: string[]; slot?: number; token?: string }
 
 export function changeLibraryCovers(root: string | null, input: Change) {
   const db = getDB()
@@ -267,46 +269,76 @@ export function changeLibraryCovers(root: string | null, input: Change) {
   const version = dataVersion()
   const before = snapshot(owner)
   const missing = getMissingThumbIds(false)
-  const current = readLibrary(root, missing, false)
-  const shown = current.map(c => c.id)
   const undo = token && history.get(token)
   const drop = db.prepare('DELETE FROM library_covers WHERE library=? AND slot=?')
   if (action === 'undo') {
     if (!undo || undo.db !== db || undo.owner !== owner) throw new ApiError(409, '无法撤销这次更改')
-    db.transaction(() => {
+    const restored = db.transaction(() => {
+      const eligible = new Set<number>()
       const latest = snapshot(owner)
       for (const [i, old] of undo.before.entries()) {
         const expected = JSON.stringify(undo.after[i])
         if (expected === JSON.stringify(old) || expected !== JSON.stringify(latest[i])) continue
-        if (old.pin && latest.some((s, j) => j !== i && s.pin === old.pin)) continue
         if ([old.pin, ...old.rows.map(r => r.photoId)].some(id => id && !db.prepare('SELECT 1 FROM photos WHERE id=?').get(id))) continue
-        drop.run(owner, i)
+        eligible.add(i)
+      }
+      // 对调时先腾出两格。后续操作占用了旧照片时，连带跳过依赖它的格子。
+      let size
+      do {
+        size = eligible.size
+        for (const i of eligible) {
+          const pin = undo.before[i].pin
+          if (pin && latest.some((s, j) => s.pin === pin && !eligible.has(j))) eligible.delete(i)
+        }
+      } while (eligible.size !== size)
+      for (const i of eligible) drop.run(owner, i)
+      for (const i of eligible) {
+        const old = undo.before[i]
         if (old.pin) db.prepare('INSERT INTO library_covers VALUES (?, ?, ?)').run(owner, i, old.pin)
         replaceSlot('library', owner, i, old.rows)
       }
+      return eligible.size
     }).immediate()
     history.delete(token!)
-    return { covers: libraryCovers([root], missing).get(root)! }
+    return { restored, covers: libraryCovers([root], missing).get(root)! }
   }
-  if (!['single', 'group', 'reset'].includes(action)) throw new ApiError(400, '未知的封面操作')
+  if (!['pin', 'single', 'group', 'reset'].includes(action)) throw new ApiError(400, '未知的封面操作')
+  if (action === 'pin' && (!Number.isInteger(slot) || slot! < 0 || slot! >= COVER_SLOTS || typeof input.photoId !== 'string' || !input.photoId)) {
+    throw new ApiError(400, '缺少 slot 或 photoId')
+  }
+  const current = action === 'pin' ? [] : readLibrary(root, missing, false)
+  const shown = current.map(c => c.id)
   const targets = action === 'single' ? current.filter(c => c.slot === slot) :
     current.filter(c => action === 'group' ? !c.hasPin : c.hasPin)
   const release = action === 'reset' || (action === 'single' && targets[0]?.hasPin)
-  if (!targets.length && action !== 'reset') throw new ApiError(400, '没有可更换的封面')
+  if (!targets.length && action !== 'reset' && action !== 'pin') throw new ApiError(400, '没有可更换的封面')
   const pool: string[] = []
-  if (!release) {
+  let nextHistory: string[] | undefined
+  if (!release && action !== 'pin') {
     if (waitingForFirstScan(root)) throw new ApiError(409, '请先完成图库扫描')
-    for (const tier of TIERS) {
-      const rows = db.prepare(`SELECT id FROM photos WHERE scanRoot IS @root AND ${tier.where} AND ${USABLE}
-        ORDER BY random() LIMIT @limit`).pluck().all({ root, missing: JSON.stringify([...missing, ...shown]), limit: targets.length - pool.length })
-      pool.push(...rows as string[])
-      if (pool.length === targets.length) break
+    const seen = coverHistory(input.excludeCoverIds) ?? []
+    const draw = (skip: string[]) => {
+      const excluded = JSON.stringify([...missing, ...shown, ...skip, ...pool])
+      for (const tier of TIERS) {
+        const rows = db.prepare(`SELECT id FROM photos WHERE scanRoot IS @root AND ${tier.where} AND ${USABLE}
+          ORDER BY ${EXTREME}, random() LIMIT @limit`).pluck().all({ root, missing: excluded, limit: targets.length - pool.length })
+        pool.push(...rows as string[])
+        if (pool.length === targets.length) break
+      }
     }
+    draw(seen)
+    nextHistory = [...new Set([...seen, ...shown])]
+    if (pool.length < targets.length && seen.length) {
+      draw([])
+      nextHistory = []
+    }
+    if (nextHistory.length >= COVER_HISTORY_LIMIT) nextHistory = []
     if (!pool.length) throw new ApiError(409, '没有其他照片可换')
     for (const c of targets) if (pool.length < targets.length && !missing.includes(c.id)) pool.push(c.id)
   }
   const covers = db.transaction(() => {
     if (version !== dataVersion() || JSON.stringify(snapshot(owner)) !== JSON.stringify(before)) throw new ApiError(409, '封面已更改，请重试')
+    if (action === 'pin' && !pinLibraryCover(root, slot!, input.photoId!)) throw new ApiError(404, '这张照片不在这个图库里')
     if (action === 'reset') clearLibraryCovers(root)
     for (const [i, c] of targets.entries()) {
       if (release) drop.run(owner, c.slot)
@@ -314,8 +346,10 @@ export function changeLibraryCovers(root: string | null, input: Change) {
     }
     return libraryCovers([root], missing).get(root)!
   }).immediate()
+  const after = snapshot(owner)
+  if (action === 'pin' && JSON.stringify(before) === JSON.stringify(after)) return { covers }
   const undoToken = randomUUID()
   if (history.size >= 32) history.delete(history.keys().next().value!)
-  history.set(undoToken, { db, owner, before, after: snapshot(owner) })
-  return { covers, undoToken }
+  history.set(undoToken, { db, owner, before, after })
+  return { covers, undoToken, nextHistory }
 }

@@ -156,3 +156,54 @@ test('全库和单库核对都显示当前阶段，列表和关系图共用进�
   assert.equal(waiting.tone, '')
   assert.equal(waiting.items[1].tone, '')
 })
+
+test('删除通知和重连保留识别设置，失败可重试，迟到的响应不能覆盖新值', async t => {
+  const { createRenderer } = await import('vue')
+  const { allowAi, useAi, refreshAi, aiError } = await import('../../web/src/composables/ai')
+  const original = globalThis.WebSocket
+  let send!: (event: object) => void
+  class Socket {
+    onmessage!: (message: { data: string }) => void
+    constructor() { send = event => this.onmessage({ data: JSON.stringify(event) }) }
+    close() {}
+  }
+  Object.assign(globalThis, {
+    WebSocket: Socket,
+    window: Object.assign(new EventTarget(), { location: { protocol: 'http:', host: 'localhost' }, setTimeout }),
+  })
+  t.mock.method(globalThis, 'fetch', async () => Response.json([]))
+  const reads: { resolve: (s: AiState) => void; reject: (e: Error) => void }[] = []
+  t.mock.method(aiApi, 'state', () => new Promise<AiState>((resolve, reject) => reads.push({ resolve, reject })))
+  const app = createRenderer({
+    createComment: () => ({}), createText: () => ({}), createElement: () => ({}),
+    insert() {}, remove() {}, setText() {}, setElementText() {}, patchProp() {},
+    parentNode: () => null, nextSibling: () => null,
+  }).createApp({ setup() { useAi(); return () => null } })
+  t.after(() => {
+    app.unmount()
+    Reflect.deleteProperty(globalThis, 'window')
+    Object.assign(globalThis, { WebSocket: original })
+    aiState.value = undefined
+  })
+  aiState.value = state
+  app.mount({})
+  allowAi()
+  send({ type: 'connected' })
+  send({ type: 'photos-changed', invalidated: true })
+  assert.equal(aiState.value, state)
+  const stale = refreshAi()
+  send({ type: 'connected' })
+  assert.equal(aiState.value, state)
+  reads[1].reject(new Error('offline'))
+  await refreshAi()
+  assert.equal(aiError.value, 'offline')
+  assert.equal(aiState.value, state)
+  const fresh = refreshAi()
+  const next = { ...state, paused: true }
+  reads[2].resolve(next)
+  await fresh
+  reads[0].resolve(state)
+  await stale
+  assert.equal(aiState.value, next)
+  assert.equal(aiError.value, '')
+})

@@ -19,6 +19,8 @@
 
 主库 `server/data/app.sqlite3`（路径见 `server/src/config.ts` 的 `PATHS.DB_PATH`，相对启动工作目录），建表和迁移都在 `server/src/db.ts` 的 `prepareDB()`：`CREATE TABLE IF NOT EXISTS` 建表，后加的列靠 `ALTER TABLE ADD COLUMN` 补，旧库不用重置。
 
+跨批次另开的只读连接用 `openReader` 登记，在 `finally` 里关闭，批次间只用 `getOpenDB()` 核对主连接。重置一开始就停止接收相册读取，排队和新来的请求返回 409。等相册工作线程全部退出后，关闭主连接并禁止重开，最多等 2 秒让只读连接退出。主库文件删除成功或已不存在后，才清理辅助文件和缓存。等待超时或主库删除失败时重新打开原库，保留辅助文件和缓存。
+
 | 表 | 存什么 | 本页哪一节 |
 |---|---|---|
 | `scene_prompts` / `scene_rules` / `scene_scores` / `scene_exclusions` | 场景描述向量、规则版本、各候选得分和人工排除。由 `services/scenes/schema.ts` 的 `prepareScenes` 随主库建立 | 2、4 |
@@ -27,6 +29,7 @@
 | `compare_ignored` / `compare_runs` / `file_digests` | 重复与相似：主人忽略的照片对（两张的 id 和当时的 SHA-256）、已发布的分组和增量用的中间结果、读过的文件的 SHA-256（按路径） | 2.1、4 |
 | `photos` | 每张照片一行：文件信息、EXIF、缓存记录、派生判定、手动成片标记、星级、标签和手动地点。`tags` 是早期版本留下的旧列，现在不读不写 | 全部 |
 | `albums` | 相册：名称、说明、封面、筛选条件（JSON）、顺序、来源预设 | 2、3、4.2 |
+| `auto_covers` | 普通相册的三张相纸和图库九格的自动选择。主键为 `kind, owner, slot, priority`，按相册编号或图库键分开记，格号从 0 开始，0 级为主图、1 级为备用图 | 2.1、3.2、4.2 |
 | `album_photos` | 相册里的手动加入 / 移出 | 2、4.2 |
 | `album_moves` | 「移到相册」和单纯移出（`toAlbumId = 0`）的逐张记录，含移动前两侧的手动状态，撤销时据此还原。`batchId` 指向所属批次，按次记录之前的旧行为 NULL | 2、4.2 |
 | `album_move_batches` | 每次移到或移出一行：`firstId`（本次第一条 `album_moves.id`，主键）、`fromAlbumId`、`toAlbumId`、`movedAt`、`count`、`kept`（目标原有张数）、整次摘要 `digest`、整次失效原因 `invalid`（`filter` / `target` / `record`） | 2、4.2 |
@@ -48,6 +51,7 @@
 | `people_undone_marks` | 撤销时删掉的 `face_marks` 行，重做时放回；有新的操作后清空 | 4.2 |
 | `face_scans` / `faces` | 哪些照片用哪个模型分析过；找到的脸、特征、头像，`faces.personId` 是自动归入的人物（可重算；有 `markId` 时以 `face_marks` 为准）。按 `model` 隔离，MT 为检测器/识别模型，MyPhotoMap AI 为 `ai:` 加完整 `modelKey`，两者不比较特征。`pending:` 前缀标记暂存结果，MT 单张失败也记在这里，重试成功后移除，`face_scans.needsGrouping` 是成功切换后待分组的照片，重启后继续 | 2.1、4.1 |
 | `pick_sources` | 扫描时记下的原片文件身份：`photoId` 主键、`mainStamp`（主文件）、`rawStamp`（配对的 RAW，没有为 NULL），格式为 `卷号:文件号:大小:修改时间`（`pickWindows.ts` 的 `pickStamp`）。加入选片夹时用它确认原片没被换过，也参与 `pickVersion`。`pendingMain`、`pendingRaw` 分别暂存扫描唯一配对后等待重选图库外指定根的旧原片路径，不代表已加入。接回对应格式时清除，扫描发现文件身份变化时两项都清除 | 2.1、4.1 |
+| `gallery_layout` | 画廊精简排版索引的压缩缓存，整库最多一行。只保存可重算的结果，不存完整照片详情 | 4.1 |
 | `pick_links` | 选片夹登记：`source`（原片路径）+ `target`（链接路径）为主键，`identity`（加入时原片的 `卷号:文件号`），`managed`（1 = 这次加入新建；0 = 去向原本就是同一文件，扫描不跳过）。`sourceDir` 和 `targetDir` 记两端父目录身份（卷号、文件号、创建时间），`folder` 记指定根（空串为原图旁），`folderId` 记根目录身份。早期仅有 `source` 的登记按原图旁旧名 `picked` 补 `target`，新列为空的登记待原路径核实后补齐 | 3.2、4.2 |
 | `settings` | 键值设置 | 3、4.2 |
 | `api-usage.sqlite3`（另一个文件） | `api_usage` 用量、`api_keys` 密钥；重置数据库不会清它 | 4.2 |
@@ -76,7 +80,7 @@
 - **删除后重扫回来，id 不一定相同**：
   - 在垃圾桶页删除的整张照片：`deleted_photos` 还有记录（30 天内），而且新出现的文件（JPG 或配对的 RAW 任一个）路径与 `deleted_files` 相同、大小和 `mtime.toISOString()` 都相等时，`processPhotoFile` 沿用原 id，入库后 `applyDeletedMarks` 写回手动成片标记、星级、标签、单张地名和手动地点各列，原组还在时把 `placeGroupId` 先设回原组（`assignPlaceGroups` 仍按距离复查）；扫描收尾 `finishRestores` 写回整组地名、在原组或重建的同名组里接回 `placeNameMode`，并删掉保留记录。`favoritePlaceId`、`placeOriginalName` 不保留，由 `resolvePhotos` 按还原时的常用地点重算。对不上就按新照片处理，且新 id 避开保留中的 id。
   - 其他删除（软件外删文件、移除图库）：新 id = `sha1(当前路径)`。照片 id 恰好等于 `sha1(现路径)`（从没搬过家）时，手动记录能接上；搬过家的照片被删后在新路径重扫，id 是新的，旧的手动记录接不上。
-- **同一张照片换了文件，id 不变**：只有 RAW 的补上同名 JPG，或 JPG 被删只剩 RAW，下次扫描由 `scan.ts` 的 `findExisting` 找回原来那一行，改 `storageKey`、`rawKey`，重做画面。垃圾桶页只删 JPG 时不等扫描，立即调 `scan.ts` 的 `switchToRaw` 走同一套处理（RAW 读不了返回 false，留到下次扫描）。原来各有一行的 JPG 和 RAW 放到一起时，`mergeRawRecord` 保留 JPG 的 id，把 RAW 那行的 `album_photos`、`album_moves`、`albums.coverPhotoId`、`library_covers`、`portfolioPick`、`rating`、`placeOverride`、`placeNameMode` 并过来（两边都有时以 JPG 的为准），`userTags` 两边的都留，手动地点的 `manual*`、`gpsArea` 整套搬：JPG 已有 `manualLat` 或 `manualName` 时整套保留 JPG 的，不逐列拼；RAW 那行的 `trash` 记录直接删掉，不转给 JPG。**新增引用照片 id 的表或照片行上的手动数据时，这个函数也要补**。
+- **同一张照片换了文件，id 不变**：只有 RAW 的补上同名 JPG，或 JPG 被删只剩 RAW，下次扫描由 `scan.ts` 的 `findExisting` 找回原来那一行，改 `storageKey`、`rawKey`，重做画面。垃圾桶页只删 JPG 时不等扫描，立即调 `scan.ts` 的 `switchToRaw` 走同一套处理（RAW 读不了返回 false，留到下次扫描）。原来各有一行的 JPG 和 RAW 放到一起时，`mergeRawRecord` 保留 JPG 的 id，把 RAW 那行的 `album_photos`、`album_moves`、`albums.coverPhotoId`、`library_covers`、`auto_covers`、`portfolioPick`、`rating`、`placeOverride`、`placeNameMode` 并过来（两边都有时以 JPG 的为准），`userTags` 两边的都留，手动地点的 `manual*`、`gpsArea` 整套搬：JPG 已有 `manualLat` 或 `manualName` 时整套保留 JPG 的，不逐列拼；RAW 那行的 `trash` 记录直接删掉，不转给 JPG。**新增引用照片 id 的表或照片行上的手动数据时，这个函数也要补**。
 - **磁盘上直接移动文件 / 文件夹（同图库、不改名）**：下一次扫描在第一遍收集后、第二遍处理前按配对规则自动认出，保留 id 和手动数据（`services/scan.ts` 的 `detectAndApplyMoves`）；**改名、跨图库移动、文件内容变更，或在磁盘上直接把子目录 / 文件名仅变更大小写**（Windows 下旧路径仍可访问，不会被判作已删除）：不会配对。仅在扫描时对未改名的**图库根**传入不同大小写、斜杠或尾斜杠写法，入口 `resolveScanRoot` 会自动对齐并沿用已有写法，不会重复入库。
 
 ---
@@ -97,10 +101,11 @@
 | `album_photos.photoId` | 相册里的手动加入（1）/ 移出（-1） | 无 | 记录留着；成员查询都 `JOIN`/`EXISTS` 到 `photos`，所以不计入张数 | id 相同则立即继续生效；id 不同则成孤儿。自动清理只有两处：`albums.ts` 的 `resetPhotos` 按 id 清；`deletedPhotos.ts` 的 `purgeDeletedPhotos` 清掉由软件删除满 30 天、仍不在库里的照片的记录 |
 | `album_moves.photoId` | 移动和移出记录（撤销用） | 无（`fromAlbumId` 有） | 同上 | 记录接上，但撤销不复活：删行时 `move_photo_DELETE` 已把明细标为 `photo`。`purgeDeletedPhotos` 先清明细再清它 |
 | `album_move_items.photoId` | 逐张撤销校验 | 无（`batchId` 有） | 明细留着，标 `photo` | 不复活。id 和 `movePhotoVersion` 列（`albumMoveSchema.ts`）变了也标 `photo` |
-| `albums.coverPhotoId` | 手动设定的封面 | 无；写入时 `checkCover` 校验照片存在 | 留着；读取时只有它仍是成员才用，否则退回自动封面（最早拍的成片，没有成片时取最早拍的成员），不报错 | id 相同则自动恢复；由软件删除满 30 天时 `purgeDeletedPhotos` 置 NULL |
+| `albums.coverPhotoId` | 手动设定的封面 | 无；写入时 `checkCover` 校验照片存在 | 留着；读取时只有它仍是成员且不在垃圾桶里才用，否则暂用自动封面 | id 相同则自动恢复；由软件删除满 30 天时 `purgeDeletedPhotos` 置 NULL |
 | `trash.photoId` | 软件垃圾桶里的照片 | 无 | `removePhotoRecord`、`removeLibrary` 同时删；`mergeRawRecord` 删 RAW 那行的 | 不恢复，还原的照片不在垃圾桶里 |
 | `deleted_photos.photoId`、`deleted_files.photoId` | 由软件删除的照片保留的手动数据和文件特征 | 无 | 软件删除时写入（`keepDeletedPhoto`、`keepDeletedFile`）；其他删除不写 | 认回原 id 后由 `finishRestores` 删；到期由 `purgeDeletedPhotos` 删 |
-| `library_covers.photoId` | 主人给图库封面选的照片，`library` 是图库级设置的键，`slot` 从 0 开始 | 有，`ON UPDATE / ON DELETE CASCADE` | 随外键删掉，那一格变回自动挑。在垃圾桶里或已不属于这个图库时行还留着，读取时当作没选过 | 不恢复 |
+| `library_covers.photoId` | 主人给图库封面选的照片，`library` 是图库级设置的键，`slot` 从 0 开始 | 有，`ON UPDATE / ON DELETE CASCADE` | 随外键删掉，那一格变回自动挑。在垃圾桶里或已不属于这个图库时行还留着，暂用自动图，仍保留手选状态 | 不恢复 |
+| `auto_covers.photoId` | 自动固定的主图或备用图 | 有，`ON UPDATE / ON DELETE CASCADE` | 照片行删除时级联清掉对应记录，读取时将可用备用图升为主图或补空位。放进垃圾桶只暂用备用图 | 已删除的记录不恢复，从垃圾桶恢复后原图归位 |
 | `pick_sources.photoId` | 原片文件身份，加入选片夹时核对 | 有，`ON UPDATE / ON DELETE CASCADE` | 随外键删掉 | 下次扫描重新写入；没有这行的照片加入时报「请重新扫描图库，核实原片」 |
 | `ocr_corrections.photoId` | 文字订正 | 无 | 移除图库文件夹、关闭文本识别都保留订正。通过软件删除照片后，满 30 天仍不在库里才由 `purgeDeletedPhotos` 清掉订正。合并 RAW 与 JPEG 时 `mergeRawRecord` 迁到 JPEG，同一画面同一行有冲突时 JPEG 优先 | 换路径重扫后，若照片 id 改变，旧订正不会自动关联。id 相同时，画面版本和行标记都匹配才生效，未匹配的订正可查阅、不参与搜索 |
 | `face_marks.photoId` | 主人整理过的脸 | 无 | 记录留着，人物页和张数都 `JOIN photos`，所以不计入；由软件删除的满 30 天随 `purgeDeletedPhotos` 清掉 | id 相同则继续生效；id 不同则成孤儿。RAW 和 JPG 两行合并时由 `mergePhotoMarks` 改到保留的那行（保留的那行已有记录时用它自己的） |
@@ -108,8 +113,8 @@
 | `faces.photoId`、`face_scans.photoId` | 分析结果 | 无 | 移除图库、扫描清理、删除照片都经 `dropPhotoFaces` 删掉。`face_version` 按 `ai/schema.ts` 的画面版本让两种服务的旧结果和暂存同时失效。主动清除按图库进行，只删当前人物服务的结果（`people.ts` 的 `clearAnalysis`）；换服务途中，正在显示的旧结果也一起删 | 派生，图库开着人物识别时自动重新识别 |
 | `albums.filter.placeGroupScopes`、`dismissed_suggestions.filter.placeGroupScopes` | 某个地点组只收哪些照片（数组）或排除哪些照片（`{ exclude: [...] }`），由纠偏并组写入，见 2.3 | 无 | 留着。名单里不在库的照片不命中，一个组的范围全部落空时分面把它列为已失效的值 | id 相同且仍在这个组里则继续生效，回来后进了别的组则不命中 |
 | `settings` 中以 `placeFillUndo:v1:` 开头的记录 | 保存填地点时改动的相册、已忽略建议的旧范围及匹配依据，范围可能引用照片 id | 无 | 不随照片删除逐条改写。撤销缺照时失败，记录到期后在下次保存时清理 | 同库重启仍校验整批旧值和手动版本，不给重扫回来的照片补做撤销 |
-| `photos.originalPhotoId` | 成片配对到的原片 | 无 | 派生，下次 `recomputeEditDetection` 整体重写 | 重算 |
-| 连拍组 id（`photos.seqGroupId`） | 部分组 id 由成员的拍摄时间和首张 id 哈希而来（`sequenceGroups.ts`） | 无 | 派生，整体重写 | 重算 |
+| `photos.originalPhotoId` | 成片配对到的原片 | 无 | 派生，扫描时只写回变化的行 | 重算 |
+| 连拍组 id（`photos.seqGroupId`） | 部分组 id 由成员的拍摄时间和首张 id 哈希而来（`sequenceGroups.ts`） | 无 | 派生，扫描时只写回变化的行 | 重算 |
 | HTTP / 命令行的参数 | `/api/photos/:id`、`/:id/screen`、`/:id/tiles`、`/:id/tile`、`/:id/portfolio`、`/:id/place`、`/api/photos/ratings`、`/api/photos/tags`（`ids`）、`/api/photos?ids=`、`photomap album add --ids` 等 | — | id 不存在：相册加入 / 移出忽略并报告（`splitKnown`）；打星、改标签跳过不在的，一张都不在才 404，撤销时全跳过也返回结果；其余 404 | — |
 | 内存缓存 | `services/tiles.ts` 的放大瓦片整图按照片 id 缓存 | — | 随进程，换张或关查看器时释放 | — |
 
@@ -177,17 +182,19 @@
 | `albums.filter` 的 `fileNames` | 文件名里要包含的文字，不是路径 | 不用改；只比文件名，目录搬家不影响。在软件之外改了文件名，这张照片可能掉出相册 |
 | `albums.filter` 的 `pathNames` | 文件名或所在文件夹名里要包含的文字，不是路径 | 不用改。文件夹名从图库自己的那一层算起，图库根改名后，靠那一层名字收进来的照片可能掉出相册 |
 | `compare_runs.mode` 的 `pending-root:` | 图库根路径（JSON 字符串）或 null | `moveLibrarySettings` 换键，`deleteLibrarySettings` 清除 |
-| `library_covers.library` | 图库级设置的键 `pathCompareKey(scanRoot)` | 换键：`libraryRelocate.ts` 调 `moveLibraryCovers`；移除图库时照片行删除，随外键清掉 |
+| `library_covers.library`、图库的 `auto_covers.owner` | 图库级设置的键 `pathCompareKey(scanRoot)` | 重新指定位置时 `libraryRelocate.ts` 调 `moveLibraryCovers` 同步换键。移除图库时 `libraries.ts` 显式清除该库的手选和自动记录 |
 | `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | JSON 对象，键 = `pathCompareKey(scanRoot)`（盘符 / UNC 转小写、去非根尾斜杠、折多余斜杠，POSIX 保留大小写，NULL 用 `__null__`）；值是高像素预览方式、已关闭的项（`compare: true` 表示关闭扫描后更新，缺省开启，与搜图开关独立）、上次扫描时间。预览方式三种值都显式存，**没有记录 = 按需**（新图库）；改默认值前就有的图库由 `db.ts` 的 `pinExistingLibrariesToEager` 一次性补写 `eager`，做完写 `settings.libraryPreviewDefault`。改默认值时要同样考虑已有图库。`db.ts` 的 `migrateLibrarySettingKeys` 在启动时幂等规整旧键 | `moveLibrarySettings` 把键从旧根换到新根；移除图库用 `deleteLibrarySettings` 清 |
 | `settings`：`libraryScanErrors` | 上次扫描出错的文件：JSON 对象，键同上（图库级设置键）；值 `{ total, items: [{ path, reason }] }`，`path` 是相对图库根的路径，`items` 每个图库最多 500 条，超出只计进 `total`。扫描结束（含被停止）时由 `services/scanErrors.ts` 的 `recordScanErrors` 更新：重新处理过的换成新结果，没处理到、读不到、不在扫描范围内的保留 | `moveScanErrors` 换键（相对路径不用改）；移除图库用 `deleteScanErrors` 清。丢了重扫即可重建 |
 | `trash.filesAtAdd` | 放入时各文件的绝对路径（写法同 `storageKey`）、大小、修改时间 | `applyRelocate` 按相对路径换根，`detectAndApplyMoves` 只改一对一配对的主文件和随它移动的原配 RAW，均由 `moveTrashPaths` 在同一事务内更新。大小和修改时间不变，核对不上仍拒绝删除。缺这一列的早期条目只核对主文件，配对 RAW 无法核实时同样拒绝 |
 | `deleted_files.path` | 已放进回收站的文件的绝对路径 | 整库搬家按相对路径换根；图库内识别出照片移动时，同一 id 在原目录里已删除的文件跟着换目录。目标已有记录时不覆盖，保留期不重新计算 |
 | `settings`：`editedFolders` | 成片**文件夹名**（不含分隔符，不分大小写），不是路径；判定时只看 `scanRoot` 以下的目录段，所以 `scanRoot` 或相对路径变了，判定结果会变 | 路径变后重算成片判定 |
-| `pick_links.source`、`pick_links.target` | 原片和选片夹里链接的绝对路径（写法同 `storageKey`）。是否已加入按 `source IN (storageKey, rawKey)` 现查，不存照片 id | 整库搬家由 `applyRelocate` 调 `movePickPaths` 换根（`UPDATE OR REPLACE`）。图库内移动由 `planPickMoves` 核实两端与目录身份，`applyPickMoves` 和照片配对在同一事务改登记，提交后才从第二遍排除链接。重选同一指定根时仅按旧登记的相对路径复核 |
+| `pick_links.source`、`pick_links.target` | 原片和选片夹里链接的绝对路径（写法同 `storageKey`）。整库从登记的 `source` 按 `storageKey` 和 `rawKey` 两个索引查照片，同一张照片只匹配一次；单张先按照片编号查，不存照片 id | 整库搬家由 `applyRelocate` 调 `movePickPaths` 换根（`UPDATE OR REPLACE`）。图库内移动由 `planPickMoves` 核实两端与目录身份，`applyPickMoves` 和照片配对在同一事务改登记，提交后才从第二遍排除链接。重选同一指定根时仅按旧登记的相对路径复核 |
 | `settings`：`pickFolder` | 选片夹的指定文件夹（`resolveCanonicalPath` 写法），空串或没有 = 原图旁 | 随整库搬家时 `movePickPaths` 一起换；扫描认出指定根移动且当前仍用此根时，`applyPickMoves` 同步换根 |
 | 后台任务的 `target`（内存，不落库） | 图库根，同写法 | 不用管，但搬家时要拒绝有任务在跑 |
 | 画廊网址的 `folder=` 参数（`web/src/utils/galleryFilterUrl.ts`） | 文件夹路径，存在网址里 | 书签里的旧网址不会被改 |
 | 环境变量 `PHOTOS_BASE_PATH`、`THUMBS_BASE_PATH`、`MINI_THUMBS_BASE_PATH`、`PREVIEWS_BASE_PATH`、`SCREEN_PREVIEWS_BASE_PATH` | 默认扫描目录和四个缓存目录；开发模式下相对启动时的工作目录解析，打包模式（`PHOTOMAP_PACKAGED=1`）下默认改放 `PHOTOMAP_DATA_DIR`（未传则取 `runtimeDir()`）且 `PHOTOS_BASE_PATH` 不再默认 `../test_photos` | — |
+
+`picks.ts` 的 `pickScanFilter` 在没有自建链接登记或本次未列出任何登记目标时跳过入库路径查询。其余情况分批查主文件和 RAW 路径，核实文件身份后才跳过链接。
 
 不存路径的：`albums` 的其他列、`album_presets.params`（预设参数里没有文件夹字段）、`place_groups`、`place_raw`、`deleted_photos`、`settings.trashFiles`。
 
@@ -233,18 +240,22 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 
 | 数据 | 存在哪 | 由什么算出 | 重算入口 |
 |---|---|---|---|
+| 画廊精简排版索引 | `gallery_layout` | 照片增删、排版输入列更新（包括星级、标签、成片和坐标的来源列）、`pick_sources` 或 `settings.libraryPreviewModes` 改动时，触发器在同一事务删除缓存 | `services/photoIndex.ts` 按需重建。已用过索引后，照片、选片、照片标记或预览地址停止变化一分钟且没有活跃任务时可后台重建，五分钟内最多一次，退出不等待 |
 | 场景分类 | `scene_prompts`、`scene_rules`、`scene_scores` | 文字缓存按模型、实际设备、查询前缀和原文分开。`ai_results.device` 记录图像的实际执行器，`scene_rules.device` 记录文字的实际执行器，混用时按描述顺序用逗号分隔。得分按规则版本隔离。规则变化后旧分不参与筛选 | `services/scenes/index.ts` 的 `classifyScenes` 只补指定照片缺失或已失效的类别 |
-| 分图库识别进度 | 当前连接的临时表 `progress_ai_results`、`progress_face_scans` | 按识别项、模型和图库汇总。结果变化时在同一事务内修正单张计数 | `services/ai/progressCounts.ts` 按需重建。已有图库新增照片时只补入该照片。新增图库、移走照片或垃圾桶变化时失效，关闭连接后丢弃，不影响识别结果 |
+| 分图库识别进度 | 当前连接的临时表 `progress_ai_results`、`progress_face_scans` | 按识别项、模型和图库汇总。结果变化时在同一事务内修正单张计数 | `services/ai/progressCounts.ts` 按需重建。已有图库增删照片、放进或移出垃圾桶时只修正该照片。新增图库、照片换库或编号变化时失效，关闭连接后丢弃，不影响识别结果 |
 | 本机识别结果 | `ai_results` | 按照片 id、用途、模型身份与画面版本。大小、修改时间、类型、尺寸、方向或缩略图版本变化时由 `ai_version` 失效。向量、文字和人物的 `device` 记录该次推理的设备，缺失为 NULL，不参与模型身份 | `services/ai` 按图库开关自动识别；大图「识别并保存」单独写入一张文字。主人清除的文字记 `error='cleared'`，不自动重做 |
+| 全画廊文字搜索索引 | 每个连接在内存中保留一份规范化文字行、结果行号和覆盖计数。估算超过 24 MiB 时仍搜完全部照片，但不保留索引 | 生效的文字模型、文字识别结果、人工订正、垃圾桶、照片增删及 id、存储路径、RAW 预览可用性或画面版本字段变化时失效 | `services/ocr/gallery.ts` 的 `searchAll` 分批核对画面指纹，按需重建。未识别清单单独查 |
+| 人物列表汇总 | 每个连接在内存中保留一份人物列表，不限字节数 | `people`、`faces`、`face_marks` 的临时触发器把新旧归属涉及的根人物记入 `changed_people`。换模型、照片增删或 id 更新、垃圾桶变化时整份失效 | `services/people.ts` 的 `listPeople` 在变动的根人物少于原列表一半时只重算这些人物，否则重算全部。`idx_faces_summary` 覆盖按模型和标记查询的汇总字段，跳过向量和头像内容 |
+| 搜图范围预览 | 每个连接在内存中只保留最近一组条件和计数，不限字节数 | 生效的搜图模型、筛选条件、照片、地点分组、垃圾桶或搜图识别结果变化时失效 | `services/ai/findPhotos.ts` 的 `previewFind` 按需统计。用主键统计已有记录，再用只收录 `payload IS NULL` 记录的部分索引 `ai_missing` 扣除没有向量的记录并区分失败和清除 |
 | 重复与相似的待办和版本 | `compare_runs.mode` | `pending-files` 记全局文件变化，`pending-root:` 加 `JSON.stringify(root)` 记单库待办（含 null）。`library-index-v1` 保存文件版本及实际参与的向量版本，`library-v1` 保存分组快照 | 完整发布在同一事务写入版本和快照。文件核对清对应库待办，全库核对清全部库待办，无新文件变化时清全局标记。仅更新向量不清文件待办。启动时的 `observedAi` 只去重通知，不能替代发布版本 |
-| 重复与相似的分组、文件摘要 | `compare_runs`、`file_digests` | 文件内容，和 `ai_features` 里正在生效的搜图模型的 `ai_results`。模型或相近标准变了整体重算，其余只补变化的部分 | `services/compareLibrary.ts` 的 `watchComparison`，按库开关安排扫描后和识别收尾的更新，照片范围或垃圾桶变化也会触发核对。手动更新走 `updateComparison` |
-| 拍摄时间：`dateTaken`（照片里记录的钟点，不带时区）、`tzOffset`、`tzInferred` | `photos` | 原图的日期标签 → 文件名 → 文件修改时间；时区只有来自日期标签的才有：取照片里的记录，没有则按 GPS 等推断（`tzInferred = 1`） | 扫描；`services/captureTime.ts`。比较先后用 `days.ts` 的 `takenMs`（SQL 里 `taken_ms`），不直接排钟点。`timePending = 1` 表示升级时还没从原图补读，启动和扫描时接着补（`services/captureTimeUpgrade.ts`） |
-| 成片判定：`isEdited`、`editReasons`、`originalPhotoId` | `photos` | 照片行里的线索列、路径（`storageKey`、`scanRoot`、`title`）、设置 `editedFolders`；**不读文件** | `editDetection.ts` 的 `recomputeEditDetection()`；`pnpm recompute-edit-detection`。自动触发：扫描结束、`removeLibrary`、`applyRelocate`、改成片文件夹。线索列本身要读文件重取：`pnpm backfill-edit-signals` |
+| 重复与相似的分组、文件摘要 | `compare_runs`、`file_digests` | 文件内容，和 `ai_features` 里正在生效的搜图模型的 `ai_results`。模型或相近标准变了整体重算，其余只补变化的部分 | `services/compareLibrary.ts` 的 `watchComparison`，按库开关安排扫描后和识别收尾的更新，照片范围或垃圾桶变化也会触发核对。手动更新走 `updateComparison`。图库页的 `libraryComparisonStatus` 分批核对搜图结果和文件版本，同一连接上 `total_changes()` 相同的请求共用计算和结果，计算期间有写入则不缓存结果 |
+| 拍摄时间：`dateTaken`（照片里记录的钟点，不带时区）、`tzOffset`、`tzInferred` | `photos` | 原图的日期标签 → 文件名 → 文件修改时间；时区只有来自日期标签的才有：取照片里的记录，没有则按 GPS 等推断（`tzInferred = 1`） | 扫描；`services/captureTime.ts`。比较先后用 `days.ts` 的 `takenMs`（SQL 里 `taken_ms`），不直接排钟点。`timePending = 1` 表示升级时还没从原图补读，首屏后（或启动超时后）和扫描时接着补（`services/captureTimeUpgrade.ts`） |
+| 成片判定：`isEdited`、`editReasons`、`originalPhotoId` | `photos` | 照片行里的线索列、路径（`storageKey`、`scanRoot`、`title`）、设置 `editedFolders`；**不读文件** | `editDetection.ts` 的 `recomputeEditDetection()`；`pnpm recompute-edit-detection`。扫描收尾见下文。其他触发条件：`removeLibrary`、`applyRelocate`、改成片文件夹。线索列本身要读文件重取：`pnpm backfill-edit-signals` |
 | 最终成片结果：`isFinal` | `photos` 的虚拟计算列（不占存储） | `portfolioPick`，为 NULL 时取 `isEdited`；定义只在 `db.ts` 的 `FINAL_EXPR` | 不用重算，读取时现算。改表达式要在迁移里删列重建 |
-| 连拍 / 包围分组：`seqGroupId`、`seqKind`、`seqIndex` | `photos` | 连拍线索列 + `isEdited`（挑重复文件时用，所以**先成片、后连拍**） | `sequenceGroups.ts` 的 `recomputeSequenceGroups()`；`pnpm recompute-sequence-groups`；触发时机同上。线索列：`pnpm backfill-sequence-signals` |
+| 连拍 / 包围分组：`seqGroupId`、`seqKind`、`seqIndex` | `photos` | 连拍线索列 + `isEdited`（挑重复文件时用，所以**先成片、后连拍**） | `sequenceGroups.ts` 的 `recomputeSequenceGroups()`；`pnpm recompute-sequence-groups`。扫描收尾见下文。移除图库、重新指定位置、修改成片文件夹或运行 `pnpm recompute-edit-detection` 时，判定成片后立即重算连拍。线索列：`pnpm backfill-sequence-signals` |
 | 拍摄时间来源：`timeFromFile`（1 = 照片和文件名里都没有时间，用的是文件修改时间） | `photos` | 扫描。旧库升级时 `db.ts` 的 `markFileTimes` 按「拍摄时间和文件修改时间相符且没有品牌、型号和曝光时间」只给还是 NULL 的照片补标，与 `settings.fileTimesMarked` 同一事务写入，中断后下次启动重来。同一事务把没有坐标、只有单张手动名的照片的 `locationName` 补成 `placeOverride` | 扫描时随整行重写。推荐地点（`placeSuggest.ts`）两边都排除这类照片 |
 | 有效坐标：`geoLat`、`geoLng` | `photos` 的虚拟计算列 | 完整的 `manualLat/manualLng` 优先，否则 `latitude/longitude`；定义只在 `db.ts` 的 `GEO_COLUMNS` | 读取时现算。旧库的表达式不同时 `prepareDB` 删列重建，记下 `rebuildManualGps`，启动时 `index.ts` 重新分组、解析地名后删掉这个标记 |
-| 地点组：`placeGroupId`、`place_groups` 的坐标均值与时间范围 | `photos`、`place_groups` | 照片的有效坐标与拍摄时间 | `places.ts` 的 `assignPlaceGroups()`；扫描结束、`removeLibrary` 调用。`pnpm backfill-places` |
+| 地点组：`placeGroupId`、`place_groups` 的坐标均值与时间范围 | `photos`、`place_groups` | 照片的有效坐标与拍摄时间 | `places.ts` 的 `assignPlaceGroups()`；扫描收尾有照片更新、删除、合并、补读时间、还原，新增带坐标的照片，或有遗留待办时才调用。`removeLibrary` 也会调用。`pnpm backfill-places` |
 | 地名解析结果：`photos.locationName`、`placeOriginalName`、`favoritePlaceId`、`city`、`country` | `photos` | `placeOverride` → 常用地点 → 组的 `overrideName` → `manualName` → `autoName` → 组的 `city`（例外由 `placeNameMode` 决定，优先级只在 `placeName.ts`）；`favoritePlaceId` 按有效坐标和 `favorite_places` 算，重叠取圆心最近、跳过 `excludedNames`；`city` / `country` 先取组的，组里没有时取 `manualCity` / `manualCountry`，没有坐标为 NULL | `places.ts` 的 `resolvePhotos()`（可只算一个组或一批照片）。常用地点增删改时整库重算 |
 | 组的自动地名：`autoName` 等、`place_raw` | `place_groups`、`place_raw` | 外部地图服务；已存候选可免费重新挑选 | `geocodePendingGroups`（**走外部 API，花额度**）；`recomputeAutoNames()`（只用已存候选，不花额度）；清掉：`libraries.ts` 的 `clearLibraryAutoPlaceNames`（保留手动名） |
 | 没有自带预览图：`rawNoPreview`（1 = 只有 RAW 且画面是占位图；不是只有 RAW 的为 NULL） | `photos` | RAW 文件 | 扫描；文件变了或换了文件时随整行重写 |
@@ -254,14 +265,24 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | EXIF、尺寸、拍摄参数 | `photos.exif`、`width` 等 | 原图；扫描只在文件大小或修改时间变了才重读 | `pnpm backfill-shooting-info`、`backfill-focus-point`、`backfill-sony-makernote`、`update-aspect-ratio` |
 | 缓存占用统计 | 内存快照 | 四个缓存目录第一层普通文件与 `photos` 引用关系（`scanStorage()`，HEIC 转换图仅认领 `mimeType = 'image/heic'`） | 按需生成预览后，`scheduleLibraryStorageRefresh()` 合并重算（5 秒节流、800 毫秒防抖），`getOnDemandPreviewDisplayBytes()` 优先读快照，无快照时查库，淘汰仍查库。扫描结束（含取消、失败）或手动刷新时，`settleLibraryStorage()` 主动重算，统计就绪后推送 `storage-changed`，扫描进度和扫描期间读取过期快照均不触发重算。 |
 | 找到的脸、特征、自动分组：`faces`、`face_scans` | 同名表 | 高像素预览（没有时用 HEIC 转换图或原图现缩）+ 本机识别服务 | MT 用 `faceTask.ts` 的 `startFaceTask()`、`analyseAgain()`，MyPhotoMap AI 由 `peopleAi.ts` 注册任务。`faceResults.ts` 的 `publishFaces` 在同一模型下只替换成功项并接回人工整理，切换来源需整批成功，`groupPublished` 完成分组；只重新分组用 `people.ts` 的 `regroupAll()`，不连识别服务。都不改 `people`、`face_marks` 的归属和 `face_exclusions`，只更新 `face_marks` 对上的位置和 `lost` |
-| 图库列表与维护共用的照片汇总、图库封面 | 按根目录缓存在内存中，连接内临时触发器将变化记入 `library_dirty` | `photos` 相关字段变化标记新旧根，同时使跨库地点归属失效。`place_groups` 变化只重算地点归属。垃圾桶、手选封面或预览方式变化刷新对应库封面，缺失缩略图清单变化刷新所有库封面 | `libraries.ts` 的 `libraryStats` 按标记重算汇总，首次读取、换连接或其他连接提交导致 `data_version` 变化时全量重算。列表与维护汇总共用 `currentLibraryCovers`，由它调用 `libraryCovers` 补齐失效的封面 |
-| 相册成员、实际封面、散页、相纸预览、建议草稿 | **不落库**，每次查询实时算 | — | — |
+| 图库列表与维护共用的照片汇总、图库封面 | 按根目录缓存在内存中，连接内临时触发器将变化记入 `library_dirty` | `photos` 相关字段变化标记新旧根。只有增删已入组照片、改变所属组或已入组照片换库时，才使跨库地点归属失效。`place_groups` 变化只重算地点归属。垃圾桶、手选或自动封面、预览方式变化刷新对应库封面，缺失缩略图清单变化刷新所有库封面 | `libraries.ts` 的 `libraryStats` 按标记重算汇总，首次读取、换连接或其他连接提交导致 `data_version` 变化时全量重算。列表与维护汇总共用 `currentLibraryCovers`，由它调用 `libraryCovers` 补齐失效的封面 |
+| 相册成员、散页、建议草稿 | **不落库**，每次查询实时算 | — | — |
+
+**扫描收尾的成片和连拍匹配**。改动匹配依据时用 `markMatchingPending()` 给 `settings` 的 `scanMatchingPending` 写入新值。扫描外删除照片记录、只删 JPG 后改用 RAW、修改成片文件夹、补读拍摄时间和补写成片线索也要在写入事务中标记。没有待办就跳过匹配。有待办时，`scanMatching.ts` 的 `settleMatching` 按 `rowid` 顺序分批读取全库所需字段，保留机型尺寸平票时的先后顺序。先判定成片，再用本轮结果挑选连拍中的重复文件，只写回有变化的行。
+
+写回前核对待办值和其他连接的 `data_version`，同一连接写入地名不影响匹配。连续两次被打断时，在一个同步事务中读完、匹配并写回。扫描期间其他操作留下的待办也会触发地点重算。没有差异或末批提交时只清除核对地点时看到的待办。地点处理或匹配出错时记录日志，继续发送通知、保存错误明细和扫描时间。中断或出错后保留的待办由下次扫描补算，即使没有新照片也会处理。
+
+**搜图结果索引**。`ai/schema.ts` 在 `ai_results` 上为 `task='clip' AND payload IS NOT NULL` 的记录建立局部索引 `ai_clip_valid`。`compareLibrary.ts` 的 `aiSignature` 统计结果数量、最大行号与行号之和，`comparePictures.ts` 的 `picturePages` 核对照片编号、向量长度和指纹。两处都要显式指定 `INDEXED BY ai_clip_valid`，否则 SQLite 可能选用主键索引，逐行回表访问带向量的记录。
+
+文字搜索索引、人物列表汇总、搜图范围预览、重复与相似的核对数和未标地点分组都按数据库连接复用。`services/readRevision.ts` 用临时触发器在同一事务内更新本连接的版本，回滚时一并撤销。其他连接提交写入后，SQLite 的 `data_version` 变化，这些结果都失效。换连接后重新按需计算。
 
 **判断「是不是成片」一律读 `isFinal`**（SQL、接口返回、前端、命令行相同）。`isEdited` 只表示自动识别结果，仅识别过程、原片配对、修图信息、连拍挑重复文件使用；`server/test/final-rule.test.ts` 限定了能读 `isEdited` / `portfolioPick` 的文件和次数。`PRAGMA table_info` 不列出计算列，判断它是否存在要用 `table_xinfo`。
 
 重算入口**不能写用户数据**：上面这些只写派生列，不碰 `portfolioPick`、`rating`、`userTags`、`placeOverride` 和手动地点各列（`placeNameMode`、`gpsArea`、`manualLat`、`manualLng`、`manualName`、`manualCity`、`manualCountry`）；扫描对已有照片的 `UPDATE` 也不含这些列。
 
 **旧库升级拍摄时间**（`services/captureTimeUpgrade.ts`）：库里还有带 `Z` 的 `dateTaken` 时，`prepareDB()` 先用 `VACUUM INTO` 备份到数据库旁的 `backups/`，再在一个事务里改成钟点（只有旧值等于 EXIF `DateTimeOriginal` 且记了时区的照片直接算准；其余先保持原来显示的钟点、标 `timePending`，启动后从原图补读，没有拍摄日期但记了时区的也在此列）；磁盘不够或备份失败就不升级，后端只回答说明（`middleware/upgradeBlocked.ts`）。备份里有全部用户数据，程序不会自动删除。
+
+**画廊索引版本**。改动排版字段、排序、选片校验、成片或坐标公式（`db.ts` 的 `FINAL_EXPR`、`GEO_COLUMNS`）、RAW 后缀（`utils/rawFile.ts`）、预览像素门槛、格式清单或地址规则（`screenPreview.ts`）时，必须同步提高 `services/layoutCache.ts` 的 `version`，并核对触发器覆盖所有输入列。重建前写入带唯一编号的空记录，压缩后只更新编号仍匹配的空记录。没有时区偏移量的照片按电脑时区排序。数据库身份、电脑时区名、版本或校验值不符以及未写完的记录均不复用。
 
 ### 4.2 用户数据：绝不能丢
 
@@ -273,6 +294,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 每个图库的识别开关，和识别是否暂停 | `ai_switches`（`task`、`root`、`enabled`）、`settings`：`aiPaused`。`enabled=0` 表示主人关过或清除过识别结果，软件不得自己改回。新图库由 `ai/store.ts` 的 `switches` 写入：原有图库全部关闭时为 0，否则为 1 | 再次开关、移除图库、重置主库 |
 | 本机识别服务的手填地址和密钥 | 用量库 `api_keys` 的 `local-ai` 记录，v1 地址和密钥始终配对。显式选择原版 Immich ML 时 `key` 为空字符串，`secret` 存协议、回环地址、离线确认与模型选择的 JSON，读取时重新校验。环境变量和当前用户的自动凭据不写入数据库 | 切换到自动连接或重新保存，重置主库不清 |
 | 相册本身：名称、说明、手动封面、筛选条件、顺序、来源预设 | `albums` | 删相册；重置数据库 |
+| 普通相册和图库固定的自动封面、相纸与备用图 | `auto_covers`（见 2.1），`settings.autoCoversSince` 记录启用时间，用于识别旧相册 | 主动重选替换对应格，改回自动只撤掉手选，保留自动主图和备用图。重新指定图库位置先清目标键下两类封面，再一起迁移。删相册由 `album_cover_delete` 清该册，移除图库清该库，照片删除随外键清理，重置数据库清空 |
 | 相册里的手动加入 / 移出 | `album_photos` | 删相册（外键级联）；重置数据库。**删照片不会删它**，这是有意的（见第 2 节）；照片 id 变了会成孤儿 |
 | 移动和移出记录 | `album_moves`、`album_move_batches`、`album_move_items` | 删来源相册（`deleteAlbum` 删 `album_moves`，批次和明细级联）；撤销后用掉的行删除，批次的最后一条删掉时由 `move_row_DELETE` 顺带删批次；照片保留期满由 `purgeDeletedPhotos` 清；重置数据库 |
 | 手动成片标记 | `photos.portfolioPick` | 照片行被删（移除图库、扫描清理；垃圾桶页删除保留 30 天）；重置数据库 |
@@ -293,7 +315,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 人物识别用哪种服务、MT 的地址和模型 | `settings`：`peopleProvider`、`faceServiceAddress`（MT），`faceModel`（当前可查结果）、`previousMtFaceModel`（切回 MT 的模型）、`mtFaceRebuild`（中断的 MT 重算目标）。开关与另两项共用 `ai_switches`。旧的 `peopleEnabled`、`peopleFolders` 已不使用 | 重置数据库（识别服务的密钥在 `api_keys`，不受影响） |
 | 由软件删除的照片保留的手动数据 | `deleted_photos`、`deleted_files`，以及仍留在 `album_photos`、`album_moves`、`albums.coverPhotoId` 里的记录 | 到期：`deletedAt` 早于等于 `KEEP_DAYS`（30）天前，由 `purgeDeletedPhotos` 清，照片已在库里的不清；每个 `deleted_files` 行按自己的 `deletedAt` 到期。启动时一次（升级受阻时不跑）、之后每 24 小时、每次扫描处理前各调一次。重置数据库 |
 | 关掉了哪些确认框（「以后不再显示」） | `settings`：`skippedConfirms`（JSON 字符串数组，元素是 `web/src/composables/confirmSkip.ts` 的 `IDS` 里登记的标识；读写只走 `server/src/services/confirmSkip.ts`，一次只追加一个或整体清空，坏值按空数组） | 设置 → 通用 → 确认弹窗 →「全部恢复」；重置数据库 |
-| 图库封面：选了哪些照片、用哪种排法 | `library_covers`（见 2.1）；`settings`：`libraryCoverLayout`（`mix` / `eight` / `four`，没有或无效时按 `mix`，所有图库共用） | 「改回自动挑选」、移除图库只清这个图库选的照片；照片行被删时清那一格；重置数据库 |
+| 图库封面：选了哪些照片、用哪种排法 | `library_covers`（见 2.1）；`settings`：`libraryCoverLayout`（`mix` / `eight` / `four`，没有或无效时按 `mix`，所有图库共用） | 「改回自动挑选」只清一格，「全部改回自动挑选」和移除图库清该库所有手选；照片行被删时清那一格；重置数据库 |
 | 图库级设置（预览方式、已关闭的项、上次扫描时间） | `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | 移除图库；重置数据库 |
 | 照片大小、搜索历史、地点页地图和照片的分界、大图顶栏和底栏是否固定、照片信息是否展开、是否显示对焦点记号和画廊空格放大提示次数 | 浏览器 `localStorage`：`gallery.photo-size`、`search-history`（每套最近 20 条）、`places-curtain`、`viewer-tools`、`viewer-info`、`viewer-focus-mark`、`gallery-peek-hints` | 清除站点数据、换浏览器；搜索历史还能在界面里删。重置数据库不清 |
 | API 密钥、用量 | `api-usage.sqlite3` | 界面里删除；**重置数据库不会清** |
@@ -319,7 +341,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 |---|---|---|
 | **改照片 id**（生成规则、与路径脱钩、迁移） | 1、2、4.2 | 第 2 节每一行都要同事务迁移：`album_photos`、`album_moves`、`album_move_items`、`albums.coverPhotoId`、`trash`、`deleted_photos`、`deleted_files`、两类筛选条件里的 `placeGroupScopes`，并保住 `portfolioPick`、`rating`、`userTags`、`placeOverride` 和手动地点各列；迁完重算成片、连拍；新 id 的唯一性（`newPhotoId`）。迁不了就不要改 |
 | **改照片路径 / 图库根**（搬家、扫描配对、改大小写、改规范化方式） | 1、3 全部、4.1 | id 保持不变；3.2 每一行都要改（缓存文件按照片 id 命名、不用改名，只需改非 HEIC 的 `originalUrl`）；整库搬家还要重映射 `filter.folders`（`albums`、`dismissed_suggestions` 两处）并给图库级设置换键；之后重算成片、连拍，`invalidateLibraryStorage()`；整库搬家在有后台任务时拒绝；全程一个事务、出错能回滚。参考 `libraryRelocate.ts`。图库内扫描配对（`scan.ts` 的 `detectAndApplyMoves`）在第一遍收集后、第二遍处理前执行，复用 `queryPhotosUnderDir` / `filterDeletedPhotos` 的 `unreadableDirs` 与 `ENOENT`/`ENOTDIR` 判断，配对键 = `文件名（区分大小写） + fileSize + stat.mtime.toISOString()`，排除核实过的随行选片链接后严格一对一（任一边 > 1 不配），只在同一次扫描、本次根目录之下（按目录边界，不限 `scanRoot`、`scanRoot` 用 `pickOuterRoot`）配对，单事务更新 `storageKey`、`rawKey`、非 `/preview/` 的 `originalUrl`、`scanRoot` 和垃圾桶、还原记录里的路径（不改 `filter.folders`），失败整体回滚并按未配对继续扫描；只挪动照片时 `scanTask.ts`、`index.ts` 与 `SettingsCenter.vue` 仍需按 `moved` 触发刷新 |
-| **删除照片**（新增删除入口、改扫描清理或移除图库） | 2、3.3、4.2 | 用 `scan.ts` 的 `removePhotoRecord` 删 `photos` 行、`trash` 行和四类缓存文件（HEIC 转换图没有列，用 `cacheNames.ts` 的 `heicPreviewFileName(id)` 算）；要让手动数据能在还原后接上，删行前调 `keepDeletedPhoto`（目前只有垃圾桶页删除和扫描清理垃圾桶里的照片这样做）；**不要**级联删 `album_photos`、`album_moves`；之后重算成片、连拍、`assignPlaceGroups()` + `resolvePhotos()`；整库移除时清图库级设置；`invalidateLibraryStorage()`。扫描清理须先复查根目录可访问性（失败则跳过整次清理并置 `cleanupSkipped`）、跳过 `walk()` 记下的 `unreadableDirs` 之下的记录、按带目录边界前缀加 `ESCAPE '\'` 查询并精确复核，且单文件检查用 `statSync`（仅 `ENOENT`/`ENOTDIR` 算已删除，其余错误只打日志跳过该文件，不记入 `unreadableDirs`）。同时想清楚会丢的：`portfolioPick`、`rating`、`placeOverride`、手动地点各列、空组的 `overrideName`，以及引用被删组 id 的筛选条件（只有填地点、纠偏会迁移它们，见 2.3） |
+| **删除照片**（新增删除入口、改扫描清理或移除图库） | 2、3.3、4.2 | 用 `scan.ts` 的 `removePhotoRecord` 删 `photos` 行、`trash` 行和四类缓存文件（HEIC 转换图没有列，用 `cacheNames.ts` 的 `heicPreviewFileName(id)` 算）；要让手动数据能在还原后接上，删行前调 `keepDeletedPhoto`（目前只有垃圾桶页删除和扫描清理垃圾桶里的照片这样做）；**不要**级联删 `album_photos`、`album_moves`；之后重算成片、连拍、`assignPlaceGroups()` + `resolvePhotos()`；整库移除时清图库级设置；`invalidateLibraryStorage()`。扫描清理须先复查根目录可访问性（失败则跳过整次清理并置 `cleanupSkipped`）、跳过 `walk()` 记下的 `unreadableDirs` 之下的记录、按带目录边界前缀加 `ESCAPE '\'` 查询并精确复核，且单文件检查用 `statSync`（仅 `ENOENT`/`ENOTDIR` 算已删除，其余错误只打日志跳过该文件，不记入 `unreadableDirs`）。核对结束后和每次删除前都要复查根目录，访问不了就置 `cleanupSkipped` 并停止清理。本轮列出后才消失的文件留到下次扫描识别移动或确认删除。清理每约 12 毫秒在记录之间让出执行，逐条删除前还须确认文件仍不存在、同一编号的记录仍指向原路径。其他情况保留记录。同时想清楚会丢的：`portfolioPick`、`rating`、`placeOverride`、手动地点各列、空组的 `overrideName`，以及引用被删组 id 的筛选条件（只有填地点、纠偏会迁移它们，见 2.3） |
 | **只删除 JPG、RAW 中的一个**（新增删除入口） | 1、2 | 不要删 `photos` 行。只删 RAW：`rawKey` 置 NULL，其他不动。只删 JPG（实况视频一起删，只删 RAW 时视频不动）：同一行改用 RAW，清空实况照片各列，`storageKey` 换成 RAW、`rawKey` 置 NULL，并重读信息、重做画面和缓存，调 `scan.ts` 的 `switchToRaw`（与扫描里 `findExisting` + `processPhotoFile` 同一套）。删掉的文件用 `keepDeletedFile` 记下 |
 | **改垃圾桶或删除到回收站的流程** | 1、2、3.2、4.2 | 原图只经 `services/recycleBin.ts` 放进 Windows 回收站，进不了就失败，不能加彻底删除的后备；删哪些文件只按服务端 `trash.deleteKind` 的记录，不用网页传来的类型；删除前核对 `trash.filesAtAdd` 与当前文件的路径、大小、修改时间，以及确认时的整桶 `rev`（改任何一张的 `deleteKind` 都会变）和各类文件个数，对不上整次不删；放入后文件配对有变化的不删；有实况视频时先核对全部文件，再用 `liveProblem` 重新列文件夹、重新读标识，按扫描的规则（`liveGroups`）确认视频仍归这张照片，然后先删视频、后删照片，视频没删成就不动照片；旁边有标识相同却还没配对的 MOV 时也不删，除非它按规则归排在前面的同名照片（那张可以没入库）；照片自己没有标识时不看旁边的 MOV；标识读不到不等于不相同，读不到就不删；读旁边文件的标识前先经 `bin.inspect`，不触发云端下载；只删一份时也核对保留文件；在 Windows 文件操作前再次核对大小和修改时间，拒绝过长或有路径段以点、空格结尾的路径；文件确认进了回收站才改数据库；删除任务登记为 `delete`，与扫描同走读硬盘线；删除进行中拒绝移除图库和重置（`hasActiveTask('delete')`） |
 | **改缓存命名**（`utils/cacheNames.ts`、后缀、目录、URL 格式） | 3.3、3.4 | 3.3 列出的所有使用方一个不漏；`libraryStorage.ts` 的 `scanStorage()` 同时决定占用统计与残留清理范围，改了会把在用文件算成残留并误删；旧文件怎么迁移（参考 `services/cacheMigration.ts`）；重置要清到新目录 |
@@ -355,11 +377,16 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 
 ### 读取与刷新的边界
 
+- **启动**。正常启动时先打开数据库、升级表结构、订阅识别和比较事件并读取比较基准，再监听端口。只有进入画廊才需要等待精简排版索引，其他页面各自按需读取。第一个页面绘出主要内容后由 `useFirstPage` 通知后端；监听后 10 秒仍未收到通知也会开始。`afterFirstPage` 只执行一轮，分别清理到期删除记录、检查待补拍摄时间、继续未完成的人物分组、恢复人物任务、连接识别服务并继续未暂停的识别。
 - **完整范围**。检索、筛选、排序和跨区间选择按操作指定的完整范围计算，不能局限于已加载项。全库搜索和统计优先用索引、聚合，只返回所需结果。判断规则沿用[统一来源](SOURCES.md)。
+- **读取时补封面**。普通相册和图库正常读取可按编号校验已有选择，只为缺位查询候选并通过 `autoCovers.ts` 的 `saveMissing` 补写。选图不持写锁，提交前发现其他连接已写入则重读，写锁忙时暂存在内存，下次读取再试。相册设置预览和命令行试运行只读。图库没有扫描完成时间且有活动扫描任务时，该图库及包含其照片的相册只展示，不固定，手选和相册主动重选仍保存。命令行删除相册未确认时用 `?preview=1` 读取。
 - **非核心且计算成本低的派生结果**可不落库，也无需在各处写入逻辑中添加刷新触发器。例如相册页优先显示相册集和封面，主内容显示后约 300 至 500 毫秒，由建议模块异步刷新一次建议草稿。用户提前点开时立即读取并取消待执行的刷新。若请求已发出或本次已有有效结果，直接复用。此例外只适用于可重算的草稿，不包括用户已确认的操作。
 - **相册墙**。前端只在当前墙面共享列表和散页概览，刷新时替换。卡片按视口分批查缩略图，背景只取样本，建议入口和面板共用当前结果。内页在照片列表为空且未加载时调用 `store.fetchAll()` 读取精简排版索引，再按成员和用途补齐字段。不要把这项依赖带回墙面。
-- **相册统计**。`albums.ts` 的 `currentStats` 按数据库连接在内存中复用各册统计和散页概览。同一连接写入 `photos`、`albums` 或 `album_photos` 后，临时触发器标记失效，回滚时标记也回滚。其他连接提交后由 `data_version` 检出变化。下次读取时清空缓存，按需重算。事务内跳过缓存，普通相册封面另行核对。
+- **相册统计**。`albums.ts` 的 `currentStats` 按数据库连接在内存中复用各册统计和散页概览。用 `readRevision('albums')` 跟踪照片、相册和手动成员的变化，版本改变后按需重算。固定封面不参与统计。事务内跳过缓存，普通相册封面另行核对。
 - **相册读取**。`albumRead.ts` 在工作线程的只读事务中查建议、内页成员编号、各预设的建议条数和参数预览。离页、关闭预设管理或新请求替换旧请求时，取消对应的排队或计算。`idx_photos_album` 供手动相册汇总城市、日期和成片数，`idx_photos_final` 供散页从全部成片中排除已收照片，`idx_photos_backdrop` 供背景从有缩略图的照片中优先取成片、再补其他照片。
+- **重复与相似**。`compareLibrary.ts` 的 `librarySnapshot` 按分组、忽略记录和硬链接别名收集编号，一次查询核对 `storageKey`、`fileSize` 和 `lastModified`，排除已移出、进垃圾桶或版本不符的照片。`compareView` 应用忽略记录后只返回剩余分组的成员和别名。核对数按照片编号与文件版本、垃圾桶、比较索引和模型变化重算，不能用统计或快照代替操作前的原文件核对。
+- **未标地点**。`placeSuggest.ts` 在内存中保留当前数据库连接的分组快照。依赖的表和列见 `services/readRevision.ts` 的 `inputs.unplaced`。只有读取列表摘要时才核对变化并按需重算，分组内容相同就沿用原版本号。扫描或查地名期间，选组和翻页沿用当前连接的快照。快照版本不符或选组时发现成员已删除，页面会重读列表，按照片编号定位，保留正在填写的内容。选中组后按该版本取完整成员编号、排版尺寸和建议，勾选与整组填写使用完整编号。`PlacePhotos.vue` 分批读取可见行和查看器当前位置附近的缩略图地址与拍摄时间，每批最多 60 张，不混用不同版本的分页。
+- **足迹**。网页跨页面复用位置索引，按数据库连接标识和变更序号请求更新。服务端按编号合并变更，只补新增或更新的点，删除或失去有效坐标的照片只传编号。成片标记监听 `isEdited` 和 `portfolioPick` 的写入，只在 `isFinal` 改变时补发该点。首次读取、连接改变、其他连接提交写入导致 `data_version` 变化、序号无效或比当前落后超过 10,000 条变更时重取完整索引。夜景聚合和悬停预览所需的地名、缩略图地址随索引按字典传输，打开照片时再取原图地址。
 - **画廊示例**。首屏只取排版和交互必需的数量、日期、方向校正后的宽高、照片标识等，缩略图按视口加载。需要完整 EXIF 时与打开大图并行读取，可有限预取相邻照片。正常打开和连续翻图时不得闪现「EXIF 加载中」、上一张的信息或出现布局跳动，也不能延迟显示大图来等详情。丢弃过期响应，区分字段缺失和读取失败，如实显示。
 
 ### 验收方法

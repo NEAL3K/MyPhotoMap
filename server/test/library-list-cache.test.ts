@@ -36,6 +36,13 @@ test('图库列表复用时仍核对在线状态，扫描、照片变化和重�
   assert.equal(first.photoCount, 1)
   assert.equal(first.online, true)
   assert.equal(first.covers.length, 1)
+  // 自动封面首次写入会标记图库，下一次读取处理完标记后应一直复用。
+  assert.ok(getDB().prepare("SELECT 1 FROM auto_covers WHERE kind='library'").get())
+  const settled = (await listLibraries(false))[0].covers
+  const writes = getDB().prepare('SELECT total_changes()').pluck()
+  const before = writes.get()
+  for (let i = 0; i < 3; i++) assert.equal((await listLibraries(false))[0].covers, settled)
+  assert.equal(writes.get(), before)
   await add('two.jpg', 200)
   await scanOnce(dir)
   await refreshLibraryStorage()

@@ -8,6 +8,7 @@
         v-model:valid="valid"
         v-model:cover-id="coverId"
         v-model:auto-cover-id="autoCoverId"
+        v-model:cover-failed="coverFailed"
         v-model:cover-pending="coverPending"
         :cover-for="{ albumId: album.id }"
         :base-filter="album.filter"
@@ -49,6 +50,7 @@ const busy = ref(false)
 const error = ref('')
 const autoCoverId = ref<string | null>(null)
 const coverPending = ref(false)
+const coverFailed = ref(false)
 const coverId = ref<string | null>(props.album.coverSelectedId)
 
 // 范围是否和相册现有的不同：按规范化后的内容比较（键顺序、空列表不算差别）
@@ -59,6 +61,7 @@ const patch = computed(() => {
   if (name.value.trim() !== props.album.name) p.name = name.value.trim()
   if ((description.value.trim() || null) !== (props.album.description ?? null)) p.description = description.value.trim() || null
   if (filterChanged.value && filter.value) p.filter = filter.value
+  if (coverFailed.value) return p
   if (autoCoverId.value) p.autoCoverId = autoCoverId.value
   else if (coverId.value !== props.album.coverSelectedId) p.coverPhotoId = coverId.value
   return p

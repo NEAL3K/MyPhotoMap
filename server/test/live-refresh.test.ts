@@ -191,10 +191,28 @@ describe('改动后发出通知', () => {
     })
   }
 
-  it('改成片文件夹', async () => {
+  it('改成片文件夹会留下匹配待办并通知页面', async () => {
+    const { matchingPending } = await import('../src/services/scanMatching')
+    assert.equal(matchingPending(), false)
     seed('a')
     const r = await call('PUT', '/api/config/edited-folders', { folders: ['out'] })
     assert.equal(r.status, 200)
+    assert.ok(matchingPending())
+    assert.equal(changed().length, 1)
+  })
+
+  it('改成片文件夹后不用扫描，连拍就会改选同一次快门的原片', async () => {
+    seed('a', { storageKey: '/lib/x/out/a.jpg', isEdited: 0 })
+    seed('b', { isEdited: 0 })
+    seed('c', { isEdited: 0 })
+    db.exec("UPDATE photos SET title=id, burstUuid='burst', fileSize=100, subSecTimeOriginal=CASE id WHEN 'c' THEN '200' ELSE '100' END")
+    const { recomputeSequenceGroups } = await import('../src/services/sequenceGroups')
+    recomputeSequenceGroups()
+    const members = () => db.prepare('SELECT id FROM photos WHERE seqGroupId IS NOT NULL ORDER BY seqIndex').pluck().all()
+    assert.deepEqual(members(), ['a', 'c'])
+    const r = await call('PUT', '/api/config/edited-folders', { folders: ['out'] })
+    assert.equal(r.status, 200)
+    assert.deepEqual(members(), ['b', 'c'])
     assert.equal(changed().length, 1)
   })
 

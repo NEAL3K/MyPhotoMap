@@ -23,6 +23,7 @@
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../composables/firstPage'
 import { ui } from '../composables/uiText'
 /**
  * 相册内页：/albums/:id 是一本相册，/albums/loose 是散页。
@@ -159,6 +160,8 @@ useAppEvents((e) => {
   if (e.type === 'albums-changed' && target.value !== 'loose' && e.albumId != null && e.albumId !== target.value) return
   load()
 })
+
+useFirstPage(() => state.value !== 'loading' && !store.loading)
 </script>
 
 <style scoped>

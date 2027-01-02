@@ -59,6 +59,23 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
     Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() })
     try { app.unmount() } finally { Reflect.deleteProperty(globalThis, 'window') }
   })
+  const failed = t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 503 }))
+  await viewer.ask()
+  assert.match(notes.at(-1)!.text, /放进垃圾桶失败/)
+  assert.equal(viewer.asking.value, false)
+  assert.deepEqual(added, [])
+  failed.mock.restore()
+  let deliver!: (response: Response) => void
+  const delayed = t.mock.method(globalThis, 'fetch', () => new Promise<Response>(resolve => { deliver = resolve }))
+  const waiting = viewer.ask()
+  assert.equal(viewer.asking.value, false)
+  deliver(Response.json({ items: [], defaultFiles: 'raw', rev: '1' }))
+  await waiting
+  delayed.mock.restore()
+  assert.equal(viewer.asking.value, false)
+  assert.match(notes.at(-1)!.text, /没有 RAW 可删/)
+  assert.deepEqual(added, [])
+  trash.defaultFiles = 'both'
   viewer.ask()
   assert.equal(viewer.asking.value, true)
   // 重查期间撤下待确认的写操作，旧的确认回调或快捷键也不能提交。

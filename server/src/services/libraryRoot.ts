@@ -11,7 +11,7 @@ import { normalizeFolderPath, pathCompareKey, resolveCanonicalPath, samePath } f
 /** 在数据库已有 scanRoot 中查找与 target 相同的图库根（按 samePath）；找不到返回 null */
 export function findExistingLibraryRoot(target: string): string | null {
   const rows = getDB()
-    .prepare('SELECT DISTINCT scanRoot FROM photos WHERE scanRoot IS NOT NULL')
+    .prepare("SELECT DISTINCT COALESCE(scanRoot,'') AS scanRoot FROM photos WHERE COALESCE(scanRoot,'') <> ''")
     .all() as { scanRoot: string }[]
   for (const r of rows) {
     if (samePath(r.scanRoot, target)) return r.scanRoot

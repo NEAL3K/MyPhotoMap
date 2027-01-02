@@ -1,9 +1,21 @@
 import { setImmediate } from 'node:timers/promises'
 import { getDB } from '../../db'
 
+const preparing = new WeakMap<ReturnType<typeof getDB>, Map<string, Promise<void>>>()
+
+/** 按 ai_root_list 跳到下一个图库，冷启动也不逐行读完整索引。 */
+export function rootListSql(root: string) {
+  return `WITH RECURSIVE roots(library) AS (
+    SELECT min(${root}) FROM photos p
+    UNION ALL
+    SELECT (SELECT min(${root}) FROM photos p WHERE ${root}>roots.library) FROM roots WHERE library IS NOT NULL
+  )
+  SELECT library FROM roots WHERE library IS NOT NULL`
+}
+
 /**
  * 每种统计只存每个模型、图库的一行。临时表和触发器随连接销毁，写入失败或回滚时
- * 计数也一起回滚。照片范围改变后按需重建，普通识别只重算本张的贡献。
+ * 计数也一起回滚。增删照片、进出垃圾桶和普通识别只修正本张的贡献。
  */
 export function progressCounts<T extends { root: string }>(
   table: 'ai_results' | 'face_scans', task: string, model: string | null, retry: string | null,
@@ -29,6 +41,22 @@ export function progressCounts<T extends { root: string }>(
             DELETE FROM ${cache} WHERE NOT EXISTS (SELECT 1 FROM ${cache} WHERE root=COALESCE(NEW.scanRoot,''));
             UPDATE ${cache} SET (${names})=(SELECT ${add} ${from} AND p.id=NEW.id)
               WHERE root=COALESCE(NEW.scanRoot,'') AND (cursor IS NULL OR NEW.id < cursor);
+          END`)
+          continue
+        }
+        if ((source === 'photos' && event === 'DELETE') || source === 'trash') {
+          if (event === 'UPDATE') {
+            db.exec(`CREATE TEMP TRIGGER ${trigger} AFTER UPDATE OF photoId ON trash
+              WHEN OLD.photoId IS NOT NEW.photoId BEGIN DELETE FROM ${cache}; END`)
+            continue
+          }
+          // 删除照片或放进垃圾桶前仍能按原条件扣除；恢复后才重新符合条件。
+          const restore = source === 'trash' && event === 'DELETE'
+          const id = source === 'photos' ? 'OLD.id' : restore ? 'OLD.photoId' : 'NEW.photoId'
+          const delta = Object.entries(fields).map(([name, sql]) => `${cache}.${name} ${restore ? '+' : '-'} (${sql})`)
+          db.exec(`CREATE TEMP TRIGGER ${trigger} ${restore ? 'AFTER' : 'BEFORE'} ${event} ON ${source} BEGIN
+            UPDATE ${cache} SET (${names})=(SELECT ${delta} ${from} AND p.id=${id})
+            WHERE (cursor IS NULL OR ${id}<cursor) AND root=(SELECT ${root} FROM photos p WHERE p.id=${id});
           END`)
           continue
         }
@@ -80,38 +108,68 @@ export function progressCounts<T extends { root: string }>(
     const exists = db.prepare(`SELECT 1 FROM ${cache} WHERE ${key} LIMIT 1`)
     if (exists.get(task, model) && !pending.get(task, model)) return
     const init = db.prepare(`INSERT INTO ${cache} SELECT ?,?,?,library,'',${Object.keys(fields).map(() => 0)}
-      FROM (SELECT DISTINCT ${root} library FROM photos p)`)
-    const boundary = db.prepare(`SELECT p.id FROM photos p WHERE ${root}=? AND p.id>=? ORDER BY p.id LIMIT 1 OFFSET 512`).pluck()
+      FROM (${rootListSql(root)})`)
+    const boundary = db.prepare(`SELECT p.id FROM photos p WHERE ${root}=? AND p.id>=? ORDER BY p.id LIMIT 1 OFFSET ?`).pluck()
     const page = (end: string) => db.prepare(`UPDATE ${cache} SET cursor=@end,
       (${names})=(SELECT ${add} ${from} AND ${root}=@root AND p.id>=@start ${end})
       WHERE kind=@task AND version IS @model AND root=@root`)
     const part = page('AND p.id<@end'), last = page('')
+    // 首批保守取数。慢盘缩短下一批，预留前台请求时间。
+    let starts = 0
+    let size = 16
     while (db.open) {
-      if (!exists.get(task, model) && !init.run(task, model, retry).changes) return
+      if (!exists.get(task, model)) {
+        // 连续迁移图库等操作会反复清空游标。限制同一项重启次数。
+        if (++starts > 3) { finish(); return }
+        if (!init.run(task, model, retry).changes) return
+      }
       const row = pending.get(task, model) as { root: string; cursor: string } | undefined
       if (!row) return
-      const end = boundary.get(row.root, row.cursor) as string | undefined
+      const start = performance.now()
+      const end = boundary.get(row.root, row.cursor, size) as string | undefined
       const query = end === undefined ? last : part
       query.run({ task, model, root: row.root, start: row.cursor, end: end ?? null })
+      const elapsed = performance.now() - start
+      if (elapsed > 15) size = Math.max(1, Math.floor(size / 2))
+      else if (elapsed < 5) size = Math.min(32, size * 2)
       yield
     }
   }
-  return {
-    async prepare() {
-      for (const _ of pages()) await setImmediate()
+  const key = JSON.stringify([table, task, model, retry])
+  function ready() {
+    const rows = db.prepare(`SELECT cursor FROM ${cache} WHERE kind=? AND version IS ?`).all(task, model) as { cursor: string | null }[]
+    return rows.length ? rows.every(row => row.cursor === null) : !db.prepare('SELECT 1 FROM photos LIMIT 1').get()
+  }
+  function finish() {
+    // 同步兜底必须整项重算，不能把部分完成的图库当作完整结果。
+    db.prepare(`DELETE FROM ${cache} WHERE kind=? AND version IS ?`).run(task, model)
+    api.read()
+  }
+  const api = {
+    ready, finish,
+    prepare() {
+      const jobs = preparing.get(db) ?? new Map<string, Promise<void>>()
+      preparing.set(db, jobs)
+      const active = jobs.get(key)
+      if (active) return active
+      const job = (async () => {
+        for (const _ of pages()) await setImmediate()
+      })().finally(() => jobs.delete(key))
+      jobs.set(key, job)
+      return job
     },
     read() {
-      // 后台任务和事务内调用不能异步等待。已有分段统计就接着算，否则
-      // 直接按索引分组，无需重复读取图库列表。两条路径共用计数表达式。
+      // 同步调用只允许首次直接查询。网页请求先 await prepare，不在这里抢跑剩余批次。
       const cached = db.prepare(`SELECT cursor FROM ${cache} WHERE kind=? AND version IS ?`).all(task, model) as { cursor: string | null }[]
       if (!cached.length) {
         db.prepare(`INSERT INTO ${cache} SELECT @task,@model,@retry,${root},NULL,${Object.values(fields)}
           ${selection('@task', '@model', '@retry')} GROUP BY 4`).run({ task, model, retry })
       } else if (cached.some(row => row.cursor !== null)) {
-        for (const _ of pages()) { /* 同步完成 */ }
+        throw new Error('识别统计尚未完成')
       }
       const rows = db.prepare(`SELECT root,${names} FROM ${cache} WHERE kind=? AND version IS ? AND total>0`).all(task, model) as T[]
       return new Map(rows.map(r => [r.root, r]))
     },
   }
+  return api
 }

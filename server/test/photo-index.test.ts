@@ -16,7 +16,7 @@ test('排版索引按拍摄时间和入库顺序排列，不预读详情，打�
   const home = useTempHome()
   t.after(home.cleanup)
   const { prepareDB, getDB } = await import('../src/db')
-  const { photoIndex } = await import('../src/services/photoIndex')
+  const { photoIndex, invalidatePhotoIndex } = await import('../src/services/photoIndex')
   const { photosRouter } = await import('../src/routes/photos')
   const { broadcastEvent } = await import('../src/services/websocket')
   prepareDB()
@@ -31,9 +31,18 @@ test('排版索引按拍摄时间和入库顺序排列，不预读详情，打�
   db.prepare("UPDATE photos SET locationName='外滩',storageKey='example/2024/a.jpg' WHERE id='a'").run()
   db.prepare("UPDATE photos SET locationName='园林',city='苏州' WHERE id='b'").run()
   const writes = () => db.prepare('SELECT total_changes()').pluck().get()
+  // 模拟准备期间表不可读。两个窗口共享失败，修复后下一次读取可重新建立。
+  db.exec('ALTER TABLE pick_sources RENAME TO hidden_sources')
+  try {
+    const failed = photoIndex()
+    assert.equal(photoIndex(), failed)
+    await assert.rejects(failed, /pick_sources/)
+  } finally {
+    db.exec('ALTER TABLE hidden_sources RENAME TO pick_sources')
+  }
   const before = writes()
   const index = await photoIndex()
-  assert.equal(writes(), before)
+  assert.equal(writes(), before + 2)
   assert.equal(await photoIndex(), index)
   assert.ok(!('body' in index))
   const { columns, rows } = JSON.parse(gunzipSync(index.compressed).toString())
@@ -92,7 +101,23 @@ test('排版索引按拍摄时间和入库顺序排列，不预读详情，打�
       if (scope === 'link') assert.equal(result[0].software, 'Editor')
       if (scope === 'filter') assert.equal(result[0].cameraName, 'fixture')
     }
+    // 清掉内存后复用磁盘索引，检查实际详情请求的查询计划。
+    invalidatePhotoIndex()
+    await photoIndex()
+    const token = () => db.prepare('SELECT token FROM gallery_layout WHERE body IS NOT NULL').pluck().get()
+    const saved = token()
+    assert.ok(saved)
+    invalidatePhotoIndex()
+    await photoIndex()
+    assert.equal(token(), saved)
+    const statements = t.mock.method(db, 'prepare')
     const details = await (await fetch(base + '?ids=a')).json() as { id: string; exif: string; editedPhotoIds: string[] }[]
+    const sql = statements.mock.calls.map(call => String(call.arguments[0])).find(q => q.startsWith('SELECT id, originalPhotoId FROM photos'))
+    statements.mock.restore()
+    assert.ok(sql)
+    const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all('["a"]') as { detail: string }[]
+    assert.ok(plan.some(row => /SEARCH photos USING INDEX idx_photos_originalPhotoId/.test(row.detail)))
+    assert.ok(!plan.some(row => /SCAN photos/.test(row.detail)))
     assert.deepEqual(details.map(p => p.id), ['a'])
     assert.equal(JSON.parse(details[0].exif).Model, 'fixture')
     assert.deepEqual(details[0].editedPhotoIds, ['b', 'c'])
@@ -122,7 +147,7 @@ test('排版索引按拍摄时间和入库顺序排列，不预读详情，打�
   const after = writes()
   const rebuilt = await building
   assert.equal(await photoIndex(), rebuilt)
-  assert.equal(writes(), after)
+  assert.equal(writes(), after + 2)
   const updated = JSON.parse(gunzipSync(rebuilt.compressed).toString())
   assert.equal(updated.rows.length, 515)
   const ids = new Set(updated.rows.map((row: string[]) => row[updated.columns.indexOf('id')]))

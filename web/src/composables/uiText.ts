@@ -168,6 +168,7 @@ export const translations = {
   '放弃修改': 'Discard changes',
   '全部': 'All',
   '未标地点': 'No location',
+  '未标地点列表已更新': 'The list of photos without a location has been updated.',
   '未命名': 'Unnamed',
   '读取中…': 'Loading…',
   '没有符合条件的照片': 'No matching photos',
@@ -496,11 +497,6 @@ export function uiLabel(label: string) {
 export function filterLabel(n: number) {
   if (!n) return ui('筛选')
   return isEnglish.value ? `Filter, ${n} active` : `筛选，已设 ${n} 项条件`
-}
-
-/** 中文和地名的「恢复自动」同字，英文要说明恢复的是封面 */
-export function coverResetLabel() {
-  return isEnglish.value ? ui('恢复自动封面') : ui('恢复自动')
 }
 
 // 同一句中文，人物选择是待执行的动作，相册记录是已经完成的移动。

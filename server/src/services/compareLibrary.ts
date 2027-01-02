@@ -1,12 +1,14 @@
+import { setImmediate as nextTurn } from 'node:timers/promises'
 /** 扫描和画面分析结束后更新。窗口只读已发布快照，不发起推理或扫描。 */
 import { isAncestorPath } from '../utils/scanRoot'
 import { getDisabledFeatures, pendingKey } from './librarySettings'
 import { libraryRoots, rootOf } from './ai/store'
 import { getDB } from '../db'
+import { readRevision } from './readRevision'
 import { modelKey } from './ai/client'
 import { DAY_SQL } from './photoFilter'
 import { findIdentical, digestOf, readState, type FileState, type Unchecked } from './fileContent'
-import { pictureSource, pictureRows, updatePictures, type Graph } from './comparePictures'
+import { pictureSource, picturePages, updatePictures, type Graph } from './comparePictures'
 import { backgroundRecognition, cancelTask, enqueueTask, hasActiveTask, listTasks, onTaskChange, type TaskContext } from './tasks'
 import { broadcastEvent, onAppEvent } from './websocket'
 
@@ -41,19 +43,31 @@ function save(key: string, data: unknown) {
   getDB().prepare('INSERT OR REPLACE INTO compare_runs(mode,data) VALUES (?,?)').run(key, JSON.stringify(data))
 }
 
-export function librarySnapshot() {
+export function librarySnapshot(ignored: { photoA: string; photoB: string }[] = []) {
   const saved = load<Snapshot>('library-v1')
   if (!saved) return
   // 即使任务尚在排队，已移出、换内容或进垃圾桶的记录也不能用于操作。
   // 拍摄日只用于展示，读当前记录，不写入分组缓存。修改时间和待补读的旧时间均不作为拍摄日。
-  const valid = getDB().prepare(`SELECT ${versionSql},
-    CASE WHEN p.timeFromFile IS NOT 1 AND p.timePending IS NOT 1 THEN ${DAY_SQL()} END AS captureDay
-    ${rowsFrom} AND p.id=?`)
-  for (const [id, f] of Object.entries(saved.files)) {
-    const row = valid.get(id) as Pick<Member, 'version' | 'captureDay'> | undefined
-    if (row?.version !== f.version) delete saved.files[id]
-    else f.captureDay = row.captureDay
+  const ids = new Set([...saved.exact.flat(), ...saved.similar.flat()])
+  for (const { photoA, photoB } of ignored) {
+    ids.add(photoA)
+    ids.add(photoB)
   }
+  // 被忽略的旧路径可能是硬链接，需先映射回主路径再统计。
+  if (ignored.length) for (const [id, file] of Object.entries(saved.files)) {
+    if (file.aliases.some(alias => ids.has(alias))) ids.add(id)
+  }
+  for (const id of ids) for (const alias of saved.files[id]?.aliases ?? []) ids.add(alias)
+  // 旧快照可能还包含未入组的照片。按编号批量核对，只保留版本一致的成员。
+  const rows = getDB().prepare(`SELECT p.id, ${versionSql},
+    CASE WHEN p.timeFromFile IS NOT 1 AND p.timePending IS NOT 1 THEN ${DAY_SQL()} END AS captureDay
+    ${rowsFrom} AND p.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...ids])) as (Member & { id: string })[]
+  const files: Snapshot['files'] = Object.create(null)
+  for (const row of rows) {
+    const f = saved.files[row.id]
+    if (f?.version === row.version) files[row.id] = { ...f, captureDay: row.captureDay }
+  }
+  saved.files = files
   if (saved.model !== pictureSource()?.key) {
     saved.similar = []
     saved.analysed = 0
@@ -120,12 +134,38 @@ async function checkFiles(rows: Row[], cache: State, ctx: TaskContext, scope?: S
 
 /** 与完整快照在同一事务记录本轮版本，部分发布或中断时保留待办。 */
 type Scope = { root: string | null; full?: 'exact' | 'similar' }
+// 与原来的 ORDER BY p.id 保持一致。每次取完一页再让出，不跨请求持有读游标。
+async function comparisonRows(ctx: TaskContext) {
+  const rows: Row[] = []
+  for (const page of filePages()) {
+    ctx.signal.throwIfAborted()
+    rows.push(...page)
+    await nextTurn()
+  }
+  return rows
+}
+
+function* filePages() {
+  const read = getDB().prepare(rowsSql + ' AND p.id > ? ORDER BY p.id LIMIT 512')
+  let cursor: string | number = -Infinity
+  for (;;) {
+    const page = read.all(cursor) as Row[]
+    yield page
+    if (page.length < 512) return
+    cursor = page[page.length - 1].id
+  }
+}
+
 async function rebuild(ctx: TaskContext, scan: boolean, scope?: Scope): Promise<boolean> {
   const db = getDB()
+  await nextTurn()
+  ctx.signal.throwIfAborted()
   const cache: State = load<State>('library-index-v1') ?? { checked: [], exact: [] }
+  await nextTurn()
+  ctx.signal.throwIfAborted()
   const last = load<Snapshot>('library-v1')
   const full = scan || !last
-  const state = full ? await checkFiles(db.prepare(rowsSql + ' ORDER BY p.id').all() as Row[], cache, ctx, scope) : cache
+  const state = full ? await checkFiles(await comparisonRows(ctx), cache, ctx, scope) : cache
   const { checked } = state
   let { exact } = state
   const present = db.prepare(`SELECT 1 ${rowsFrom} AND p.id=?`)
@@ -210,7 +250,7 @@ async function rebuild(ctx: TaskContext, scan: boolean, scope?: Scope): Promise<
         if (scan && !scope && !dirty) db.prepare("DELETE FROM compare_runs WHERE mode='pending-files'").run()
       }
     })()
-    index = { db, data: project(next) }
+    index = { db, external: db.pragma('data_version', { simple: true }) as number, data: project(next) }
     broadcastEvent({ type: 'compare-changed' })
   }
   // 即使分组因模型切换消失，也保留仍然有效的手工忽略。
@@ -230,14 +270,19 @@ async function rebuild(ctx: TaskContext, scan: boolean, scope?: Scope): Promise<
   try {
     // 其他图库只加入已发布的版本，避免带入尚在识别或已关闭自动更新的照片。
     const frozen = new Set(scope ? [] : libraryRoots().map(rootOf).filter(root => getDisabledFeatures(root).compare))
-    const rows = pictureRows(source).filter(r => {
-      if (!canonical.has(r.id)) return false
-      const version = r.row + ':' + r.version
-      if ((scope ? r.root !== scope.root : frozen.has(r.root)) &&
-          (cache.graph?.model !== source.key || (cache.vectors?.[r.id] ?? cache.graph.nodes[r.id]?.version) !== version)) return false
-      vectors[r.id] = version
-      return true
-    })
+    const rows = []
+    for (const page of picturePages(source)) {
+      ctx.signal.throwIfAborted()
+      rows.push(...page.filter(r => {
+        if (!canonical.has(r.id)) return false
+        const version = r.row + ':' + r.version
+        if ((scope ? r.root !== scope.root : frozen.has(r.root)) &&
+            (cache.graph?.model !== source.key || (cache.vectors?.[r.id] ?? cache.graph.nodes[r.id]?.version) !== version)) return false
+        vectors[r.id] = version
+        return true
+      }))
+      await nextTurn()
+    }
     if (scope?.full === 'similar' && cache.graph) {
       for (const row of rows) if (row.root === scope.root) delete cache.graph.nodes[row.id]
     }
@@ -274,11 +319,12 @@ function project(cache?: State) {
   const skipped = new Map(cache?.unchecked?.map(r => [r.id, r.physical]))
   return { files, skipped, model: cache?.graph?.model }
 }
-let index: { db: ReturnType<typeof getDB>; data: ReturnType<typeof project> } | undefined
+let index: { db: ReturnType<typeof getDB>; external: number; data: ReturnType<typeof project> } | undefined
 function projection() {
   const db = getDB()
   if (!db.prepare("SELECT 1 FROM compare_runs WHERE mode='library-index-v1'").get()) index = undefined
-  if (index?.db !== db) index = { db, data: project(load<State>('library-index-v1')) }
+  const external = db.pragma('data_version', { simple: true }) as number
+  if (index?.db !== db || index.external !== external) index = { db, external, data: project(load<State>('library-index-v1')) }
   return index.data
 }
 
@@ -287,53 +333,93 @@ function countCurrent() {
   const source = pictureSource()
   const present = new Set<string>()
   const all = new Set<string>(), exact = new Set<string>(), similar = new Set<string>()
-  const rows = getDB().prepare(`SELECT p.id, ${versionSql} ${rowsFrom}`).iterate() as Iterable<Row>
-  for (const r of rows) {
-    present.add(r.id)
-    const f = files.get(r.id)
-    if (f?.version === r.version) {
+  const rows = getDB().prepare(`SELECT p.id, ${versionSql} ${rowsFrom}`).raw().all() as [string, string][]
+  for (const [id, version] of rows) {
+    present.add(id)
+    const f = files.get(id)
+    if (f?.version === version) {
       all.add(f.key)
       exact.add(f.key)
       if (source && model === source.key && f.vector) similar.add(f.key)
-    } else all.add(skipped.get(r.id) ?? r.id)
+    } else all.add(skipped.get(id) ?? id)
   }
   return { total: all.size, checked: exact.size, analysed: similar.size, present }
 }
 let counts: { db: ReturnType<typeof getDB>; changes: unknown; value: ReturnType<typeof countCurrent> } | undefined
 function coverage() {
   const db = getDB()
-  const changes = db.prepare('SELECT total_changes()').pluck().get()
+  const changes = JSON.stringify([readRevision('compare'), pictureSource()?.key])
   if (counts?.db !== db || counts.changes !== changes) counts = { db, changes, value: countCurrent() }
   return counts.value
 }
 
-let status: { db: ReturnType<typeof getDB>; changes: unknown; value: ReturnType<typeof readStatus> } | undefined
+let status: { db: ReturnType<typeof getDB>; changes: unknown; value: ReturnType<typeof comparisonStatusValue> } | undefined
 export function comparisonStatus() {
   const db = getDB()
   const changes = db.prepare('SELECT total_changes()').pluck().get()
-  if (status?.db !== db || status.changes !== changes) status = { db, changes, value: readStatus() }
+  if (status?.db !== db || status.changes !== changes) status = { db, changes, value: comparisonStatusValue() }
   return status.value
 }
 
-function readStatus() {
+function comparisonStatusValue() {
+  const work = readStatus()
+  let step = work.next()
+  while (!step.done) step = work.next()
+  return step.value
+}
+
+async function loadStatus(db: ReturnType<typeof getDB>, changes: unknown) {
+  const work = readStatus()
+  let step = work.next()
+  while (!step.done) {
+    await nextTurn()
+    if (!db.open || db !== getDB()) throw new Error('图库已切换')
+    step = work.next()
+  }
+  if (changes === db.prepare('SELECT total_changes()').pluck().get()) status = { db, changes, value: step.value }
+  return step.value
+}
+
+let reading: { db: ReturnType<typeof getDB>; changes: unknown; promise: ReturnType<typeof loadStatus> } | undefined
+
+export async function libraryComparisonStatus() {
+  const db = getDB()
+  const changes = db.prepare('SELECT total_changes()').pluck().get()
+  if (status?.db === db && status.changes === changes) return status.value
+  if (reading?.db === db && reading.changes === changes) return reading.promise
+  const promise = loadStatus(db, changes)
+  reading = { db, changes, promise }
+  try { return await promise }
+  finally { if (reading?.promise === promise) reading = undefined }
+}
+
+function* readStatus() {
   const { files, model } = projection()
   const source = pictureSource()
-  const versions = new Map(pictureRows(source).map(r => [r.id, r.row + ':' + r.version]))
+  const versions = new Map<string, string>()
+  for (const page of picturePages(source)) {
+    for (const r of page) versions.set(r.id, r.row + ':' + r.version)
+    yield
+  }
   const roots = new Map(libraryRoots().map(key => {
     const root = rootOf(key)
     return [root, { root, auto: !getDisabledFeatures(root).compare, total: 0, exact: 0, similar: 0, available: 0, model: !!source, changed: false, removed: false }]
   }))
-  for (const row of getDB().prepare(rowsSql).iterate() as Iterable<Row>) {
-    const lib = roots.get(row.root)!
-    lib.total++
-    const file = files.get(row.id)
-    if (file?.version !== row.version) continue
-    lib.exact++
-    const version = versions.get(row.id)
-    if (version) lib.available++
-    if (version && model === source?.key && file.vector === version) lib.similar++
-    else if (version || file.vector) lib.changed = true
-    if (file.vector && !version) lib.removed = true
+  for (const page of filePages()) {
+    for (const row of page) {
+      const lib = roots.get(row.root)
+      if (!lib) continue
+      lib.total++
+      const file = files.get(row.id)
+      if (file?.version !== row.version) continue
+      lib.exact++
+      const version = versions.get(row.id)
+      if (version) lib.available++
+      if (version && model === source?.key && file.vector === version) lib.similar++
+      else if (version || file.vector) lib.changed = true
+      if (file.vector && !version) lib.removed = true
+    }
+    yield
   }
   return [...roots.values()]
 }
@@ -348,7 +434,7 @@ let active: Promise<unknown> | undefined
 let observedAi = ''
 function aiSignature(source = pictureSource()) {
   return source ? JSON.stringify([source.key, getDB().prepare(
-    "SELECT count(*) n, max(rowid) last, sum(rowid) revision FROM ai_results WHERE task='clip' AND model=? AND payload IS NOT NULL"
+    "SELECT count(*) n, max(rowid) last, sum(rowid) revision FROM ai_results INDEXED BY ai_clip_valid WHERE task='clip' AND model=? AND payload IS NOT NULL"
   ).get(modelKey(source.model))]) : ''
 }
 

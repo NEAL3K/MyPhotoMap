@@ -8,14 +8,14 @@
         <span>{{ state }}</span>
         <span class="cv-hint">{{ hint }}</span>
         <button v-if="repick" type="button" class="cv-reset" :disabled="disabled" @click="reset">{{ canReset ? ui('改回自动挑选') : ui('重新挑选封面') }}</button>
-        <button v-else type="button" class="cv-reset" :class="{ 'is-hidden': !canReset }" :tabindex="canReset ? 0 : -1" @click="reset">{{ coverResetLabel() }}</button>
+        <button v-else type="button" class="cv-reset" :class="{ 'is-hidden': !canReset }" :tabindex="canReset ? 0 : -1" @click="reset">{{ ui('改回自动挑选') }}</button>
       </div>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { ui, coverResetLabel } from '../../composables/uiText'
+import { ui } from '../../composables/uiText'
 /** AlbumFields 里的封面一节：宽版放在表单栏，紧凑版放在顶部的预览里 */
 import { ref } from 'vue'
 import AlbumStack from './AlbumStack.vue'

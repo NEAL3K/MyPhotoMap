@@ -76,12 +76,13 @@
 
 <script setup lang="ts">
 import { ui, isEnglish } from '../../../composables/uiText'
-import { placeFailure } from './placeText'
+import { placeFailure, wallClock } from './placeText'
 /** 「地点」的中间：地图和盖在下面的照片。看大图和照片查看器是同一个组件，缩略图上多一个勾选圆圈 */
 import { nextTick, computed, ref, shallowRef, watch } from 'vue'
 import { requestPhotos, usePhotosStore, type Photo } from '../../../stores/photos'
 import { isAllSelected, toggleAllSelected } from '../../../utils/gallerySelection'
-import { UNNAMED_PLACE } from '../../../utils/placesApi'
+import { blocksWithin } from '../galleryRows'
+import { fetchSegmentPage, UNNAMED_PLACE } from '../../../utils/placesApi'
 import PhotoRows from '../PhotoRows.vue'
 import PhotoView from '../PhotoView.vue'
 import { useScrollRows } from '../useScrollRows'
@@ -102,6 +103,7 @@ export interface PlacePhoto {
 }
 
 const props = defineProps<{
+  segmentVersion?: string
   photos: PlacePhoto[]
   /** 哪一组；换了就重新打开看图部分 */
   setKey: string | number
@@ -111,7 +113,7 @@ const props = defineProps<{
   trackView?: boolean
 }>()
 const picked = defineModel<Set<string>>('picked', { required: true })
-const emit = defineEmits<{ (e: 'notice', text: string, error: boolean): void; (e: 'locate', id: string): void }>()
+const emit = defineEmits<{ (e: 'stale', id: string): void; (e: 'notice', text: string, error: boolean): void; (e: 'locate', id: string): void }>()
 
 const mid = ref<HTMLElement | null>(null)
 const { top, shut, glide, dragging, shown, toggle: toggleCurtain, onPointerDown, onKey } = useCurtain(mid)
@@ -132,15 +134,18 @@ watch(() => props.setKey, () => {
 })
 const countRow = ref<HTMLElement | null>(null)
 const viewRef = ref<InstanceType<typeof PhotoView> | null>(null)
-const byId = computed(() => new Map(props.photos.map((p) => [p.id, p])))
+const pages = shallowRef(new Map<string, PlacePhoto>())
+const byId = computed(() => new Map(props.photos.map((p) => [p.id, pages.value.get(p.id) ?? p])))
 const order = computed(() => new Map(props.photos.map((p, i) => [p.id, i])))
 
 // ---- 照片和画廊一样排成等高的行。比例在图库数据里，直接打开这一页时要等它读到 ----
 const store = usePhotosStore()
-if (!store.items.length && !store.loading) void store.fetchAll()
+watch(() => props.segmentVersion, version => {
+  if (!version && !store.items.length && !store.loading) void store.fetchAll()
+}, { immediate: true })
 const stored = computed(() => new Map(store.items.map((p) => [p.id, p])))
-const parts = computed(() => !store.items.length && store.loading ? []
-  : [{ key: 'all', cards: props.photos.map((p) => ({ photo: stored.value.get(p.id) ?? ({ id: p.id } as Photo), seq: null })) }])
+const parts = computed(() => !props.segmentVersion && !store.items.length && store.loading ? []
+  : [{ key: 'all', cards: props.photos.map((p) => ({ photo: props.segmentVersion ? p as unknown as Photo : stored.value.get(p.id) ?? ({ id: p.id } as Photo), seq: null })) }])
 const rows = useScrollRows({ scroller: grid, parts, target: 155, head: 0 })
 
 // 点过的那张。同一组重新读取（保存之后）时留在原来那张
@@ -153,9 +158,47 @@ const index = computed(() => order.value.get(photoId.value ?? '') ?? 0)
 // ---- 照片的完整数据（预览地址、对焦点、有没有 RAW 等）：列表里没有，看到附近时才分段读；读到之前显示缩略图 ----
 const BLOCK = 60
 const AHEAD = 10
+// 整组勾选只依赖编号，缩略图和拍摄时间按当前可见行补齐。
+watch([() => props.segmentVersion, () => props.setKey], ([version, key], _, cleanup) => {
+  pages.value = new Map()
+  if (!version) return
+  let active = true
+  const loaded = new Set<number>()
+  const stop = watch([rows.range, rows.layout, index, viewing], async () => {
+    const offsets = new Set<number>()
+    for (const row of blocksWithin(rows.layout.value.rows, rows.range.value)) {
+      for (const cell of row.cells) offsets.add(Math.floor(order.value.get(cell.card.photo.id)! / BLOCK) * BLOCK)
+    }
+    if (viewing.value) for (const i of [index.value - AHEAD, index.value, index.value + AHEAD]) {
+      if (i >= 0 && i < props.photos.length) offsets.add(Math.floor(i / BLOCK) * BLOCK)
+    }
+    for (const offset of offsets) {
+      if (!active || loaded.has(offset)) continue
+      loaded.add(offset)
+      try {
+        const page = await fetchSegmentPage(version, String(key), offset)
+        if (!active) return
+        const next = new Map(pages.value)
+        for (const p of page) next.set(p.id, { ...props.photos[order.value.get(p.id)!], ...p, label: wallClock(p.dateTaken) })
+        pages.value = next
+      } catch (e) {
+        if (active && (e as { status?: number }).status === 409) {
+          const top = grid.value?.scrollTop ?? 0
+          const visible = blocksWithin(rows.layout.value.rows, [top, top + (grid.value?.clientHeight ?? 0)])
+          const anchor = viewing.value ? photoId.value : visible[0]?.cells[0]?.card.photo.id ?? props.photos[offset]?.id
+          if (anchor) emit('stale', anchor)
+          return
+        }
+        loaded.delete(offset)
+        if (active) emit('notice', placeFailure('读取照片失败', e), true)
+      }
+    }
+  }, { immediate: true })
+  cleanup(() => { active = false; stop() })
+}, { immediate: true })
 const details = shallowRef(new Map<string, Photo>())
 const asked = new Set<string>()
-const views = computed(() => props.photos.map((p) => details.value.get(p.id) ?? ({ id: p.id, thumbnailUrl: p.thumbnailUrl ?? undefined } as Photo)))
+const views = computed(() => props.photos.map((p) => details.value.get(p.id) ?? ({ id: p.id, thumbnailUrl: byId.value.get(p.id)?.thumbnailUrl ?? undefined } as Photo)))
 watch([() => props.photos, index, viewing], ([list, i, active]) => {
   if (!active) return
   const blocks = new Set([i - AHEAD, i, i + AHEAD].filter((k) => k >= 0 && k < list.length).map((k) => Math.floor(k / BLOCK)))

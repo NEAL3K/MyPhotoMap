@@ -438,13 +438,14 @@
       <div v-if="wireToast" class="wire-toast" role="status" aria-live="polite">
         <span class="wire-toast-text">{{ wireToast.text }}</span>
         <ToastAction v-if="wireToast.canUndo" class="wire-toast-undo"
-          :disabled="graphOpBusy" :action="{ label: ui('撤销'), run: undoWireToast }" />
+          :disabled="graphOpBusy || coverBusy" :action="{ label: ui('撤销'), run: undoWireToast }" />
       </div>
     </Transition>
   </ToolPage>
 </template>
 
 <script setup lang="ts">
+import { useFirstPage } from '../composables/firstPage'
 import { ui, isEnglish } from '../composables/uiText'
 import { displayError } from '../locales/errors'
 import { openSettings } from '../composables/settingsControl'
@@ -567,6 +568,8 @@ function onCoversShown(n: number) {
 }
 
 const coverBusy = ref(false)
+let seenCovers: string[] = []
+watch([selKey, () => slotOn.value !== null], () => { seenCovers = [] })
 const coverChangeTip = ref('')
 let coverRevision = 0
 const changedAt = new Map<string | null, number>()
@@ -584,10 +587,12 @@ async function changeCover(path: string, method: 'PUT' | 'POST', body: Record<st
   try {
     const result = await authJson(path, method, body)
     if (result.covers && (changedAt.get(root) ?? 0) <= start) receiveCovers(root, result.covers)
+    if (result.nextHistory && body.excludeCoverIds === seenCovers) seenCovers = result.nextHistory
+    if (body.layout) coverLayout.value = body.layout as CoverLayout
     if (result.undoToken) {
       showWireToast({ text: ui('已更换封面'), canUndo: true, undo: () =>
-        changeCover(path, 'POST', { root, action: 'undo', token: result.undoToken }) }, 5000)
-    } else if (body.action === 'undo') showWireToast({ text: ui('已撤销'), canUndo: false }, 2200)
+        changeCover('/api/libraries/cover/change', 'POST', { root, action: 'undo', token: result.undoToken }) }, 5000)
+    } else if (body.action === 'undo') showWireToast({ text: result.restored ? ui('已撤销') : ui('封面已更改，无法撤销'), canUndo: false }, 2200)
   } catch (e: any) {
     showResult(ui('设置失败：{0}', e?.message || e), true)
     await reloadList()
@@ -598,9 +603,8 @@ async function changeCover(path: string, method: 'PUT' | 'POST', body: Record<st
 const selectedSlot = () => cur.value?.covers[slotOn.value ?? 0]?.slot
 const pinCover = (photoId: string) => changeCover('/api/libraries/cover', 'PUT', { root: cur.value!.root, slot: selectedSlot(), photoId })
 const reroll = (action: 'single' | 'group' | 'reset') =>
-  changeCover('/api/libraries/cover/change', 'POST', { root: cur.value!.root, action, slot: selectedSlot() })
+  changeCover('/api/libraries/cover/change', 'POST', { root: cur.value!.root, action, slot: selectedSlot(), excludeCoverIds: seenCovers })
 function pickCoverLayout(layout: CoverLayout) {
-  coverLayout.value = layout
   return changeCover('/api/libraries/cover-layout', 'PUT', { layout })
 }
 const batchOpen = ref(false)
@@ -2168,6 +2172,7 @@ watch([lookFor, panelRef, graphRef, aiNow, cur], async () => {
 }, { flush: 'post' })
 
 async function undoWireToast() {
+  if (coverBusy.value) return
   const t = wireToast.value
   if (t?.undo) {
     clearWireToast()
@@ -2839,9 +2844,9 @@ watch(() => route.query, ({ root, add, recognition }) => {
 onMounted(() => {
   document.addEventListener('keydown', onKeydown)
   void loadScanThreads()
+  void recheckAi()
   void load().then(() => {
     if (!alive.value) return
-    void recheckAi()
     // 先让列表和封面发出图片请求，再启动占用统计和重复核对进度查询。
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (!alive.value) return
@@ -2862,6 +2867,8 @@ onBeforeUnmount(() => {
   if (openErrTimer) clearTimeout(openErrTimer)
   if (wireToastTimer) clearTimeout(wireToastTimer)
 })
+
+useFirstPage(() => !loading.value)
 </script>
 
 <style scoped>

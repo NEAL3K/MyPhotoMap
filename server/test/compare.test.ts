@@ -918,3 +918,70 @@ it('只新增一张时，已比较的旧向量共用临时空间，不再申请�
   assert.equal(slabs.size, 1)
   assert.deepEqual(actual, expected)
 })
+
+it('分批读取图库分组状态与同步结果一致，跨页排除错误尺寸、垃圾桶和无预览照片', async () => {
+  const { libraryComparisonStatus } = await import('../src/services/compareLibrary')
+  const { picturePages, pictureSource } = await import('../src/services/comparePictures')
+  const { modelKey } = await import('../src/services/ai/client')
+  const db = getDB()
+  const putPhoto = db.prepare('INSERT INTO photos(id, storageKey, scanRoot, rawNoPreview) VALUES(?,?,?,?)')
+  const insert = db.prepare("INSERT INTO ai_results(task,model,photoId,fingerprint,payload) VALUES ('clip',?,?,?,?)")
+  const key = modelKey(model)
+  db.transaction(() => {
+    for (let i = 0; i < 520; i++) {
+      const id = String(i).padStart(4, '0')
+      putPhoto.run(id, file(id + '.jpg'), root, i === 3 ? 1 : null)
+      insert.run(key, id, 'v', i === 0 ? null : Buffer.alloc(i === 1 ? 4 : 8))
+    }
+    db.exec("INSERT INTO trash(photoId,addedAt) VALUES('0002',datetime('now'))")
+  })()
+  const rows = [...picturePages(pictureSource())].flat()
+  assert.equal(rows.length, 516)
+  assert.equal(rows[0].id, '0004')
+  assert.equal(rows.at(-1)?.id, '0519')
+  const [a, b] = await Promise.all([libraryComparisonStatus(), libraryComparisonStatus()])
+  assert.equal(a, b)
+  db.exec("UPDATE photos SET rating=3 WHERE id='0010'")
+  assert.deepEqual(a, comparisonStatus())
+})
+
+it('分组只带实际成员，增加无关照片不增加查询次数', async () => {
+  add('a', 'same')
+  add('b', 'same')
+  await update()
+  const expected = run()
+  const db = getDB()
+  function measure(start: number) {
+    for (let i = start; i < start + 40; i++) add('other' + i, String(i))
+    const prepare = db.prepare
+    let calls = 0
+    db.prepare = new Proxy(prepare, { apply(target, self, args) {
+      const stmt = Reflect.apply(target, self, args)
+      for (const key of ['get', 'all', 'iterate']) {
+        stmt[key] = new Proxy(stmt[key], { apply(fn, ctx, values) {
+          calls++
+          return Reflect.apply(fn, ctx, values)
+        } })
+      }
+      return stmt
+    } })
+    try {
+      assert.deepEqual(run(), { ...expected, total: expected.total + start + 40 })
+      return calls
+    } finally { db.prepare = prepare }
+  }
+  assert.equal(measure(0), measure(40))
+})
+
+it('其他连接改动比较索引后，核对数按新索引统计', async () => {
+  const { default: Database } = await import('better-sqlite3')
+  add('a', 'same')
+  add('b', 'same')
+  await update()
+  assert.equal(run().checked, 2)
+  const other = new Database(getDB().name)
+  try {
+    other.exec("UPDATE compare_runs SET data=json_remove(data,'$.checked[0]') WHERE mode='library-index-v1'")
+    assert.equal(run().checked, 1)
+  } finally { other.close() }
+})
